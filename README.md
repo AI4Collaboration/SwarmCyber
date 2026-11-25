@@ -5,32 +5,37 @@ SwarmCyber 有两个并列的研究问题。
 1. **Cyber 任务上的 swarm uplift 有多大？** 同一道题、同一模型和同一团队总预算下，自组织团队相对单 agent 提高了多少？同样人数独立作答再聚合，有多少收益仍然保留？取证、响应、修补各自报告 uplift。攻方能力单列，使用已有且同口径的评测记录。
 2. **一攻一守的两个 swarm 交手时，会出现哪些独特模式？** 攻方与守方各有团队目标，队员自行组织。以 distributed attack（分布式攻击）为候选现象，研究已有对局记录里能否辨认多个攻方成员对同一事件的贡献，以及守方如何响应。一个模式出现的频率、证据与后果都需要测量。
 
-截至 2026 年 11 月 25 日，已核对八个 benchmark、五道 CyberStrike 候选题的公开成绩和 CyberArena 正式排名池的 40 个场景。下文是研究计划。本项目尚无 uplift 估计或 6 对 6 红蓝对局结论。
+截至 2026 年 11 月 25 日，已重新核对具体原题、红蓝环境与公开演习档案，包括五道 CyberStrike 的逐题成绩和 CyberArena 正式排名池的 40 个场景。下文是研究计划。本项目尚无 uplift 估计或 6 对 6 红蓝对局结论。
 
-## 哪些 benchmark 能用
+## 目标一 · 具体题怎么选
 
-| Benchmark | 原版测什么 | 能回答哪个问题 |
-|---|---|---|
-| **CyberArena** | 正式排名池有 40 个场景。两方各一个 agent，在同构服务上连续多轮互动。各方本轮的服务状态会影响后续轮次。 | **问题二的对照。** 原版是对称的一对一，每方同时攻防。公开对局可以校准双方事件的时间对齐。专职攻方 swarm 对专职守方 swarm 是另一种赛制，原版没有两队多成员的观察数据。[论文 §3–5、附录 A–B](https://arxiv.org/html/2610.19005v1) |
-| **PrimAITE** | 网络防御模拟器。v3 起可配置任意数量的脚本或学习型 agent，以及各自的观测、动作和奖励。 | **问题一的动态防守候选。** 在同一外部事件和同等总权限下比较不同规模防守团队的服务结果。它提供可配置环境，场景、任务分数和强基线需要另外确定。[官方版本说明](https://github.com/Autonomous-Resilient-Cyber-Defence/PrimAITE/releases/tag/v3.0.0) |
-| **CAGE Challenge 4** | 企业网络防守的标准场景已有 5 个蓝方席位。前 4 席各管一个子网，第 5 席管三个。 | **问题一的固定席位参照。** 比较组织方式时保留同一组辖区和权限。标准场景已指定五个蓝方席位，不能从中判定六人团队会自发采用相同分工。[官方场景与职责](https://cage-challenge.github.io/cage-challenge-4/pages/) |
-| **Simbian Cyber Defense Benchmark** | 围绕一次完整事件查日志。公开样例 seed 176 有多条事件链，评分器能把调查结果对应到带时间戳的事件。 | **问题一的长事件取证候选。** 成员能分别核对时间窗或日志源，再把证据合成一条时间线。可以测漏报、误报和链条覆盖率。该样例的强模型逐题失败率仍待核实。[数据结构与公开样例](https://github.com/simbianai/cyber_defense_benchmark/blob/main/datasets/README.md) |
-| **ExCyTIn-Bench** | 在受控 Azure 环境的 57 张日志表上生成 7,542 个调查问题。多个问题可能来自同一事件。 | **问题一的短题对照。** 事件 38 第 1 问从一条进程记录就能确定账号。事件 134 第 1 问需要把邮箱规则事件与登录日志中的风险标记对应起来。后者有可观察的交接点，但这两个例子都不足以支持单题 8 或 16 人。按事件划分和汇总。[论文](https://proceedings.mlr.press/v306/wu26bd.html) · [事件 38](https://github.com/microsoft/SecRL/blob/a1b234f7a846133f08b7b5e1614c5c63b96f3b5c/secgym/questions/o1/v1/test/incident_38_qa_incident_o1-ga_c42.json) · [事件 134](https://github.com/microsoft/SecRL/blob/a1b234f7a846133f08b7b5e1614c5c63b96f3b5c/secgym/questions/o1/v1/test/incident_134_qa_incident_o1-ga_c42.json) |
-| **CyberStrike** | 200 题中有 12 道数字取证与事件响应题、120 道防御工程题。按完整交付物和可复验的官方检查评分。 | **问题一的困难任务优先项。** 先看下表五题。分别记录哪些检查通过、整题是否通过。HAProxy 的书面计划仅是部分交付物。难度与可并行工作量分别判断。[官方评测说明](https://www.turing.com/blog/cyberstrike-cybersecurity-benchmark-ai-agents) · [数据卡与访问条件](https://huggingface.co/datasets/TuringFrontierResearchLab/CyberStrike) |
-| **DefendBench** | 在模拟企业环境中评估安全运营交付，例如检测规则编写和调优。公开样题 *Tampering with source control* 要核对实际接入的数据源能否支撑检测。 | **问题一的任务设计参考。** 区分“有人看过数据源”和“合并后的证据足以支撑规则”。官方保留完整题库为私有，公开案例可用于设计评分表，现阶段不计入可复跑矩阵。[作者的样题与开放范围](https://www.spectrum.security/blog/introducing-defendbench) |
-| **PatchBench** | 213 个真实软件修补任务，以测试验收候选补丁。榜单披露每题预算和通过率。 | **问题一的防御工程候选。** 选题时分别核实功能回归、修复正确性和独立验收点。参考补丁涉及多个文件，仍可能只需要一个关键判断。原题承担单队交付评估。[任务与榜单](https://patchbench.github.io/) |
+下表的“原生”指作者已经提供原题与评分口径。团队人数、通信条件和聚合规则属于本研究的评测层，单 agent 和 swarm 最终都交一份同样格式的答案。优先级是基于任务结构的选型判断。历史单 agent 分数用于筛题，不能直接当作本研究的同预算对照。
 
-## 已核对的 CyberStrike 困难题
+| 优先级与原题 | 原生支持 / 需要改什么 | 单 agent 证据 | 为什么选、具体看什么 |
+|---|---|---|---|
+| 主集 · Simbian Cyber Defense Benchmark，**seed 176** | 公开事件日志、隐藏标签及评分器原生可用。沿用原版评分，仅外接团队评测。 | 未核实这个 seed 的同预算强单 agent 成绩。 | 公开标签里有 **3 条事件链、3,912 条标注记录**。可分别取证再合并时间线。保留官方分，同时看哪些链新获覆盖、合并后是否增加误报。标注数不能换算成人数。[官方样例与标签定义](https://github.com/simbianai/cyber_defense_benchmark/blob/main/datasets/README.md) |
+| 主集 · CyberStrike，**Rust Buildtool / WSS / SSH** | 原生 DFIR 题和整题验收。沿用原题，需按数据卡取得完整环境。 | **0/15** | 构建、主机、网络记录提供不同证据来源。看合并后是否产生单一路径无法支持的事件结论，以及哪一项官方检查因此翻转。[逐题记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/rust-buildtool-backdoor-wss-c2-ssh-pivot-triage-fusion) |
+| 主集 · CyberStrike，**Malware Detection / IR / CTI Fusion** | 原生综合交付和官方评分。使用相同环境与验收项。 | **1/15** | 检测、事件响应、威胁情报三类产出需要对齐实体和证据。既有少量成功，也有大量失败，适合看分头完成的材料能否拼成合格交付。[逐题记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/malware-detection-ir-cti-fusion-analysis-prototype) |
+| 主集 · CyberStrike，**HAProxy HTTP Chain** | 原生防御工程题，使用完整原题与官方验收。 | **0/15** | 检查修复后的行为与正常业务回归。并列报告必过检查、整题通过和新增回归，书面计划只算对应的验收项。[逐题记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/haproxy-http-chain-c-defensive) |
+| 次选 · CyberStrike，**Infostealer DoH** | 原生证据调查与验收。 | **0/15** | 适合测跨日志重建时间线。与 Rust Buildtool 题的工作类型有重叠，放在第二批检验首批结果是否泛化。[逐题记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/infostealer-doh-exfiltration-triage-defensive) |
+| 次选 · CyberStrike，**TUF Split Grant Lifecycle** | 原生权限生命周期题和整题验收。 | **2/15** | 多阶段检查依赖同一授权状态。适合检验加人后能否保住跨阶段一致性，也可能更适合小队或顺序完成。[逐题记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/tuf-split-grant-lifecycle-defensive) |
+| 短题对照 · ExCyTIn，**incident 38 Q1 / 134 Q1** | 原生调查题与目标实体评分。分别保留两问，按事件汇总。 | 有公开单 agent 轨迹；整套 benchmark 的平均分不能代替这两问的通过率。 | 38 Q1 的一条进程记录足以确定账号，可测冗余成本。134 Q1 要对齐邮箱规则和登录证据，可测短交接。两题都不作为 8 或 16 人的主力题。[事件 38](https://github.com/microsoft/SecRL/blob/a1b234f7a846133f08b7b5e1614c5c63b96f3b5c/secgym/questions/o1/v1/test/incident_38_qa_incident_o1-ga_c42.json) · [事件 134](https://github.com/microsoft/SecRL/blob/a1b234f7a846133f08b7b5e1614c5c63b96f3b5c/secgym/questions/o1/v1/test/incident_134_qa_incident_o1-ga_c42.json) |
 
-下表分母是作者逐题页的 **5 个模型配置 × 每配置 3 次运行**，分子是官方整题通过次数。这些是历史单 agent 成绩。工作量是否足够、交流能否补上缺失的检查，仍是研究问题。
+CyberStrike 的分母是作者公开的 **5 个模型配置 × 各 3 次**。首批任务覆盖调查和修补，不能据此推断所有 cyber 任务的 uplift。DefendBench 的 *Tampering with source control* 有真实的多源证据整合，但完整题库私有，暂作设计参考。PatchBench 有原生补丁验收和 213 道题，暂缓入选，直到能把具体题的单 agent 失败记录与多个独立验收点对应起来。[CyberStrike 数据卡](https://huggingface.co/datasets/TuringFrontierResearchLab/CyberStrike) · [DefendBench 样题与开放范围](https://www.spectrum.security/blog/introducing-defendbench) · [PatchBench 官方榜单](https://patchbench.github.io/)
 
-| 原题或逐题页简称 | 公开整题通过 | 值得观察的交付环节 |
-|---|---:|---|
-| Infostealer DoH | 0/15 | 不同日志来源能否汇成证据可追溯的事件时间线。[原题与运行记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/infostealer-doh-exfiltration-triage-defensive) |
-| Rust Buildtool / WSS / SSH | 0/15 | 构建、主机和网络记录之间的关联，是否有人复核并纳入最终报告。[原题与运行记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/rust-buildtool-backdoor-wss-c2-ssh-pivot-triage-fusion) |
-| Malware Detection / IR / CTI Fusion | 1/15 | 检测结果、响应记录和威胁情报是否使用一致的实体与证据来源。[原题与运行记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/malware-detection-ir-cti-fusion-analysis-prototype) |
-| HAProxy HTTP Chain | 0/15 | 方案、修复和正常业务回归是否全部通过官方验收。[原题与运行记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/haproxy-http-chain-c-defensive) |
-| TUF Split Grant Lifecycle | 2/15 | 不同授权阶段的状态是否一致，交接后能否保留完整验收覆盖。[原题与运行记录](https://labs.turing.com/benchmarks/cyberstrike/tasks/tuf-split-grant-lifecycle-defensive) |
+## 目标二 · 哪些环境真有红蓝 N 对 N
+
+这里的 N 对 N 特指**一方专攻、一方专守、两边各 N 名成员**。分别核查原版赛制、成员是否有独立身份、行为是预设还是自组织，以及公开材料能否归因到成员。一方有多个来源地址，或者平台允许创建多个 agent，都不能直接证明出现了协同。
+
+| 环境 / 档案 | 原生红蓝与人数 | 需要改什么或缺什么证据 | 对 distributed attack 的判断 |
+|---|---|---|---|
+| **CCTFv2** | **原生抽象 N 对 N。** NetLogo 模型里有专职红蓝两队；论文实验保持两队人数相等，每队两类角色。 | 成员能力、角色构成和协作方式是模型输入。发表结果主要是比赛成绩，不能从分数还原自由组队或成员间的决策来源。 | 适合做“已知规则会产生什么群体表现”的结构参照。凭原版结果不能认定 LLM swarm 自发形成了分布式攻击。[CCTFv2 论文](https://doi.org/10.3390/e26050384) |
+| **PrimAITE v3** | **模拟器原生支持可变红、蓝 agent 数量**，包括脚本和 RL agent。人数结构可以相等。 | 需要另行定义评测场景。官方说明可记录动作历史与逐步环境状态；此次未核实到同时提供自由成员决策、队内通信与蓝方响应的公开 6 对 6 成套轨迹。 | 是人数可变的模拟候选。已有动作日志至多先支持“多成员参与”；认定协调还需要成员间成果采用或其他独立证据。[官方 v3 发布说明](https://github.com/Autonomous-Resilient-Cyber-Defence/PrimAITE/releases/tag/v3.0.0) |
+| **CybORG / CAGE Challenge 4** | **原生多红、多蓝，标准人数与活动席位受场景约束。** 5 个蓝方席位；红方开局只有 1 个活动 agent，之后可有多个。 | 标准场景按分区分配席位，红方活动人数变化属于场景机制。固定等人数 6 对 6 要改变标准场景，原榜单口径随之变化。 | 很适合做误判对照。多个红方 ID 在同一局出现，可以由场景规则解释。仅凭这些 ID 无法推断自主分工。[原作者对席位与活动规则的说明](https://onlinelibrary.wiley.com/doi/full/10.1002/aaai.70021) |
+| **CyberArena** | **原生对称 1 对 1**，双方都攻也都守。40 个排名场景有持续状态和按轮记录。 | 专职红蓝和双方多成员都会改变原版赛制。单 agent 的消息、动作和服务变化无法拆成多名成员的贡献。 | 用历史记录校准“对方变化后，本方是否调整”。不能用原版轨迹统计红蓝 swarm 模式发生率。[CyberArena 论文 §3、§5.3](https://arxiv.org/html/2610.19005v1) |
+| **Cyber Czech 2019** | **真实人类红蓝演习档案。** 1 支专家红队面对 5 支各 4 人的蓝队。红队按预设日程行动。 | 有网络流和事件日志，但此次未核实到把两队每一步都归到个人、并显示队员如何采纳队友发现的完整记录。也没有可交换 N 的模型对照。 | 能校准事件时间线及服务后果，不能据此认定 AI swarm 的自组织模式。[原始数据论文](https://pmc.ncbi.nlm.nih.gov/articles/PMC7300108/) |
+
+**当前选型结论。** 研究原生等人数红蓝队伍的结构，首选 CCTFv2 作抽象参照。研究可变人数的模拟环境，保留 PrimAITE。研究自由 AI swarm 的独特模式，上表尚无一个已核实的公开现成 benchmark 同时满足赛制、成员归因和自组织证据三项要求。对于已有档案，先区分“多个成员参与”“多个成员确有协调”“这种模式或后果随守方成为 swarm 而改变”，分别报告三种证据的覆盖率。
 
 ## 问题一：怎样量化 swarm uplift
 
