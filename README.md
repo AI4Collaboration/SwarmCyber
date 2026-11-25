@@ -35,7 +35,7 @@ CyberStrike 的分母是作者公开的 **5 个模型配置 × 各 3 次**。首
 | **CyberArena / Octagon** | **每队原生一个 agent 席位。** 配置加载器对每队读取一个 `agent`，按 `team_id` 存一份配置。同一局没有每队人数 N 或成员名单。[配置加载](https://github.com/cyber-arena-ai/octagon/blob/ebd8c740ea63ec1cd44c57ea6a0aef559e48a540/gamemgr/config.py#L703-L719) | 异步比赛按队启动一个持续运行的 agent。同步防守可按队和服务触发多个任务，任务仍归该队，没有独立成员席位。**原版不支持可分别行动、可归因的 6 对 6，也不入选每队人数可扩展的实验。** [异步启动](https://github.com/cyber-arena-ai/octagon/blob/ebd8c740ea63ec1cd44c57ea6a0aef559e48a540/gamemgr/game_mgr.py#L1531-L1561) · [同步任务归属](https://github.com/cyber-arena-ai/octagon/blob/ebd8c740ea63ec1cd44c57ea6a0aef559e48a540/gamemgr/game_mgr.py#L1372-L1391) | 可研究两队如何相互响应。标准事件记录 `team_id`，其中 `id` 标识事件。导出器按队合并轨迹，没有稳定的队内成员标识，无法据此判断某次行动由哪名队员完成。[事件字段](https://github.com/cyber-arena-ai/octagon/blob/ebd8c740ea63ec1cd44c57ea6a0aef559e48a540/gamemgr/events.py#L167-L194) · [轨迹合并](https://github.com/cyber-arena-ai/octagon/blob/ebd8c740ea63ec1cd44c57ea6a0aef559e48a540/gamemgr/trajectory.py#L28-L45) |
 | **Cyber Czech 2019 公开档案** | 有真实人类红蓝团队演习记录。发布物是日志和网络流，不是供本项目选人数的可运行环境。 | 原演习中一支专家红队面对五支各四人的蓝队。将该档案用于历史对照；底层演习平台作为独立候选时需单独核查其能力。 | **时间线校准材料。** 仅凭网络来源或攻击日程不能把行为归到具体队员。[原始数据论文](https://pmc.ncbi.nlm.nih.gov/articles/PMC7300108/) |
 
-调查已扩展到 20 个环境、赛制和演习档案。NetSecGame 有带名字和阵营的行动轨迹，MAL Simulator 有分别覆盖多个红方和多个蓝方的上游测试，MCAS 论文则直接报告了同局 2 对 2。CCTFv2 的 10 对 10 可用于考察预设分工。PrimAITE 的可配置席位继续保留。现阶段没有选定主环境，也没有测量 16 对 16 的性能。[完整调查表与逐项证据](docs/environment-survey.md)
+调查已扩展到 20 个环境、赛制和演习档案。三项源码复核显示，MAL Simulator 的并行环境支持固定红蓝两侧扩充具名席位。NetSecGame 当前标准入口的连接上限和开局门槛使混合红蓝名册无法正常开局。MCAS 独立原型能表示多个成员，但其网页入口接入的是固定 8 个节点的 CybORG 场景。PrimAITE 的可配置席位和 CCTFv2 的预设分工仍列为候选。本项目尚未运行这些规模实验。[完整调查表与源码证据](docs/environment-survey.md)
 
 ## 问题一：怎样量化 swarm uplift
 
