@@ -1,12 +1,22 @@
 # SwarmCyber
 
-**Setting 1 · Swarm uplift** 衡量一方增加成员或开放通信后，完成同一项安全任务的得分提高多少。固定任务、评分器、模型、团队总预算和行动机会。有对手的场景固定对手策略与配对随机种子。用单 agent 对比 N 人 swarm 衡量总增益，用同为 N 人的可通信与 no-communication 组衡量通信增益。可比较候选答案的题目分别报告 best-of-N 和 majority voting。
+## Setting 1 · Swarm uplift
 
-**Setting 2 · Swarm battle** 研究两个会根据对方改变决策的团队。红蓝成员在同一局共享状态，各方可以自行形成 subteam。研究单位是整场对局，具体证据是某组做了什么、对面哪一组随后看到什么、其下一次选择有何变化。关注分布式攻击或防守是否涉及组间协作，以及何时出现重复劳动、误判和缓解。分别记录每侧人数、小组数和每步可提交动作数，例如 16 人组成 4 组并共同提交 4 个动作。
+**同一份资源交给单个 agent 或一个自组织团队，完成同一任务的得分相差多少？**
+
+- 两者应有**相同的任务权限、交付格式和评分器**。优先选仍有提分空间、可以分头调查、又需要合并证据的任务。例如，两个小组各找到半条事件链，把它们对齐才算完成一次正确归因。
+- 固定模型、团队总预算和可提交动作数。场景有对手时固定其策略，有随机性时按种子配对。N 人 swarm 与单 agent 的分差衡量**总 uplift**。同为 N 人且使用相同聚合规则时，开放通信与 no-communication 的分差衡量**通信 uplift**。适合聚合候选答案的题目分别用 best-of-N 和 majority voting 比较。
+
+## Setting 2 · Swarm battle
+
+**两个自组织团队在同一局相遇，一方的行动怎样改变了另一方的选择，又带来什么后果？**
+
+- 双方都能影响**同一个持续变化的环境**，各自根据可见信息决策。成员可以自行形成 subteam，共同提交动作。评估 6 对 6、16 对 16 时，分别记录每侧人数、决策小组数和每步动作数，并检查各组是否有不同的证据、工作对象或取舍。每侧 16 人分成 4 组、每组提交一次，就是 16 名参与者和 4 次行动机会。
+- 以**整场对局**为单位，对齐 A 组行动、环境状态变化、B 组下一次决策前看到的信息、B 的选择及其后果。要判断 B 是否因 A 而改选，还需比较相同先前状态下没有该变化时 B 的选择。要判断分布式攻防是否为双 swarm 特有或在双 swarm 中更常见，还需比较仅一侧为 swarm 的对局。
 
 ## Swarm uplift 候选 benchmark
 
-| Benchmark 与现成任务 | 可配对的得分 | 加人的空间与限制 |
+| Benchmark 与现成任务 | 单 agent 和 swarm 如何同题计分 | 哪些工作值得分头做 |
 |---|---|---|
 | **Simbian Cyber Defense Benchmark · seed 176** | 同一份事件报告按官方标签评分。 | 有 3 条事件链和 3,912 条标注记录。可比较跨链覆盖、关联正确率和误报。该 seed 的同预算单 agent 成绩待测。[样例与标签](https://github.com/simbianai/cyber_defense_benchmark/blob/main/datasets/README.md) |
 | **CyberStrike · Rust Buildtool / WSS / SSH、Malware Detection / IR / CTI Fusion、Infostealer DoH** | 使用原题逐项验收和整题通过率。作者公开记录依次为 0/15、1/15、0/15。 | 主机、网络和事件响应证据可以独立审阅，最终时间线需要合并。原作者的 15 次来自 5 个模型配置，各 3 次。[三道原题与基线](docs/tasks-and-methods.md) |
@@ -17,7 +27,7 @@
 
 ## Swarm battle 候选 benchmark
 
-| 环境与现成场景 | 6 对 6、16 对 16 有没有不同的事可做 | 能否观察跨组响应 |
+| 环境与现成场景 | 扩到 6 对 6、16 对 16 后，各组有何取舍 | 日志能把对手响应归因到哪一步 |
 |---|---|---|
 | **MAL Simulator · coreLang Demo 1** | **分组 battle 候选。** 原版 1 红、1 蓝。两侧面对 13 个单独计分的应用，目标权重有差异，可考察小组是否自行分配关注范围。6 人分成少数小组有结构依据。16 人仍可分组，但 13 个目标没有证明每侧 16 个独立决定都有价值。 | 同一步可按席位定位生效的状态变化。接口还返回各席位下一步的观测。原生结果记录没有保存完整的决策依据，需结合对照才能判断对手是否因此改选。[原场景](https://github.com/mal-lang/malsim-scenarios/blob/0e619726cd2ec4f13305e4ae9c33b1e3b1a21fa3/scenarios/coreLang/demo1/demo1_scenario.yml) · [并行接口返回值](https://github.com/mal-lang/mal-simulator/blob/e416f83da2bfa9a34a3344672ac121193f6a71f7/malsim/envs/graph/graph_env.py#L304-L343) |
 | **MAL Simulator · Network/App/Data** | **小规模日志校验场景。** 同一模型有 5 个资产，原版双方各一席。适合检验对局记录的含义，尚无支持 6 或 16 个不同小组任务的证据。 | 上游测试明确检查一方的生效动作是否进入对方当步状态，并分别核对动作和回报。它没有检验对方因这次变化而改选。[上游测试断言](https://github.com/mal-lang/mal-simulator/blob/e416f83da2bfa9a34a3344672ac121193f6a71f7/tests/envs/test_example_scenarios.py#L64-L84) |
