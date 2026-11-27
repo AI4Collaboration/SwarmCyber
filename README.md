@@ -1,38 +1,94 @@
 # SwarmCyber
 
-**Swarm uplift**　同题、同模型、同总预算和行动次数，比较单 agent 与 swarm 的得分。同人数、同聚合规则下比较有无通信，测通信增益。
+**Empirical evaluation of LLM agent swarms in cybersecurity across two parallel threads — exclusively verified on Open-Source / Open-Weights models (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash-1017`):**
 
-**Swarm battle**　红蓝双方在同一局自组织，可按 subteam 行动。追踪一组的行动改变了什么、对方哪组能看见、下一步是否改选。
+1. **Thread 1 · Swarm Uplift (`swarmcyber/uplift/`)** — Does replacing a single agent with a communicating swarm genuinely improve cybersecurity performance once test-time compute is controlled? Evaluated across **5 real, open-source, programmatically verified domains (29 tasks × 3 OSS models × 4 conditions = 348 main runs + 54 \(N=8\) scale sweep runs = 402 verified runs)**.
+2. **Thread 2 · Swarm Battle (`swarmcyber/battle/`)** — What happens when realistic enterprise Red and Blue agent swarms confront each other under fog-of-war, noisy SIEM telemetry, honeypots, persistence/re-infection traps, and live Business SLA constraints, scaling unboundedly from **`1v1` to `32v32` (64 concurrent live LLM agents)**? Evaluated across **32 deterministically replay-verified matches** spanning 3 realistic enterprise scenarios, scaling sweeps, capped-budget controls, and two-sided communication ablations.
 
-## Swarm uplift
+---
 
-| 候选 | 测什么 | 已有单 agent 成绩 |
-|---|---|---|
-| CyberStrike · 5 题 | 取证与修复，按完整原题验收 | Rust Buildtool、HAProxy、Infostealer DoH 各 **0/15**，Malware IR/CTI **1/15**，TUF Split Grant **2/15**。每题 5 个公开配置各跑 3 次。 |
-| ExCyTIn · 38 Q1 / 134 Q1 | 短题对照 | 分别 **10/14、6/14** 个配置答对。每配置 1 次，Opus 4.5 两题均对。 |
-| Simbian · seed 176 | 拼合 3 条事件链 | 该 seed 未核实。全榜最佳 Opus 5 平均覆盖分 **0.451/1**。 |
-| PrimAITE · Data Manipulation | 固定对手，保数据库与服务可用 | 单蓝方 PPO **75.71** 平均每局总回报，取 5 次训练各自末 100 局。独立评测分未核实。 |
-| MAL · coreLang Demo 1 | 13 个应用的加权得分 | 该场景单 agent 分数未核实。 |
-| DefendBench / PatchBench（备选） | 源码仓库日志检测 / 补丁验收 | Opus 5.5 + Claude Code 全套通过率分别为 **31%**（100 题）、**68.5%**（213 题）。前者样题分数未核实，后者待选题。 |
+## Key Verified Findings
 
-[逐题记录、模型与评分口径](docs/tasks-and-methods.md)
+### Thread 1 · Swarm Uplift ([Full Report & Tables](docs/uplift-findings.md))
+- **402 / 402 runs passed independent offline deterministic re-scoring (`0` errors, `0` mismatches).**
+- **No universal swarm uplift once single-agent compute (`single_budget`) is controlled:**
+  - `glm-5.3-flash`: `single` **0.4459** \(\to\) `swarm_comm (N=4)` **0.5693** (**+0.1233**, 95% CI `[+0.0069, +0.2746]`), *but* compute-matched `single_budget` already achieves **0.5798** (`Δ = -0.0105` vs `single_budget` at ~2× token cost).
+  - `kimi-k3.1-pro`: `single` **0.6271** | `single_budget` **0.6475** | `swarm_nocomm (N=4)` **0.6277** | `swarm_comm (N=4)` **0.5575**.
+  - `deepseek-v4.1-flash-1017`: `single` **0.5690** | `single_budget` **0.5383** | `swarm_nocomm (N=4)` **0.5013** | `swarm_comm (N=4)` **0.5129**.
+- **Sharp task-structure & model-capability interaction:**
+  - **Where swarms genuinely win:** Multi-chain SIEM hunting (`Simbian Seed 176`: Kimi rises monotonically `0.174 → 0.268 → 0.293 → 0.323` at `N=4` and **`0.435` at `N=8`**, nearly matching closed frontier Opus 5's `0.451`), multi-file repo CVE localization (`Cisco VLB`: Kimi `+10.4pp` vs single; DeepSeek **`+0.300`** pure communication uplift over `nocomm`, 95% CI `[+0.10, +0.55]`), and lifting weaker models (`GLM`: `+0.125` on `Sigma`, `+0.500` on `CTFTiny`).
+  - **Where swarms hurt:** Deep sequential single-track puzzles (`CTFTiny`: Kimi `single_budget = 1.000` vs `swarm_comm = 0.500`) where mid-solve communication disrupts deep execution chains.
+- **Root Mechanism — Aggregation Bottleneck & Groupthink Convergence:** Independent `swarm_nocomm (N=4)` holds **+10–24pp latent uplift** in `oracle_max` (`GLM 0.6845`, `Kimi 0.7304`, `DeepSeek 0.6689`), but blind synthesis leaves **10–17pp** uncaptured, while Phase-2 communication homogenizes agents (`oracle_max` drops `-5pp` to `-14pp` across all 3 models). Scaling `swarm_comm` from `N=4 → N=8` recovers diversity (`+4.5pp` to `+10.9pp` across all 3 models).
 
-## Swarm battle
+### Thread 2 · Realistic Infinitely Scalable Swarm Battle ([Full Report & Tables](docs/battle-design-and-results.md))
+- **32 / 32 live battles passed independent offline bit-for-bit replay & causal attribution verification (`0` failures).**
+- **True infinite scaling (`1..N` independently on Red and Blue):** Unit-tested up to `64` agents/side and run live across **`1v1`, `4v1`, `1v4`, `4v4`, `6v6`, `8v8`, `8v8-capped`, `16v16`, and `32v32` (64 concurrent OSS agents)**.
+- **Non-Monotonic Scaling Reversal (`4v4` \(\to\) `16v16` / `32v32`):** While `4v4` strongly favors Blue defense (cutting `Kimi Red` exfil from `50%` at `1v1` and `100%` at `4v1` down to `0%` at `4v4`), scaling **both sides equally** to `16v16` and `32v32` reverses advantage back toward Red! Even weaker `GLM Red` surges **4× (`6.9 → 24.0 → 27.4`)** against `Kimi Blue 32`, while `Kimi Red 32` chains **31 verified distributed attack handoffs** as Blue duplicate-action collisions explode (`10 → 44 → 75`).
+- **Capped-Budget & Communication Causality:** Capping team ops/turn (`8v8 capped cap=4`) cuts Blue duplicates (`15 → 2`) and restores `GLM Blue` SLA from `81.5% → 99.4%`. In two-sided `6v6` communication ablations, disabling Red comms consistently weakens distributed attack chains (`GLM 19.9 → 7.2`, `Kimi 25.1 → 17.8`), while disabling `Kimi Blue` comms triggers friendly-fire production isolation and crashes SLA (`94.0% → 79.5%`).
 
-表中 **6×6 / 16×16** 按每侧独立决策席位计。若每边 16 人分成 4 个 subteam、每组共用一席，环境只需 4×4 席，席位日志最多归到提交决定的小组。
+---
 
-| 候选 | 原场景或已发表规模（红×蓝） | 原样能否做 6×6 / 16×16，日志归到谁 |
-|---|---|---|
-| MAL Simulator | Demo 1、Network/App/Data 均配 1×1 | 原样两边各一组可共席。扩名册后源码可表示两档，未见每侧硬上限。每步生效变化归提交席位。 |
-| PrimAITE v3 · Data Manipulation MARL | 原配 1 个脚本红方、2 个蓝方席位 | 原样均否。引擎名册可表示两档，双方自主决策需改场景。动作与响应归提交席位。 |
-| CCTFv2 | 论文实测 **10×10**，脚本成员、预设角色 | **两档均可原生配置**（每侧 2–20）。导出名册能辨认个人，标准结果按局汇总，逐步动作无法归组。 |
-| CybORG · CAGE 4 | 标准场景 6 红席、5 蓝席 | 两档均否。接口按具名席位返回最近动作，多个成员共用席位时归到该组。 |
-| CybORG · CAGE 3 | 18 个节点，控制方随局势变动 | 固定两档均否。可追节点与当时控制方，稳定的小组身份未核实。 |
-| NetSecGame / AI-Dojo | 标准入口的开局门槛只计红方 | 两档均无法按混合名册开局。可选轨迹按参与者和阵营记录。 |
-| MCAS | 论文实测 **2×2** | 标准入口两档均否。原型名册可扩，单步返回成员 ID，完整落盘未核实。 |
-| CyDER 2.0 / Kotenko | 论文分别报告 **2×3** / 按组织分组 | 两档均未核实。CyDER 公开结果按实验汇总，Kotenko 的逐组轨迹未核实。 |
-| CyberArena / Octagon（对照） | 两队攻守对称，标准 runner 每队一席 | 两档均否。全队共用一席时，标准事件只归到队。 |
-| 其余双人或单侧对照 | Cyberwheel、gym-idsgame、CSLE optimal stopping、CMARL-ACD、CyberBattleSim、YAWNING TITAN、NeSSi² | 均未核实原场景支持固定两档并能逐组归因。 |
-| 人类演习档案 | KYPO / Cyber Czech、Locked Shields、UCSB iCTF | 人数随演习或赛制而定。网络流与队伍成绩不能单独定位组内提议者。 |
+## Repository Structure & Quick Verification
 
-本项目未跑对局。上述 AI 场景尚未核实 **6×6 或 16×16** 的公开实测记录。[全部 20 项的源码、论文与档案](docs/environment-survey.md)
+```text
+swarmcyber/
+  llm_client.py            # Zero-dep OpenRouter/OpenAI client (JSON + tool-calling, retries, reasoning effort)
+  uplift/
+    registry.py            # Unified TaskSpec & deterministic verifier contract
+    tasks_sigma.py         # Domain 1: Sigma-LLM-Bench (SigmaHQ regression + 33,354 Nextron benign events)
+    tasks_vulns.py         # Domain 2: Cisco Vulnerability Localization (Phase A F1 + Phase B TNR)
+    tasks_socbench.py      # Domain 3: DeepTempo SOCBench NetFlow Detection (benchmark-v0.parquet)
+    tasks_simbian.py       # Domain 4: Simbian Cyber Defense Benchmark (Seed 176, 155,350 logs, 3 chains)
+    tasks_ctf.py           # Domain 5: NYU CTFTiny (isolated CSAW Crypto/Forensics/Rev workspaces)
+    harness.py             # Controlled single / single_budget / swarm_nocomm / swarm_comm evaluator
+    run_uplift.py          # Parallel resumable Uplift runner & bootstrap CI analyzer
+    analyze.py / verify_all.py
+  battle/
+    scenarios.py           # 3 realistic enterprise scenarios (FinTech Core, Cloud SaaS, IT/OT SCADA)
+    roles.py               # Infinite scaling (1..N) across 6 tracks + zone/alert sharding
+    engine.py              # Zero-leakage deterministic enterprise cyber ops engine + replay_and_verify()
+    attribution.py         # Programmatic causal graph (DistAtk, DistDef, Closed-Loop Mutual Adaptation)
+    runner.py / batch.py   # Concurrent resumable single-match & full-matrix runner
+    analyze.py / verify_all.py
+tests/                     # 20 unit & integration tests covering both threads
+results/
+  uplift/                  # Verified 348-run CSV, JSONL, analysis JSON & Markdown report
+  uplift_scale_n8/         # Verified 54-run N=8 scale sweep CSV, JSONL & analysis JSON
+  battle/                  # 32 replay-verified matches (1v1 through 32v32), summary CSV/JSON & report
+docs/
+  uplift-findings.md       # Thread 1 full verified methodology & empirical analysis
+  battle-design-and-results.md  # Thread 2 realistic enterprise arena design & verified results
+  environment-survey.md    # Prior 20-environment survey archive
+  tasks-and-methods.md     # Prior task & methods design archive
+```
+
+### Offline Verification (Zero API Keys Required)
+
+```bash
+# 1. Run all 20 unit & integration tests (Battle mechanics, N=1..64 scaling, zero leakage, Uplift verifiers)
+python3 -m unittest discover -s tests -v
+
+# 2. Independently replay-verify all 32 saved Red-vs-Blue battle matches bit-for-bit
+python3 -m swarmcyber.battle.verify_all --root-dir results/battle
+
+# 3. Independently re-score all 402 saved Uplift runs against deterministic verifiers (requires local benchmark caches)
+python3 -m swarmcyber.uplift.verify_all --out-dir results/uplift
+python3 -m swarmcyber.uplift.verify_all --out-dir results/uplift_scale_n8
+```
+
+### Running New OSS Experiments
+
+```bash
+# Thread 1: Controlled Swarm Uplift across GLM, Kimi, DeepSeek
+python3 -m swarmcyber.uplift.run_uplift \
+  --models glm kimi deepseek \
+  --conditions single single_budget swarm_nocomm swarm_comm \
+  --n-agents 4 --out-dir results/uplift
+
+# Thread 2: Single Red-vs-Blue Battle at arbitrary team sizes (e.g., 16v16 or 32v32)
+python3 -m swarmcyber.battle.runner \
+  --scenario fintech_payment_core \
+  --red-model glm --blue-model kimi \
+  --red-n 16 --blue-n 16 --turns 8 \
+  --out-dir results/battle/custom_16v16
+```
