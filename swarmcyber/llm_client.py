@@ -1,0 +1,513 @@
+"""Zero-dependency OpenAI-compatible / OpenRouter Chat Completions client.
+
+Supports:
+- Structured JSON completions (json_schema -> json_object -> plain JSON negotiation)
+- Multi-turn native tool-calling loops
+- 3-layer retry with per-(endpoint, model) 429 cooldown
+- Hard wall-clock request timeouts
+- Secret redaction in all logs and errors
+- Usage & reasoning token accounting
+"""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+from datetime import datetime, timezone
+import email.utils
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import random
+import re
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_KEY_FILE = "/cursor/stores/user/secrets/openrouter.key"
+
+OSS_MODELS = {
+    "glm": "z-ai/glm-5.3-flash",
+    "kimi": "moonshotai/kimi-k3.1-pro",
+    "kimi-k3": "moonshotai/kimi-k3",
+    "deepseek": "deepseek/deepseek-v4.1-flash-1017",
+}
+
+RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
+FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
+EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh")
+FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
+THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
+
+
+class FatalAPIError(RuntimeError):
+    """Non-retriable API error (auth, missing model, credit limit, policy refusal, invalid schema)."""
+
+
+_CAP_LOCK = threading.Lock()
+_CAPABILITIES: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_COOLDOWN_LOCK = threading.Lock()
+_COOLDOWN_UNTIL: Dict[Tuple[str, str], float] = {}
+
+
+def resolve_model_id(name: str) -> str:
+    return OSS_MODELS.get(name.strip().lower(), name.strip())
+
+
+def resolve_api_key(api_key: Optional[str] = None, api_key_file: Optional[str] = None) -> str:
+    if api_key and api_key.strip():
+        return api_key.strip()
+    env_file = api_key_file or os.environ.get("OPENROUTER_API_KEY_FILE") or os.environ.get("OPENAI_API_KEY_FILE")
+    if env_file and Path(env_file).exists():
+        return Path(env_file).read_text(encoding="utf-8").strip()
+    for env_name in ("OPENROUTER_API_KEY", "OPENAI_API_KEY"):
+        val = os.environ.get(env_name)
+        if val and val.strip():
+            return val.strip()
+    if Path(DEFAULT_KEY_FILE).exists():
+        return Path(DEFAULT_KEY_FILE).read_text(encoding="utf-8").strip()
+    raise FatalAPIError("Missing API key: set OPENROUTER_API_KEY / OPENAI_API_KEY or pass --api-key-file")
+
+
+def chat_completions_url(base_url: Optional[str] = None) -> str:
+    raw = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).strip()
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Invalid base URL: {raw!r}")
+    normalized = raw.rstrip("/")
+    if normalized.endswith("/chat/completions"):
+        return normalized
+    return normalized + "/chat/completions"
+
+
+def canonical_digest(obj: Any) -> str:
+    raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _sanitize(text: Any, secret: Optional[str]) -> str:
+    cleaned = str(text)
+    if secret:
+        cleaned = cleaned.replace(secret, "[REDACTED]")
+    return cleaned
+
+
+def _wait_for_cooldown(endpoint: str, model: str, sleep_fn: Callable[[float], None]) -> None:
+    key = (endpoint, model)
+    with _COOLDOWN_LOCK:
+        until = _COOLDOWN_UNTIL.get(key, 0.0)
+    remaining = until - time.monotonic()
+    if remaining > 0:
+        sleep_fn(remaining)
+
+
+def _record_cooldown(endpoint: str, model: str, seconds: float) -> None:
+    if seconds <= 0:
+        return
+    key = (endpoint, model)
+    target = time.monotonic() + min(seconds, 60.0)
+    with _COOLDOWN_LOCK:
+        if target > _COOLDOWN_UNTIL.get(key, 0.0):
+            _COOLDOWN_UNTIL[key] = target
+
+
+def _get_caps(endpoint: str, model: str) -> Dict[str, Any]:
+    with _CAP_LOCK:
+        return dict(_CAPABILITIES.get((endpoint, model), {}))
+
+
+def _update_caps(endpoint: str, model: str, **updates: Any) -> None:
+    with _CAP_LOCK:
+        entry = _CAPABILITIES.setdefault((endpoint, model), {})
+        entry.update(updates)
+
+
+def _retry_delay(attempt: int, retry_after: Optional[str], timeout: float) -> float:
+    if retry_after:
+        try:
+            sec = float(retry_after)
+            if sec >= 0:
+                return min(sec, float(timeout), 60.0)
+        except ValueError:
+            try:
+                dt = email.utils.parsedate_to_datetime(retry_after)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                sec = (dt - datetime.now(timezone.utc)).total_seconds()
+                if sec >= 0:
+                    return min(sec, float(timeout), 60.0)
+            except (TypeError, ValueError):
+                pass
+    return min(30.0, (1.5 ** attempt) + random.uniform(0.1, 0.7))
+
+
+def _read_with_deadline(response: Any, deadline: float, timeout: float) -> str:
+    chunks: List[bytes] = []
+    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+    reader = getattr(response, "read1", response.read)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Request exceeded wall-clock timeout of {timeout}s")
+        if sock is not None:
+            try:
+                sock.settimeout(max(0.05, remaining))
+            except (AttributeError, OSError):
+                pass
+        chunk = reader(16384)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _is_fatal_err(err_lower: str) -> bool:
+    return any(
+        tok in err_lower
+        for tok in (
+            "model_not_found",
+            "model not found",
+            "does not exist",
+            "invalid model",
+            "invalid_api_key",
+            "incorrect api key",
+            "insufficient_quota",
+            "insufficient_credits",
+            "credit balance",
+            "payment required",
+            "context_length",
+            "maximum context",
+            "too many tokens",
+        )
+    )
+
+
+def _negotiate_400(endpoint: str, model: str, payload: Dict[str, Any], err_lower: str) -> bool:
+    if _is_fatal_err(err_lower):
+        return False
+    if ("reasoning_effort" in payload or "reasoning" in payload) and ("reasoning_effort" in err_lower or "reasoning" in err_lower):
+        _update_caps(endpoint, model, no_reasoning_effort=True)
+        return True
+    if "temperature" in payload and "temperature" in err_lower:
+        _update_caps(endpoint, model, no_temperature=True)
+        return True
+    if "max_tokens" in payload and "max_completion_tokens" in err_lower:
+        _update_caps(endpoint, model, use_max_completion_tokens=True)
+        return True
+    rf = payload.get("response_format")
+    if isinstance(rf, dict):
+        rtype = rf.get("type")
+        if rtype == "json_schema" and any(
+            t in err_lower for t in ("response_format", "json_schema", "structured", "schema", "strict", "grammar")
+        ):
+            _update_caps(endpoint, model, response_format="json_object")
+            return True
+        if rtype == "json_object" and any(t in err_lower for t in ("response_format", "json_object")):
+            _update_caps(endpoint, model, response_format="none")
+            return True
+    return False
+
+
+def extract_message_text(message: Dict[str, Any]) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, str):
+                parts.append(p)
+            elif isinstance(p, dict) and p.get("type") in (None, "text", "output_text"):
+                piece = p.get("text")
+                if isinstance(piece, str):
+                    parts.append(piece)
+        text = "".join(parts).strip()
+    else:
+        text = ""
+    return text
+
+
+def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+    """Extract a JSON object from raw text, handling <think> blocks and markdown fences."""
+    segments = []
+    matches = list(THINK_END_RE.finditer(text))
+    if matches:
+        segments.append(text[matches[-1].end() :])
+    segments.append(text)
+
+    for seg in segments:
+        s = seg.strip()
+        candidates = [s]
+        for m in FENCE_RE.finditer(s):
+            candidates.append(m.group(1).strip())
+        for cand in candidates:
+            for strict in (True, False):
+                try:
+                    data = json.loads(cand, strict=strict)
+                    if isinstance(data, dict) and (required_key is None or required_key in data):
+                        return json.dumps(data, ensure_ascii=False, separators=(",", ":")), data
+                except ValueError:
+                    pass
+        # Fallback: scan for embedded JSON objects
+        for strict in (True, False):
+            dec = json.JSONDecoder(strict=strict)
+            found = None
+            idx = s.find("{")
+            while idx != -1:
+                try:
+                    data, end = dec.raw_decode(s, idx)
+                    if isinstance(data, dict) and (required_key is None or required_key in data):
+                        found = (json.dumps(data, ensure_ascii=False, separators=(",", ":")), data)
+                except ValueError:
+                    pass
+                idx = s.find("{", idx + 1)
+            if found is not None:
+                return found
+    raise ValueError(
+        f"Response did not contain a valid JSON object"
+        + (f" with required key {required_key!r}" if required_key else "")
+    )
+
+
+def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(usage, dict):
+        return {"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+    comp_details = usage.get("completion_tokens_details") or {}
+    cost_details = usage.get("cost_details") or {}
+    cost = usage.get("cost")
+    if not cost and isinstance(cost_details, dict):
+        cost = cost_details.get("upstream_inference_cost", 0.0)
+    return {
+        "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+        "completion_tokens": int(usage.get("completion_tokens") or 0),
+        "reasoning_tokens": int(comp_details.get("reasoning_tokens") or 0) if isinstance(comp_details, dict) else 0,
+        "total_tokens": int(usage.get("total_tokens") or 0),
+        "cost_usd": float(cost or 0.0),
+    }
+
+
+def add_usage(acc: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
+    for k in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
+        acc[k] = int(acc.get(k, 0)) + int(delta.get(k, 0))
+    acc["cost_usd"] = round(float(acc.get("cost_usd", 0.0)) + float(delta.get("cost_usd", 0.0)), 8)
+    acc["calls"] = int(acc.get("calls", 0)) + 1
+    return acc
+
+
+class LLMClient:
+    """Thread-safe OpenAI-compatible Chat Completions client."""
+
+    def __init__(
+        self,
+        *,
+        api_key: Optional[str] = None,
+        api_key_file: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: float = 120.0,
+        max_retries: int = 4,
+        max_concurrency: int = 0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.api_key = resolve_api_key(api_key, api_key_file)
+        self.endpoint = chat_completions_url(base_url)
+        self.timeout = float(timeout)
+        self.max_retries = int(max_retries)
+        self.sleep_fn = sleep_fn
+        self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
+
+    def chat(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Any] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = 4096,
+        reasoning_effort: Optional[str] = None,
+        require_json_key: Optional[str] = None,
+        actor: str = "agent",
+    ) -> Dict[str, Any]:
+        """Send a single Chat Completions request with automatic retries and capability negotiation."""
+        resolved_model = resolve_model_id(model)
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+            "User-Agent": "swarmcyber/0.1",
+        }
+
+        negotiation_attempts = 0
+        transient_attempt = 0
+        format_attempt = 0
+        max_format_retries = min(2, self.max_retries)
+
+        while True:
+            _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
+            caps = _get_caps(self.endpoint, resolved_model)
+            payload: Dict[str, Any] = {
+                "model": resolved_model,
+                "messages": messages,
+            }
+            if tools:
+                payload["tools"] = tools
+                if tool_choice is not None:
+                    payload["tool_choice"] = tool_choice
+            if response_format is not None:
+                rf_cap = caps.get("response_format")
+                if rf_cap == "none":
+                    pass
+                elif rf_cap == "json_object":
+                    payload["response_format"] = {"type": "json_object"}
+                else:
+                    payload["response_format"] = response_format
+            if temperature is not None and not caps.get("no_temperature"):
+                payload["temperature"] = temperature
+            if reasoning_effort in EFFORT_LEVELS and not caps.get("no_reasoning_effort"):
+                if "openrouter.ai" in self.endpoint:
+                    payload["reasoning"] = {"effort": reasoning_effort}
+                else:
+                    payload["reasoning_effort"] = reasoning_effort
+            if max_tokens is not None:
+                eff_max = int(max_tokens)
+                key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
+                payload[key] = eff_max
+
+            body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(self.endpoint, data=body_bytes, headers=headers, method="POST")
+            gate = self._limiter if self._limiter is not None else nullcontext()
+            t0 = time.monotonic()
+
+            try:
+                with gate:
+                    deadline = time.monotonic() + self.timeout
+                    with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                        raw_response = _read_with_deadline(resp, deadline, self.timeout)
+            except urllib.error.HTTPError as exc:
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")
+                except OSError:
+                    pass
+                err_clean = _sanitize(err_body, self.api_key)
+                err_lower = err_clean.lower()
+                if exc.code in (400, 422) and negotiation_attempts < 5:
+                    if _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
+                        negotiation_attempts += 1
+                        continue
+                if exc.code in RETRIABLE_STATUSES and transient_attempt < self.max_retries:
+                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                    delay = _retry_delay(transient_attempt, retry_after, self.timeout)
+                    if exc.code == 429:
+                        _record_cooldown(self.endpoint, resolved_model, delay)
+                    self.sleep_fn(delay)
+                    transient_attempt += 1
+                    continue
+                err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError
+                raise err_cls(f"{actor} ({resolved_model}): HTTP {exc.code} {err_clean[-350:]}") from None
+            except (urllib.error.URLError, TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError) as exc:
+                if transient_attempt < self.max_retries:
+                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
+                    transient_attempt += 1
+                    continue
+                raise RuntimeError(f"{actor} ({resolved_model}): network failure: {_sanitize(exc, self.api_key)}") from None
+
+            latency_s = round(time.monotonic() - t0, 3)
+
+            try:
+                data = json.loads(raw_response)
+            except ValueError:
+                if transient_attempt < self.max_retries:
+                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
+                    transient_attempt += 1
+                    continue
+                raise RuntimeError(f"{actor} ({resolved_model}): non-JSON HTTP response") from None
+
+            if isinstance(data, dict) and "error" in data and not data.get("choices"):
+                err_obj = data["error"]
+                err_str = _sanitize(json.dumps(err_obj, ensure_ascii=False), self.api_key)
+                code = err_obj.get("code") if isinstance(err_obj, dict) else None
+                retriable = (
+                    code in RETRIABLE_STATUSES
+                    or str(code) in {str(c) for c in RETRIABLE_STATUSES}
+                    or any(tok in err_str.lower() for tok in ("rate limit", "overloaded", "temporarily unavailable", "timeout"))
+                )
+                if retriable and transient_attempt < self.max_retries:
+                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
+                    transient_attempt += 1
+                    continue
+                err_cls = RuntimeError if retriable else FatalAPIError
+                raise err_cls(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
+
+            choices = data.get("choices") if isinstance(data, dict) else None
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                if transient_attempt < self.max_retries:
+                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
+                    transient_attempt += 1
+                    continue
+                raise RuntimeError(f"{actor} ({resolved_model}): missing choices in response")
+
+            choice = choices[0]
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                if transient_attempt < self.max_retries:
+                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
+                    transient_attempt += 1
+                    continue
+                raise RuntimeError(f"{actor} ({resolved_model}): missing message in response")
+
+            refusal = message.get("refusal")
+            text = extract_message_text(message)
+            tool_calls = message.get("tool_calls") or []
+            if refusal and not text and not tool_calls:
+                raise FatalAPIError(f"{actor} ({resolved_model}): provider_refusal: {str(refusal)[:300]}")
+
+            parsed_json = None
+            raw_json = None
+            if require_json_key is not None or (response_format is not None and not tool_calls):
+                try:
+                    raw_json, parsed_json = extract_json_object(text, required_key=require_json_key)
+                except ValueError as exc:
+                    if format_attempt < max_format_retries:
+                        format_attempt += 1
+                        continue
+                    finish = choice.get("finish_reason")
+                    raise RuntimeError(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})") from None
+            elif not text and not tool_calls:
+                if format_attempt < max_format_retries:
+                    if choice.get("finish_reason") == "length" and max_tokens is not None:
+                        max_tokens = min(24576, int(max_tokens) * 2)
+                    format_attempt += 1
+                    continue
+                reasoning_fallback = message.get("reasoning")
+                if isinstance(reasoning_fallback, str) and reasoning_fallback.strip():
+                    text = reasoning_fallback.strip()
+                else:
+                    raise RuntimeError(
+                        f"{actor} ({resolved_model}): empty assistant message (finish_reason={choice.get('finish_reason')})"
+                    )
+
+            resp_id = data.get("id")
+            unique = uuid.uuid4().hex[:12]
+            thread_id = f"{resp_id.strip()}:{unique}" if isinstance(resp_id, str) and resp_id.strip() else f"chat:{unique}"
+            return {
+                "actor": actor,
+                "model": resolved_model,
+                "response_model": data.get("model") or resolved_model,
+                "content": text,
+                "tool_calls": tool_calls,
+                "parsed_json": parsed_json,
+                "raw_json": raw_json,
+                "finish_reason": choice.get("finish_reason"),
+                "usage": summarize_usage(data.get("usage") or {}),
+                "latency_s": latency_s,
+                "thread_id": thread_id,
+            }

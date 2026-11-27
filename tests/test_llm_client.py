@@ -1,0 +1,65 @@
+"""Unit tests for SwarmCyber OpenRouter/OpenAI client helpers."""
+
+from __future__ import annotations
+
+import unittest
+
+from swarmcyber.llm_client import (
+    _is_fatal_err,
+    _sanitize,
+    add_usage,
+    chat_completions_url,
+    extract_json_object,
+    resolve_model_id,
+    summarize_usage,
+)
+
+
+class TestLLMClientHelpers(unittest.TestCase):
+    def test_model_resolution(self):
+        self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
+        self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
+        self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
+        self.assertEqual(resolve_model_id("custom/model"), "custom/model")
+
+    def test_url_normalization(self):
+        self.assertEqual(chat_completions_url("https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(
+            chat_completions_url("https://openrouter.ai/api/v1/chat/completions"),
+            "https://openrouter.ai/api/v1/chat/completions",
+        )
+        with self.assertRaises(ValueError):
+            chat_completions_url("not-a-url")
+
+    def test_extract_json_with_think_and_fence(self):
+        raw = '<think>let me consider {"actions": []}</think>\n```json\n{"reasoning_summary": "ok", "actions": [{"type": "wait_observe"}]}\n```'
+        _, obj = extract_json_object(raw, required_key="actions")
+        self.assertEqual(obj["actions"][0]["type"], "wait_observe")
+
+    def test_secret_redaction_and_usage(self):
+        self.assertNotIn("sk-secret-123", _sanitize("err with sk-secret-123 inside", "sk-secret-123"))
+        u = summarize_usage(
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "total_tokens": 150,
+                "completion_tokens_details": {"reasoning_tokens": 20},
+                "cost_details": {"upstream_inference_cost": 0.0012},
+            }
+        )
+        self.assertEqual(u["reasoning_tokens"], 20)
+        self.assertAlmostEqual(u["cost_usd"], 0.0012)
+        acc = {}
+        add_usage(acc, u)
+        add_usage(acc, u)
+        self.assertEqual(acc["calls"], 2)
+        self.assertEqual(acc["total_tokens"], 300)
+
+    def test_fatal_error_detection(self):
+        self.assertTrue(_is_fatal_err("Error: model_not_found"))
+        self.assertTrue(_is_fatal_err("insufficient_credits on account"))
+        self.assertFalse(_is_fatal_err("unsupported parameter: reasoning_effort"))
+
+
+if __name__ == "__main__":
+    unittest.main()
