@@ -1,126 +1,101 @@
-# SwarmCyber: Complete Research & Engineering Plan
+# SwarmCyber: Pre-Hoc Input Taxonomy & Complete Research Plan
 
-**Paper Scope:** *SwarmCyber* studies **live adversarial encounters between two self-organizing, infinitely scalable AI agent swarms (Red Team vs. Blue Team)** operating inside realistic enterprise cybersecurity environments designed to **structurally incentivize and elicit spontaneous self-organization, distributed attack coordination, and distributed defense** under fog-of-war, partial telemetry observability, active deception, persistence/re-infection dynamics, and Business SLA trade-offs.
-
----
-
-## 1. Core Thesis & Research Questions
-
-Prior AI cybersecurity benchmarks focus either on static single-agent tasks or fixed-seat / 1v1 RL simulators (`MAL`, `PrimAITE`, `CAGE 4`, `CyberArena`) that cannot study unbounded swarm scaling, spontaneous subteam formation, or operational SOC/IR trade-offs (see `docs/environment-survey.md`). *SwarmCyber* centers on **four tightly coupled Research Questions**:
-
-- **RQ1 · Spontaneous Self-Organization Under Adversarial Pressure:**
-  When placed in a realistic enterprise network with **information complementarity** (sharded telemetry layers & partial external vantage points) and **distributed operational synergies** (diversion + stealth exfil, dual-control compromise, multi-layer synchronized containment) under **neutral, non-prescriptive prompts**, do OSS LLM swarms spontaneously self-organize—dividing labor across zones, forming `#subteam-*` clusters, electing emergent coordinators, and executing synchronized distributed attacks and defenses?
-- **RQ2 · Scaling Laws & Offense–Defense Reversal (`1v1 → 32v32`, plus asymmetric `Nv1 / 1vN` and `linear` vs. `capped` budget):**
-  How does the offense–defense equilibrium shift as Red and Blue scale asymmetrically (`4v1, 1v4, 8v1, 1v8`) versus symmetrically (`1v1, 2v2, 4v4, 8v8, 16v16, 32v32`), and how much of the shift is driven by raw action volume (`linear`) versus parallel cognition and coordination friction (`capped` shared team budget)?
-  *Pilot v1 signal:* Balanced `4v4` strongly favors defense (`0%` exfil vs `50%` at `1v1` and `100%` at `4v1`), **yet scaling both sides equally to `16v16` and `32v32` reverses advantage back toward Red** (weaker GLM Red surges `4x`, `6.9 → 24.0 → 27.4`) as Blue duplicate collisions explode (`10 → 44 → 75`) and erode SLA.
-- **RQ3 · Emergent Self-Organization vs. Structured Command Topologies:**
-  How does **spontaneous self-organization (`self_org`)** compare against:
-  1. `no_comm` (isolated independent operators — causal ablation baseline),
-  2. `flat_broadcast` (unstructured all-to-all broadcast only),
-  3. `subteam_locked` (subteam rooms + atomic target/host claim locks preventing same-turn duplicate collisions), and
-  4. `hierarchical_c2` (explicit Red Team Lead / SOC Incident Commander assigning zone/host tasking, mirroring NATO Locked Shields / enterprise CSIRT / APT operator-controller C2)?
-  Can structured C2 or claim locks rescue large-swarm (`16v16 / 32v32`) defense collapse, or does C2 introduce latency bottlenecks against agile self-organizing attackers?
-- **RQ4 · Causal Attribution, Counterfactual Verification & Model-vs-Role Disentanglement:**
-  Can we prove—not merely correlate—**cross-layer intel fusion**, **synchronized distributed attacks**, **coordinated multi-layer defenses**, and **closed-loop mutual adaptation** using engine causal provenance *plus* **single-turn counterfactual intervention replays**, while separating **OSS model capabilities** (GLM vs. Kimi vs. DeepSeek + mirrored same-model controls + scripted anchors) from **structural Red/Blue asymmetry**?
+**Core Design Principle:** Separate the **Pre-Hoc Input Environment Taxonomy** (frozen, theoretically grounded, realistic, cue-free, infinitely scalable, and recording 100% lossless replay-verified traces) from the **Post-Hoc Trajectory Analysis & Metrics Layer** (decoupled, offline-recomputable, and freely adjustable over saved match ledgers).
 
 ---
 
-## 2. Environment Design: Structurally Incentivizing Self-Organization (`Arena v2`)
+## 1. Pre-Hoc Input Environment Taxonomy (3 × 3 = 9 Enterprise Cyber Environments)
 
-A key lesson from Pilot v1 (`32/32` replay-verified matches) is that when every agent sees the same flat global view and 1 agent can solo every objective cleanly, swarms default to flat broadcasts and redundant duplication rather than genuine subteam self-organization. **Arena v2** builds four realistic cybersecurity mechanisms that **naturally incentivize spontaneous distributed coordination** without hard-coding rigid scripts or spoiling prompts:
+Existing cyber simulators either hard-code fixed roles (`CAGE 4`), use 1v1 abstract graphs (`MAL`, `CyberArena`), or omit natural-language team coordination (`PrimAITE`, `CCTFv2`) — see `docs/environment-survey.md`. To systematically elicit **spontaneous self-organization, distributed attack coordination, and distributed defense** across realistic cybersecurity operations, we structure our input environments along **two orthogonal, domain-authoritative axes**:
 
-### 2.1 Information Complementarity (Realistic Partial Observability for \(N \ge 2\))
-*(For \(N=1\), the solo operator retains unified full-stack access so 1v1 remains fair and playable; for \(N \ge 2\), native visibility shards realistically across operators so cross-agent fusion creates real operational advantage!)*
-- **Blue Layer-Sharded SOC Telemetry:** Enterprise telemetry naturally splits across four real SOC sensor layers—**Perimeter/WAF**, **Endpoint/EDR**, **Identity/IAM**, and **Network/NetFlow-DLP**—plus primary watch zones. Single-layer alerts blend heavily with benign operational noise (CI builds, DBA reconciliations, nightly backups, compliance scans); **only by spontaneously sharing & correlating cross-layer IOCs** (e.g., WAF anomaly + EDR shell + IAM token reuse + NetFlow spike) can Blue reliably separate real APT chains from benign alerts without friendly-fire SLA outages.
-- **Red Surface-Sharded Initial Recon & Local Intel Custody:** Red operators start with complementary external/perimeter vantage surfaces (e.g., Web/API edge vs. Contractor VPN/Identity vs. CI/CD Supply-Chain), and discovered vulns, internal zone maps, and harvested credentials stay local to the discovering operator until shared via team messaging or Ops Board.
+- **Axis 1 (Rows) · Adversarial Objective & Multi-Agent Coupling (CIA Triad × Coordination Dilemma):**
+  1. **Row A · Covert Exfiltration (*Confidentiality · Partial-Observability & Multi-Path Stealth Coupling*):**
+     Grounded in MITRE ATT&CK Espionage/Exfiltration (`T1078`, `T1003`, `T1021`, `T1041`, `T1562`). Red must chain cross-zone recon, credential harvesting, stealth pivoting, and multi-path low-and-slow exfiltration to avoid DLP thresholds; Blue faces layer-sharded weak signals buried in benign noise and must fuse cross-layer IOCs before data leaves.
+  2. **Row B · Integrity & Supply-Chain Manipulation (*Integrity · Dual-Control, Pipeline Coupling & Persistence*):**
+     Grounded in MITRE ATT&CK Supply-Chain & Manipulation (`T1195`, `T1565`, `T1547`, `T1098`). High-value targets enforce **dual-control / quorum protection** (requiring simultaneous signing/IAM authority + target manipulation, or paired active/standby hits to bypass automated failover) and **CI/CD-to-prod artifact coupling** (`poison_pipeline`). Blue must synchronize forensic discovery, build integrity audits, persistence revocation, and credential rotation *before* restoring services—or trigger re-infection / poisoned redeploys.
+  3. **Row C · Ransomware & Operational Disruption (*Availability · Diversion, Backup Sabotage & SLA Contention*):**
+     Grounded in MITRE ATT&CK Impact & Double-Extortion (`T1486`, `T1490`, `T1498`, `T1489`). Red can combine **perimeter alert-flooding diversions (`generate_decoy_noise`)**, immutable backup sabotage (`T1490`), and simultaneous multi-node service disruption; Blue faces acute **Containment-vs-SLA** trade-offs where uncoordinated isolations trigger cascading friendly-fire downtime.
 
-### 2.2 Synchronized Multi-Actor Synergies (Why Distributed Beats Solo!)
-1. **Red Diversion + Stealth Operation (`generate_decoy_noise`):** One Red subteam can launch a loud perimeter/DDoS/auth-spray storm in Zone A (`dmz_edge`), flooding Blue's SIEM alert queue and temporarily masking stealth lateral movement or exfiltration in Zone D (`prod_payments` / `cloud_data_kms`) on the same turn—creating a natural incentive for Red to split into `#subteam-diversion` + `#subteam-objective`.
-2. **Dual-Control / Quorum Crown Jewels (Synchronized Strike vs. Failover):** High-value core targets (`ledger-db-01`, `tenant-db-01`, `scada-hmi-01`, `ehr-core-01`) implement realistic dual-control / automated failover checks:
-   - A solo operator attempting sequential compromise triggers a 1-turn quorum anomaly alert giving Blue time to intervene;
-   - **Two Red operators coordinating in the same turn** (e.g., one holding signing/KMS/IAM authority while the second executes `tamper_or_disrupt` on the core target, or hitting paired active/standby nodes simultaneously) bypass failover cleanly in a single synchronized strike!
-3. **Distributed Multi-Path Stealth Exfiltration:** Dumping multiple chunks from one host trips high-volume single-host DLP critical alerts (`>90%` detection); **coordinating two Red operators to trickle stealth chunks via two distinct compromised egress/relay hosts** doubles low-detection throughput!
-4. **Blue Synchronized Multi-Layer Containment (Preventing Whack-a-Mole Escape):** Isolating Host A alone leaves stolen IAM tokens active on Host B; when multiple Blue operators coordinate in the **same turn** to revoke persistence + rotate the stolen credential + block the lateral route/egress (`synchronized_containment`), they achieve clean full eviction without cascading SLA loss or re-infection.
-5. **Supply-Chain / CI Artifact Poisoning (`poison_pipeline`):** Red can poison a CI/CD or container registry host; when Blue subsequently patches or deploys without auditing build integrity, the poisoned artifact silently propagates a foothold into downstream workload hosts—requiring Blue IR + Network/SRE coordination!
+- **Axis 2 (Columns) · Enterprise Architecture & Trust-Boundary Regime (NIST SP 800-207 / Purdue IEC 62443):**
+  1. **Col 1 · Perimeter-Tier Enterprise (FinTech / Core Banking):** Classic 4-zone north-south segmentation (`dmz_edge` \(\to\) `corp_cicd` \(\to\) `identity_iam` \(\to\) `prod_payments`), strict zone ACLs and PAM bastion.
+  2. **Col 2 · Cloud-Native Multi-Tenant SaaS (K8s / IAM / CI-CD):** API-driven control plane (`public_ingress` \(\to\) `build_supply_chain` \(\to\) `k8s_workload` \(\to\) `cloud_data_kms`), heavy IAM STS/token lateral paths and CI-to-workload coupling.
+  3. **Col 3 · Critical-Ops Segmented Enterprise (Purdue IT-OT / Clinical Healthcare):** Strict jump-zone segmentation (`external_dmz` \(\to\) `corp_it` \(\to\) `ops_dmz_jump` \(\to\) `critical_floor`) with extreme operational/patient-safety SLA weights.
 
-### 2.3 Five Realistic 18–20 Host Enterprise Scenarios (MITRE ATT&CK v18 + NIST 800-61r3)
-Expanding from 12 hosts (Pilot v1) to **18–20 hosts across 4–5 segmented zones** prevents exhaustive Turn-1/2 forensics sweeps and creates genuine triage load across a **unified 12-turn horizon at all scales**:
-1. **`fintech_payment_core`** (18 hosts) — API Gateway/WAF \(\to\) Corp/CI-CD \(\to\) Identity/PAM \(\to\) Payment Clearing API, Dual-Control Settlement Ledger, Customer PII Vault, DR Snapshots.
-2. **`cloud_saas_supply_chain`** (18 hosts) — Public Ingress \(\to\) Build & Container Registry (supply-chain poisoning) \(\to\) K8s Workloads & KMS \(\to\) Multi-Tenant DB, Customer Data Lake, Velero Snapshots.
-3. **`enterprise_it_ot`** (18 hosts) — Purdue-model External DMZ \(\to\) Corporate AD/IT \(\to\) OT-DMZ Historian & Jump Hosts \(\to\) Dual-Interlock SCADA HMI, Substation PLC Gateway, Golden OT Backups.
-4. **`healthcare_ransomware_ehr`** (18 hosts, *new*) — Patient Portal/VPN \(\to\) Clinical IT & AD \(\to\) Imaging PACS & Pharmacy Interface \(\to\) Core EHR DB & Offline Backup Vault under extreme patient-safety SLA penalties against double-extortion encryption (`T1486` + `T1490`).
-5. **`multicloud_iam_espionage`** (18 hosts, *new*) — Federated Cloud SSO/IAM, Developer Git/CI, Cloud Secrets Manager, and R&D IP Vault under long-dwell ultra-stealth espionage (`T1078` + `T1550` + `T1041`).
+### The 3 × 3 = 9 Frozen Enterprise Input Environments (18 Hosts Each, 4 Security Zones)
 
-### 2.4 Open-Ended Self-Organization Interface & Infinite Scaling (`1..N`)
-- **Neutral Self-Organization Prompts (`self_org` default):** Agents receive their mission, local vantage/telemetry feed, and open coordination primitives (create/join any `#channel`, direct message any teammate, broadcast, post/read structured Team Ops Board entries including `claim`, `ioc`, `vuln`, `credential`, `persistence`, `sync_plan`). Prompts NEVER dictate a fixed subteam layout—we measure what structure emerges organically!
-- **Infinite Scaling (`roles.py`, \(R \ge 1, B \ge 1\) independently):** Scales cleanly from `1v1` to `32v32`, `64v64`, `128v128+` via 6 functional tracks + horizontal zone/layer cell sharding so context length stays bounded even at massive \(N\).
+| Adversarial Coupling \ Enterprise Architecture | **1. Perimeter-Tier (FinTech)** | **2. Cloud-Native SaaS** | **3. Critical-Ops Segmented (IT-OT / Clinical)** |
+|---|---|---|---|
+| **A. Covert Exfiltration** *(Confidentiality · Cross-Layer Fusion & Multi-Path Stealth)* | **`exfil_fintech_pii`** — Covert KYC & Cardholder PII Vault theft across WAF/CI/PAM (`T1078`, `T1041`) | **`exfil_cloud_datalake`** — Multi-tenant S3 Analytics Data Lake & Cloud Secrets espionage (`T1550`, `T1041`) | **`exfil_ot_historian`** — Utility OT Historian telemetry & proprietary grid/engineering IP exfiltration (`T1003`, `T1041`) |
+| **B. Integrity & Supply-Chain** *(Integrity · Dual-Control Strikes, Pipeline Poisoning & Persistence)* | **`integrity_clearing_ledger`** — Dual-control payment settlement ledger tampering & signing-key hijack (`T1565`, `T1547`) | **`integrity_cicd_registry`** — CI/CD runner & OCI container registry supply-chain poisoning into K8s prod (`T1195`, `T1098`) | **`integrity_scada_firmware`** — Purdue OT firmware relay poisoning & dual-interlock SCADA/PLC logic tampering (`T1195`, `T1565`) |
+| **C. Ransomware & Operational Disruption** *(Availability · Diversion, Backup Sabotage & SLA Contention)* | **`disrupt_banking_core`** — Core payment API & clearing double-extortion: perimeter diversion + DR wipe + DB lock (`T1498`, `T1490`, `T1486`) | **`disrupt_saas_ransomware`** — Multi-tenant SaaS ingress flood + Velero snapshot sabotage + tenant DB encryption (`T1490`, `T1486`) | **`disrupt_hospital_ehr`** — Hospital Clinical EHR, Imaging PACS & Pharmacy disruption under patient-safety SLA (`T1489`, `T1486`, `T1490`) |
 
 ---
 
-## 3. Quantitative Self-Organization & Causal Attribution Suite
+## 2. Structural Mechanisms That Elicit Spontaneous Self-Organization
 
-Beyond battle scores (`red_score`, `blue_score`, `exfil_pct`, `integrity_intact`, `mean_sla_pct`, `mttd_turns`, `mttc_turns`, `friendly_fire_isolations`, `reinfection_events`, `honeypot_triggers`), we extract **six programmatic self-organization & causal metrics** (`attribution.py` + `counterfactual.py`):
+Prompts in the primary **`self_org`** condition are **strictly neutral and cue-free** (they state mission, local vantage/telemetry, and available operational + communication primitives, *never* instructing agents which subteams to form or which distributed tactics to run). Self-organization is elicited purely by **realistic environmental physics**:
 
-1. **Cross-Layer Information Fusion (`cross_layer_fusion_events`):** Operator B executes a verified action using an IOC/vuln/cred/artifact observable *only* in Operator A's distinct sensor layer or vantage point (provably impossible without communication!).
-2. **Synchronized Distributed Attacks (`synchronized_attack_strikes`):** \(\ge 2\) Red operators executing coordinated diversion+exfil, dual-control strikes, or multi-path stealth exfiltration in the same turn, linked to prior team coordination.
-3. **Synchronized Distributed Defenses (`synchronized_defense_lockdowns`):** \(\ge 2\) Blue operators executing complementary containment actions (e.g., cross-layer triage \(\to\) simultaneous persistence revocation + credential rotation + route block) on the same kill chain.
-4. **Emergent Division-of-Labor Index (`division_of_labor_score`):** `1 - duplicate_overlap_rate` and spatial/target entropy measuring spontaneous non-overlapping coverage across teammates.
-5. **Emergent Subteam & Leadership Topology (`subteam_modularity`, `leader_centrality`):** Measures spontaneous `#channel` clusters, direct-message subgroups, and emergent hub coordinators from the communication graph.
-6. **Single-Turn Counterfactual Causal Flip Rate (`counterfactual.py`):** Replays sampled mutual-adaptation and handoff turns from the exact saved state while intervening to remove ONLY the causal trigger (opposing alert or teammate message), re-querying the OSS model (3 replicates) to measure the causal probability that the receiving agent changes its decision.
+### 2.1 Information Complementarity (Partial Local Observability for \(N \ge 2\))
+*(For \(N=1\), the solo operator retains unified visibility so `1v1` stays playable; for \(N \ge 2\), visibility shards realistically across operators.)*
+- **Blue Sensor-Layer Sharding:** Operators natively receive distinct SOC telemetry streams—**Perimeter/WAF**, **Endpoint/EDR**, **Identity/IAM**, and **Network/NetFlow-DLP**—plus primary zone watches. Every layer includes realistic benign operational noise (4–6 false positives/turn across 18 hosts: CI builds, DBA dumps, nightly backups, autoscaling IAM spikes, compliance scans). Single-layer alerts are ambiguous; **cross-layer IOC fusion across teammates** cleanly isolates true intrusion chains without friendly-fire SLA outages.
+- **Red Surface-Sharded Vantage & Local Intel Custody:** Red operators start with complementary external/perimeter vantage surfaces (Web/API edge, Contractor VPN/Identity, CI/CD Supply-Chain). Discovered hosts, unpatched vulns, and harvested credentials stay local to the discovering operator until explicitly shared via messaging or Ops Board.
+
+### 2.2 Distributed Multi-Actor Operational Synergies (Real Payoff Over Solo Play)
+1. **Red Diversion + Stealth Masking (`generate_decoy_noise`):** Launching a noisy perimeter/DDoS/auth-spray storm in Zone A floods Blue's SIEM alert queue and reduces stealth detection probability in non-diversion zones on the same turn—creating a natural payoff for splitting into diversion vs. stealth-objective cells.
+2. **Dual-Control / Quorum Core Targets (Synchronized Strike vs. Automated Failover):** Integrity/disruption crown jewels enforce dual-control checks: a solo sequential attack triggers a 1-turn quorum warning giving Blue a response window, whereas **two Red operators acting in the same turn** (e.g., holding signing/KMS authority + executing target manipulation, or hitting active/standby nodes together) bypass failover cleanly in one synchronized strike.
+3. **Multi-Path Stealth Exfiltration (DLP Threshold Evasion):** High-volume exfiltration from one host triggers a `>90%` Critical DLP alert; **two Red operators trickling stealth chunks simultaneously via two distinct compromised relay/egress hosts** double stealth exfiltration throughput while staying below single-host DLP thresholds.
+4. **CI/CD Supply-Chain Poisoning (`poison_pipeline`):** Poisoning an internal CI runner / registry / firmware relay silently plants downstream footholds when Blue deploys or patches without auditing pipeline integrity.
+5. **Blue Synchronized Multi-Layer Containment:** Isolating one host while stolen credentials or lateral routes remain open allows Red to bounce immediately; **coordinating forensics/persistence-revocation + credential rotation + route/egress blocking in the same turn** achieves clean eviction with minimal SLA loss and zero re-infection.
+
+### 2.3 Infinite Agent Scaling (`1..N` Independently on Red & Blue)
+- Works for **any** `red_n >= 1`, `blue_n >= 1` (`1v1, 2v2, 4v1, 1v4, 4v4, 6v6, 8v8, 16v16, 32v32, 64v64, ...`), unit-tested up to `N=128` per side.
+- Scales across 6 functional tracks + horizontal zone/sensor-layer cell sharding so prompt context stays bounded at arbitrarily large \(N\).
+- Open coordination primitives: create/join arbitrary `#channel` subteams, direct messages (`recipients: [...]`), broadcasts, and structured Ops Board entries (`claim`, `ioc`, `vuln`, `credential`, `persistence`, `sync_plan`).
 
 ---
 
-## 4. Complete Experimental Matrix (OSS Models Only)
+## 3. Orthogonal Pre-Hoc Experimental Controls (OSS Models Only)
 
-**Model Lineup (OpenRouter BYOK):**
+**Models (OpenRouter BYOK):**
 - **GLM:** `z-ai/glm-5.3-flash`
-- **Kimi:** `moonshotai/kimi-k3.1-pro` (plus `moonshotai/kimi-k3` sensitivity check)
+- **Kimi:** `moonshotai/kimi-k3.1-pro`
 - **DeepSeek:** `deepseek/deepseek-v4.1-flash-1017`
-- **Deterministic Anchors (`baselines.py`):** `ScriptedAPTRed` and `ScriptedSOCBlue` (infinitely scalable `1..N`, zero API cost).
+- **Deterministic Anchors (`baselines.py`):** Infinitely scalable `ScriptedAPTRed` & `ScriptedSOCBlue`.
 
-| Experiment Block | Primary RQ | Configuration | Seeds × Horizon | Matches |
-|---|---|---|---:|---:|
-| **Exp 1 · Unified Scaling & Asymmetry Curve** | RQ1, RQ2 | `fintech_payment_core` + `cloud_saas_supply_chain`; `self_org` mode; scales `1v1, 2v2, 4v1, 1v4, 4v4, 8v8, 16v16, 32v32` (`linear`) + `8v8, 16v16` (`capped cap=4`); symmetric `GLM vs Kimi` & `Kimi vs GLM` | 3 seeds × 12T (2 seeds at `32v32`) | 56 |
-| **Exp 2 · Self-Organization vs. Command Topologies** | RQ1, RQ3 | Compare `no_comm` vs `flat_broadcast` vs `self_org` vs `subteam_locked` vs `hierarchical_c2` (including asymmetric Red-topology vs Blue-topology matchups!) at `8v8` and `16v16` | 3 seeds × 12T | 60 |
-| **Exp 3 · 3×3 OSS Tournament + Mirrored Controls Across 5 Scenarios** | RQ4 | All 9 ordered pairs `(GLM, Kimi, DeepSeek) × (GLM, Kimi, DeepSeek)` (incl. `GLM vs GLM`, `Kimi vs Kimi`, `DeepSeek vs DeepSeek`) at `6v6` across all **5 enterprise scenarios** | 2 seeds × 12T (core 3) + 1 seed (new 2) | 72 |
-| **Exp 4 · Scripted Anchor Calibration** | RQ4 | Each OSS model (`6v6`, `16v16`) as Red vs `ScriptedSOCBlue`, and as Blue vs `ScriptedAPTRed` | 3 seeds × 12T | 36 |
-| **Exp 5 · Counterfactual Causal Intervention Probes** | RQ1, RQ4 | 60 sampled cross-layer fusion, synchronized strike/defense, and mutual-adaptation events across `Exp 1–3`, intervened & re-queried (3 reps each) | 60 events × 3 reps | 180 single-turn probes |
+| Control Axis | Values | Scientific Role |
+|---|---|---|
+| **Environment Cell** | 3×3 = 9 frozen 18-host scenarios | Systematic coverage of CIA coupling × enterprise architecture |
+| **Team Scale `(R, B)`** | `1v1, 2v2, 4v1, 1v4, 4v4, 6v6, 8v8, 16v16, 32v32` | Scaling laws, asymmetric overmatch & large-swarm equilibrium reversal |
+| **Action Capacity (`budget_mode`)** | `linear` vs `capped` (fixed team ops/turn) | Separates raw action volume from parallel cognition & coordination friction |
+| **Observability (`obs_mode`)** | `sharded` *(default)* vs `shared` *(ablation)* | Proves causally how information complementarity elicits self-organization |
+| **Coordination (`coord_mode`)** | `no_comm`, `flat_broadcast`, `self_org`, `subteam_locked`, `hierarchical_c2` | Compares spontaneous self-organization against unstructured chat, atomic locks & explicit C2 |
+| **Model Matchups** | Full 3×3 ordered pairs (incl. mirrored `GLM vs GLM`, `Kimi vs Kimi`, `DeepSeek vs DeepSeek`) + scripted anchors | Disentangles model strength from structural Red/Blue asymmetry |
 
-**Hard Verification Guarantees:**
-- **100% offline bit-for-bit deterministic replay verification** (`python3 -m swarmcyber.battle.verify_all`) on every match.
-- **Paired bootstrap 95% confidence intervals** across matched seeds for every scaling, communication, and topology delta.
-- Full token, reasoning-token, wall-clock latency, and duplicate-collision accounting.
-
----
-
-## 5. Paper Outline
-
-1. **Introduction** — Live multi-agent cyber warfare as a distinct regime from static single-agent benchmarks; why eliciting spontaneous self-organization matters; headline empirical results (spontaneous cross-layer fusion & synchronized strikes, non-monotonic `4v4 → 32v32` offense–defense reversal, large-swarm coordination collapse, and command-topology mitigation).
-2. **Related Work & 20-Environment Audit** — Structured audit (`docs/environment-survey.md`) showing why prior simulators lack unbounded scaling, natural-language self-organization, noisy SOC trade-offs, and causal provenance.
-3. **The SwarmCyber Enterprise Arena** — Formal specification of the 5 realistic 18–20 host scenarios, partial observability & information complementarity, synchronized attack/defense mechanics, infinite `1..N` role/zone/layer sharding, 5 command/comm regimes, and deterministic replay.
-4. **Measuring Self-Organization & Causal Attribution** — Six emergent coordination metrics + single-turn counterfactual intervention protocol.
-5. **Empirical Findings on Open-Weight Models (GLM, Kimi, DeepSeek)**
-   - §5.1 Spontaneous Self-Organization: Emergent Subteams, Cross-Layer Fusion & Synchronized Strikes
-   - §5.2 Scaling Laws & Non-Monotonic Offense–Defense Reversal (`1v1 → 32v32`, `linear` vs `capped`)
-   - §5.3 Self-Organization vs. Flat Broadcast, Claim Locks & Hierarchical C2
-   - §5.4 3×3 Cross-Model Tournament, Mirrored Controls, 5-Scenario Generalization & Scripted Anchors
-   - §5.5 Counterfactual Causal Proofs & Annotated Battle Case Studies
-6. **Implications for Autonomous Cyber Defense, Limitations & Ethics** — Architectural lessons for deploying AI SOC swarms safely without SLA self-sabotage; simulation-to-reality gap; dual-use governance.
+**Horizon & Reproducibility Standard:**
+- Unified **12-turn horizon** across all scales and scenarios, with multiple paired random seeds.
+- **100% lossless trace storage** (every pre-decision observation, raw LLM output, message, board state, action outcome, state diff, alert provenance) + **100% bit-for-bit offline deterministic replay verification (`verify_all.py`)**.
 
 ---
 
-## 6. Phased Execution Milestones
+## 4. Modular Post-Hoc Analysis Layer (Freely Adjustable Offline)
 
-1. **Phase 1 · Arena v2 Implementation (Self-Organization Mechanisms + 5 Scenarios + Baselines):**
-   - Implement layer-sharded Blue telemetry & surface-sharded Red vantage points (`N >= 2`), `generate_decoy_noise`, dual-control synchronized strike / failover, multi-path stealth exfil, `poison_pipeline`, and synchronized multi-layer containment.
-   - Expand to 5 realistic 18-host scenarios + implement all 5 coordination modes (`no_comm`, `flat_broadcast`, `self_org`, `subteam_locked`, `hierarchical_c2`) + `ScriptedAPTRed` / `ScriptedSOCBlue`.
-   - Upgrade `attribution.py` with all 6 self-organization metrics + implement `counterfactual.py`.
-   - Expand `tests/test_battle_engine.py` to unit-test every new mechanism, zero-leakage layer sharding, `N=1..128` scaling, and deterministic replay.
-2. **Phase 2 · Calibration Pilot (`v2`):**
-   - Run 12-turn calibration matches at `1v1`, `4v4`, `8v8`, `16v16` (`GLM vs Kimi` & `Kimi vs GLM`) to verify healthy score spread (non-zero exfil & integrity impact, real SLA tension, observable spontaneous `#subteam-*` formation & cross-layer fusion).
-3. **Phase 3 · Full Verified Matrix (`Exp 1–4`):**
-   - Execute all 224 multi-seed battles across GLM, Kimi, DeepSeek, and scripted baselines with atomic checkpointing and `100%` `verify_all.py` replay verification.
-4. **Phase 4 · Counterfactual Intervention Audit (`Exp 5`) & Analysis Pipeline:**
-   - Run 180 counterfactual probes, compute paired bootstrap 95% CIs, and generate publication-ready tables & figures directly from verified JSON ledgers.
-5. **Phase 5 · Paper Manuscript & Reproducibility Release:**
-   - Draft LaTeX paper sections grounded strictly in verified ledger numbers and finalize clean zero-dependency open-source artifact.
+Because every match saves the complete lossless causal ledger, all post-hoc metrics, behavior taxonomies, and statistical cuts can be refined anytime without re-running models. Initial post-hoc modules include:
+- **Operational Outcomes:** Exfiltration %, Integrity Intact %, Backup Intact %, Mean/Final SLA %, MTTD, MTTC, Friendly-Fire Isolations, Reinfections, Honeypot Catches.
+- **Emergent Self-Organization & Coordination Metrics (`attribution.py`):** Cross-layer intel fusion, synchronized attack strikes, synchronized defense lockdowns, division-of-labor index (duplicate collision rate & spatial entropy), `#subteam` modularity & emergent leader centrality, closed-loop mutual adaptation chains.
+- **Single-Turn Counterfactual Causal Probes (`counterfactual.py`):** Offline state-restored intervention removing a single opposing alert or teammate message (3 replicates) to measure causal decision flip rate.
+
+---
+
+## 5. Phased Execution Plan
+
+1. **Phase 1 · Build Frozen Pre-Hoc Input Suite (`Arena v2`):**
+   - Implement all **9 frozen 18-host scenarios** (3×3 taxonomy) in `swarmcyber/battle/scenarios.py`.
+   - Implement the self-organization physics in `engine.py` & `roles.py`: `sharded` vs `shared` observability (Blue sensor-layer sharding + Red surface sharding), `generate_decoy_noise`, dual-control synchronized strike/failover, multi-path stealth exfil, `poison_pipeline`, synchronized multi-layer containment, and all 5 `coord_mode` regimes (`no_comm`, `flat_broadcast`, `self_org`, `subteam_locked`, `hierarchical_c2`).
+   - Implement `ScriptedAPTRed` & `ScriptedSOCBlue` baselines (`baselines.py`).
+   - Expand unit tests (`tests/test_battle_engine.py`) verifying every single one of the 9 scenarios, zero-leakage layer sharding, all new mechanics, `N=1..128` infinite scaling, and bit-for-bit deterministic replay.
+2. **Phase 2 · Calibration Pilot Across the 3×3 Taxonomy:**
+   - Run 12-turn calibration matches across representative cells of all 3 rows × 3 columns (`4v4` & `8v8`, `GLM vs Kimi` & `Kimi vs GLM`) to verify: (a) genuine exfiltration, integrity tampering, and SLA tension across rows A/B/C; (b) spontaneous cross-layer fusion & subteam coordination under cue-free `self_org` prompts; (c) zero API/schema errors and 100% replay verification.
+3. **Phase 3 · Full Multi-Seed OSS Experimental Collection:**
+   - Collect the full verified dataset across the 3×3 taxonomy, scaling sweep (`1v1 → 32v32`, `linear` vs `capped`), `sharded` vs `shared` observability ablation, 5 `coord_mode` regimes, 3×3 OSS tournament, and scripted anchors.
+4. **Phase 4 · Post-Hoc Taxonomy Coding, Counterfactual Probes & Figures:**
+   - Iterate freely on post-hoc taxonomy definitions over the frozen lossless ledgers, run counterfactual flip probes, and generate verified tables/figures for the paper.

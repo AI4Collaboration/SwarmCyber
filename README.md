@@ -4,8 +4,8 @@
 
 All live experiments are run and independently verified on open-weight / OSS models (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash-1017`).
 
-- [Complete Paper & Experimental Plan](docs/research-plan.md)
-- [Arena Design & Pilot v1 Verified Results (32/32 Matches)](docs/battle-design-and-results.md)
+- [Pre-Hoc 3×3 Input Taxonomy & Complete Paper Plan](docs/research-plan.md)
+- [Pilot v1 Arena Design & Verified Results (32/32 Matches)](docs/battle-design-and-results.md)
 - [Prior 20-Environment Red-Blue Survey](docs/environment-survey.md)
 
 ---
