@@ -1,6 +1,6 @@
 # SwarmCyber
 
-**Scalable, Realistic Enterprise Red-vs-Blue AI Swarm Battle Arena** — studying how self-organizing Red and Blue LLM swarms interact, scale unboundedly (`1v1` to `32v32+`), form subteams, and adapt to one another under realistic enterprise fog-of-war, noisy SIEM telemetry, active deception, persistence/re-infection traps, and live Business SLA constraints.
+**Scalable, Realistic Enterprise Red-vs-Blue AI Swarm Battle Arena** — studying asymmetric and symmetric live encounters between self-organizing Red and Blue LLM swarms (`red_n >= 1, blue_n >= 1` independently, `1v1` to `32v32+`, including **Many Weak/Token-Constrained Red Agents vs. Fewer Stronger Pre-Hardening Blue Defenders**) under realistic enterprise fog-of-war, partial telemetry observability, active deception, persistence/re-infection traps, and live Business SLA constraints.
 
 All live experiments are run and independently verified on open-weight / OSS models (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash-1017`).
 
