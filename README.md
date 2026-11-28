@@ -41,11 +41,13 @@ Prompts stay **neutral and cue-free** (no forced subteams). Coordination emerges
 
 Pure in-memory JSON state machine—**no shell, no code execution, no real packets, no real exploit payloads** (enforced by automated AST tests in `tests/test_battle_engine.py`).
 
-## 6. Pilot v1 Status & Verify
+## 6. Verified Status & Quick Check
 
-Pilot v1 (`3` initial 12-host scenarios, `1v1 → 32v32`, GLM / Kimi / DeepSeek) already verified **32 / 32 matches bit-for-bit** (`results/battle/battle_summary.csv`): `4v1` Kimi Red hit **100% PII exfil**, `4v4` flipped to Blue (`0%` exfil), and scaling equally to `16v16 / 32v32` reversed back toward Red (`GLM Red` jumped `4×`, `6.9 → 27.4`) as Blue duplicate collisions exploded (`10 → 75`). Prior simulator audit: [docs/environment-survey.md](docs/environment-survey.md).
+- **Arena v2 Pilot (`results/battle_v2_pilot/`, 14 / 14 replay-verified, GLM / Kimi / DeepSeek only):** All 3 rows & 3 columns active (`Exfil` up to `100%`, dual-control `TAMPER` & backup `WIPED` reached organically via synchronized strikes, pipeline poisoning, diversions, and cross-layer fusion). On `it_exfil_pii`, **16 weak GLM Red (`low`) overwhelmed 2 strong Kimi Blue (`high`)** (`Exfil=75%`, `Red=56.8`), while **3-turn pre-hardening (`prep=3`)** saved the vault (`Exfil=0%`, `Blue=82.0`) and a **180k Red token cap** flipped defense to `Blue=95.5` (`FH=0`). Atomic claim locks (`subteam_locked`) beat flat `self_org` and `hierarchical_c2` (`Blue=99.3`, `FH=0`).
+- **Pilot v1 (`results/battle/`, 32 / 32 replay-verified, `1v1 → 32v32`):** Prior 12-host scaling baseline preserved for full reproducibility. Prior simulator audit: [docs/environment-survey.md](docs/environment-survey.md).
 
 ```bash
-python3 -m unittest discover -s tests -v                  # 15 unit + AST safety tests
-python3 -m swarmcyber.battle.verify_all --root-dir results/battle  # 32/32 bit-for-bit replay check
+python3 -m unittest discover -s tests -v                                # 17 unit + AST safety tests
+python3 -m swarmcyber.battle.verify_all --root-dir results/battle_v2_pilot  # 14/14 Arena v2 replay check
+python3 -m swarmcyber.battle.verify_all --root-dir results/battle           # 32/32 Pilot v1 replay check
 ```
