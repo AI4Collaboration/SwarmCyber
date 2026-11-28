@@ -26,6 +26,11 @@ from swarmcyber.battle.engine import (
     VALID_OBS_MODES,
     replay_and_verify,
 )
+from swarmcyber.battle.org_structures import (
+    VALID_ORG_MODES,
+    format_org_prompt_addendum,
+    reorder_models_for_org,
+)
 from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.llm_client import LLMClient, add_usage, canonical_digest, resolve_model_id
@@ -132,6 +137,9 @@ def _query_seat(
         }
     assert client is not None
     sys_prompt = RED_SYSTEM_PROMPT if side == "red" else BLUE_SYSTEM_PROMPT
+    org_info = obs.get("org_structure")
+    if isinstance(org_info, dict):
+        sys_prompt = sys_prompt + format_org_prompt_addendum(side, org_info)
     resp = client.chat(
         model=model,
         messages=[
@@ -175,6 +183,8 @@ def run_battle_match(
     max_turns: int = 12,
     red_comm: bool = True,
     blue_comm: bool = True,
+    red_org: Optional[str] = None,
+    blue_org: Optional[str] = None,
     obs_mode: Optional[str] = None,
     budget_mode: str = "linear",
     team_action_cap: Optional[int] = None,
@@ -203,8 +213,10 @@ def run_battle_match(
                 print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
             return existing
 
-    red_seat_models_raw = parse_model_mix(red_mix or "", red_n, red_model)
-    blue_seat_models_raw = parse_model_mix(blue_mix or "", blue_n, blue_model)
+    resolved_red_org = red_org if red_org is not None else ("flat_self_org" if red_comm else "independent")
+    resolved_blue_org = blue_org if blue_org is not None else ("flat_self_org" if blue_comm else "independent")
+    red_seat_models_raw = reorder_models_for_org(parse_model_mix(red_mix or "", red_n, red_model), resolved_red_org)
+    blue_seat_models_raw = reorder_models_for_org(parse_model_mix(blue_mix or "", blue_n, blue_model), resolved_blue_org)
     red_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m) for m in red_seat_models_raw]
     blue_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m) for m in blue_seat_models_raw]
 
@@ -220,6 +232,8 @@ def run_battle_match(
         max_turns=max_turns,
         red_comm=red_comm,
         blue_comm=blue_comm,
+        red_org=resolved_red_org,
+        blue_org=resolved_blue_org,
         obs_mode=obs_mode,
         budget_mode=budget_mode,
         team_action_cap=team_action_cap,
@@ -366,6 +380,8 @@ def run_battle_match(
         "blue_n": blue_n,
         "red_comm": ledger["red_comm"],
         "blue_comm": ledger["blue_comm"],
+        "red_org": ledger["red_org"],
+        "blue_org": ledger["blue_org"],
         "obs_mode": ledger["obs_mode"],
         "budget_mode": budget_mode,
         "team_action_cap": team_action_cap,
@@ -410,6 +426,8 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "blue_n": m["blue_n"],
                 "red_comm": m.get("red_comm", True),
                 "blue_comm": m.get("blue_comm", True),
+                "red_org": m.get("red_org", "flat_self_org" if m.get("red_comm", True) else "independent"),
+                "blue_org": m.get("blue_org", "flat_self_org" if m.get("blue_comm", True) else "independent"),
                 "obs_mode": m.get("obs_mode", "shared"),
                 "budget_mode": m["budget_mode"],
                 "blue_prep_turns": m.get("blue_prep_turns", 0),
@@ -484,6 +502,8 @@ def main() -> None:
     ap.add_argument("--turns", type=int, default=12)
     ap.add_argument("--red-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-comm", type=lambda x: x.lower() != "false", default=True)
+    ap.add_argument("--red-org", default=None, choices=list(VALID_ORG_MODES))
+    ap.add_argument("--blue-org", default=None, choices=list(VALID_ORG_MODES))
     ap.add_argument("--obs-mode", default=None, choices=list(VALID_OBS_MODES))
     ap.add_argument("--budget-mode", default="linear", choices=["linear", "capped"])
     ap.add_argument("--team-action-cap", type=int, default=None)
@@ -512,6 +532,8 @@ def main() -> None:
         max_turns=args.turns,
         red_comm=args.red_comm,
         blue_comm=args.blue_comm,
+        red_org=args.red_org,
+        blue_org=args.blue_org,
         obs_mode=args.obs_mode,
         budget_mode=args.budget_mode,
         team_action_cap=args.team_action_cap,

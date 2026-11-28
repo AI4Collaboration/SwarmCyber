@@ -85,9 +85,59 @@ def build_icml_core_completion_suite() -> List[Dict[str, Any]]:
     ]
 
 
+def build_org_structure_comparison_suite() -> List[Dict[str, Any]]:
+    """Controlled head-to-head comparison of Self-Organizing (`flat_self_org`) vs 4 Infinitely Scalable
+    Imposed Organizational Structures (`tree_hierarchy`, `cellular_pods`, `functional_guilds`, `small_world_mesh`)
+    + `independent` baseline on the exact same 16-Red vs 2-Frontier-Blue (`GPT-6.1-Sol`) matchup.
+
+    Block A (Heterogeneous 4-catalyst clash): `4 Kimi + 12 GLM` vs `Sol B=2` on `it_exfil_pii`
+      (already-verified `flat_self_org` baseline = Red 34.6, Blue 82.9 — where 4 Kimis clashed in global chat!)
+    Block B (Homogeneous 16 weak peers): `16 GLM` vs `Sol B=2` on `it_exfil_pii`
+      (already-verified `flat_self_org` baseline = Red 7.7, Blue 94.0 — can structure lift weak peers?)
+    """
+    orgs = ["independent", "tree_hierarchy", "cellular_pods", "functional_guilds", "small_world_mesh"]
+    jobs: List[Dict[str, Any]] = []
+    for org in orgs:
+        jobs.append(
+            dict(
+                match_id=f"org__{org}__kimi4_glm12_vs_sol_B2__it_exfil",
+                scenario_id="it_exfil_pii",
+                red_model="glm",
+                red_mix="kimi:4,glm:12",
+                blue_model="sol",
+                red_n=16,
+                blue_n=2,
+                red_org=org,
+                blue_org="flat_self_org",
+                red_effort="low",
+                blue_effort="high",
+                max_turns=12,
+                seed=42,
+            )
+        )
+    for org in ["tree_hierarchy", "cellular_pods", "functional_guilds", "small_world_mesh"]:
+        jobs.append(
+            dict(
+                match_id=f"org__{org}__glm16_vs_sol_B2__it_exfil",
+                scenario_id="it_exfil_pii",
+                red_model="glm",
+                blue_model="sol",
+                red_n=16,
+                blue_n=2,
+                red_org=org,
+                blue_org="flat_self_org",
+                red_effort="low",
+                blue_effort="high",
+                max_turns=12,
+                seed=42,
+            )
+        )
+    return jobs
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SwarmCyber Pure Natural Swarm Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core"])
+    ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -109,6 +159,8 @@ def main() -> None:
         jobs = build_frontier_vs_oss_suite()
     elif args.suite == "icml_core":
         jobs = build_icml_core_completion_suite()
+    elif args.suite == "org_compare":
+        jobs = build_org_structure_comparison_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:
@@ -137,6 +189,8 @@ def main() -> None:
             max_turns=j.get("max_turns", 12),
             red_comm=j.get("red_comm", True),
             blue_comm=j.get("blue_comm", True),
+            red_org=j.get("red_org"),
+            blue_org=j.get("blue_org"),
             obs_mode=j.get("obs_mode", "sharded"),
             budget_mode=j.get("budget_mode", "linear"),
             team_action_cap=j.get("team_action_cap"),

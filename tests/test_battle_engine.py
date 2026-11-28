@@ -245,6 +245,110 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
                 self.assertTrue(res["replay_verification"]["verified"], f"Replay failed on {sid}")
 
 
+class TestInfinitelyScalableOrgStructures(unittest.TestCase):
+    def test_strict_O1_fan_in_up_to_128_agents(self):
+        from swarmcyber.battle.org_structures import (
+            POD_SIZE,
+            TREE_BRANCHING,
+            MESH_DEGREE,
+            VALID_ORG_MODES,
+            build_org_topology,
+            reorder_models_for_org,
+        )
+
+        for n in (1, 2, 4, 8, 16, 32, 64, 128):
+            for mode in VALID_ORG_MODES:
+                topo = build_org_topology("red", n, mode)
+                self.assertEqual(len(topo), n)
+                if mode == "tree_hierarchy":
+                    for info in topo.values():
+                        self.assertLessEqual(info["max_fan_in"], TREE_BRANCHING + 1)
+                elif mode == "cellular_pods":
+                    for info in topo.values():
+                        self.assertLessEqual(info["max_fan_in"], (POD_SIZE - 1) + (TREE_BRANCHING + 1))
+                elif mode == "small_world_mesh":
+                    for info in topo.values():
+                        self.assertLessEqual(info["max_fan_in"], MESH_DEGREE)
+                    # Check graph connectivity & O(log N) diameter for N=16, 64, 128
+                    if n >= 16:
+                        sids = sorted(topo.keys())
+                        # BFS from first node to verify connected and small diameter
+                        dist = {sids[0]: 0}
+                        q = [sids[0]]
+                        while q:
+                            u = q.pop(0)
+                            for v in topo[u]["mesh_neighbors"]:
+                                if v not in dist:
+                                    dist[v] = dist[u] + 1
+                                    q.append(v)
+                        self.assertEqual(len(dist), n, f"Small-world mesh disconnected at N={n}")
+                        self.assertLessEqual(max(dist.values()), 10, f"Diameter too large at N={n}")
+                elif mode == "functional_guilds":
+                    for info in topo.values():
+                        self.assertEqual(len(info["allowed_channels"]), 1)
+
+        # Verify heterogeneous cellular_pods liaison placement puts 4 strong models onto the 4 pod liaisons
+        placed = reorder_models_for_org(["kimi"] * 4 + ["glm"] * 12, "cellular_pods")
+        self.assertEqual([placed[0], placed[4], placed[8], placed[12]], ["kimi", "kimi", "kimi", "kimi"])
+        self.assertEqual(placed.count("kimi"), 4)
+        self.assertEqual(placed.count("glm"), 12)
+
+    def test_cellular_pods_compartmentalization_and_tree_routing_and_replay(self):
+        from swarmcyber.battle.org_structures import VALID_ORG_MODES
+
+        # 1. Cellular pods: Pod 1 member (red_02) cannot see Pod 2 (red_06) messages or ops board
+        eng = CyberBattleEngine("it_exfil_pii", red_n=8, blue_n=2, seed=42, red_org="cellular_pods", blue_org="flat_self_org")
+        eng.step_turn(
+            {
+                "red_02": [
+                    {"type": "wait_observe"},
+                    {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": "pod1 secret cred_ivanti_svc"},
+                    {"type": "update_ops_board", "entry_type": "note", "key": "pod1_note", "value": "only_pod1"},
+                ],
+                "red_06": [
+                    {"type": "wait_observe"},
+                    {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": "pod2 secret host"},
+                    {"type": "update_ops_board", "entry_type": "note", "key": "pod2_note", "value": "only_pod2"},
+                ],
+            }
+        )
+        obs_p1 = eng.build_observation("red_02")
+        obs_p2 = eng.build_observation("red_06")
+        self.assertIn("pod1_note", obs_p1["team_ops_board"])
+        self.assertNotIn("pod2_note", obs_p1["team_ops_board"])
+        self.assertTrue(all(m["channel"] == "#pod_1" for m in obs_p1["team_inbox"]))
+        self.assertIn("pod2_note", obs_p2["team_ops_board"])
+        self.assertNotIn("pod1_note", obs_p2["team_ops_board"])
+        # Liaisons (red_01, red_05) CAN communicate on #fed_liaisons
+        eng.step_turn(
+            {
+                "red_01": [{"type": "wait_observe"}, {"type": "team_communicate", "channel": "#fed_liaisons", "recipients": ["all"], "content": "sync from pod1"}],
+            }
+        )
+        self.assertTrue(any("sync from pod1" in m["content"] for m in eng.build_observation("red_05")["team_inbox"]))
+        self.assertFalse(any("sync from pod1" in m["content"] for m in eng.build_observation("red_06")["team_inbox"]))
+
+        # 2. All 6 org_modes replay bit-for-bit deterministically with scripted anchors
+        with tempfile.TemporaryDirectory() as td:
+            for mode in VALID_ORG_MODES:
+                res = run_battle_match(
+                    scenario_id="it_exfil_pii",
+                    red_model="scripted",
+                    blue_model="scripted",
+                    red_n=8,
+                    blue_n=4,
+                    red_org=mode,
+                    blue_org=mode,
+                    out_dir=Path(td) / mode,
+                    seed=42,
+                    max_turns=6,
+                    verbose=False,
+                )
+                self.assertTrue(res["replay_verification"]["verified"], f"Replay failed for org_mode={mode}")
+                self.assertEqual(res["red_org"], mode)
+                self.assertEqual(res["blue_org"], mode)
+
+
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
         """AST audit guaranteeing the battle engine cannot execute commands, spawn shells, or open sockets."""

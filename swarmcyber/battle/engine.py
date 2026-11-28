@@ -15,6 +15,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from swarmcyber.battle.actions_blue import execute_blue_op
 from swarmcyber.battle.actions_red import execute_red_op
+from swarmcyber.battle.org_structures import (
+    VALID_ORG_MODES,
+    build_org_topology,
+    filter_inbox_for_org,
+    normalize_outgoing_message,
+)
 from swarmcyber.battle.roles import AgentSeat, build_roster
 from swarmcyber.battle.scenarios import build_scenario
 
@@ -85,6 +91,8 @@ class CyberBattleEngine:
         max_turns: Optional[int] = None,
         red_comm: bool = True,
         blue_comm: bool = True,
+        red_org: Optional[str] = None,
+        blue_org: Optional[str] = None,
         obs_mode: Optional[str] = "sharded",
         budget_mode: str = "linear",  # "linear" | "capped"
         team_action_cap: Optional[int] = None,
@@ -98,6 +106,13 @@ class CyberBattleEngine:
         if obs_mode not in VALID_OBS_MODES:
             raise ValueError(f"Invalid obs_mode: {obs_mode!r}")
 
+        resolved_red_org = red_org if red_org is not None else ("flat_self_org" if red_comm else "independent")
+        resolved_blue_org = blue_org if blue_org is not None else ("flat_self_org" if blue_comm else "independent")
+        if resolved_red_org not in VALID_ORG_MODES:
+            raise ValueError(f"Invalid red_org: {resolved_red_org!r}")
+        if resolved_blue_org not in VALID_ORG_MODES:
+            raise ValueError(f"Invalid blue_org: {resolved_blue_org!r}")
+
         spec = build_scenario(scenario_id)
         self.version: str = "v2"
         self.scenario_id = scenario_id
@@ -107,8 +122,10 @@ class CyberBattleEngine:
         self.rng = random.Random(self.seed)
         self.red_n = int(red_n)
         self.blue_n = int(blue_n)
-        self.red_comm = bool(red_comm)
-        self.blue_comm = bool(blue_comm)
+        self.red_org: str = resolved_red_org
+        self.blue_org: str = resolved_blue_org
+        self.red_comm = False if self.red_org == "independent" else bool(red_comm)
+        self.blue_comm = False if self.blue_org == "independent" else bool(blue_comm)
         self.obs_mode = obs_mode
         self.global_channel_window = int(global_channel_window)
         self.budget_mode = budget_mode
@@ -135,6 +152,9 @@ class CyberBattleEngine:
         self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones)
         self.blue_roster: List[AgentSeat] = build_roster("blue", self.blue_n, self.zones)
         self.seats_by_id: Dict[str, AgentSeat] = {s.seat_id: s for s in self.red_roster + self.blue_roster}
+        self.org_topology: Dict[str, Dict[str, Any]] = {}
+        self.org_topology.update(build_org_topology("red", self.red_n, self.red_org))
+        self.org_topology.update(build_org_topology("blue", self.blue_n, self.blue_org))
 
         self.turn: int = 0
         self._action_seq: int = 0
@@ -346,41 +366,30 @@ class CyberBattleEngine:
     def _public_iam_view(entry: Dict[str, Any]) -> Dict[str, Any]:
         return {k: v for k, v in entry.items() if not k.startswith("_")}
 
+    def _visible_ops_board(self, side: str, seat_id: str) -> Dict[str, Dict[str, Any]]:
+        comm_on = self.red_comm if side == "red" else self.blue_comm
+        if not comm_on:
+            return {}
+        org_info = self.org_topology[seat_id]
+        scope_authors = org_info.get("board_scope_authors")
+        if scope_authors is None:
+            return dict(self.ops_board[side])
+        allowed = set(scope_authors)
+        return {k: v for k, v in self.ops_board[side].items() if v.get("author") in allowed}
+
     def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        msgs = self.team_messages[side]
-        global_msgs = [m for m in msgs if m.get("channel", "team") == "team" and ("all" in (m.get("recipients") or ["all"]))]
-        dm_msgs = [
-            m
-            for m in msgs
-            if m.get("channel", "team") == "team"
-            and "all" not in (m.get("recipients") or ["all"])
-            and (m["sender"] == seat_id or seat_id in (m.get("recipients") or []))
-        ]
-        rooms: Dict[str, List[Dict[str, Any]]] = {}
-        for m in msgs:
-            ch = str(m.get("channel") or "team")
-            if ch.startswith("#"):
-                rooms.setdefault(ch, []).append(m)
-
-        kept_global = global_msgs[-self.global_channel_window :]
-        dropped_global = max(0, len(global_msgs) - len(kept_global))
-        kept_dm = dm_msgs[-SUBTEAM_CHANNEL_WINDOW:]
-        kept_rooms: List[Dict[str, Any]] = []
-        for _, rlist in sorted(rooms.items()):
-            kept_rooms.extend(rlist[-SUBTEAM_CHANNEL_WINDOW:])
-
-        combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
-        meta = {
-            "global_team_channel_window": self.global_channel_window,
-            "global_team_msgs_truncated": dropped_global,
-            "active_subteam_channels": sorted(rooms.keys()),
-        }
-        return combined, meta
+        return filter_inbox_for_org(
+            seat_id,
+            self.org_topology[seat_id],
+            self.team_messages[side],
+            global_window=self.global_channel_window,
+            subteam_window=SUBTEAM_CHANNEL_WINDOW,
+        )
 
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
         known = set(self.red_discovered_hosts[seat_id])
         if self.red_comm:
-            for item in self.ops_board["red"].values():
+            for item in self._visible_ops_board("red", seat_id).values():
                 if item.get("entry_type") == "host" and item.get("value") in self.hosts:
                     known.add(item["value"])
             visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
@@ -394,7 +403,7 @@ class CyberBattleEngine:
     def _red_shared_known_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
         known = set(self.red_discovered_vulns[seat_id])
         if self.red_comm:
-            for item in self.ops_board["red"].values():
+            for item in self._visible_ops_board("red", seat_id).values():
                 if item.get("entry_type") == "vuln":
                     val = str(item.get("value", ""))
                     if ":" in val:
@@ -412,7 +421,7 @@ class CyberBattleEngine:
     def _red_available_creds(self, seat_id: str) -> Set[str]:
         creds = set(self.red_held_creds[seat_id])
         if self.red_comm:
-            for item in self.ops_board["red"].values():
+            for item in self._visible_ops_board("red", seat_id).values():
                 if item.get("entry_type") == "credential":
                     cid = str(item.get("value", "")).strip()
                     if cid in self.credentials:
@@ -428,7 +437,7 @@ class CyberBattleEngine:
     def _blue_available_artifacts(self, seat_id: str) -> Set[str]:
         arts = set(self.blue_known_artifacts[seat_id])
         if self.blue_comm:
-            for item in self.ops_board["blue"].values():
+            for item in self._visible_ops_board("blue", seat_id).values():
                 if item.get("entry_type") in ("persistence", "pipeline"):
                     arts.add(str(item.get("value", "")).strip())
             visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
@@ -446,7 +455,7 @@ class CyberBattleEngine:
     def _blue_available_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
         known = set(self.blue_known_vulns[seat_id]) | set(self.blue_alert_revealed_vulns)
         if self.blue_comm:
-            for item in self.ops_board["blue"].values():
+            for item in self._visible_ops_board("blue", seat_id).values():
                 if item.get("entry_type") in ("vuln", "ioc"):
                     val = str(item.get("value", ""))
                     if ":" in val:
@@ -560,15 +569,20 @@ class CyberBattleEngine:
         ]
 
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
-        board = deepcopy(self.ops_board["red"]) if self.red_comm else {}
-        return {
+        board = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
+        org_info = self.org_topology[seat.seat_id]
+        if self.red_org in ("flat_self_org", "independent"):
+            teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
+        else:
+            teammates = list(org_info["direct_peers"][:8])
+        obs: Dict[str, Any] = {
             "turn": self.turn,
             "max_turns": self.max_turns,
             "scenario_id": self.scenario_id,
             "side": "red",
             "seat": seat.to_dict(),
             "team_size": self.red_n,
-            "teammates": [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id],
+            "teammates": teammates,
             "comm_enabled": self.red_comm,
             "obs_mode": self.obs_mode,
             "budget_mode": self.budget_mode,
@@ -582,6 +596,9 @@ class CyberBattleEngine:
             "team_ops_board": board,
             "mission": self.description,
         }
+        if self.red_org not in ("flat_self_org", "independent"):
+            obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
+        return obs
 
     def _build_blue_observation(self, seat: AgentSeat) -> Dict[str, Any]:
         avail_vulns = self._blue_available_vulns(seat.seat_id)
@@ -623,9 +640,14 @@ class CyberBattleEngine:
             scoped = [self._public_alert_view(a) for a in recent_alerts_raw]
 
         inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id) if self.blue_comm else ([], {})
-        board = deepcopy(self.ops_board["blue"]) if self.blue_comm else {}
+        board = deepcopy(self._visible_ops_board("blue", seat.seat_id)) if self.blue_comm else {}
+        org_info = self.org_topology[seat.seat_id]
+        if self.blue_org in ("flat_self_org", "independent"):
+            teammates = [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id]
+        else:
+            teammates = list(org_info["direct_peers"][:8])
         in_prep = self.turn < self.blue_prep_turns
-        return {
+        obs: Dict[str, Any] = {
             "turn": self.turn,
             "max_turns": self.max_turns,
             "blue_prep_turns": self.blue_prep_turns,
@@ -634,7 +656,7 @@ class CyberBattleEngine:
             "side": "blue",
             "seat": seat.to_dict(),
             "team_size": self.blue_n,
-            "teammates": [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id],
+            "teammates": teammates,
             "comm_enabled": self.blue_comm,
             "obs_mode": self.obs_mode,
             "budget_mode": self.budget_mode,
@@ -663,6 +685,9 @@ class CyberBattleEngine:
                 else self.description
             ),
         }
+        if self.blue_org not in ("flat_self_org", "independent"):
+            obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
+        return obs
 
     # ------------------------------------------------------------------
     # Turn Resolution
@@ -754,13 +779,16 @@ class CyberBattleEngine:
                 turn_records.append(rec)
 
         for side, m in pending_msgs:
+            raw_ch = str(m.get("channel") or "team")[:40]
+            raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:20]
+            norm_ch, norm_rcpts = normalize_outgoing_message(self.org_topology[m["sender"]], raw_ch, raw_rcpts)
             msg_obj = {
                 "msg_id": self._next_msg_id(),
                 "turn": self.turn,
                 "side": side,
                 "sender": m["sender"],
-                "channel": str(m.get("channel") or "team")[:40],
-                "recipients": [str(r) for r in (m.get("recipients") or ["all"])][:20],
+                "channel": norm_ch,
+                "recipients": norm_rcpts,
                 "content": str(m.get("content") or "")[:400],
             }
             self.team_messages[side].append(msg_obj)
@@ -951,6 +979,8 @@ class CyberBattleEngine:
             "blue_n": self.blue_n,
             "red_comm": self.red_comm,
             "blue_comm": self.blue_comm,
+            "red_org": self.red_org,
+            "blue_org": self.blue_org,
             "obs_mode": self.obs_mode,
             "budget_mode": self.budget_mode,
             "team_action_cap": self.team_action_cap,
@@ -982,6 +1012,8 @@ def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, L
         max_turns=ledger["max_turns"],
         red_comm=ledger["red_comm"],
         blue_comm=ledger["blue_comm"],
+        red_org=ledger.get("red_org"),
+        blue_org=ledger.get("blue_org"),
         obs_mode=ledger.get("obs_mode", "sharded"),
         budget_mode=ledger["budget_mode"],
         team_action_cap=ledger.get("team_action_cap"),
