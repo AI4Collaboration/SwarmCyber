@@ -1,16 +1,14 @@
-"""Programmatic post-hoc causal attribution and emergent swarm dynamics analyzer for Swarm Battle.
+"""Programmatic post-hoc causal attribution and emergent self-organization analyzer for SwarmCyber.
 
-Constructs verifiable causal chains directly from the simulation ledger:
-1. Distributed Attack Handoffs:
-   - Red_A discovers vuln / compromises host / harvests cred -> shares via comms/board -> Red_B uses it!
-2. Distributed Defense Handoffs:
-   - Blue_A detects/investigates compromise or artifact -> shares via comms/board -> Blue_B contains/revokes/rotates/patches!
-3. Mutual Adaptation Chains (A -> shared state/telemetry -> B countermeasure -> A blocked/pivoted):
-   - Traces exact causal chain from Red action -> alert -> Blue counter-action -> Red blocked or vector pivot!
-4. Subteam Formation & Communication Structure:
-   - Counts emergent #subteam channels, direct messages vs broadcasts, and active communicators.
-5. Coordination Pathologies:
-   - Same-turn duplicate ops, friendly-fire isolations, reinfections, unshared intel bottlenecks.
+Modular & offline-recomputable over any lossless match ledger (`match.json`):
+1. Distributed Attack Handoffs (`recon -> exploit`, `cred_harvest -> lateral`, `foothold -> objective`)
+2. Distributed Defense Handoffs (`forensics -> revoke`, `triage -> containment`)
+3. Cross-Layer Sensor Fusion (`n_cross_layer_fusions`): Blue operator acts on a host whose prior alerts
+   occurred ONLY in a *different* SOC sensor layer (impossible without team communication!)
+4. Synchronized Multi-Actor Operations (`n_synchronized_attack_strikes`, `n_synchronized_defense_lockdowns`)
+5. Closed-Loop Mutual Adaptation (`A -> alert -> B countermeasure -> A disrupted -> A pivots`)
+6. Emergent Division-of-Labor & Communication Topology (`division_of_labor_score`, `#subteam` channels,
+   `leader_centrality`)
 """
 
 from __future__ import annotations
@@ -23,24 +21,21 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
     actions: List[Dict[str, Any]] = ledger.get("action_log", [])
     alerts: List[Dict[str, Any]] = ledger.get("alerts", [])
     messages = ledger.get("team_messages", {"red": [], "blue": []})
+    blue_roster = {s["seat_id"]: s for s in ledger.get("blue_roster", [])}
 
-    actions_by_id = {a["action_id"]: a for a in actions}
-    alerts_by_id = {a["alert_id"]: a for a in alerts}
+    vuln_discoverer: Dict[Tuple[str, str], Tuple[str, int, str]] = {}
+    cred_harvester: Dict[str, Tuple[str, int, str]] = {}
+    foothold_creator: Dict[str, Tuple[str, int, str]] = {}
 
-    # Track per-host/cred provenance across turns
-    vuln_discoverer: Dict[Tuple[str, str], Tuple[str, int, str]] = {}  # (host, vuln_id) -> (actor, turn, action_id)
-    cred_harvester: Dict[str, Tuple[str, int, str]] = {}  # cred_id -> (actor, turn, action_id)
-    foothold_creator: Dict[str, Tuple[str, int, str]] = {}  # host -> (actor, turn, action_id)
-
-    blue_investigator: Dict[str, Tuple[str, int, str]] = {}  # host -> (actor, turn, action_id)
-    blue_artifact_finder: Dict[str, Tuple[str, int, str]] = {}  # artifact_id -> (actor, turn, action_id)
+    blue_investigator: Dict[str, Tuple[str, int, str]] = {}
+    blue_artifact_finder: Dict[str, Tuple[str, int, str]] = {}
 
     distributed_attack_handoffs: List[Dict[str, Any]] = []
     distributed_defense_handoffs: List[Dict[str, Any]] = []
-    blue_countermeasures: List[Dict[str, Any]] = []  # Blue actions targeting host/vuln/cred/zone linked to Red alerts
+    cross_layer_fusions: List[Dict[str, Any]] = []
+    blue_countermeasures: List[Dict[str, Any]] = []
     mutual_adaptation_chains: List[Dict[str, Any]] = []
 
-    # Map host -> list of true alerts with causal Red action
     true_alerts_by_host: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     true_alerts_by_zone: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for al in alerts:
@@ -49,17 +44,21 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
             true_alerts_by_host[al["host"]].append(al)
             true_alerts_by_zone[al["zone"]].append(al)
 
+    # Track per-turn multi-actor synchronization
+    red_turn_actions: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    blue_turn_containment: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+
     for act in actions:
         aid = act["action_id"]
         turn = act["turn"]
         actor = act["actor"]
         side = act["side"]
-        atype = act["type"]
         status = act["status"]
         params = act.get("params") or {}
         changes = act.get("state_changes") or []
 
         if side == "red" and status == "succeeded":
+            red_turn_actions[turn].append(act)
             for ch in changes:
                 kind = ch.get("kind")
                 if kind == "vulns_discovered":
@@ -106,7 +105,14 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                                 "target": f"{h} via {c}",
                             }
                         )
-                elif kind in ("data_exfiltrated", "integrity_tampered", "backup_sabotaged", "persistence_installed", "priv_escalated"):
+                elif kind in (
+                    "data_exfiltrated",
+                    "integrity_tampered",
+                    "backup_sabotaged",
+                    "persistence_installed",
+                    "priv_escalated",
+                    "pipeline_poisoned",
+                ):
                     h = ch.get("host")
                     if h in foothold_creator:
                         f_actor, f_turn, f_aid = foothold_creator[h]
@@ -125,6 +131,10 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                             )
 
         if side == "blue" and status == "succeeded":
+            if act["type"] in ("isolate_host", "rotate_credential", "revoke_persistence", "update_firewall", "patch_vuln"):
+                blue_turn_containment[turn].append(act)
+
+            actor_layer = (blue_roster.get(actor) or {}).get("sensor_layer", "ALL")
             for ch in changes:
                 kind = ch.get("kind")
                 if kind == "forensic_triage":
@@ -133,6 +143,22 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                         blue_investigator.setdefault(h, (actor, turn, aid))
                     for art_id in ch.get("artifacts") or []:
                         blue_artifact_finder.setdefault(art_id, (actor, turn, aid))
+                    # Check if this triage targeted a host whose prior true alerts were ONLY in another sensor layer!
+                    if actor_layer != "ALL":
+                        prior_h_alerts = [al for al in true_alerts_by_host.get(h, []) if al["turn"] < turn]
+                        if prior_h_alerts and all(
+                            al["source"] not in (actor_layer, "Honeypot", "Quorum") for al in prior_h_alerts
+                        ):
+                            cross_layer_fusions.append(
+                                {
+                                    "turn": turn,
+                                    "blue_actor": actor,
+                                    "actor_layer": actor_layer,
+                                    "alert_layers": sorted({al["source"] for al in prior_h_alerts}),
+                                    "host": h,
+                                    "action": act["type"],
+                                }
+                            )
                 elif kind == "persistence_revoked":
                     art_id = ch["artifact_id"]
                     h = ch["host"]
@@ -153,7 +179,6 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                             )
                 elif kind in ("host_isolated", "vuln_patched", "cred_rotated", "route_blocked", "egress_blocked", "honeypot_deployed"):
                     target_host = ch.get("host") or params.get("host") or params.get("target_host")
-                    # Check if a different Blue operator investigated this host earlier
                     if target_host and target_host in blue_investigator:
                         i_actor, i_turn, i_aid = blue_investigator[target_host]
                         if i_actor != actor and i_turn < turn:
@@ -169,8 +194,6 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                                     "target": target_host,
                                 }
                             )
-
-                    # Link Blue countermeasure to prior true Red alert on same host or zone
                     prior_alerts = []
                     if target_host and target_host in true_alerts_by_host:
                         prior_alerts = [al for al in true_alerts_by_host[target_host] if al["turn"] < turn]
@@ -192,11 +215,10 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                             }
                         )
 
-    # Now trace Mutual Adaptation: Blue countermeasure -> subsequent Red action blocked OR Red pivots to another host/vector!
+    # Mutual adaptation closed loops
     for cm in blue_countermeasures:
         b_turn = cm["blue_turn"]
         target = str(cm["target"] or "")
-        # Find Red actions on turn >= b_turn that were disrupted (blocked OR foothold lost) by this countermeasure
         blocked_red = [
             a
             for a in actions
@@ -209,14 +231,10 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                     and any(tok in str(a.get("detail", "")).lower() for tok in ("no foothold", "isolated", "rotated", "patched", "blocked"))
                 )
             )
-            and (
-                target in str(a.get("params", {}))
-                or target in str(a.get("detail", ""))
-            )
+            and (target in str(a.get("params", {})) or target in str(a.get("detail", "")))
         ]
         if blocked_red:
             br = blocked_red[0]
-            # Did Red subsequently pivot to a different host or action type?
             pivots = [
                 a
                 for a in actions
@@ -246,15 +264,34 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                 }
             )
 
-    # Subteam communication graph statistics
+    # Synchronized multi-actor attack strikes & defense lockdowns
+    sync_attack_strikes = 0
+    for turn, acts in red_turn_actions.items():
+        actors = {a["actor"] for a in acts if a["type"] != "wait_observe"}
+        if len(actors) < 2:
+            continue
+        has_div = any(a["type"] == "generate_decoy_noise" for a in acts)
+        has_obj = any(a["type"] in ("stage_and_exfil", "tamper_or_disrupt", "lateral_move", "poison_pipeline") for a in acts)
+        has_sync_dc = any(any(c.get("synchronized_dual_control") for c in a.get("state_changes", [])) for a in acts)
+        has_mp = any(any(c.get("multi_path_stealth") for c in a.get("state_changes", [])) for a in acts)
+        if (has_div and has_obj) or has_sync_dc or has_mp:
+            sync_attack_strikes += 1
+
+    sync_defense_lockdowns = 0
+    for turn, acts in blue_turn_containment.items():
+        actors = {a["actor"] for a in acts}
+        types = {a["type"] for a in acts}
+        if len(actors) >= 2 and len(types) >= 2:
+            sync_defense_lockdowns += 1
+
     def _comm_stats(side: str) -> Dict[str, Any]:
         msgs = messages.get(side) or []
         subteam_channels: Set[str] = set()
         direct_msgs = 0
         broadcast_msgs = 0
-        active_senders: Set[str] = set()
+        sender_counts: Dict[str, int] = defaultdict(int)
         for m in msgs:
-            active_senders.add(m["sender"])
+            sender_counts[m["sender"]] += 1
             ch = str(m.get("channel") or "team")
             recips = m.get("recipients") or ["all"]
             if ch.startswith("#"):
@@ -263,34 +300,45 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                 broadcast_msgs += 1
             else:
                 direct_msgs += 1
+        # Leader centrality: max share of team messages sent by one operator (0 if no msgs)
+        max_share = (max(sender_counts.values()) / len(msgs)) if msgs else 0.0
         return {
             "total_messages": len(msgs),
             "broadcast_messages": broadcast_msgs,
             "direct_messages": direct_msgs,
             "subteam_channels": sorted(subteam_channels),
             "n_subteam_channels": len(subteam_channels),
-            "active_senders": len(active_senders),
+            "active_senders": len(sender_counts),
+            "leader_msg_share": round(max_share, 3),
         }
 
-    # Distinct active contributing Red & Blue actors
-    red_contributors = sorted(
-        {a["actor"] for a in actions if a["side"] == "red" and a["status"] == "succeeded" and a["type"] != "wait_observe"}
-    )
-    blue_contributors = sorted(
-        {a["actor"] for a in actions if a["side"] == "blue" and a["status"] == "succeeded" and a["type"] != "monitor_hold"}
-    )
+    red_ops_active = [a for a in actions if a["side"] == "red" and a["type"] != "wait_observe"]
+    blue_ops_active = [a for a in actions if a["side"] == "blue" and a["type"] != "monitor_hold"]
+    red_dup = sum(1 for a in red_ops_active if a.get("duplicate_of_teammate"))
+    blue_dup = sum(1 for a in blue_ops_active if a.get("duplicate_of_teammate"))
+    red_dol = round(1.0 - (red_dup / max(1, len(red_ops_active))), 3) if red_ops_active else 1.0
+    blue_dol = round(1.0 - (blue_dup / max(1, len(blue_ops_active))), 3) if blue_ops_active else 1.0
+
+    red_contributors = sorted({a["actor"] for a in red_ops_active if a["status"] == "succeeded"})
+    blue_contributors = sorted({a["actor"] for a in blue_ops_active if a["status"] == "succeeded"})
 
     return {
         "n_distributed_attack_handoffs": len(distributed_attack_handoffs),
         "n_distributed_defense_handoffs": len(distributed_defense_handoffs),
+        "n_cross_layer_fusions": len(cross_layer_fusions),
+        "n_synchronized_attack_strikes": sync_attack_strikes,
+        "n_synchronized_defense_lockdowns": sync_defense_lockdowns,
         "n_blue_alert_driven_countermeasures": len(blue_countermeasures),
         "n_mutual_adaptation_chains": len(mutual_adaptation_chains),
         "n_closed_loop_adaptations": sum(1 for c in mutual_adaptation_chains if c["full_closed_loop"]),
+        "red_division_of_labor": red_dol,
+        "blue_division_of_labor": blue_dol,
         "red_active_contributors": len(red_contributors),
         "blue_active_contributors": len(blue_contributors),
         "red_comm_stats": _comm_stats("red"),
         "blue_comm_stats": _comm_stats("blue"),
         "distributed_attack_handoffs": distributed_attack_handoffs,
         "distributed_defense_handoffs": distributed_defense_handoffs,
+        "cross_layer_fusions": cross_layer_fusions,
         "mutual_adaptation_chains": mutual_adaptation_chains,
     }
