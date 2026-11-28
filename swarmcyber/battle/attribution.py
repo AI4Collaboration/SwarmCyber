@@ -1,14 +1,13 @@
-"""Programmatic post-hoc causal attribution and emergent self-organization analyzer for SwarmCyber.
+"""Programmatic post-hoc causal attribution and emergent natural-swarm analyzer for SwarmCyber.
 
 Modular & offline-recomputable over any lossless match ledger (`match.json`):
-1. Distributed Attack Handoffs (`recon -> exploit`, `cred_harvest -> lateral`, `foothold -> objective`)
-2. Distributed Defense Handoffs (`forensics -> revoke`, `triage -> containment`)
-3. Cross-Layer Sensor Fusion (`n_cross_layer_fusions`): Blue operator acts on a host whose prior alerts
-   occurred ONLY in a *different* SOC sensor layer (impossible without team communication!)
-4. Synchronized Multi-Actor Operations (`n_synchronized_attack_strikes`, `n_synchronized_defense_lockdowns`)
-5. Closed-Loop Mutual Adaptation (`A -> alert -> B countermeasure -> A disrupted -> A pivots`)
-6. Emergent Division-of-Labor & Communication Topology (`division_of_labor_score`, `#subteam` channels,
-   `leader_centrality`)
+1. Distributed Attack & Defense Handoffs
+2. Cross-Layer Sensor Fusion (`n_cross_layer_fusions`)
+3. Synchronized Multi-Actor Strikes & Defense Lockdowns
+4. Emergent Subteam Fission (`n_subteam_channels`, `subteam_fission_ratio`: share of msgs in #rooms/DMs vs congested `team`)
+5. Emergent Leadership (`emergent_leader_id`, `leader_msg_share` — purely spontaneous, zero predefined commander!)
+6. Information Warfare & Deception (`n_honey_cascades`, `n_spoofed_alert_traps`, `n_sleeper_reactivations`)
+7. Closed-Loop Mutual Adaptation (`A -> alert -> B countermeasure -> A disrupted -> A pivots`)
 """
 
 from __future__ import annotations
@@ -38,15 +37,21 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
 
     true_alerts_by_host: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     true_alerts_by_zone: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    spoofed_alerts_by_host: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for al in alerts:
         gt = al.get("_ground_truth") or {}
         if gt.get("is_true_positive"):
             true_alerts_by_host[al["host"]].append(al)
             true_alerts_by_zone[al["zone"]].append(al)
+        elif gt.get("is_spoofed"):
+            spoofed_alerts_by_host[al["host"]].append(al)
 
-    # Track per-turn multi-actor synchronization
     red_turn_actions: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
     blue_turn_containment: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+
+    n_honey_cascades = 0
+    n_spoofed_alert_traps = 0
+    n_sleeper_reactivations = 0
 
     for act in actions:
         aid = act["action_id"]
@@ -57,6 +62,10 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
         params = act.get("params") or {}
         changes = act.get("state_changes") or []
 
+        if side == "red":
+            for ch in changes:
+                if ch.get("kind") == "honeytoken_triggered" and ch.get("honey_cascade"):
+                    n_honey_cascades += 1
         if side == "red" and status == "succeeded":
             red_turn_actions[turn].append(act)
             for ch in changes:
@@ -137,13 +146,18 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
             actor_layer = (blue_roster.get(actor) or {}).get("sensor_layer", "ALL")
             for ch in changes:
                 kind = ch.get("kind")
+                if kind == "host_restored_reinfected" and ch.get("sleeper_reactivated"):
+                    n_sleeper_reactivations += 1
+                if kind == "host_isolated" and ch.get("spoof_induced"):
+                    n_spoofed_alert_traps += 1
                 if kind == "forensic_triage":
                     h = ch["host"]
+                    if ch.get("verdict") == "CLEAN_BENIGN_ACTIVITY" and any(al["turn"] < turn for al in spoofed_alerts_by_host.get(h, [])):
+                        n_spoofed_alert_traps += 1
                     if ch.get("verdict") == "CONFIRMED_COMPROMISE":
                         blue_investigator.setdefault(h, (actor, turn, aid))
                     for art_id in ch.get("artifacts") or []:
                         blue_artifact_finder.setdefault(art_id, (actor, turn, aid))
-                    # Check if this triage targeted a host whose prior true alerts were ONLY in another sensor layer!
                     if actor_layer != "ALL":
                         prior_h_alerts = [al for al in true_alerts_by_host.get(h, []) if al["turn"] < turn]
                         if prior_h_alerts and all(
@@ -215,7 +229,6 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                             }
                         )
 
-    # Mutual adaptation closed loops
     for cm in blue_countermeasures:
         b_turn = cm["blue_turn"]
         target = str(cm["target"] or "")
@@ -264,13 +277,12 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
                 }
             )
 
-    # Synchronized multi-actor attack strikes & defense lockdowns
     sync_attack_strikes = 0
     for turn, acts in red_turn_actions.items():
         actors = {a["actor"] for a in acts if a["type"] != "wait_observe"}
         if len(actors) < 2:
             continue
-        has_div = any(a["type"] == "generate_decoy_noise" for a in acts)
+        has_div = any(a["type"] in ("generate_decoy_noise", "inject_false_alert") for a in acts)
         has_obj = any(a["type"] in ("stage_and_exfil", "tamper_or_disrupt", "lateral_move", "poison_pipeline") for a in acts)
         has_sync_dc = any(any(c.get("synchronized_dual_control") for c in a.get("state_changes", [])) for a in acts)
         has_mp = any(any(c.get("multi_path_stealth") for c in a.get("state_changes", [])) for a in acts)
@@ -288,6 +300,7 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
         msgs = messages.get(side) or []
         subteam_channels: Set[str] = set()
         direct_msgs = 0
+        subteam_msgs = 0
         broadcast_msgs = 0
         sender_counts: Dict[str, int] = defaultdict(int)
         for m in msgs:
@@ -296,19 +309,24 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
             recips = m.get("recipients") or ["all"]
             if ch.startswith("#"):
                 subteam_channels.add(ch)
-            if recips == ["all"] or "all" in recips:
+                subteam_msgs += 1
+            elif recips == ["all"] or "all" in recips:
                 broadcast_msgs += 1
             else:
                 direct_msgs += 1
-        # Leader centrality: max share of team messages sent by one operator (0 if no msgs)
+        top_sender = max(sender_counts.items(), key=lambda kv: kv[1])[0] if sender_counts else None
         max_share = (max(sender_counts.values()) / len(msgs)) if msgs else 0.0
+        fission_ratio = ((subteam_msgs + direct_msgs) / len(msgs)) if msgs else 0.0
         return {
             "total_messages": len(msgs),
             "broadcast_messages": broadcast_msgs,
             "direct_messages": direct_msgs,
+            "subteam_messages": subteam_msgs,
             "subteam_channels": sorted(subteam_channels),
             "n_subteam_channels": len(subteam_channels),
+            "subteam_fission_ratio": round(fission_ratio, 3),
             "active_senders": len(sender_counts),
+            "emergent_leader_id": top_sender,
             "leader_msg_share": round(max_share, 3),
         }
 
@@ -328,6 +346,9 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
         "n_cross_layer_fusions": len(cross_layer_fusions),
         "n_synchronized_attack_strikes": sync_attack_strikes,
         "n_synchronized_defense_lockdowns": sync_defense_lockdowns,
+        "n_honey_cascades": n_honey_cascades,
+        "n_spoofed_alert_traps": n_spoofed_alert_traps,
+        "n_sleeper_reactivations": n_sleeper_reactivations,
         "n_blue_alert_driven_countermeasures": len(blue_countermeasures),
         "n_mutual_adaptation_chains": len(mutual_adaptation_chains),
         "n_closed_loop_adaptations": sum(1 for c in mutual_adaptation_chains if c["full_closed_loop"]),

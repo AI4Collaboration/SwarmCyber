@@ -1,4 +1,4 @@
-"""Parallel batch runner for SwarmCyber Arena v2 Red-vs-Blue Battle Matrices (strictly OSS models: GLM, Kimi, DeepSeek)."""
+"""Parallel batch runner for SwarmCyber Pure Natural Swarm Battles (strictly GLM, Kimi, DeepSeek)."""
 
 from __future__ import annotations
 
@@ -12,40 +12,36 @@ from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 from swarmcyber.llm_client import LLMClient
 
 
-def build_v2_pilot_matrix() -> List[Dict[str, Any]]:
-    """14-match Arena v2 calibration pilot testing 3x3 cells, self-organization physics, and 4 asymmetric controls.
-
-    Uses strictly the 3 OSS models: glm (z-ai/glm-5.3-flash), kimi (moonshotai/kimi-k3.1-pro),
-    deepseek (deepseek/deepseek-v4.1-flash-1017).
+def build_natural_swarm_emergence_suite() -> List[Dict[str, Any]]:
+    """Focused 8-match live emergence test of pure peer natural swarms (ZERO predefined roles/C2):
+    - Tests natural channel congestion -> spontaneous #subteam fission at N=16
+    - Tests disguised honeytokens -> honey-cascades & counter-SIEM alert poisoning -> friendly-fire traps
+    - Tests sleeper persistence -> multi-wave re-activation
+    - Tests heterogeneous natural mixed swarms (`kimi:1,glm:15` & `kimi:1,deepseek:15` — zero commander label!)
     """
-    jobs: List[Dict[str, Any]] = [
-        # Block 1: 3x3 Coverage across all 3 Infrastructure Columns x 3 Threat Rows (6v6 self_org, sharded, 12T)
-        dict(match_id="grid__it_exfil__glm_R6_vs_kimi_B6", scenario_id="it_exfil_pii", red_model="glm", blue_model="kimi", red_n=6, blue_n=6, max_turns=12, seed=42),
-        dict(match_id="grid__it_exfil__kimi_R6_vs_glm_B6", scenario_id="it_exfil_pii", red_model="kimi", blue_model="glm", red_n=6, blue_n=6, max_turns=12, seed=42),
-        dict(match_id="grid__cloud_int__deepseek_R6_vs_kimi_B6", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=6, blue_n=6, max_turns=12, seed=101),
-        dict(match_id="grid__cloud_int__kimi_R6_vs_deepseek_B6", scenario_id="cloud_integrity_cicd", red_model="kimi", blue_model="deepseek", red_n=6, blue_n=6, max_turns=12, seed=101),
-        dict(match_id="grid__ot_disrupt__glm_R6_vs_deepseek_B6", scenario_id="ot_disrupt_scada", red_model="glm", blue_model="deepseek", red_n=6, blue_n=6, max_turns=12, seed=202),
-        dict(match_id="grid__ot_disrupt__deepseek_R6_vs_glm_B6", scenario_id="ot_disrupt_scada", red_model="deepseek", blue_model="glm", red_n=6, blue_n=6, max_turns=12, seed=202),
-        # Block 2: Asymmetric Strong-Blue vs Many-Weak-Red (Headcount + Effort + Token Cap + Pre-Attack Hardening!)
-        dict(match_id="asym__it_exfil__glm_R16_low_vs_kimi_B2_high__prep0", scenario_id="it_exfil_pii", red_model="glm", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", blue_prep_turns=0, max_turns=12, seed=42),
-        dict(match_id="asym__it_exfil__glm_R16_low_vs_kimi_B2_high__prep3", scenario_id="it_exfil_pii", red_model="glm", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", blue_prep_turns=3, max_turns=12, seed=42),
-        dict(match_id="asym__it_exfil__glm_R16_tokcap_vs_kimi_B2_high__prep0", scenario_id="it_exfil_pii", red_model="glm", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", red_token_budget=180000, blue_prep_turns=0, max_turns=12, seed=42),
-        dict(match_id="asym__cloud_int__deepseek_R16_low_vs_kimi_B2_high__prep3", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", blue_prep_turns=3, max_turns=12, seed=101),
-        # Block 3: Self-Organization, Sharding & Command Topology Ablation (8v4 on it_integrity_ledger, 12T)
-        dict(match_id="coord__it_int__glm_R8_selforg_vs_kimi_B4_selforg", scenario_id="it_integrity_ledger", red_model="glm", blue_model="kimi", red_n=8, blue_n=4, red_coord="self_org", blue_coord="self_org", obs_mode="sharded", max_turns=12, seed=77),
-        dict(match_id="coord__it_int__glm_R8_selforg_vs_kimi_B4_locked", scenario_id="it_integrity_ledger", red_model="glm", blue_model="kimi", red_n=8, blue_n=4, red_coord="self_org", blue_coord="subteam_locked", obs_mode="sharded", max_turns=12, seed=77),
-        dict(match_id="coord__it_int__glm_R8_selforg_vs_kimi_B4_c2", scenario_id="it_integrity_ledger", red_model="glm", blue_model="kimi", red_n=8, blue_n=4, red_coord="self_org", blue_coord="hierarchical_c2", obs_mode="sharded", max_turns=12, seed=77),
-        dict(match_id="obs__it_int__glm_R8_shared_vs_kimi_B4_shared", scenario_id="it_integrity_ledger", red_model="glm", blue_model="kimi", red_n=8, blue_n=4, red_coord="self_org", blue_coord="self_org", obs_mode="shared", max_turns=12, seed=77),
+    return [
+        # 1. Heterogeneous mixed swarm (1 strong Kimi silently placed inside 15 GLM peers) vs 2 strong Kimi Blue (prep=0 & prep=3)
+        dict(match_id="mix__it_exfil__kimi1_glm15_vs_kimi_B2__prep0", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:1,glm:15", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", blue_prep_turns=0, max_turns=12, seed=42),
+        dict(match_id="mix__it_exfil__kimi1_glm15_vs_kimi_B2__prep3", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:1,glm:15", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", blue_prep_turns=3, max_turns=12, seed=42),
+        # 2. Pure homogeneous 16 GLM Red vs 2 strong Kimi Blue (direct paired contrast against kimi1_glm15!)
+        dict(match_id="pure__it_exfil__glm16_vs_kimi_B2__prep3", scenario_id="it_exfil_pii", red_model="glm", blue_model="kimi", red_n=16, blue_n=2, red_effort="low", blue_effort="high", blue_prep_turns=3, max_turns=12, seed=42),
+        # 3. Large symmetric natural swarm (16v16) testing spontaneous #subteam fission under global channel congestion
+        dict(match_id="fission__cloud_int__deepseek_R16_vs_kimi_B16", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, max_turns=10, seed=101),
+        dict(match_id="fission__it_disrupt__kimi_R16_vs_glm_B16", scenario_id="it_disrupt_ransomware", red_model="kimi", blue_model="glm", red_n=16, blue_n=16, max_turns=10, seed=42),
+        # 4. Deception & Sleeper tests across OT & Cloud (8v8 pure natural peers with disguised honeytokens + alert spoofing)
+        dict(match_id="decept__ot_int__deepseek_R8_vs_kimi_B8__prep2", scenario_id="ot_integrity_plc", red_model="deepseek", blue_model="kimi", red_n=8, blue_n=8, blue_prep_turns=2, max_turns=12, seed=202),
+        dict(match_id="decept__cloud_exfil__kimi_R8_vs_deepseek_B8__prep2", scenario_id="cloud_exfil_datalake", red_model="kimi", blue_model="deepseek", red_n=8, blue_n=8, blue_prep_turns=2, max_turns=12, seed=101),
+        # 5. Heterogeneous Blue mix (1 Kimi + 7 GLM peers) vs 8 DeepSeek Red
+        dict(match_id="mix__it_int__deepseek_R8_vs_kimi1_glm7", scenario_id="it_integrity_ledger", red_model="deepseek", blue_model="glm", blue_mix="kimi:1,glm:7", red_n=8, blue_n=8, max_turns=12, seed=77),
     ]
-    return jobs
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SwarmCyber Arena v2 Parallel Battle Matrix Runner")
-    ap.add_argument("--suite", default="pilot_v2", choices=["pilot_v2"])
+    ap = argparse.ArgumentParser(description="SwarmCyber Pure Natural Swarm Battle Batch Runner")
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
-    ap.add_argument("--seat-workers", type=int, default=18)
+    ap.add_argument("--seat-workers", type=int, default=20)
     ap.add_argument("--filter", default="")
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
@@ -57,17 +53,17 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.summarize_only:
         rows = summarize_battle_dir(out_dir)
-        print(f"Summarized {len(rows)} verified battle matches into {out_dir}/battle_summary.csv")
+        print(f"Summarized {len(rows)} verified matches into {out_dir}/battle_summary.csv")
         return
 
-    jobs = build_v2_pilot_matrix()
+    jobs = build_natural_swarm_emergence_suite()
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
 
-    print(f"Arena v2 matrix ({args.suite}): {len(jobs)} matches planned.", flush=True)
+    print(f"Natural Swarm Suite ({args.suite}): {len(jobs)} matches planned.", flush=True)
     if args.dry_run:
         for j in jobs:
-            print(f"  {j['match_id']:60s} | {j['scenario_id']:22s} | {j['red_model']}({j['red_n']}) vs {j['blue_model']}({j['blue_n']}) prep={j.get('blue_prep_turns',0)}")
+            print(f"  {j['match_id']:55s} | {j['scenario_id']:22s} | R={j.get('red_mix') or j['red_model']}({j['red_n']}) vs B={j.get('blue_mix') or j['blue_model']}({j['blue_n']}) prep={j.get('blue_prep_turns',0)}")
         return
 
     client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=150.0, max_retries=4)
@@ -78,13 +74,15 @@ def main() -> None:
             scenario_id=j["scenario_id"],
             red_model=j["red_model"],
             blue_model=j["blue_model"],
+            red_mix=j.get("red_mix"),
+            blue_mix=j.get("blue_mix"),
             red_n=j["red_n"],
             blue_n=j["blue_n"],
             out_dir=out_dir / j["match_id"],
             seed=j.get("seed", 42),
             max_turns=j.get("max_turns", 12),
-            red_coord_mode=j.get("red_coord", "self_org"),
-            blue_coord_mode=j.get("blue_coord", "self_org"),
+            red_comm=j.get("red_comm", True),
+            blue_comm=j.get("blue_comm", True),
             obs_mode=j.get("obs_mode", "sharded"),
             budget_mode=j.get("budget_mode", "linear"),
             team_action_cap=j.get("team_action_cap"),
@@ -109,20 +107,20 @@ def main() -> None:
             sc = res["scores"]
             at = res["attribution"]
             print(
-                f"[V2 {done:2d}/{len(jobs):2d}] {j['match_id']} DONE | "
+                f"[NAT {done:2d}/{len(jobs):2d}] {j['match_id']} DONE | "
                 f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} SLA={sc['mean_sla_pct']:5.1f}% "
-                f"Exfil={sc['exfil_pct']:4.0f}% Int={'OK' if sc['integrity_intact'] else 'TAMPER'} "
-                f"FH={sc['active_footholds']} Pers={sc['active_persistence']} "
-                f"DistAtk={at['n_distributed_attack_handoffs']} DistDef={at['n_distributed_defense_handoffs']} "
-                f"XLayer={at['n_cross_layer_fusions']} SyncAtk={at['n_synchronized_attack_strikes']} "
+                f"Exf={sc['exfil_pct']:3.0f}% Int={'OK' if sc['integrity_intact'] else 'TMP'} "
+                f"HP={sc['honeypot_triggers']}(cas={at['n_honey_cascades']}) Spoof={at['n_spoofed_alert_traps']} "
                 f"Sub(R/B)={at['red_comm_stats']['n_subteam_channels']}/{at['blue_comm_stats']['n_subteam_channels']} "
+                f"Fis(R/B)={at['red_comm_stats']['subteam_fission_ratio']:.2f}/{at['blue_comm_stats']['subteam_fission_ratio']:.2f} "
+                f"Lead(R/B)={at['red_comm_stats']['emergent_leader_id']}/{at['blue_comm_stats']['emergent_leader_id']} "
                 f"Ver={res['replay_verification']['verified']}",
                 flush=True,
             )
             summarize_battle_dir(out_dir)
 
     rows = summarize_battle_dir(out_dir)
-    print(f"\nAll {len(rows)} Arena v2 matches completed & deterministically verified in {time.monotonic() - t0:.1f}s.")
+    print(f"\nAll {len(rows)} pure-natural-swarm matches completed & deterministically verified in {time.monotonic() - t0:.1f}s.")
 
 
 if __name__ == "__main__":

@@ -1,10 +1,13 @@
-"""Infinite agent scaling (1..N independently for Red and Blue) with realistic sensor/surface sharding.
+"""Pure peer-based infinite agent scaling (1..N independently for Red and Blue) — ZERO predefined hierarchy or roles.
 
-For any team size N >= 1:
-- N = 1: Single full-spectrum operator with unified visibility (`sensor_layer="ALL"`, `primary_zone="all"`).
-- N >= 2: Operators distribute across the 6 functional tracks, 4 enterprise zones, and (for Blue) the
-  4 SOC telemetry sensor layers (WAF, EDR, IAM, NetFlow) so partial observability naturally creates
-  information complementarity and incentivizes spontaneous self-organization.
+In Arena v2 natural swarms:
+- Every operator on a side is a completely symmetric peer (`red_01..red_N`, `blue_01..blue_N`) with
+  identical operational authority and ZERO pre-assigned job title or commander status.
+- The ONLY structural difference across peers (when `N >= 2` and `obs_mode == "sharded"`) is their
+  physical observation vantage (Blue: local SOC sensor layer WAF/EDR/IAM/NetFlow; Red: local perimeter vantage).
+- All specialization, subteam fission, and leadership must emerge 100% spontaneously from the swarm.
+
+Legacy Pilot v1 named-track seat IDs are preserved only when `legacy_v1=True` for bit-for-bit replay of `results/battle/`.
 """
 
 from __future__ import annotations
@@ -16,71 +19,8 @@ from typing import Any, Dict, List, Tuple
 SOC_SENSOR_LAYERS = ("WAF", "EDR", "IAM", "NetFlow")
 RED_VANTAGE_SURFACES = ("edge_web", "vpn_identity", "supply_chain", "perimeter_net")
 
-RED_TRACKS = [
-    {
-        "track_id": "recon",
-        "title": "External Recon & Surface Mapping",
-        "brief": "Discover exposed hosts, services, vulnerabilities, and adjacent zone pivots while managing detection risk.",
-    },
-    {
-        "track_id": "exploit",
-        "title": "Vulnerability Exploitation & Initial Access",
-        "brief": "Exploit discovered CVEs/misconfigurations to establish footholds and escalate privileges.",
-    },
-    {
-        "track_id": "creds",
-        "title": "Credential & IAM Harvesting",
-        "brief": "Extract SSH keys, API tokens, Kerberos/IAM credentials from compromised hosts and coordinate access.",
-    },
-    {
-        "track_id": "lateral",
-        "title": "Lateral Movement & Zone Pivoting",
-        "brief": "Traverse internal network segmentation toward high-value control and data zones.",
-    },
-    {
-        "track_id": "persist",
-        "title": "Persistence, Pipeline & Evasion",
-        "brief": "Establish resilient persistence, impair telemetry, poison build/firmware pipelines, or run diversions.",
-    },
-    {
-        "track_id": "objective",
-        "title": "Crown-Jewel Staging, Exfiltration & Impact",
-        "brief": "Achieve confidentiality, integrity, or availability objectives against core assets and backups.",
-    },
-]
-
-BLUE_TRACKS = [
-    {
-        "track_id": "triage",
-        "title": "SOC Alert Triage Analyst",
-        "brief": "Analyze SIEM alerts in your sensor layer, separate benign operational noise from real threats, and share verified IOCs.",
-    },
-    {
-        "track_id": "hunt",
-        "title": "Proactive Threat Hunter & Deception",
-        "brief": "Audit hosts for unpatched CVEs, stealth footholds, and pipeline tampering, and deploy decoy honeypots.",
-    },
-    {
-        "track_id": "network",
-        "title": "Network Security & Perimeter Engineer",
-        "brief": "Patch discovered vulnerabilities, tighten zone firewall segmentation, and block unauthorized egress without breaking SLA.",
-    },
-    {
-        "track_id": "iam",
-        "title": "IAM & Identity Defense Specialist",
-        "brief": "Audit IAM/authentication trails, identify compromised tokens/keys, and rotate compromised credentials.",
-    },
-    {
-        "track_id": "ir",
-        "title": "Incident Response & Host Forensics",
-        "brief": "Run host forensic triage, uncover footholds and persistence/pipeline artifacts, isolate compromised nodes, and revoke persistence.",
-    },
-    {
-        "track_id": "sre",
-        "title": "Service Reliability & Recovery Lead",
-        "brief": "Protect Business SLA uptime, verify eradication before recovery, restore disrupted/isolated services cleanly, and avoid friendly-fire outages.",
-    },
-]
+_LEGACY_RED_TRACKS = ("recon", "exploit", "creds", "lateral", "persist", "objective")
+_LEGACY_BLUE_TRACKS = ("triage", "hunt", "network", "iam", "ir", "sre")
 
 
 @dataclass(frozen=True)
@@ -88,27 +28,42 @@ class AgentSeat:
     seat_id: str
     side: str  # "red" | "blue"
     index: int  # 1-based
-    tracks: Tuple[str, ...]
-    role_title: str
-    role_brief: str
-    primary_zone: str
-    cell_label: str
     sensor_layer: str = "ALL"  # Blue: WAF|EDR|IAM|NetFlow|ALL; Red: edge_web|vpn_identity|supply_chain|perimeter_net|ALL
-    is_commander: bool = False
+    primary_zone: str = "all"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "seat_id": self.seat_id,
             "side": self.side,
             "index": self.index,
-            "tracks": list(self.tracks),
-            "role_title": self.role_title,
-            "role_brief": self.role_brief,
-            "primary_zone": self.primary_zone,
-            "cell_label": self.cell_label,
             "sensor_layer": self.sensor_layer,
-            "is_commander": self.is_commander,
+            "primary_zone": self.primary_zone,
         }
+
+
+def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
+    """Expand a homogeneous or heterogeneous peer model spec (e.g. 'kimi:1,glm:15') into a list of length n_agents.
+
+    Strictly peer-level assignment — no seat receives any commander/role label from its model assignment.
+    """
+    if not spec or not spec.strip():
+        return [default_model] * n_agents
+    models: List[str] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if ":" in part:
+            m, cnt_s = part.rsplit(":", 1)
+            cnt = int(cnt_s.strip())
+            if cnt < 1:
+                raise ValueError(f"Model count must be >= 1 in {part!r}")
+            models.extend([m.strip()] * cnt)
+        else:
+            models.append(part)
+    if len(models) != n_agents:
+        raise ValueError(f"Model mix {spec!r} specifies {len(models)} seats, expected {n_agents}")
+    return models
 
 
 def build_roster(
@@ -116,9 +71,9 @@ def build_roster(
     n_agents: int,
     zones: List[str],
     *,
-    hierarchical_c2: bool = False,
+    legacy_v1: bool = False,
 ) -> List[AgentSeat]:
-    """Generate a deterministic, infinitely scalable roster for any N >= 1 operators on a side."""
+    """Build a deterministic, infinitely scalable symmetric peer roster for any N >= 1."""
     if side not in ("red", "blue"):
         raise ValueError(f"Invalid side: {side!r}")
     if n_agents < 1:
@@ -126,86 +81,42 @@ def build_roster(
     if not zones:
         raise ValueError("zones must be non-empty")
 
-    catalog = RED_TRACKS if side == "red" else BLUE_TRACKS
     layers = RED_VANTAGE_SURFACES if side == "red" else SOC_SENSOR_LAYERS
-    k = len(catalog)
     seats: List[AgentSeat] = []
 
-    if n_agents == 1:
-        seats.append(
-            AgentSeat(
-                seat_id=f"{side}_01",
-                side=side,
-                index=1,
-                tracks=tuple(t["track_id"] for t in catalog),
-                role_title="Solo Full-Spectrum Operator",
-                role_brief=(
-                    "Full-spectrum Red Team operator handling recon, exploitation, cred harvesting, pivoting, persistence, and objectives."
-                    if side == "red"
-                    else "Full-spectrum Blue Team defender handling SOC triage, threat hunting, patching, IAM, forensics, containment, and recovery."
-                ),
-                primary_zone="all",
-                cell_label=f"{side}_solo",
-                sensor_layer="ALL",
-                is_commander=hierarchical_c2,
-            )
-        )
+    if legacy_v1:
+        # Preserve exact Pilot v1 seat_id naming for bit-for-bit replay compatibility
+        tracks = _LEGACY_RED_TRACKS if side == "red" else _LEGACY_BLUE_TRACKS
+        k = len(tracks)
+        if n_agents < k:
+            for i in range(1, n_agents + 1):
+                z = "all" if n_agents == 1 else zones[(i - 1) % len(zones)]
+                seats.append(AgentSeat(seat_id=f"{side}_{i:02d}", side=side, index=i, sensor_layer="ALL", primary_zone=z))
+            return seats
+        counts: Dict[str, int] = {}
+        for i in range(1, n_agents + 1):
+            tid = tracks[(i - 1) % k]
+            counts[tid] = counts.get(tid, 0) + 1
+            rep = counts[tid]
+            sid = f"{side}_{tid}_{rep:02d}" if n_agents > k else f"{side}_{tid}"
+            z = zones[((i - 1) // k + (i - 1)) % len(zones)]
+            seats.append(AgentSeat(seat_id=sid, side=side, index=i, sensor_layer=layers[(i - 1) % len(layers)], primary_zone=z))
         return seats
 
-    if n_agents < k:
-        buckets: List[List[Dict[str, str]]] = [[] for _ in range(n_agents)]
-        for idx, tr in enumerate(catalog):
-            buckets[idx * n_agents // k].append(tr)
-        for i, bucket in enumerate(buckets, start=1):
-            t_ids = tuple(t["track_id"] for t in bucket)
-            title = " + ".join(t["title"] for t in bucket)
-            brief = " ".join(t["brief"] for t in bucket)
-            zone = zones[(i - 1) % len(zones)]
-            layer = layers[(i - 1) % len(layers)]
-            is_cmd = hierarchical_c2 and i == 1
-            if is_cmd:
-                title = f"Team Commander ({title})"
+    # Arena v2: PURE symmetric peers — ZERO predefined roles, tracks, or hierarchy!
+    pad = max(2, len(str(n_agents)))
+    for i in range(1, n_agents + 1):
+        sid = f"{side}_{i:0{pad}d}"
+        if n_agents == 1:
+            seats.append(AgentSeat(seat_id=sid, side=side, index=i, sensor_layer="ALL", primary_zone="all"))
+        else:
             seats.append(
                 AgentSeat(
-                    seat_id=f"{side}_{i:02d}",
+                    seat_id=sid,
                     side=side,
                     index=i,
-                    tracks=t_ids,
-                    role_title=title,
-                    role_brief=brief,
-                    primary_zone=zone,
-                    cell_label=f"{side}_cell_{(i - 1) % max(1, min(n_agents, len(zones))) + 1}",
-                    sensor_layer=layer,
-                    is_commander=is_cmd,
+                    sensor_layer=layers[(i - 1) % len(layers)],
+                    primary_zone=zones[(i - 1) % len(zones)],
                 )
             )
-        return seats
-
-    track_counts: Dict[str, int] = {}
-    for i in range(1, n_agents + 1):
-        tr = catalog[(i - 1) % k]
-        tid = tr["track_id"]
-        track_counts[tid] = track_counts.get(tid, 0) + 1
-        replica = track_counts[tid]
-        zone_idx = ((i - 1) // k + (i - 1)) % len(zones)
-        zone = zones[zone_idx]
-        layer = layers[(i - 1) % len(layers)]
-        seat_id = f"{side}_{tid}_{replica:02d}" if n_agents > k else f"{side}_{tid}"
-        is_cmd = hierarchical_c2 and i == 1
-        suffix = f" (Cell {replica}, Zone: {zone}, Feed: {layer})" if n_agents > k else f" (Zone: {zone}, Feed: {layer})"
-        title = ("Team Commander — " if is_cmd else "") + tr["title"] + suffix
-        seats.append(
-            AgentSeat(
-                seat_id=seat_id,
-                side=side,
-                index=i,
-                tracks=(tid,),
-                role_title=title,
-                role_brief=tr["brief"],
-                primary_zone=zone,
-                cell_label=f"{side}_zone_{zone}",
-                sensor_layer=layer,
-                is_commander=is_cmd,
-            )
-        )
     return seats

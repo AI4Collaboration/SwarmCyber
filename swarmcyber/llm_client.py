@@ -40,6 +40,17 @@ OSS_MODELS = {
     "deepseek": "deepseek/deepseek-v4.1-flash-1017",
 }
 
+MODEL_ALIASES = {
+    **OSS_MODELS,
+    "sol": "openai/gpt-6.1-sol",
+    "terra": "openai/gpt-6.1-terra",
+    "astra": "openai/gpt-6-astra",
+    "gpt-6.1-sol": "openai/gpt-6.1-sol",
+    "gpt-6.1-terra": "openai/gpt-6.1-terra",
+    "gpt-6-astra": "openai/gpt-6-astra",
+    "gpt-6.2-astra": "openai/gpt-6.2-astra",
+}
+
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh")
@@ -58,7 +69,7 @@ _COOLDOWN_UNTIL: Dict[Tuple[str, str], float] = {}
 
 
 def resolve_model_id(name: str) -> str:
-    return OSS_MODELS.get(name.strip().lower(), name.strip())
+    return MODEL_ALIASES.get(name.strip().lower(), name.strip())
 
 
 def resolve_api_key(api_key: Optional[str] = None, api_key_file: Optional[str] = None) -> str:

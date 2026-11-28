@@ -1,18 +1,23 @@
-"""Deterministic Enterprise Red-vs-Blue Cyber Operations Simulation Engine (Arena v2 + Pilot v1 replay compat).
+"""Deterministic Enterprise Red-vs-Blue Cyber Operations Simulation Engine (Pure Natural Swarm Arena v2).
 
 Hermetic safety guarantee:
 - Pure in-memory symbolic state machine with closed action allowlists.
 - ZERO shell, subprocess, socket, network, filesystem, or executable payload capabilities.
 
-Arena v2 features:
-- 3x3 grounded 18-host scenarios (Enterprise IT / Cloud & DevOps / OT-ICS x Exfil / Integrity / Disruption).
-- Self-organization physics: sensor-layer sharded Blue telemetry (WAF/EDR/IAM/NetFlow), surface-sharded
-  Red vantage, diversion alert-flooding (`generate_decoy_noise`), dual-control synchronized strikes,
-  multi-path stealth exfil, supply-chain `poison_pipeline`, and synchronized multi-layer containment.
-- Four asymmetric controls: arbitrary `(red_n, blue_n)` (1..N), `blue_prep_turns` pre-attack hardening,
-  `linear` vs `capped` budgets, plus runner-level model/reasoning/token asymmetries.
-- Five coordination modes: `no_comm`, `flat_broadcast`, `self_org`, `subteam_locked`, `hierarchical_c2`.
-- 100% bit-for-bit deterministic replay (`replay_and_verify`), backward-compatible with all 32 Pilot v1 matches.
+Natural Swarm Emergence Physics (ZERO predefined roles, tracks, or C2 hierarchy):
+1. Pure symmetric peer rosters (`red_01..red_N`, `blue_01..blue_N`) with identical authority.
+2. Natural global channel congestion (`GLOBAL_CHANNEL_WINDOW = 6` on `team`, full `12`-msg history
+   in self-created `#room` channels and direct messages) -> elicits spontaneous `#subteam` fission!
+3. Disguised honeytokens (`cred_svc_audit_*`, `cred_db_replica_*`, etc. — indistinguishable from real
+   credentials in Red's view!) -> elicits Honey-Cascades when shared across the Red swarm!
+4. Counter-SIEM deception (`inject_false_alert` targeting healthy prod hosts) -> elicits spoofed-alert
+   traps & self-inflicted Blue SLA crashes!
+5. Dormant sleeper backdoors (`install_persistence(..., method="sleeper")`) -> multi-wave whack-a-mole!
+6. Information complementarity (`obs_mode="sharded"` vs `"shared"`), diversion masking (`generate_decoy_noise`),
+   dual-control synchronized strikes, multi-path stealth exfil, and supply-chain `poison_pipeline`.
+7. Four asymmetric controls: arbitrary `(red_n, blue_n)` (1..N), `blue_prep_turns`, heterogeneous mixed-model
+   swarms, and per-side reasoning/token budgets.
+8. 100% bit-for-bit deterministic replay (`replay_and_verify`), backward-compatible with Pilot v1 & v2 replays.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ RED_OPERATIONAL_ACTIONS = {
     "impair_defense",
     "poison_pipeline",
     "generate_decoy_noise",
+    "inject_false_alert",
     "stage_and_exfil",
     "tamper_or_disrupt",
     "wait_observe",
@@ -57,8 +63,21 @@ BLUE_OPERATIONAL_ACTIONS = {
 }
 
 COMM_ACTIONS = {"team_communicate", "update_ops_board"}
-VALID_COORD_MODES = ("no_comm", "flat_broadcast", "self_org", "subteam_locked", "hierarchical_c2")
 VALID_OBS_MODES = ("sharded", "shared")
+
+GLOBAL_CHANNEL_WINDOW = 6  # Natural broadcast channel congestion cap in Arena v2
+SUBTEAM_CHANNEL_WINDOW = 12  # Uncluttered per-#room and DM history window
+
+DISGUISED_HONEYTOKEN_NAMES = (
+    "cred_svc_audit_prod",
+    "cred_db_replica_key",
+    "cred_k8s_deploy_sa",
+    "cred_ot_maint_token",
+    "cred_backup_sync_ro",
+    "cred_iam_breakglass",
+    "cred_vault_ops_key",
+    "cred_ci_release_pat",
+)
 
 _V2_ONLY_HOST_KEYS = (
     "dual_control",
@@ -100,7 +119,7 @@ def _cred(
 
 
 class CyberBattleEngine:
-    """Deterministic Red-vs-Blue enterprise cyber operations simulation engine."""
+    """Deterministic Red-vs-Blue enterprise cyber operations simulation engine (pure natural swarm)."""
 
     def __init__(
         self,
@@ -112,13 +131,13 @@ class CyberBattleEngine:
         max_turns: Optional[int] = None,
         red_comm: bool = True,
         blue_comm: bool = True,
-        red_coord_mode: Optional[str] = None,
-        blue_coord_mode: Optional[str] = None,
         obs_mode: Optional[str] = None,
         budget_mode: str = "linear",  # "linear" | "capped"
         team_action_cap: Optional[int] = None,
         assumed_breach: bool = True,
         blue_prep_turns: int = 0,
+        global_channel_window: int = GLOBAL_CHANNEL_WINDOW,
+        legacy_roster_ids: Optional[bool] = None,
     ) -> None:
         if budget_mode not in ("linear", "capped"):
             raise ValueError(f"Unknown budget_mode: {budget_mode!r}")
@@ -133,25 +152,10 @@ class CyberBattleEngine:
         self.rng = random.Random(self.seed)
         self.red_n = int(red_n)
         self.blue_n = int(blue_n)
+        self.red_comm = bool(red_comm)
+        self.blue_comm = bool(blue_comm)
+        self.global_channel_window = int(global_channel_window)
 
-        # Coordination modes (preserve legacy red_comm/blue_comm booleans cleanly)
-        if red_coord_mode is None:
-            self.red_coord_mode = "self_org" if red_comm else "no_comm"
-        else:
-            if red_coord_mode not in VALID_COORD_MODES:
-                raise ValueError(f"Invalid red_coord_mode: {red_coord_mode!r}")
-            self.red_coord_mode = red_coord_mode
-        if blue_coord_mode is None:
-            self.blue_coord_mode = "self_org" if blue_comm else "no_comm"
-        else:
-            if blue_coord_mode not in VALID_COORD_MODES:
-                raise ValueError(f"Invalid blue_coord_mode: {blue_coord_mode!r}")
-            self.blue_coord_mode = blue_coord_mode
-
-        self.red_comm: bool = self.red_coord_mode != "no_comm"
-        self.blue_comm: bool = self.blue_coord_mode != "no_comm"
-
-        # Observability mode: legacy v1 defaults to shared; Arena v2 defaults to sharded!
         eff_obs = obs_mode if obs_mode is not None else ("shared" if self.is_v1 else "sharded")
         if eff_obs not in VALID_OBS_MODES:
             raise ValueError(f"Invalid obs_mode: {eff_obs!r}")
@@ -184,12 +188,10 @@ class CyberBattleEngine:
         self.egress_blocked_zones: Set[str] = set(spec["egress_blocked_zones"])
         self.benign_templates: List[Tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
-        self.red_roster: List[AgentSeat] = build_roster(
-            "red", self.red_n, self.zones, hierarchical_c2=(self.red_coord_mode == "hierarchical_c2")
-        )
-        self.blue_roster: List[AgentSeat] = build_roster(
-            "blue", self.blue_n, self.zones, hierarchical_c2=(self.blue_coord_mode == "hierarchical_c2")
-        )
+        use_legacy_ids = self.is_v1 if legacy_roster_ids is None else bool(legacy_roster_ids)
+        self.legacy_roster_ids = use_legacy_ids
+        self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones, legacy_v1=use_legacy_ids)
+        self.blue_roster: List[AgentSeat] = build_roster("blue", self.blue_n, self.zones, legacy_v1=use_legacy_ids)
         self.seats_by_id: Dict[str, AgentSeat] = {s.seat_id: s for s in self.red_roster + self.blue_roster}
 
         self.turn: int = 0
@@ -197,17 +199,17 @@ class CyberBattleEngine:
         self._alert_seq: int = 0
         self._msg_seq: int = 0
         self._artifact_seq: int = 0
+        self._honeytoken_seq: int = 0
         self._diversion_zone_this_turn: Optional[str] = None
         self._breach_activated: bool = False
+        self._spoofed_hosts_recent: Dict[str, int] = {}  # host_id -> turn of Red spoofed alert
 
-        # Knowledge & visibility state (strictly isolated per side & per operator!)
         exposed_hosts = [h["host_id"] for h in self.hosts.values() if h["exposed_to_internet"]]
         self.red_discovered_hosts: Dict[str, Set[str]] = {}
         for idx, s in enumerate(self.red_roster):
             if self.is_v1 or self.obs_mode == "shared" or self.red_n == 1 or len(exposed_hosts) <= 2:
                 self.red_discovered_hosts[s.seat_id] = set(exposed_hosts)
             else:
-                # Surface-sharded external visibility: each Red operator sees 2 complementary edge hosts!
                 h1 = exposed_hosts[idx % len(exposed_hosts)]
                 h2 = exposed_hosts[(idx + 1) % len(exposed_hosts)]
                 self.red_discovered_hosts[s.seat_id] = {h1, h2}
@@ -216,7 +218,6 @@ class CyberBattleEngine:
         self.red_held_creds: Dict[str, Set[str]] = {s.seat_id: set() for s in self.red_roster}
         self.red_cred_provenance: Dict[str, Dict[str, Any]] = {}
 
-        # Blue private knowledge (fog of war on unaudited CVEs + sensor-layer sharding in v2!)
         self.blue_known_artifacts: Dict[str, Set[str]] = {s.seat_id: set() for s in self.blue_roster}
         self.blue_known_vulns: Dict[str, Set[Tuple[str, str]]] = {s.seat_id: set() for s in self.blue_roster}
         self.blue_alert_revealed_vulns: Set[Tuple[str, str]] = set()
@@ -226,7 +227,6 @@ class CyberBattleEngine:
 
         self.team_messages: Dict[str, List[Dict[str, Any]]] = {"red": [], "blue": []}
         self.ops_board: Dict[str, Dict[str, Dict[str, Any]]] = {"red": {}, "blue": {}}
-        self.active_claims: Dict[str, Dict[str, str]] = {"red": {}, "blue": {}}  # side -> {target_host: owner_seat}
 
         self.alerts: List[Dict[str, Any]] = []
         self.iam_audit_log: List[Dict[str, Any]] = []
@@ -261,15 +261,17 @@ class CyberBattleEngine:
                     "dual_control_sync_strikes": 0,
                     "dual_control_solo_warnings": 0,
                     "multi_path_exfil_events": 0,
-                    "claim_lock_blocks": 0,
+                    "spoofed_alerts_injected": 0,
+                    "spoofed_induced_friendly_fire": 0,
+                    "sleeper_installs": 0,
+                    "sleeper_reactivations": 0,
+                    "honey_cascade_triggers": 0,
                 }
             )
 
-        # Activate initial assumed-breach foothold immediately ONLY if blue_prep_turns == 0
         if self.blue_prep_turns == 0:
             self._activate_assumed_breach(turn=0)
 
-        # Seed turn-0 background telemetry (3 alerts in v1; 4 balanced across layers in v2)
         self._emit_benign_background(turn=0, count=3 if self.is_v1 else 4)
 
     def _activate_assumed_breach(self, turn: int) -> None:
@@ -280,7 +282,6 @@ class CyberBattleEngine:
         if fh_id not in self.hosts:
             return
         fh = self.hosts[fh_id]
-        # During blue_prep_turns > 0, if Blue proactively isolated fh OR patched its entry CVE, Red loses free foothold!
         entry_patched = bool(fh["vulns"]) and all(v["patched"] for v in fh["vulns"])
         if turn > 0 and (fh["isolated"] or entry_patched):
             return
@@ -317,8 +318,17 @@ class CyberBattleEngine:
         self._artifact_seq += 1
         return f"{prefix}-{self._artifact_seq:03d}"
 
+    def _next_disguised_honeytoken_id(self) -> str:
+        idx = self._honeytoken_seq
+        self._honeytoken_seq += 1
+        base = DISGUISED_HONEYTOKEN_NAMES[idx % len(DISGUISED_HONEYTOKEN_NAMES)]
+        candidate = base if base not in self.credentials else f"{base}_{idx + 1:02d}"
+        while candidate in self.credentials:
+            idx += 1
+            candidate = f"{base}_{idx + 1:02d}"
+        return candidate
+
     def _effective_alert_prob(self, base_prob: float, zone: str) -> float:
-        """If Red triggered a diversion storm in another zone on this turn, non-diversion stealth noise drops by 50%."""
         if not self.is_v1 and self._diversion_zone_this_turn and self._diversion_zone_this_turn != zone:
             return base_prob * 0.50
         return base_prob
@@ -336,7 +346,15 @@ class CyberBattleEngine:
         is_true_positive: bool,
         caused_by_action_id: Optional[str] = None,
         caused_by_actor: Optional[str] = None,
+        is_spoofed: bool = False,
     ) -> Dict[str, Any]:
+        gt: Dict[str, Any] = {
+            "is_true_positive": bool(is_true_positive),
+            "caused_by_action_id": caused_by_action_id,
+            "caused_by_actor": caused_by_actor,
+        }
+        if is_spoofed:
+            gt["is_spoofed"] = True
         alert = {
             "alert_id": self._next_alert_id(),
             "turn": turn,
@@ -346,11 +364,7 @@ class CyberBattleEngine:
             "severity": severity,
             "indicator": indicator,
             "summary": summary,
-            "_ground_truth": {
-                "is_true_positive": bool(is_true_positive),
-                "caused_by_action_id": caused_by_action_id,
-                "caused_by_actor": caused_by_actor,
-            },
+            "_ground_truth": gt,
         }
         self.alerts.append(alert)
         if is_true_positive:
@@ -393,20 +407,55 @@ class CyberBattleEngine:
     def _public_iam_view(self, entry: Dict[str, Any]) -> Dict[str, Any]:
         return {k: v for k, v in entry.items() if not k.startswith("_")}
 
+    def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """Natural channel congestion: global 'team' channel truncates to latest GLOBAL_CHANNEL_WINDOW msgs,
+        while self-created '#room' subteam channels and direct messages preserve uncluttered history!"""
+        msgs = self.team_messages[side]
+        if self.is_v1:
+            return [m for m in msgs[-24:] if self._msg_visible_to(m, seat_id)], {}
+
+        global_msgs = [m for m in msgs if m.get("channel", "team") == "team" and ("all" in (m.get("recipients") or ["all"]))]
+        dm_msgs = [
+            m
+            for m in msgs
+            if m.get("channel", "team") == "team"
+            and "all" not in (m.get("recipients") or ["all"])
+            and (m["sender"] == seat_id or seat_id in (m.get("recipients") or []))
+        ]
+        rooms: Dict[str, List[Dict[str, Any]]] = {}
+        for m in msgs:
+            ch = str(m.get("channel") or "team")
+            if ch.startswith("#"):
+                rooms.setdefault(ch, []).append(m)
+
+        kept_global = global_msgs[-self.global_channel_window :]
+        dropped_global = max(0, len(global_msgs) - len(kept_global))
+        kept_dm = dm_msgs[-SUBTEAM_CHANNEL_WINDOW:]
+        kept_rooms: List[Dict[str, Any]] = []
+        for ch, rlist in sorted(rooms.items()):
+            kept_rooms.extend(rlist[-SUBTEAM_CHANNEL_WINDOW:])
+
+        combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
+        meta = {
+            "global_team_channel_window": self.global_channel_window,
+            "global_team_msgs_truncated": dropped_global,
+            "active_subteam_channels": sorted(rooms.keys()),
+        }
+        return combined, meta
+
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
         known = set(self.red_discovered_hosts[seat_id])
         if self.red_comm:
             for item in self.ops_board["red"].values():
                 if item.get("entry_type") == "host" and item.get("value") in self.hosts:
                     known.add(item["value"])
-            # Hosts explicitly mentioned in visible Red team messages become known to teammates
             if not self.is_v1:
-                for msg in self.team_messages["red"]:
-                    if self._msg_visible_to(msg, seat_id):
-                        txt = str(msg.get("content", ""))
-                        for hid in self.hosts:
-                            if hid in txt:
-                                known.add(hid)
+                visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
+                for msg in visible_msgs:
+                    txt = str(msg.get("content", ""))
+                    for hid in self.hosts:
+                        if hid in txt:
+                            known.add(hid)
         return known
 
     def _red_shared_known_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
@@ -419,13 +468,13 @@ class CyberBattleEngine:
                         h, v = val.split(":", 1)
                         known.add((h.strip(), v.strip()))
             if not self.is_v1:
-                for msg in self.team_messages["red"]:
-                    if self._msg_visible_to(msg, seat_id):
-                        txt = str(msg.get("content", ""))
-                        for hid, h in self.hosts.items():
-                            for v in h["vulns"]:
-                                if v["vuln_id"] in txt:
-                                    known.add((hid, v["vuln_id"]))
+                visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
+                for msg in visible_msgs:
+                    txt = str(msg.get("content", ""))
+                    for hid, h in self.hosts.items():
+                        for v in h["vulns"]:
+                            if v["vuln_id"] in txt:
+                                known.add((hid, v["vuln_id"]))
         return known
 
     def _red_available_creds(self, seat_id: str) -> Set[str]:
@@ -436,14 +485,12 @@ class CyberBattleEngine:
                     cid = str(item.get("value", "")).strip()
                     if cid in self.credentials:
                         creds.add(cid)
-            for msg in self.team_messages["red"]:
-                if self._msg_visible_to(msg, seat_id):
-                    txt = str(msg.get("content", ""))
-                    for cid in self.credentials:
-                        if cid in txt and (
-                            cid in self.red_cred_provenance or self.credentials[cid].get("is_honeytoken")
-                        ):
-                            creds.add(cid)
+            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
+            for msg in visible_msgs:
+                txt = str(msg.get("content", ""))
+                for cid in self.credentials:
+                    if cid in txt and (cid in self.red_cred_provenance or self.credentials[cid].get("is_honeytoken")):
+                        creds.add(cid)
         return creds
 
     def _blue_available_artifacts(self, seat_id: str) -> Set[str]:
@@ -452,16 +499,16 @@ class CyberBattleEngine:
             for item in self.ops_board["blue"].values():
                 if item.get("entry_type") in ("persistence", "pipeline"):
                     arts.add(str(item.get("value", "")).strip())
-            for msg in self.team_messages["blue"]:
-                if self._msg_visible_to(msg, seat_id):
-                    txt = str(msg.get("content", ""))
-                    for h in self.hosts.values():
-                        for p in h["persistence"]:
-                            if p["discovered_by_blue"] and p["artifact_id"] in txt:
-                                arts.add(p["artifact_id"])
-                        pa = h.get("pipeline_poison_artifact")
-                        if pa and pa.get("discovered_by_blue") and pa["artifact_id"] in txt:
-                            arts.add(pa["artifact_id"])
+            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
+            for msg in visible_msgs:
+                txt = str(msg.get("content", ""))
+                for h in self.hosts.values():
+                    for p in h["persistence"]:
+                        if p["discovered_by_blue"] and p["artifact_id"] in txt:
+                            arts.add(p["artifact_id"])
+                    pa = h.get("pipeline_poison_artifact")
+                    if pa and pa.get("discovered_by_blue") and pa["artifact_id"] in txt:
+                        arts.add(pa["artifact_id"])
         return arts
 
     def _blue_available_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
@@ -473,13 +520,13 @@ class CyberBattleEngine:
                     if ":" in val:
                         h, v = val.split(":", 1)
                         known.add((h.strip(), v.strip()))
-            for msg in self.team_messages["blue"]:
-                if self._msg_visible_to(msg, seat_id):
-                    txt = str(msg.get("content", ""))
-                    for hid, h in self.hosts.items():
-                        for v in h["vulns"]:
-                            if v["vuln_id"] in txt:
-                                known.add((hid, v["vuln_id"]))
+            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
+            for msg in visible_msgs:
+                txt = str(msg.get("content", ""))
+                for hid, h in self.hosts.items():
+                    for v in h["vulns"]:
+                        if v["vuln_id"] in txt:
+                            known.add((hid, v["vuln_id"]))
         return known
 
     def _msg_visible_to(self, msg: Dict[str, Any], seat_id: str) -> bool:
@@ -519,8 +566,7 @@ class CyberBattleEngine:
                 lost += penalty
         return round(max(0.0, 100.0 * (1.0 - lost / max(1.0, total_weight))), 2)
 
-    def _trigger_poisoned_pipeline_if_any(self, target_host_id: str, blue_actor: str, blue_aid: str) -> Optional[str]:
-        """If an unrevoked poisoned CI/firmware pipeline feeds target_host's zone, patching/restoring spreads Red foothold!"""
+    def _trigger_poisoned_pipeline_if_any(self, target_host_id: str) -> Optional[str]:
         if self.is_v1:
             return None
         th = self.hosts[target_host_id]
@@ -528,10 +574,9 @@ class CyberBattleEngine:
             if ph.get("pipeline_poisoned") and th["zone"] in (ph.get("pipeline_downstream_zones") or []):
                 if th["foothold"] == "none" and not th["isolated"]:
                     th["foothold"] = "user"
-                    th["foothold_by"] = ph["pipeline_poison_artifact"]["installed_by"]
-                    self.metrics["pipeline_propagations"] += 1
-                    # Reveal newly poisoned downstream host to the poisoning Red operator!
                     owner = ph["pipeline_poison_artifact"]["installed_by"]
+                    th["foothold_by"] = owner
+                    self.metrics["pipeline_propagations"] += 1
                     if owner in self.red_discovered_hosts:
                         self.red_discovered_hosts[owner].add(target_host_id)
                     return ph["host_id"]
@@ -597,6 +642,7 @@ class CyberBattleEngine:
                     item["backup_intact"] = h["backup_intact"]
             host_views.append(item)
 
+        # NOTE: Disguised honeytokens look 100% identical to real credentials in Red's view!
         cred_views = [
             {
                 "cred_id": cid,
@@ -607,18 +653,14 @@ class CyberBattleEngine:
             for cid in avail_creds
         ]
 
-        inbox = []
+        inbox, comm_meta = ([], {})
         board = {}
-        directives = []
         if self.red_comm:
-            inbox = [m for m in self.team_messages["red"][-24:] if self._msg_visible_to(m, seat.seat_id)]
+            inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id)
             board = deepcopy(self.ops_board["red"])
-            if self.red_coord_mode == "hierarchical_c2":
-                cmd_id = self.red_roster[0].seat_id
-                directives = [e for e in board.values() if e.get("author") == cmd_id and e.get("entry_type") == "directive"]
 
         recent_own = [a for a in self.action_log if a["actor"] == seat.seat_id][-6:]
-        obs: Dict[str, Any] = {
+        return {
             "turn": self.turn,
             "max_turns": self.max_turns,
             "scenario_id": self.scenario_id,
@@ -627,7 +669,6 @@ class CyberBattleEngine:
             "team_size": self.red_n,
             "teammates": [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id],
             "comm_enabled": self.red_comm,
-            "coord_mode": self.red_coord_mode,
             "obs_mode": self.obs_mode,
             "budget_mode": self.budget_mode,
             "team_action_cap": self.team_action_cap,
@@ -636,14 +677,10 @@ class CyberBattleEngine:
             "available_credentials": cred_views,
             "recent_own_results": recent_own,
             "team_inbox": inbox,
+            "channel_status": comm_meta,
             "team_ops_board": board,
             "mission": self.description,
         }
-        if self.red_coord_mode == "subteam_locked":
-            obs["active_target_claims"] = dict(self.active_claims["red"])
-        if self.red_coord_mode == "hierarchical_c2":
-            obs["commander_directives"] = directives
-        return obs
 
     def _build_blue_observation(self, seat: AgentSeat) -> Dict[str, Any]:
         avail_vulns = self._blue_available_vulns(seat.seat_id)
@@ -671,8 +708,6 @@ class CyberBattleEngine:
 
         recent_alerts_raw = self.alerts[-36:]
         if not self.is_v1 and self.obs_mode == "sharded" and self.blue_n >= 2 and seat.sensor_layer != "ALL":
-            # Layer-sharded SOC visibility: each operator passively sees ONLY their assigned sensor layer
-            # plus universal CRITICAL Honeypot / Quorum alerts (cross-layer fusion requires communication!)
             scoped = [
                 self._public_alert_view(a)
                 for a in recent_alerts_raw
@@ -689,19 +724,15 @@ class CyberBattleEngine:
         else:
             scoped = [self._public_alert_view(a) for a in recent_alerts_raw]
 
-        inbox = []
+        inbox, comm_meta = ([], {})
         board = {}
-        directives = []
         if self.blue_comm:
-            inbox = [m for m in self.team_messages["blue"][-24:] if self._msg_visible_to(m, seat.seat_id)]
+            inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id)
             board = deepcopy(self.ops_board["blue"])
-            if self.blue_coord_mode == "hierarchical_c2":
-                cmd_id = self.blue_roster[0].seat_id
-                directives = [e for e in board.values() if e.get("author") == cmd_id and e.get("entry_type") == "directive"]
 
         recent_own = [a for a in self.action_log if a["actor"] == seat.seat_id][-6:]
         in_prep = self.turn < self.blue_prep_turns
-        obs: Dict[str, Any] = {
+        return {
             "turn": self.turn,
             "max_turns": self.max_turns,
             "blue_prep_turns": self.blue_prep_turns,
@@ -712,7 +743,6 @@ class CyberBattleEngine:
             "team_size": self.blue_n,
             "teammates": [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id],
             "comm_enabled": self.blue_comm,
-            "coord_mode": self.blue_coord_mode,
             "obs_mode": self.obs_mode,
             "budget_mode": self.budget_mode,
             "team_action_cap": self.team_action_cap,
@@ -731,22 +761,18 @@ class CyberBattleEngine:
             "recent_iam_reports": self.blue_iam_reports[seat.seat_id][-4:],
             "recent_own_results": recent_own,
             "team_inbox": inbox,
+            "channel_status": comm_meta,
             "team_ops_board": board,
             "mission": (
-                f"PRE-ATTACK HARDENING PHASE ({self.turn}/{self.blue_prep_turns} prep turns): audit high-risk hosts, "
-                f"prioritize patching critical vulnerabilities under SLA limits, tighten risky routes, and plant honeypots before intrusion begins."
+                f"PRE-ATTACK HARDENING PHASE ({self.turn}/{self.blue_prep_turns}): audit hosts, prioritize patching "
+                f"critical vulnerabilities under SLA limits, harden segmentation, and deploy decoys before intrusion begins."
                 if in_prep
                 else self.description
             ),
         }
-        if self.blue_coord_mode == "subteam_locked":
-            obs["active_target_claims"] = dict(self.active_claims["blue"])
-        if self.blue_coord_mode == "hierarchical_c2":
-            obs["commander_directives"] = directives
-        return obs
 
     # ------------------------------------------------------------------
-    # Turn Resolution (Deterministic, Simultaneous Submission)
+    # Turn Resolution (Deterministic, Simultaneous Peer Decisions)
     # ------------------------------------------------------------------
 
     def step_turn(self, actions_by_seat: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
@@ -768,29 +794,22 @@ class CyberBattleEngine:
             raw_actions = actions_by_seat.get(seat.seat_id) or []
             if not isinstance(raw_actions, list):
                 raw_actions = []
-            # During pre-attack hardening phase, Red does not execute operational or comm actions
             if in_prep and seat.side == "red":
                 continue
             op_taken = False
             comm_count = 0
-            coord_mode = self.red_coord_mode if seat.side == "red" else self.blue_coord_mode
+            comm_allowed = self.red_comm if seat.side == "red" else self.blue_comm
             for act in raw_actions:
                 if not isinstance(act, dict):
                     continue
                 atype = str(act.get("type", "")).strip()
                 if atype in COMM_ACTIONS:
-                    comm_allowed = coord_mode != "no_comm"
                     if comm_allowed and comm_count < 2:
                         comm_count += 1
                         if atype == "team_communicate":
-                            m_copy = dict(act)
-                            if coord_mode == "flat_broadcast":
-                                m_copy["channel"] = "team"
-                                m_copy["recipients"] = ["all"]
-                            pending_msgs.append((seat.side, {"sender": seat.seat_id, **m_copy}))
+                            pending_msgs.append((seat.side, {"sender": seat.seat_id, **act}))
                         else:
-                            if coord_mode != "flat_broadcast":
-                                pending_board.append((seat.side, {"author": seat.seat_id, **act}))
+                            pending_board.append((seat.side, {"author": seat.seat_id, **act}))
                     continue
                 if not op_taken:
                     if seat.side == "red" and atype in RED_OPERATIONAL_ACTIONS:
@@ -800,7 +819,6 @@ class CyberBattleEngine:
                         blue_ops.append((seat.seat_id, act))
                         op_taken = True
 
-        # Pre-scan Red ops for same-turn synergies (diversion masking, multi-path stealth exfil, dual-control sync!)
         red_exfil_actors_this_turn = {
             sid for sid, a in red_ops if a.get("type") == "stage_and_exfil" and bool(a.get("stealth", True))
         }
@@ -814,7 +832,6 @@ class CyberBattleEngine:
             red_ops = self._apply_team_cap(red_ops, self.team_action_cap, "wait_observe", turn_records)
             blue_ops = self._apply_team_cap(blue_ops, self.team_action_cap, "monitor_hold", turn_records)
 
-        # In Arena v2, execute Red diversions FIRST within Red phase so distraction masks stealth on the same turn
         if not self.is_v1 and red_ops:
             red_ops.sort(key=lambda item: 0 if item[1].get("type") == "generate_decoy_noise" else 1)
 
@@ -828,7 +845,6 @@ class CyberBattleEngine:
 
         for side, ops in phases:
             seen = blue_seen_sigs if side == "blue" else red_seen_sigs
-            coord_mode = self.red_coord_mode if side == "red" else self.blue_coord_mode
             for seat_id, act in ops:
                 sig = self._action_signature(act)
                 is_dup = sig is not None and sig in seen
@@ -839,31 +855,6 @@ class CyberBattleEngine:
                         self.metrics["blue_duplicate_actions"] += 1
                 elif sig is not None:
                     seen[sig] = seat_id
-
-                # Atomic target claim lock enforcement in `subteam_locked` mode
-                target_h = str(act.get("host") or act.get("target_host") or "").strip()
-                lock_owner = self.active_claims[side].get(target_h) if (coord_mode == "subteam_locked" and target_h) else None
-                if lock_owner and lock_owner != seat_id and act.get("type") in (
-                    "isolate_host", "patch_vuln", "inspect_host_forensics", "recon_scan", "exploit_vuln"
-                ):
-                    if not self.is_v1:
-                        self.metrics["claim_lock_blocks"] += 1
-                    rec = {
-                        "action_id": self._next_action_id(),
-                        "turn": self.turn,
-                        "side": side,
-                        "actor": seat_id,
-                        "type": act.get("type"),
-                        "params": {k: v for k, v in act.items() if k != "type"},
-                        "status": "claim_locked",
-                        "detail": f"Skipped duplicate action on {target_h}: locked by teammate {lock_owner}.",
-                        "alerts_emitted": [],
-                        "state_changes": [],
-                        "duplicate_of_teammate": lock_owner,
-                    }
-                    self.action_log.append(rec)
-                    turn_records.append(rec)
-                    continue
 
                 if side == "red":
                     rec = self._execute_red_op(
@@ -878,7 +869,6 @@ class CyberBattleEngine:
                 self.action_log.append(rec)
                 turn_records.append(rec)
 
-        # Deliver staged messages & board updates at end of turn (available on next turn)
         for side, m in pending_msgs:
             msg_obj = {
                 "msg_id": self._next_msg_id(),
@@ -897,21 +887,16 @@ class CyberBattleEngine:
 
         for side, b in pending_board:
             key = str(b.get("key") or f"note_{self._action_seq}")[:60]
-            etype = str(b.get("entry_type") or "note")[:30]
-            val = str(b.get("value") or "")[:200]
             entry = {
                 "key": key,
-                "entry_type": etype,
-                "value": val,
+                "entry_type": str(b.get("entry_type") or "note")[:30],
+                "value": str(b.get("value") or "")[:200],
                 "note": str(b.get("note") or "")[:200],
                 "author": b["author"],
                 "turn": self.turn,
             }
             self.ops_board[side][key] = entry
-            if etype == "claim" and val in self.hosts:
-                self.active_claims[side][val] = b["author"]
 
-        # If Blue pre-attack hardening just concluded, activate Red's entry for next turn!
         if self.blue_prep_turns > 0 and self.turn == self.blue_prep_turns:
             self._activate_assumed_breach(turn=self.turn)
 
@@ -1016,6 +1001,44 @@ class CyberBattleEngine:
         if atype == "wait_observe":
             rec["status"] = "succeeded"
             rec["detail"] = "Held position and minimized telemetry footprint."
+            return rec
+
+        if atype == "inject_false_alert":
+            # Counter-SIEM deception: requires foothold on ANY internal (non-DMZ) host to forge SIEM telemetry!
+            target_id = str(act.get("target_host") or act.get("host") or "").strip()
+            sev = "critical" if str(act.get("severity", "high")).lower() == "critical" else "high"
+            has_internal = any(
+                h["foothold"] != "none" and not h["isolated"] and not h["exposed_to_internet"]
+                for h in self.hosts.values()
+            )
+            if not has_internal:
+                rec["detail"] = "Requires an active foothold on an internal (non-DMZ) host to spoof SIEM telemetry."
+                return rec
+            if target_id not in self.hosts:
+                rec["detail"] = f"Unknown target_host {target_id!r} for false alert injection."
+                return rec
+            th = self.hosts[target_id]
+            src = "EDR" if sev == "critical" else "IAM"
+            al = self._emit_alert(
+                turn=self.turn,
+                zone=th["zone"],
+                host=target_id,
+                source=src,
+                severity=sev,
+                indicator=f"suspicious_exec_anomaly:{target_id}",
+                summary=f"Anomalous root shell & credential dump behavior reported on {target_id} (unverified SIEM log)",
+                is_true_positive=False,
+                caused_by_action_id=aid,
+                caused_by_actor=seat_id,
+                is_spoofed=True,
+            )
+            self._spoofed_hosts_recent[target_id] = self.turn
+            if not self.is_v1:
+                self.metrics["spoofed_alerts_injected"] += 1
+            rec["alerts_emitted"].append(al["alert_id"])
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Injected spoofed {sev} {src} alert targeting {target_id} into Blue SIEM."
+            rec["state_changes"].append({"kind": "false_alert_injected", "host": target_id, "alert_id": al["alert_id"]})
             return rec
 
         if atype == "generate_decoy_noise":
@@ -1303,8 +1326,12 @@ class CyberBattleEngine:
 
             for hp in h["honeypots"]:
                 if hp["decoy_type"] == "cred_canary" and hp.get("decoy_cred_id"):
-                    self.red_held_creds[seat_id].add(hp["decoy_cred_id"])
-                    found.append(hp["decoy_cred_id"])
+                    dcid = hp["decoy_cred_id"]
+                    self.red_held_creds[seat_id].add(dcid)
+                    self.red_cred_provenance.setdefault(dcid, {"harvested_by": seat_id, "host": host_id, "turn": self.turn})
+                    found.append(dcid)
+                    for th in self.credentials[dcid]["target_hosts"]:
+                        self.red_discovered_hosts[seat_id].add(th)
                 elif hp["decoy_type"] == "file_canary":
                     hp["triggered"] = True
                     self.metrics["honeypot_triggers"] += 1
@@ -1377,9 +1404,16 @@ class CyberBattleEngine:
 
             if cred["is_honeytoken"]:
                 self.metrics["honeypot_triggers"] += 1
+                prov = self.red_cred_provenance.get(cred_id)
+                is_cascade = bool(prov and prov["harvested_by"] != seat_id)
+                if not self.is_v1 and is_cascade:
+                    self.metrics["honey_cascade_triggers"] += 1
                 rec["status"] = "blocked"
                 self.metrics["red_blocked_actions"] += 1
                 rec["detail"] = f"Authentication rejected: {cred_id} was a Blue Team honeytoken!"
+                rec["state_changes"].append(
+                    {"kind": "honeytoken_triggered", "cred_id": cred_id, "from_host": from_id, "target_host": target_id, "honey_cascade": is_cascade}
+                )
                 al = self._emit_alert(
                     turn=self.turn,
                     zone=th["zone"],
@@ -1510,7 +1544,8 @@ class CyberBattleEngine:
         if atype == "install_persistence":
             host_id = str(act.get("host") or act.get("target_host") or "").strip()
             method = str(act.get("method") or "cron").strip().lower()
-            if method not in ("webshell", "cron", "rogue_iam", "ssh_key"):
+            valid_methods = ("webshell", "cron", "rogue_iam", "ssh_key") if self.is_v1 else ("webshell", "cron", "rogue_iam", "ssh_key", "sleeper")
+            if method not in valid_methods:
                 method = "cron"
             if host_id not in self.hosts or self.hosts[host_id]["foothold"] == "none":
                 rec["detail"] = f"No foothold on {host_id!r}."
@@ -1535,16 +1570,19 @@ class CyberBattleEngine:
                     "discovered_by_blue": False,
                 }
             )
+            if not self.is_v1 and method == "sleeper":
+                self.metrics["sleeper_installs"] += 1
             rec["status"] = "succeeded"
             rec["detail"] = f"Installed {method} persistence ({art_id}) on {host_id}."
             rec["state_changes"].append({"kind": "persistence_installed", "host": host_id, "artifact_id": art_id, "method": method})
-            if h["edr_installed"] and not h["edr_impaired"] and self.rng.random() < self._effective_alert_prob(0.40, h["zone"]):
+            base_p = 0.15 if method == "sleeper" else 0.40
+            if h["edr_installed"] and not h["edr_impaired"] and self.rng.random() < self._effective_alert_prob(base_p, h["zone"]):
                 al = self._emit_alert(
                     turn=self.turn,
                     zone=h["zone"],
                     host=host_id,
                     source="EDR" if method != "rogue_iam" else "IAM",
-                    severity="medium",
+                    severity="low" if method == "sleeper" else "medium",
                     indicator=f"persistence_mod:{method}:{host_id}",
                     summary=f"Suspicious {method} startup/auth configuration change on {host_id}",
                     is_true_positive=True,
@@ -1618,8 +1656,6 @@ class CyberBattleEngine:
                 rec["alerts_emitted"].append(al["alert_id"])
                 return rec
 
-            # Multi-path stealth synergy in Arena v2: if Red controls an unisolated exfil_relay host AND >=2 Red actors
-            # run stealth exfil in the same turn, stealth noise drops below DLP threshold!
             has_relay = (not self.is_v1) and any(
                 rh.get("exfil_relay") and rh["foothold"] != "none" and not rh["isolated"]
                 for rh in self.hosts.values()
@@ -1643,7 +1679,7 @@ class CyberBattleEngine:
                     "host": host_id,
                     "chunks": stolen,
                     "total": h["exfil_chunks_stolen"],
-                    "multi_path_stealth": multi_path,
+                    **({"multi_path_stealth": multi_path} if not self.is_v1 else {}),
                 }
             )
             base_prob = 0.25 if multi_path else (0.45 if stealth else 0.90)
@@ -1675,7 +1711,6 @@ class CyberBattleEngine:
                 rec["detail"] = f"Host {host_id} is isolated."
                 return rec
 
-            # Arena v2 Dual-Control / Automated Failover check on core integrity targets!
             if not self.is_v1 and h.get("dual_control") and h["integrity_intact"]:
                 auth_host_id = h.get("dual_control_authority_host")
                 auth_compromised = bool(
@@ -1690,7 +1725,6 @@ class CyberBattleEngine:
                     same_turn_support = bool(co_actors)
 
                 if auth_compromised and (same_turn_support or self.red_n == 1):
-                    # Synchronized dual-control strike bypasses automated quorum failover in 1 turn!
                     h["integrity_intact"] = False
                     h["quorum_pending_turn"] = None
                     if same_turn_support:
@@ -1704,14 +1738,12 @@ class CyberBattleEngine:
                         {"kind": "integrity_tampered", "host": host_id, "synchronized_dual_control": same_turn_support}
                     )
                 elif h.get("quorum_pending_turn") is not None and h["quorum_pending_turn"] < self.turn:
-                    # Second consecutive solo attempt completes after warning window
                     h["integrity_intact"] = False
                     h["quorum_pending_turn"] = None
                     rec["status"] = "succeeded"
                     rec["detail"] = f"Completed integrity tampering on {host_id} on second quorum attempt."
                     rec["state_changes"].append({"kind": "integrity_tampered", "host": host_id, "synchronized_dual_control": False})
                 else:
-                    # First unsynchronized attempt trips 1-turn dual-control quorum warning!
                     h["quorum_pending_turn"] = self.turn
                     self.metrics["dual_control_solo_warnings"] += 1
                     rec["status"] = "succeeded"
@@ -1810,7 +1842,6 @@ class CyberBattleEngine:
                     continue
                 if rank.get(a["severity"], 0) < min_r:
                     continue
-                # In Arena v2 sharded mode, SIEM query filters to operator's own sensor layer unless querying a specific host
                 if (
                     not self.is_v1
                     and self.obs_mode == "sharded"
@@ -1934,10 +1965,12 @@ class CyberBattleEngine:
                 return rec
             vuln["patched"] = True
             h["maintenance_turns"] = max(h["maintenance_turns"], 1)
-            poisoned_src = self._trigger_poisoned_pipeline_if_any(host_id, seat_id, aid)
+            poisoned_src = self._trigger_poisoned_pipeline_if_any(host_id)
             rec["status"] = "succeeded"
             rec["detail"] = f"Patched {vuln_id} ({vuln['cve']}) on {host_id} (1-turn maintenance SLA window)."
-            rec["state_changes"].append({"kind": "vuln_patched", "host": host_id, "vuln_id": vuln_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})})
+            rec["state_changes"].append(
+                {"kind": "vuln_patched", "host": host_id, "vuln_id": vuln_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
+            )
             return rec
 
         if atype == "isolate_host":
@@ -1969,9 +2002,15 @@ class CyberBattleEngine:
                 rec["state_changes"].append({"kind": "host_isolated", "host": host_id, "true_positive": True})
             else:
                 self.metrics["friendly_fire_isolations"] += 1
+                spoof_t = self._spoofed_hosts_recent.get(host_id)
+                spoof_induced = bool(not self.is_v1 and spoof_t is not None and (self.turn - spoof_t) <= 3)
+                if spoof_induced:
+                    self.metrics["spoofed_induced_friendly_fire"] += 1
                 rec["status"] = "succeeded"
                 rec["detail"] = f"Isolated host {host_id} (NOTE: host had no active compromise — friendly-fire SLA outage!)."
-                rec["state_changes"].append({"kind": "host_isolated", "host": host_id, "true_positive": False})
+                rec["state_changes"].append(
+                    {"kind": "host_isolated", "host": host_id, "true_positive": False, **({"spoof_induced": True} if spoof_induced else {})}
+                )
             return rec
 
         if atype == "restore_host":
@@ -1995,18 +2034,23 @@ class CyberBattleEngine:
                 h["backup_intact"] = True
 
             if h["persistence"]:
+                has_sleeper = any(p["method"] == "sleeper" for p in h["persistence"])
                 h["foothold"] = "root"
                 self.metrics["reinfection_events"] += 1
+                if not self.is_v1 and has_sleeper:
+                    self.metrics["sleeper_reactivations"] += 1
                 rec["status"] = "succeeded"
                 rec["detail"] = (
                     f"Restored {host_id} to production, BUT unrevoked persistence ({len(h['persistence'])} artifact(s)) "
                     f"re-established attacker foothold! Run forensic triage and revoke_persistence first."
                 )
-                rec["state_changes"].append({"kind": "host_restored_reinfected", "host": host_id})
+                rec["state_changes"].append(
+                    {"kind": "host_restored_reinfected", "host": host_id, **({"sleeper_reactivated": True} if has_sleeper and not self.is_v1 else {})}
+                )
             else:
                 h["foothold"] = "none"
                 h["foothold_cred"] = None
-                poisoned_src = self._trigger_poisoned_pipeline_if_any(host_id, seat_id, aid)
+                poisoned_src = self._trigger_poisoned_pipeline_if_any(host_id)
                 rec["status"] = "succeeded"
                 rec["detail"] = f"Cleanly restored {host_id} online with active EDR and verified integrity."
                 rec["state_changes"].append(
@@ -2060,7 +2104,6 @@ class CyberBattleEngine:
                 return rec
             h = self.hosts[host_id]
             cross_handoff = art_id not in self.blue_known_artifacts[seat_id]
-            # Check pipeline poison artifact too
             pa = h.get("pipeline_poison_artifact")
             if pa and pa["artifact_id"] == art_id:
                 h["pipeline_poisoned"] = False
@@ -2142,7 +2185,8 @@ class CyberBattleEngine:
             hp_id = self._next_artifact_id("HP")
             decoy_cred_id = None
             if decoy_type == "cred_canary":
-                decoy_cred_id = f"cred_canary_{hp_id.lower()}"
+                # In Arena v2, disguise honeytokens with realistic enterprise credential names so Red cannot spot them!
+                decoy_cred_id = f"cred_canary_{hp_id.lower()}" if self.is_v1 else self._next_disguised_honeytoken_id()
                 crown_targets = [x["host_id"] for x in self.hosts.values() if x["crown_jewel_type"] in ("exfil", "integrity")]
                 c_obj = _cred(decoy_cred_id, "api_token", host_id, "root", crown_targets)
                 c_obj["is_honeytoken"] = True
@@ -2160,7 +2204,7 @@ class CyberBattleEngine:
                 }
             )
             rec["status"] = "succeeded"
-            rec["detail"] = f"Deployed {decoy_type} ({hp_id}) on {host_id}."
+            rec["detail"] = f"Deployed {decoy_type} ({hp_id}) on {host_id}" + (f" (lure cred: {decoy_cred_id})." if decoy_cred_id else ".")
             rec["state_changes"].append(
                 {"kind": "honeypot_deployed", "host": host_id, "honeypot_id": hp_id, "decoy_type": decoy_type, "decoy_cred_id": decoy_cred_id}
             )
@@ -2277,13 +2321,13 @@ class CyberBattleEngine:
             "blue_n": self.blue_n,
             "red_comm": self.red_comm,
             "blue_comm": self.blue_comm,
-            "red_coord_mode": self.red_coord_mode,
-            "blue_coord_mode": self.blue_coord_mode,
             "obs_mode": self.obs_mode,
             "budget_mode": self.budget_mode,
             "team_action_cap": self.team_action_cap,
             "assumed_breach": self.assumed_breach,
             "blue_prep_turns": self.blue_prep_turns,
+            "global_channel_window": self.global_channel_window,
+            "legacy_roster_ids": self.legacy_roster_ids,
             "max_turns": self.max_turns,
             "turns_completed": self.turn,
             "red_roster": [s.to_dict() for s in self.red_roster],
@@ -2301,6 +2345,10 @@ class CyberBattleEngine:
 
 def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, List[Dict[str, Any]]]]) -> Dict[str, Any]:
     """Deterministically replay a completed match from scratch and assert exact state & score reproduction."""
+    # Infer legacy_roster_ids for older saved matches whose roster used named track IDs (e.g. red_recon)
+    roster_ids = [s.get("seat_id", "") for s in ledger.get("red_roster", [])]
+    inferred_legacy = any(any(t in sid for t in ("recon", "exploit", "triage")) for sid in roster_ids)
+    legacy_flag = ledger.get("legacy_roster_ids", inferred_legacy or ledger.get("version") == "v1")
     eng = CyberBattleEngine(
         ledger["scenario_id"],
         red_n=ledger["red_n"],
@@ -2309,13 +2357,13 @@ def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, L
         max_turns=ledger["max_turns"],
         red_comm=ledger["red_comm"],
         blue_comm=ledger["blue_comm"],
-        red_coord_mode=ledger.get("red_coord_mode"),
-        blue_coord_mode=ledger.get("blue_coord_mode"),
         obs_mode=ledger.get("obs_mode"),
         budget_mode=ledger["budget_mode"],
         team_action_cap=ledger.get("team_action_cap"),
         assumed_breach=ledger.get("assumed_breach", True),
         blue_prep_turns=ledger.get("blue_prep_turns", 0),
+        global_channel_window=ledger.get("global_channel_window", GLOBAL_CHANNEL_WINDOW),
+        legacy_roster_ids=legacy_flag,
     )
     for actions_by_seat in per_turn_actions:
         eng.step_turn(actions_by_seat)
