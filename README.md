@@ -1,6 +1,6 @@
 # SwarmCyber: Evaluating Scalable AI Swarm Organizations in Cyber Combat
 
-**When can a large swarm of weaker open-weight AI attackers break through fewer, stronger frontier AI defenders—and how does flat self-organization compare against a single context-bounded ruler or a multi-tier command hierarchy?**
+**When can a large swarm of weaker open-weight AI attackers break through fewer, stronger frontier AI defenders—and how does flat self-organization compare against a single context-bounded ruler or a multi-tier command hierarchy as teams scale from 1 to 32+?**
 
 SwarmCyber is a safe, zero-dependency Python arena for adversarial Red-vs-Blue cyber combat at arbitrary team sizes (`1v1` to `32v32+`, asymmetric `R ≠ B`), with 100% lossless bit-for-bit deterministic replay. ([Research Core & Plan](docs/paper-plan.md))
 
@@ -32,21 +32,24 @@ Implemented in `swarmcyber/battle/org_structures.py` and empirically verified up
 - **Controls:** Arbitrary `(red_n, blue_n)`, heterogeneous mixes (`--red-mix "kimi:1,glm:15"`), independent `--red-org` / `--blue-org`, `blue_prep_turns`, per-side `reasoning_effort`, hard `token_budget` caps, and `sharded` vs. `shared` observability.
 - **Safety:** Pure in-memory JSON state machine—**zero shell, zero code execution, zero sockets/network, zero real exploit payloads** (enforced by automated AST audit in `tests/test_battle_engine.py`).
 
-## 4. Verified Empirical Findings (58 / 58 Replay-Verified Matches)
+## 4. Verified Empirical Findings (92 / 92 Replay-Verified Matches)
 
-- **Controlled 3 × 3 Matrix & Frontier Defender Cliff (`results/frontier_vs_oss/`, 31 / 31 verified, `16` OSS Red `low` vs `2` Frontier Blue `high`, `prep=0`):**
-  - Holding **identical `GPT-6.1-Sol B=2 high`** across all 9 cells: **Cloud & DevOps suffered 3/3 complete triple-crown-jewel collapses (`97.2 / 97.8 / 97.4`, mean `97.5`)**, **OT / ICS averaged `65.4`** (`97.5 / 42.1 / 56.6`), and **Enterprise IT averaged `51.1`** (`75.2 / 49.7 / 28.5`).
-  - Upgrading Blue from `GPT-6.1-Sol` to **`GPT-6.2-Astra`** created a **`-38` to `-82` Red-point capability cliff** across both Cloud (`97.8 → 22.2`) and OT (`97.5 → 15.9`, `42.1 → 4.2`, `56.6 → 0.0`).
-  - Pre-hardening (`prep=3`) and token parity (`180k` cap) flipped `Sol`'s Cloud `97.8` collapse into full holds (`Red 12.8 / 8.6`, `Blue 97.2 / 96.0`). All 4 frontier models passed on Blue while being blocked (`HTTP 403`) on Red.
-- **Offense vs. Defense Asymmetry Across `independent` / `flat` / `ruler` / `hierarchy` (`results/org_compare/`, 19 / 19 verified; `results/natural_swarm/`, 8 / 8 verified):**
-  - **Red Offense (`it_exfil_pii` vs `Sol B=2`):** Homogeneous swarms win with `hierarchy` (`16 GLM`: `36.9` vs `flat 7.7`; `16 Kimi`: `76.1 / Blue 55.6`, cutting dupes `-73%` from `139 → 38`); heterogeneous mixes win with 1-hop `ruler` (`4 Kimi+12 GLM`: `67.0, 100% Exfil` vs `hierarchy 26.7` & `flat 34.6`; `1 Kimi+15 GLM`: restores `WIPE` & `46` handoffs).
-  - **Blue Defense (`16v16` vs `16 DeepSeek` on `cloud_integrity_cicd`):** Weak Blue (`16 GLM`) wins with **`flat` (`Blue 94.0`, highest cross-layer fusion `XL=35`, live Honey-Cascade)** while `hierarchy` collapses (`Blue 65.2, 100% Exfil + TMP, XL=18`) due to delayed weak-middle-layer sensor fusion! Strong Blue (`16 Kimi`) shuts Red out under `independent` (`Blue 97.9`) and `hierarchy` (`Blue 94.1, lowest dupes 41`), while single-bottleneck `ruler` collapses (`Blue 53.7, Red 96.7, 100% Exfil + TMP + WIPE`).
+- **Two-Sided Scaling Curves (`results/scaling/`, 34 / 34 verified):**
+  - **Red scaling (`R = 1 → 32` vs `2 × GPT-6.1-Sol high`):** Sharp phase transition at **`R = 8 → 16`** (`R:B = 4:1 → 8:1`) on both IT (`Kimi`: `5.8 → 16.7 → 33.8 → 25.2 → 75.2 → 76.7`) and Cloud (`DeepSeek`: `4.7 → 25.3 → 27.1 → 35.4 → 97.8 → 74.8`), whereas weak `GLM` hits a capability ceiling even at `R = 32` (`26.7`, `0%` Exfil).
+  - **Blue scaling (`B = 1 → 32` vs `16 DeepSeek Red` on Cloud):** Reveals an **under-staffed sharded-SOC valley at `B = 2`** (`Sol`: `B=1` Red `26.5` → `B=2` Red `97.8` → `B=4` Red `13.5` → `B=8` Red `5.9` / Blue `98.6`; same valley on `GLM`: `57.0 → 86.4 → 57.3 → 21.1`), a sharp defense phase transition at `B = 4 → 8`, and **over-scaling collapse of `32 Kimi Blue` under `flat` (`Red 56.8, Blue 76.2, Bdup 226`)**.
+  - **`N = 32` Offense-vs-Defense Org Divergence:** At `N = 32`, `ruler` & `hierarchy` cut live Red tokens by **42–56%** vs `flat` (`1.5M–2.0M` vs `3.0M–3.5M`). On **`N = 32` Red offense**, `flat` beats depth-3 `hierarchy` & `ruler` (`32 Kimi`: `76.7` vs `34.0` / `14.0`); on **`N = 32` Blue defense**, **`hierarchy` dominates both `flat` and `ruler`**, rescuing `32 Kimi` from `56.8 → 6.6` and holding `32 GLM` to `Red 6.4 / Blue 94.6` (`Bdup` cut `-32%` to `-42%`).
+- **Controlled 3 × 3 Matrix & Frontier Defender Cliff (`results/frontier_vs_oss/`, 31 / 31 verified):**
+  - Under identical `GPT-6.1-Sol B=2 high, prep=0`: **Cloud & DevOps suffered 3/3 complete triple-crown-jewel collapses (`97.2 / 97.8 / 97.4`, mean `97.5`)**, **OT / ICS averaged `65.4`**, and **Enterprise IT averaged `51.1`**.
+  - Upgrading Blue to **`GPT-6.2-Astra`** yielded a **`-38` to `-82` Red-point cliff** across Cloud (`97.8 → 22.2`) and OT (`97.5 → 15.9`, `42.1 → 4.2`, `56.6 → 0.0`). Pre-hardening (`prep=3`) and token parity (`180k` cap) flipped `Sol`'s Cloud `97.8` collapse into full holds (`Red 12.8 / 8.6`).
+- **Red & Blue Org Matrix at `N = 16` (`results/org_compare/`, 19 / 19 verified; `results/natural_swarm/`, 8 / 8 verified):**
+  - On `N = 16` Red offense: `hierarchy` wins homogeneous swarms (`16 GLM`: `36.9` vs `flat 7.7`; `16 Kimi`: `76.1 / Blue 55.6`, `-73%` dupes `139 → 38`), while 1-hop `ruler` solves `hierarchy`'s weak middle-layer bottleneck on mixed swarms (`4 Kimi+12 GLM`: `67.0` vs `26.7`). On `N = 16` Blue defense: `flat` wins weak `16 GLM` (`Blue 94.0, XL=35` vs `hierarchy 65.2`), while `hierarchy` (`Blue 94.1`) & `independent` (`97.9`) shut out Red on strong `16 Kimi` (`ruler` collapses to `Blue 53.7`).
 
 ```bash
 python3 -m unittest discover -s tests -v                                  # 18 unit + O(1) context + AST safety tests
+python3 -m swarmcyber.battle.verify_all --root-dir results/scaling       # 34/34 two-sided scaling replay
 python3 -m swarmcyber.battle.verify_all --root-dir results/frontier_vs_oss # 31/31 Frontier vs OSS replay
-python3 -m swarmcyber.battle.verify_all --root-dir results/org_compare     # 19/19 Red & Blue org comparison replay
-python3 -m swarmcyber.battle.verify_all --root-dir results/natural_swarm   # 8/8 OSS natural swarm replay
+python3 -m swarmcyber.battle.verify_all --root-dir results/org_compare   # 19/19 Red & Blue org comparison replay
+python3 -m swarmcyber.battle.verify_all --root-dir results/natural_swarm # 8/8 OSS natural swarm replay
 ```
 
 Prior simulator survey: [docs/environment-survey.md](docs/environment-survey.md).

@@ -144,9 +144,48 @@ def build_controlled_3x3_and_blue_org_suite() -> List[Dict[str, Any]]:
     ]
 
 
+def build_two_sided_scaling_suite() -> List[Dict[str, Any]]:
+    """34 controlled matches completing full two-sided scaling (1, 2, 4, 8, 16, 32) on BOTH Red and Blue,
+    plus N=32 organization comparisons (`flat` vs `ruler` vs `hierarchy`) on both offense and defense.
+    """
+    jobs: List[Dict[str, Any]] = []
+
+    # --- BLOCK 1: RED-SIDE SCALING (R in {1,2,4,8,16,32} vs fixed B=2 Frontier GPT-6.1-Sol high) ---
+    # 1A: Kimi Red on Enterprise IT (`it_exfil_pii`; R=16 already verified in results/frontier_vs_oss/)
+    for r_n in (1, 2, 4, 8, 32):
+        jobs.append(dict(match_id=f"scaleR__it_exfil__kimi_R{r_n}_vs_sol_B2__flat", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42))
+    # 1B: DeepSeek Red on Cloud/DevOps (`cloud_integrity_cicd`; R=16 already verified in results/frontier_vs_oss/)
+    for r_n in (1, 2, 4, 8, 32):
+        jobs.append(dict(match_id=f"scaleR__cloud_int__deepseek_R{r_n}_vs_sol_B2__flat", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=101))
+    # 1C: GLM Weak Red on Enterprise IT (`it_exfil_pii`; R=1,4,16 already verified in results/frontier_vs_oss/)
+    for r_n in (2, 8, 32):
+        jobs.append(dict(match_id=f"scaleR__it_exfil__glm_R{r_n}_vs_sol_B2__flat", scenario_id="it_exfil_pii", red_model="glm", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42))
+    # 1D: Scale-32 Red Org Comparison (`ruler` & `hierarchy` at R=32 for GLM & Kimi; `flat` is in 1A/1C)
+    for r_mdl in ("glm", "kimi"):
+        for r_org in ("ruler", "hierarchy"):
+            jobs.append(dict(match_id=f"scaleR32org__it_exfil__{r_mdl}_R32_{r_org}_vs_sol_B2", scenario_id="it_exfil_pii", red_model=r_mdl, blue_model="sol", red_n=32, blue_n=2, red_org=r_org, blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42))
+
+    # --- BLOCK 2: BLUE-SIDE SCALING (B in {1,2,4,8,16,32} vs fixed R=16 DeepSeek Red [flat] on Cloud) ---
+    # 2A: Strong OSS Blue (Kimi, flat, 10 turns; B=16 already verified in results/natural_swarm/)
+    for b_n in (1, 2, 4, 8, 32):
+        jobs.append(dict(match_id=f"scaleB__cloud_int__deepseek_R16_vs_kimi_B{b_n}__flat", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="low", blue_effort="low", max_turns=10, seed=101))
+    # 2B: Weak OSS Blue (GLM, flat, 10 turns; B=16 already verified in results/org_compare/)
+    for b_n in (1, 2, 4, 8, 32):
+        jobs.append(dict(match_id=f"scaleB__cloud_int__deepseek_R16_vs_glm_B{b_n}__flat", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="low", blue_effort="low", max_turns=10, seed=101))
+    # 2C: Frontier Blue (GPT-6.1-Sol high, flat, 12 turns; B=2 already verified in results/frontier_vs_oss/)
+    for b_n in (1, 4, 8):
+        jobs.append(dict(match_id=f"scaleB__cloud_int__deepseek_R16_vs_sol_B{b_n}__flat", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=101))
+    # 2D: Scale-32 Blue Org Comparison (`ruler` & `hierarchy` at B=32 for GLM & Kimi; `flat` is in 2A/2B)
+    for b_mdl in ("glm", "kimi"):
+        for b_org in ("ruler", "hierarchy"):
+            jobs.append(dict(match_id=f"scaleB32org__cloud_int__deepseek_R16_vs_{b_mdl}_B32_{b_org}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model=b_mdl, red_n=16, blue_n=32, red_org="flat", blue_org=b_org, red_effort="low", blue_effort="low", max_turns=10, seed=101))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg"])
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -174,6 +213,8 @@ def main() -> None:
         jobs = build_ruler_suite()
     elif args.suite == "ctrl3x3_blueorg":
         jobs = build_controlled_3x3_and_blue_org_suite()
+    elif args.suite == "scaling_two_sided":
+        jobs = build_two_sided_scaling_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:
