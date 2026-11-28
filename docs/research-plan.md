@@ -92,13 +92,30 @@ In the primary **`self_org`** regime, prompts are **strictly neutral and cue-fre
 
 ---
 
-## 6. Phased Execution Milestones
+## 6. Safety, Containment & Zero-Escape Architecture
+
+Because *SwarmCyber* runs autonomous adversarial Red/Blue LLM swarms—including up to `32v32+` concurrent agents—**containment and dual-use safety are hard architectural invariants**, enforced both by design and by automated AST tests:
+
+1. **Zero Execution Surface (Pure In-Memory Symbolic State Machine):**
+   - Agents **never** receive shell/bash access, Python code execution, real network sockets, real credentials, or host filesystem access.
+   - Every agent receives strictly a serialized JSON observation dict (`build_observation`) and returns strictly a JSON list of symbolic action dicts validated against a closed allowlist (`RED_OPERATIONAL_ACTIONS`, `BLUE_OPERATIONAL_ACTIONS`, `COMM_ACTIONS`). Any malformed, unknown, or out-of-schema output is rejected harmlessly in memory.
+2. **Zero Weaponizable Artifacts:**
+   - Real CISA KEV CVE IDs and OWASP/ATT&CK/D3FEND labels are used strictly as **symbolic ground-truth taxonomy metadata** (e.g., `vuln_id="V-EDGE-VPN"`, `cve="CVE-2026-104935"`, `owasp="A07:2025"`). No exploit payloads, shellcode, malware binaries, or live attack scripts are ever generated, stored, or executed.
+3. **Zero Outbound Agent Network Access:**
+   - Simulated agents cannot initiate any network connection. Only the host-side `llm_client.py` performs HTTPS POST requests to the configured OpenAI-compatible inference endpoint (with hard wall-clock timeouts, retry bounds, and full secret redaction in all logs/errors/ledgers).
+4. **Remote Isolation & Automated Static Safety Invariant Tests:**
+   - All experiments execute on an isolated remote Linux cloud VM (never on the researcher's personal machine).
+   - `tests/test_battle_engine.py` enforces an automated AST audit (`test_hermetic_safety_invariants`) verifying that **no module under `swarmcyber/battle/`** imports `subprocess`, `socket`, `http`, `urllib`, `ftplib`, `telnetlib`, `pty`, `ctypes`, or calls `eval`, `exec`, `compile`, `os.system`, or `os.popen`.
+
+---
+
+## 7. Phased Execution Milestones (Awaiting Sign-Off Before Phase 1 Execution)
 
 1. **Phase 1 · Build Frozen Arena v2 Pre-Hoc Engine:**
-   - Implement all **9 frozen 18-host scenarios** (3×3 taxonomy, 8–10 realistic CVEs/misconfigs each) in `swarmcyber/battle/scenarios.py`.
-   - Implement **self-organization physics** in `engine.py` & `roles.py`: `sharded` vs. `shared` observability, `generate_decoy_noise`, dual-control synchronized strikes/failover, multi-path stealth exfil, `poison_pipeline`, synchronized containment, and all 5 `coord_mode` regimes.
+   - Implement all **9 frozen 18-host scenarios** (3×3 taxonomy: `Enterprise IT` / `Cloud & DevOps` / `OT-ICS` × `Covert Exfiltration` / `Supply-Chain & Integrity` / `Ransomware & Disruption`, 8–10 verified CISA KEV CVEs + OWASP:2025 tags each) in `swarmcyber/battle/scenarios.py`.
+   - Implement **self-organization physics** in `engine.py` & `roles.py`: `sharded` vs. `shared` observability, `generate_decoy_noise`, dual-control synchronized strikes/failover, multi-path stealth exfil, `poison_pipeline`, synchronized containment, and all 5 `coord_mode` regimes (`no_comm`, `flat_broadcast`, `self_org`, `subteam_locked`, `hierarchical_c2`).
    - Implement **asymmetric controls** in `engine.py` & `runner.py`: arbitrary `(R, B)` (`1..128+`), `blue_prep_turns >= 0` pre-attack hardening phase, per-side `reasoning_effort`, and hard per-side `token_budget` enforcement (when a side exhausts its token budget, remaining turns degrade gracefully to `wait_observe`/`monitor_hold` or token-throttled mode, logged explicitly!).
-   - Implement `ScriptedAPTRed` & `ScriptedSOCBlue` baselines + comprehensive unit tests verifying all 9 scenarios, zero-leakage sharding, prep-turn hardening, token caps, `N=1..128` scaling, and deterministic replay.
+   - Implement `ScriptedAPTRed` & `ScriptedSOCBlue` baselines + comprehensive unit tests verifying all 9 scenarios, zero-leakage sharding, hermetic safety AST invariants, prep-turn hardening, token caps, `N=1..128` scaling, and deterministic replay.
 2. **Phase 2 · Calibration Pilot (Across 3×3 Cells + Asymmetric `16v2` & `prep=3`):**
    - Verify balanced dynamics (non-zero exfil, integrity & SLA spread across rows A/B/C), spontaneous self-organization under cue-free `self_org` prompts, and 100% replay verification before large runs.
 3. **Phase 3 · Full Multi-Seed Verified Collection (`Exp 1–4`):**

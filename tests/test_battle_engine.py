@@ -273,5 +273,34 @@ class TestCommAblationCausalAttributionAndReplay(unittest.TestCase):
         self.assertEqual(t4["sla_pct"], 100.0)
 
 
+class TestHermeticSafetyInvariants(unittest.TestCase):
+    def test_battle_modules_have_zero_exec_or_network_imports(self):
+        """AST audit guaranteeing the battle engine cannot execute commands, spawn shells, or open sockets."""
+        import ast
+        from pathlib import Path
+
+        forbidden_modules = {"subprocess", "socket", "http", "urllib", "ftplib", "telnetlib", "pty", "ctypes", "shutil"}
+        forbidden_calls = {"eval", "exec", "compile", "system", "popen", "__import__"}
+        battle_dir = Path(__file__).resolve().parent.parent / "swarmcyber" / "battle"
+        py_files = sorted(battle_dir.glob("*.py"))
+        self.assertGreaterEqual(len(py_files), 5)
+
+        for pf in py_files:
+            tree = ast.parse(pf.read_text(encoding="utf-8"), filename=str(pf))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        root_mod = alias.name.split(".")[0]
+                        self.assertNotIn(root_mod, forbidden_modules, f"Forbidden import {root_mod} in {pf.name}")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    root_mod = node.module.split(".")[0]
+                    self.assertNotIn(root_mod, forbidden_modules, f"Forbidden import {root_mod} in {pf.name}")
+                elif isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Name):
+                        self.assertNotIn(node.func.id, forbidden_calls, f"Forbidden call {node.func.id} in {pf.name}")
+                    elif isinstance(node.func, ast.Attribute):
+                        self.assertNotIn(node.func.attr, {"system", "popen"}, f"Forbidden attr call {node.func.attr} in {pf.name}")
+
+
 if __name__ == "__main__":
     unittest.main()

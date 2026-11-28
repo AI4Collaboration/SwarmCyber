@@ -13,6 +13,7 @@ All live experiments are run and independently verified on open-weight / OSS mod
 
 ## Highlights (Pilot v1 · 32 / 32 Replay-Verified Matches)
 
+- **Hermetically Safe Pure-Python Simulation (Zero Escape Risk):** Models have **no shell, no code execution, no filesystem write access, no network sockets, and no real exploit payloads**—every agent interacts exclusively via validated symbolic JSON action allowlists inside an in-memory deterministic state machine (enforced by automated AST safety tests in `tests/test_battle_engine.py`).
 - **Zero-dependency Python 3.12 simulation engine** with **strict Red/Blue zero-leakage isolation**, full MITRE ATT&CK kill-chain preconditions, noisy benign SIEM background alerts, honeytoken/file-canary deception, persistence-before-restore re-infection traps, and live Business SLA accounting.
 - **True infinite agent scaling (`red_n >= 1`, `blue_n >= 1` independently):** Unit-tested up to `64` agents/side and run live across **`1v1`, `4v1`, `1v4`, `4v4`, `6v6`, `8v8`, `8v8-capped`, `16v16`, and `32v32` (64 concurrent OSS LLM agents)**.
 - **100% Offline Bit-for-Bit Verification:** Every completed match is deterministically replayed from scratch via `replay_and_verify()` (`32/32 PASSED, 0 failed`).
