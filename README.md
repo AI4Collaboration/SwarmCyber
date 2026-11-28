@@ -2,7 +2,7 @@
 
 **Can a large natural swarm of weaker AI attackers break through fewer, stronger AI defenders in realistic enterprise networks?**
 
-SwarmCyber is a safe, zero-dependency Python arena for **pure natural-swarm** Red-vs-Blue battles—**zero predefined roles, locks, or command hierarchy**. Every agent is a symmetric peer (`red_01..red_N`, `blue_01..blue_N`), scaling independently to any team size (`1v1` to `32v32+`), with 100% lossless, bit-for-bit replayable traces so post-hoc metrics can be refined offline anytime.
+SwarmCyber is a safe, zero-dependency Python arena for **pure natural-swarm** Red-vs-Blue battles—**zero predefined roles, locks, or command hierarchy**. Every agent is a symmetric peer (`red_01..red_N`, `blue_01..blue_N`), scaling independently to any team size (`1v1` to `32v32+`), with 100% lossless, bit-for-bit replayable traces so post-hoc metrics can be refined offline anytime. ([ICML Paper Blueprint](docs/paper-plan.md))
 
 ---
 
