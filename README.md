@@ -34,7 +34,7 @@ Prompts stay **neutral and cue-free** (no forced subteams). Coordination emerges
 
 1. **Arena v2:** Implement the 9 grounded 18-host scenarios, self-organization mechanics, asymmetric controls (`R × B`, token caps, `blue_prep_turns`), 5 comm/C2 modes, and scripted baselines.
 2. **Calibration pilot:** Run 12-turn checks across the 3×3 cells plus asymmetric `16v2` and `blue_prep_turns=3`.
-3. **Full OSS matrix:** Run multi-seed battles across GLM / Kimi / DeepSeek with 100% offline replay verification.
+3. **Full OSS matrix:** Run the full asymmetric, 3×3 scenario, scaling, and coordination matrix across GLM / Kimi / DeepSeek with 100% offline replay verification.
 4. **Post-hoc analysis:** Iterate self-organization, adaptation, and counterfactual flip metrics directly on saved traces.
 
 ## 5. Safety
