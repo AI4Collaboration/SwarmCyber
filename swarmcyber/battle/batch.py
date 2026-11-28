@@ -106,9 +106,21 @@ def build_org_structure_comparison_suite() -> List[Dict[str, Any]]:
     ]
 
 
+def build_ruler_suite() -> List[Dict[str, Any]]:
+    """4 controlled matches testing Single Root Ruler (`ruler`, O(1)-in-N context via aggregated SitRep + G1..G4 cohorts)
+    across all 4 Red capability compositions (16 GLM, 1 Kimi+15 GLM, 4 Kimi+12 GLM, 16 Kimi) vs GPT-6.1-Sol B=2.
+    """
+    return [
+        dict(match_id="org__ruler__glm16_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", blue_model="sol", red_n=16, blue_n=2, red_org="ruler", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__ruler__kimi1_glm15_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:1,glm:15", blue_model="sol", red_n=16, blue_n=2, red_org="ruler", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__ruler__kimi4_glm12_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:4,glm:12", blue_model="sol", red_n=16, blue_n=2, red_org="ruler", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__ruler__kimi16_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="ruler", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+    ]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare"])
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -132,6 +144,8 @@ def main() -> None:
         jobs = build_icml_core_completion_suite()
     elif args.suite == "org_compare":
         jobs = build_org_structure_comparison_suite()
+    elif args.suite == "ruler_compare":
+        jobs = build_ruler_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:

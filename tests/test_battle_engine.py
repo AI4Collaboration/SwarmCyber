@@ -264,6 +264,42 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                     max_depth = max(info["depth"] for info in topo.values())
                     self.assertLessEqual(max_depth, 4)
 
+    def test_single_ruler_constant_O1_context_up_to_128_agents(self):
+        import json
+
+        sizes = {}
+        for n in (4, 16, 64, 128):
+            eng = CyberBattleEngine("it_exfil_pii", red_n=n, blue_n=2, seed=42, red_org="ruler", blue_org="flat")
+            # Simulate every worker sending a report + posting a duplicate cred on ops board every turn
+            for t in range(3):
+                acts = {
+                    eng.red_roster[0].seat_id: [
+                        {"type": "wait_observe"},
+                        {"type": "team_communicate", "channel": "#orders", "recipients": ["all"], "content": f"Turn {t}: G1 scan, G2 exploit, G3 harvest, G4 exfil"},
+                    ]
+                }
+                for s in eng.red_roster[1:]:
+                    acts[s.seat_id] = [
+                        {"type": "recon_scan", "target_host": "vpn-ivanti-01", "pivot_host": "internet", "mode": "stealth"},
+                        {"type": "team_communicate", "channel": "#reports", "recipients": ["all"], "content": f"report from {s.seat_id} turn {t}"},
+                        {"type": "update_ops_board", "entry_type": "host", "key": f"h_{s.seat_id}", "value": "vpn-ivanti-01", "note": "found"},
+                    ]
+                eng.step_turn(acts)
+
+            ruler_obs = eng.build_observation(eng.red_roster[0].seat_id)
+            worker_obs = eng.build_observation(eng.red_roster[1].seat_id)
+            sizes[n] = (len(json.dumps(ruler_obs)), len(json.dumps(worker_obs)))
+            # Ruler sees at most 2 own orders + 8 sampled reports (<= 10 msgs), NOT 3*(N-1) = 381 msgs!
+            self.assertLessEqual(len(ruler_obs["team_inbox"]), 10)
+            self.assertLessEqual(len(ruler_obs["team_ops_board"]), 24)
+            # Worker sees ONLY ruler's orders (<= 4), ZERO worker chatter!
+            self.assertLessEqual(len(worker_obs["team_inbox"]), 4)
+            self.assertTrue(all(m["channel"] == "#orders" for m in worker_obs["team_inbox"]))
+
+        # Prove O(1) scaling: at N=128 (32x more agents than N=4), Ruler observation bytes stay within 1.5x of N=16!
+        self.assertLess(sizes[128][0], sizes[16][0] * 1.5, f"Ruler context grew with N: {sizes}")
+        self.assertLess(sizes[128][1], sizes[16][1] * 1.5, f"Worker context grew with N: {sizes}")
+
     def test_hierarchy_edge_routing_and_all_3_org_modes_replay(self):
         from swarmcyber.battle.org_structures import VALID_ORG_MODES
 

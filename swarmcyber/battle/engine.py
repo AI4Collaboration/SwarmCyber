@@ -18,6 +18,8 @@ from swarmcyber.battle.actions_red import execute_red_op
 from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
     build_org_topology,
+    build_ruler_sitrep,
+    deduplicate_ops_board_for_ruler,
     filter_inbox_for_org,
     normalize_org_mode,
     normalize_outgoing_message,
@@ -368,6 +370,8 @@ class CyberBattleEngine:
         if not comm_on:
             return {}
         org_info = self.org_topology[seat_id]
+        if org_info["org_mode"] == "ruler":
+            return deduplicate_ops_board_for_ruler(self.ops_board[side])
         scope_authors = org_info.get("board_scope_authors")
         if scope_authors is None:
             return dict(self.ops_board[side])
@@ -381,6 +385,7 @@ class CyberBattleEngine:
             self.team_messages[side],
             global_window=self.global_channel_window,
             subteam_window=SUBTEAM_CHANNEL_WINDOW,
+            org_topology=self.org_topology,
         )
 
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
@@ -593,8 +598,10 @@ class CyberBattleEngine:
             "team_ops_board": board,
             "mission": self.description,
         }
-        if self.red_org == "hierarchy":
+        if self.red_org in ("ruler", "hierarchy"):
             obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
+            if self.red_org == "ruler" and org_info.get("is_ruler"):
+                obs["commander_sitrep"] = build_ruler_sitrep("red", self.turn, self.action_log, self.org_topology)
         return obs
 
     def _build_blue_observation(self, seat: AgentSeat) -> Dict[str, Any]:
@@ -682,8 +689,16 @@ class CyberBattleEngine:
                 else self.description
             ),
         }
-        if self.blue_org == "hierarchy":
+        if self.blue_org in ("ruler", "hierarchy"):
             obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
+            if self.blue_org == "ruler" and org_info.get("is_ruler"):
+                obs["commander_sitrep"] = build_ruler_sitrep(
+                    "blue",
+                    self.turn,
+                    self.action_log,
+                    self.org_topology,
+                    alerts=self.alerts,
+                )
         return obs
 
     # ------------------------------------------------------------------
