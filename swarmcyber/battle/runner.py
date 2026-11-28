@@ -29,7 +29,7 @@ from swarmcyber.battle.engine import (
 from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
     format_org_prompt_addendum,
-    reorder_models_for_org,
+    normalize_org_mode,
 )
 from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.scenarios import list_scenarios
@@ -213,10 +213,10 @@ def run_battle_match(
                 print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
             return existing
 
-    resolved_red_org = red_org if red_org is not None else ("flat_self_org" if red_comm else "independent")
-    resolved_blue_org = blue_org if blue_org is not None else ("flat_self_org" if blue_comm else "independent")
-    red_seat_models_raw = reorder_models_for_org(parse_model_mix(red_mix or "", red_n, red_model), resolved_red_org)
-    blue_seat_models_raw = reorder_models_for_org(parse_model_mix(blue_mix or "", blue_n, blue_model), resolved_blue_org)
+    resolved_red_org = normalize_org_mode(red_org, comm_enabled=red_comm)
+    resolved_blue_org = normalize_org_mode(blue_org, comm_enabled=blue_comm)
+    red_seat_models_raw = parse_model_mix(red_mix or "", red_n, red_model)
+    blue_seat_models_raw = parse_model_mix(blue_mix or "", blue_n, blue_model)
     red_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m) for m in red_seat_models_raw]
     blue_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m) for m in blue_seat_models_raw]
 
@@ -426,8 +426,8 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "blue_n": m["blue_n"],
                 "red_comm": m.get("red_comm", True),
                 "blue_comm": m.get("blue_comm", True),
-                "red_org": m.get("red_org", "flat_self_org" if m.get("red_comm", True) else "independent"),
-                "blue_org": m.get("blue_org", "flat_self_org" if m.get("blue_comm", True) else "independent"),
+                "red_org": normalize_org_mode(m.get("red_org"), comm_enabled=m.get("red_comm", True)),
+                "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
                 "obs_mode": m.get("obs_mode", "shared"),
                 "budget_mode": m["budget_mode"],
                 "blue_prep_turns": m.get("blue_prep_turns", 0),

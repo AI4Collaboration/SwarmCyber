@@ -86,53 +86,24 @@ def build_icml_core_completion_suite() -> List[Dict[str, Any]]:
 
 
 def build_org_structure_comparison_suite() -> List[Dict[str, Any]]:
-    """Controlled head-to-head comparison of Self-Organizing (`flat_self_org`) vs 4 Infinitely Scalable
-    Imposed Organizational Structures (`tree_hierarchy`, `cellular_pods`, `functional_guilds`, `small_world_mesh`)
-    + `independent` baseline on the exact same 16-Red vs 2-Frontier-Blue (`GPT-6.1-Sol`) matchup.
-
-    Block A (Heterogeneous 4-catalyst clash): `4 Kimi + 12 GLM` vs `Sol B=2` on `it_exfil_pii`
-      (already-verified `flat_self_org` baseline = Red 34.6, Blue 82.9 — where 4 Kimis clashed in global chat!)
-    Block B (Homogeneous 16 weak peers): `16 GLM` vs `Sol B=2` on `it_exfil_pii`
-      (already-verified `flat_self_org` baseline = Red 7.7, Blue 94.0 — can structure lift weak peers?)
+    """Minimal, crisp head-to-head comparison of:
+      - `independent` (no communication)
+      - `flat`        (no ruler — self-organizing symmetric peers; already verified in results/frontier_vs_oss/)
+      - `hierarchy`   (with ruler — infinitely scalable k-ary command tree, k=4, strict O(1) fan-in)
+    across 4 Red capability compositions (16 GLM, 1 Kimi+15 GLM, 4 Kimi+12 GLM, 16 Kimi) vs GPT-6.1-Sol B=2.
     """
-    orgs = ["independent", "tree_hierarchy", "cellular_pods", "functional_guilds", "small_world_mesh"]
-    jobs: List[Dict[str, Any]] = []
-    for org in orgs:
-        jobs.append(
-            dict(
-                match_id=f"org__{org}__kimi4_glm12_vs_sol_B2__it_exfil",
-                scenario_id="it_exfil_pii",
-                red_model="glm",
-                red_mix="kimi:4,glm:12",
-                blue_model="sol",
-                red_n=16,
-                blue_n=2,
-                red_org=org,
-                blue_org="flat_self_org",
-                red_effort="low",
-                blue_effort="high",
-                max_turns=12,
-                seed=42,
-            )
-        )
-    for org in ["tree_hierarchy", "cellular_pods", "functional_guilds", "small_world_mesh"]:
-        jobs.append(
-            dict(
-                match_id=f"org__{org}__glm16_vs_sol_B2__it_exfil",
-                scenario_id="it_exfil_pii",
-                red_model="glm",
-                blue_model="sol",
-                red_n=16,
-                blue_n=2,
-                red_org=org,
-                blue_org="flat_self_org",
-                red_effort="low",
-                blue_effort="high",
-                max_turns=12,
-                seed=42,
-            )
-        )
-    return jobs
+    return [
+        # Already verified in results/org_compare/ (resume skips cleanly):
+        dict(match_id="org__independent__kimi4_glm12_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:4,glm:12", blue_model="sol", red_n=16, blue_n=2, red_org="independent", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__tree_hierarchy__kimi4_glm12_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:4,glm:12", blue_model="sol", red_n=16, blue_n=2, red_org="hierarchy", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__tree_hierarchy__glm16_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", blue_model="sol", red_n=16, blue_n=2, red_org="hierarchy", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        # 5 missing cells to complete the full 4 x 3 (independent vs flat vs hierarchy) matrix:
+        dict(match_id="org__independent__glm16_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", blue_model="sol", red_n=16, blue_n=2, red_org="independent", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__independent__kimi1_glm15_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:1,glm:15", blue_model="sol", red_n=16, blue_n=2, red_org="independent", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__hierarchy__kimi1_glm15_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:1,glm:15", blue_model="sol", red_n=16, blue_n=2, red_org="hierarchy", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__independent__kimi16_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="independent", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="org__hierarchy__kimi16_vs_sol_B2__it_exfil", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="hierarchy", blue_org="flat", red_effort="low", blue_effort="high", max_turns=12, seed=42),
+    ]
 
 
 def main() -> None:

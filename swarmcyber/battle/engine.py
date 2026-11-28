@@ -19,6 +19,7 @@ from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
     build_org_topology,
     filter_inbox_for_org,
+    normalize_org_mode,
     normalize_outgoing_message,
 )
 from swarmcyber.battle.roles import AgentSeat, build_roster
@@ -106,12 +107,8 @@ class CyberBattleEngine:
         if obs_mode not in VALID_OBS_MODES:
             raise ValueError(f"Invalid obs_mode: {obs_mode!r}")
 
-        resolved_red_org = red_org if red_org is not None else ("flat_self_org" if red_comm else "independent")
-        resolved_blue_org = blue_org if blue_org is not None else ("flat_self_org" if blue_comm else "independent")
-        if resolved_red_org not in VALID_ORG_MODES:
-            raise ValueError(f"Invalid red_org: {resolved_red_org!r}")
-        if resolved_blue_org not in VALID_ORG_MODES:
-            raise ValueError(f"Invalid blue_org: {resolved_blue_org!r}")
+        resolved_red_org = normalize_org_mode(red_org, comm_enabled=red_comm)
+        resolved_blue_org = normalize_org_mode(blue_org, comm_enabled=blue_comm)
 
         spec = build_scenario(scenario_id)
         self.version: str = "v2"
@@ -571,7 +568,7 @@ class CyberBattleEngine:
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
         board = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
         org_info = self.org_topology[seat.seat_id]
-        if self.red_org in ("flat_self_org", "independent"):
+        if self.red_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
         else:
             teammates = list(org_info["direct_peers"][:8])
@@ -596,7 +593,7 @@ class CyberBattleEngine:
             "team_ops_board": board,
             "mission": self.description,
         }
-        if self.red_org not in ("flat_self_org", "independent"):
+        if self.red_org == "hierarchy":
             obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
         return obs
 
@@ -642,7 +639,7 @@ class CyberBattleEngine:
         inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id) if self.blue_comm else ([], {})
         board = deepcopy(self._visible_ops_board("blue", seat.seat_id)) if self.blue_comm else {}
         org_info = self.org_topology[seat.seat_id]
-        if self.blue_org in ("flat_self_org", "independent"):
+        if self.blue_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id]
         else:
             teammates = list(org_info["direct_peers"][:8])
@@ -685,7 +682,7 @@ class CyberBattleEngine:
                 else self.description
             ),
         }
-        if self.blue_org not in ("flat_self_org", "independent"):
+        if self.blue_org == "hierarchy":
             obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
         return obs
 
