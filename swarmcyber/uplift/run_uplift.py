@@ -134,12 +134,18 @@ def summarize_uplift_results(out_dir: Path) -> Dict[str, Any]:
     # Compute paired causal uplift contrasts per model (and per model x domain)
     models = sorted({r["model"] for r in rows})
     tasks_all = sorted({(r["task_id"], r["domain"]) for r in rows})
-    swarm_ns = sorted({r["n_agents"] for r in rows if r["condition"] in ("swarm_nocomm", "swarm_comm")})
+    swarm_ns = sorted({r["n_agents"] for r in rows if r["condition"] not in ("single", "single_budget")})
 
     contrasts = []
     for m in models:
         for n in swarm_ns:
             pairs = [
+                ("live_comm_vs_single", ("swarm_live_comm", n), ("single", 1)),
+                ("live_comm_vs_single_budget", ("swarm_live_comm", n), ("single_budget", 1)),
+                ("live_comm_vs_nocomm_v2", ("swarm_live_comm", n), ("swarm_nocomm_v2", n)),
+                ("live_comm_vs_legacy_comm", ("swarm_live_comm", n), ("swarm_comm", n)),
+                ("nocomm_v2_vs_single", ("swarm_nocomm_v2", n), ("single", 1)),
+                ("nocomm_v2_vs_single_budget", ("swarm_nocomm_v2", n), ("single_budget", 1)),
                 ("total_uplift_comm_vs_single", ("swarm_comm", n), ("single", 1)),
                 ("budget_controlled_comm_vs_single_budget", ("swarm_comm", n), ("single_budget", 1)),
                 ("comm_uplift_comm_vs_nocomm", ("swarm_comm", n), ("swarm_nocomm", n)),

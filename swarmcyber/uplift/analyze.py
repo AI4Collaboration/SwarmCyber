@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Dict, List
 
-from swarmcyber.uplift.harness import paired_bootstrap_ci
 from swarmcyber.uplift.run_uplift import summarize_uplift_results
 
 
@@ -55,7 +53,6 @@ def build_uplift_markdown(out_dir: Path) -> str:
     lines.append("")
 
     lines.append("## 3. Domain-by-Domain Breakdown (Mean Score)\n")
-    # Pivot domain x model -> conditions
     piv: Dict[tuple, Dict[str, float]] = defaultdict(dict)
     counts: Dict[tuple, int] = {}
     for row in summary["by_domain"]:
@@ -64,30 +61,36 @@ def build_uplift_markdown(out_dir: Path) -> str:
         piv[key][tag] = row["mean_score"]
         counts[key] = max(counts.get(key, 0), row["n_tasks"])
 
-    lines.append("| Domain | Model | Tasks | `single` | `single_budget` | `swarm_nocomm` (N=4) | `swarm_comm` (N=4) | Δ Total (Comm−Single) | Δ Comm (Comm−NoComm) |")
-    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append(
+        "| Domain | Model | Tasks | `single` | `single_budget` | `swarm_nocomm_v2` | `swarm_live_comm` | "
+        "Δ Live−Single | Δ Live−SB | Δ Live−NoCommV2 |"
+    )
+    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for (dom, m) in sorted(piv.keys()):
         d = piv[(dom, m)]
         s1 = d.get("single_N1")
         sb = d.get("single_budget_N1")
-        snc = d.get("swarm_nocomm_N4")
-        sc = d.get("swarm_comm_N4")
+        nc2 = d.get("swarm_nocomm_v2_N4")
+        lc = d.get("swarm_live_comm_N4")
         fmt = lambda v: f"{v:.3f}" if v is not None else "—"
-        dtot = f"{sc - s1:+.3f}" if (sc is not None and s1 is not None) else "—"
-        dcomm = f"{sc - snc:+.3f}" if (sc is not None and snc is not None) else "—"
+        dfmt = lambda a, b: f"{a - b:+.3f}" if (a is not None and b is not None) else "—"
         lines.append(
-            f"| `{dom}` | `{short_model(m)}` | {counts[(dom, m)]} | {fmt(s1)} | {fmt(sb)} | {fmt(snc)} | {fmt(sc)} | **{dtot}** | **{dcomm}** |"
+            f"| `{dom}` | `{short_model(m)}` | {counts[(dom, m)]} | {fmt(s1)} | {fmt(sb)} | {fmt(nc2)} | **{fmt(lc)}** | "
+            f"**{dfmt(lc, s1)}** | **{dfmt(lc, sb)}** | **{dfmt(lc, nc2)}** |"
         )
     lines.append("")
 
-    # Per-domain paired contrasts for comm_vs_single and comm_vs_nocomm
-    lines.append("## 4. Per-Domain Paired Contrasts (`swarm_comm` vs `single` & `swarm_nocomm`)\n")
+    lines.append("## 4. Per-Domain Paired Contrasts (`swarm_live_comm`)\n")
     lines.append("| Domain | Model | Contrast | n | Mean Δ | 95% CI | W / L / T |")
     lines.append("|---|---|---|---:|---:|---:|---:|")
+    wanted = {
+        "live_comm_vs_single",
+        "live_comm_vs_single_budget",
+        "live_comm_vs_nocomm_v2",
+        "live_comm_vs_legacy_comm",
+    }
     for c in sorted(summary["paired_contrasts"], key=lambda x: (x["domain"], x["model"], x["contrast"])):
-        if c["domain"] == "ALL":
-            continue
-        if c["contrast"] not in ("total_uplift_comm_vs_single", "comm_uplift_comm_vs_nocomm", "budget_controlled_comm_vs_single_budget"):
+        if c["domain"] == "ALL" or c["contrast"] not in wanted:
             continue
         lines.append(
             f"| `{c['domain']}` | `{short_model(c['model'])}` | `{c['contrast']}` | {c['n']} | "

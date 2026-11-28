@@ -96,6 +96,15 @@ class TestUpliftBenchmarksAndVerifiers(unittest.TestCase):
         self.assertEqual(ci["wins"], 4)
         self.assertEqual(ci["ties"], 1)
 
+    def test_shared_team_board_threadsafe(self):
+        from swarmcyber.uplift.harness import SharedTeamBoard
+        b = SharedTeamBoard()
+        self.assertIn("empty", b.read())
+        out = b.post("live_a01", "claim", "Auditing auth/ module", "auth/verify.py:42")
+        self.assertIn("live_a01", out)
+        self.assertIn("auth/verify.py:42", out)
+        self.assertEqual(len(b.snapshot()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
