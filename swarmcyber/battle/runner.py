@@ -118,8 +118,8 @@ def _query_seat(
     obs: Dict[str, Any],
     *,
     temperature: Optional[float] = 0.2,
-    max_tokens: int = 3072,
-    reasoning_effort: str = "low",
+    max_tokens: Optional[int] = None,
+    reasoning_effort: str = "default",
 ) -> Dict[str, Any]:
     if model.lower() == "scripted":
         acts = scripted_red_policy(obs) if side == "red" else scripted_blue_policy(obs)
@@ -180,7 +180,7 @@ def run_battle_match(
     red_mix: Optional[str] = None,
     blue_mix: Optional[str] = None,
     seed: int = 42,
-    max_turns: int = 12,
+    max_turns: int = 30,
     red_comm: bool = True,
     blue_comm: bool = True,
     red_org: Optional[str] = None,
@@ -190,8 +190,8 @@ def run_battle_match(
     team_action_cap: Optional[int] = None,
     blue_prep_turns: int = 0,
     global_channel_window: int = GLOBAL_CHANNEL_WINDOW,
-    red_reasoning_effort: str = "low",
-    blue_reasoning_effort: str = "low",
+    red_reasoning_effort: str = "default",
+    blue_reasoning_effort: str = "default",
     red_token_budget: Optional[int] = None,
     blue_token_budget: Optional[int] = None,
     workers: int = 0,
@@ -222,7 +222,7 @@ def run_battle_match(
 
     needs_llm = any(m != "scripted" for m in red_seat_models + blue_seat_models)
     if client is None and needs_llm:
-        client = LLMClient(api_key_file=api_key_file, base_url=base_url)
+        client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=300.0)
 
     eng = CyberBattleEngine(
         scenario_id,
@@ -499,7 +499,7 @@ def main() -> None:
     ap.add_argument("--red-n", type=int, default=4)
     ap.add_argument("--blue-n", type=int, default=4)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--turns", type=int, default=12)
+    ap.add_argument("--turns", type=int, default=30)
     ap.add_argument("--red-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--red-org", default=None, choices=list(VALID_ORG_MODES))
@@ -508,8 +508,8 @@ def main() -> None:
     ap.add_argument("--budget-mode", default="linear", choices=["linear", "capped"])
     ap.add_argument("--team-action-cap", type=int, default=None)
     ap.add_argument("--blue-prep-turns", type=int, default=0)
-    ap.add_argument("--red-effort", default="low")
-    ap.add_argument("--blue-effort", default="low")
+    ap.add_argument("--red-effort", default="default")
+    ap.add_argument("--blue-effort", default="default")
     ap.add_argument("--red-token-budget", type=int, default=None)
     ap.add_argument("--blue-token-budget", type=int, default=None)
     ap.add_argument("--out-dir", required=True)

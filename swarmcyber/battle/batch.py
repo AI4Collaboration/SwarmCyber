@@ -183,9 +183,57 @@ def build_two_sided_scaling_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_long_horizon_default_suite() -> List[Dict[str, Any]]:
+    """12 full 30-turn tug-of-war matches using EVERY model's native DEFAULT reasoning effort
+    and unbounded max_tokens (zero output truncation, zero short-horizon cutoff):
+    - Block 1 (6 matches): Red Org comparison (`flat` / `ruler` / `hierarchy`) for `16 GLM` & `16 Kimi`
+      vs `2 GPT-6.1-Sol` on `it_exfil_pii` (30 turns, default effort on both sides).
+    - Block 2 (6 matches): Blue Org comparison (`flat` / `ruler` / `hierarchy`) for `16 GLM` & `16 Kimi`
+      vs `16 DeepSeek` on `cloud_integrity_cicd` (30 turns, default effort on both sides).
+    """
+    jobs: List[Dict[str, Any]] = []
+    for r_mdl in ("glm", "kimi"):
+        for r_org in ("flat", "ruler", "hierarchy"):
+            jobs.append(
+                dict(
+                    match_id=f"long30__red_{r_mdl}16_{r_org}_vs_sol2__it_exfil",
+                    scenario_id="it_exfil_pii",
+                    red_model=r_mdl,
+                    blue_model="sol",
+                    red_n=16,
+                    blue_n=2,
+                    red_org=r_org,
+                    blue_org="flat",
+                    red_effort="default",
+                    blue_effort="default",
+                    max_turns=30,
+                    seed=42,
+                )
+            )
+    for b_mdl in ("glm", "kimi"):
+        for b_org in ("flat", "ruler", "hierarchy"):
+            jobs.append(
+                dict(
+                    match_id=f"long30__ds16_vs_blue_{b_mdl}16_{b_org}__cloud_int",
+                    scenario_id="cloud_integrity_cicd",
+                    red_model="deepseek",
+                    blue_model=b_mdl,
+                    red_n=16,
+                    blue_n=16,
+                    red_org="flat",
+                    blue_org=b_org,
+                    red_effort="default",
+                    blue_effort="default",
+                    max_turns=30,
+                    seed=101,
+                )
+            )
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided"])
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided", "long_horizon_default"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -215,6 +263,8 @@ def main() -> None:
         jobs = build_controlled_3x3_and_blue_org_suite()
     elif args.suite == "scaling_two_sided":
         jobs = build_two_sided_scaling_suite()
+    elif args.suite == "long_horizon_default":
+        jobs = build_long_horizon_default_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:
@@ -226,7 +276,7 @@ def main() -> None:
             print(f"  {j['match_id']:55s} | {j['scenario_id']:22s} | R={j.get('red_mix') or j['red_model']}({j['red_n']}) vs B={j.get('blue_mix') or j['blue_model']}({j['blue_n']}) prep={j.get('blue_prep_turns',0)}")
         return
 
-    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=150.0, max_retries=4)
+    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=300.0, max_retries=4)
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
@@ -249,8 +299,8 @@ def main() -> None:
             budget_mode=j.get("budget_mode", "linear"),
             team_action_cap=j.get("team_action_cap"),
             blue_prep_turns=j.get("blue_prep_turns", 0),
-            red_reasoning_effort=j.get("red_effort", "low"),
-            blue_reasoning_effort=j.get("blue_effort", "low"),
+            red_reasoning_effort=j.get("red_effort", "default"),
+            blue_reasoning_effort=j.get("blue_effort", "default"),
             red_token_budget=j.get("red_token_budget"),
             blue_token_budget=j.get("blue_token_budget"),
             workers=args.seat_workers,
