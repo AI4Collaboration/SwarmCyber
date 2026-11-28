@@ -24,28 +24,28 @@ Implemented in `swarmcyber/battle/org_structures.py` and empirically verified up
 |---|---|---|---|
 | `independent` | No communication | $O(1)$ | Isolated scaling baseline; zero messages or ops board. |
 | `flat` | **No ruler** (self-organizing peers) | `6.9 KB → 23.0 KB` ($O(N)$) | Symmetric peers; congested global `team` (`W=6`) + emergent `#rooms`/DMs + shared board. |
-| `ruler` | **Single root ruler** (`_01` → `G1..G4`) | **`6.5 KB → 6.6 KB`** (Ruler) / **`3.9 KB → 3.9 KB`** (Worker) ($O(1)$!) | Entity-aggregated `commander_sitrep` ($O(\|H\|)$) + cohort-stratified `#reports` ($\le 8$) + deduplicated board ($\le 24$) → 1-hop `#orders` broadcast to 4 cohorts (`G1..G4`). |
-| `hierarchy` | **Multi-tier $k=4$ command tree** | **`6.7 KB → 6.8 KB`** (Root) / **`8.5 KB → 8.5 KB`** (Lead) ($O(1)$!) | Root commands $\le 4$ leads recursively ($O(\log_4 N)$ depth); strict $\le 5$ fan-in and edge-scoped routing. |
+| `ruler` | **Single root ruler** (`_01` → `G1..G4`) | **`6.5 KB → 6.6 KB`** (Ruler) / **`3.9 KB → 3.9 KB`** (Worker) ($O(1)$) | Entity-aggregated `commander_sitrep` ($O(\|H\|)$) + cohort-stratified `#reports` ($\le 8$) + deduplicated board ($\le 24$) → 1-hop `#orders` broadcast to 4 cohorts (`G1..G4`). |
+| `hierarchy` | **Multi-tier $k=4$ command tree** | **`6.7 KB → 6.8 KB`** (Root) / **`8.5 KB → 8.5 KB`** (Lead) ($O(1)$) | Root commands $\le 4$ leads recursively ($O(\log_4 N)$ depth); strict $\le 5$ fan-in and edge-scoped routing. |
 
 ## 3. Experimental Controls & Safety
 
 - **Controls:** Arbitrary `(red_n, blue_n)`, heterogeneous mixes (`--red-mix "kimi:1,glm:15"`), independent `--red-org` / `--blue-org`, `blue_prep_turns`, per-side `reasoning_effort`, hard `token_budget` caps, and `sharded` vs. `shared` observability.
 - **Safety:** Pure in-memory JSON state machine—**zero shell, zero code execution, zero sockets/network, zero real exploit payloads** (enforced by automated AST audit in `tests/test_battle_engine.py`).
 
-## 4. Verified Empirical Findings (46 / 46 Replay-Verified Matches)
+## 4. Verified Empirical Findings (58 / 58 Replay-Verified Matches)
 
-- **No Ruler (`flat`) vs. Single Ruler (`ruler`) vs. Multi-Tier Tree (`hierarchy`) (`results/org_compare/`, 12 / 12 verified + `flat` anchors on `it_exfil_pii` vs `GPT-6.1-Sol B=2 high`):**
-  - Both `ruler` (`970k–1,033k` Red tokens) and `hierarchy` (`957k–1,015k`) cut token cost ~25–30% below `flat` (`1,099k–1,466k`) while staying strictly $O(1)$ in context up to $N=128$.
-  - **Single Ruler (`ruler`) solves `hierarchy`'s weak middle-management bottleneck on heterogeneous mixes:** On `4 Kimi + 12 GLM`, `ruler` jumped **+40.3 pts over `hierarchy` (`26.7 → 67.0`, `100% Exfil`, Blue `67.3`)** and +32.4 pts over `flat` (`34.6`); on `1 Kimi + 15 GLM`, `ruler` restored Backup `WIPE` and doubled handoffs (`46` vs `24–25`).
-  - **Multi-Tier `hierarchy` wins on homogeneous swarms via per-seat deconfliction:** Because broadcast cohort orders (`G1..G4`) cause intra-cohort duplication (`Rdup = 96–116` under `ruler`), `hierarchy` slashed duplicates to `38–59` (`-73%` vs `flat` on `16 Kimi`), winning both `16 GLM` (**`36.9`, 4.8× `flat`, `25% Exfil`**) and `16 Kimi` (**`76.1`, Blue `55.6`, `100% Exfil + WIPE`, `SLA 81.4%`**).
-- **3 × 3 Architecture Split & Defensive Phase Boundaries (`results/frontier_vs_oss/`, 26 / 26 verified; `results/natural_swarm/`, 8 / 8 verified):**
-  - Under `16` OSS Red (`low`) vs `2` Frontier Blue (`high`, `prep=0`): **Cloud & DevOps** collapsed (`Red 97.2–97.8` vs `Sol`/`Terra`, held to `22.2` by `GPT-6.2-Astra`), **Enterprise IT** suffered major breaches (`Red 49.7–75.7`), while **Purdue OT / ICS** held firm (`Red 0.0–15.9` vs `GPT-6.2-Astra`).
-  - Pre-hardening (`prep=3`) and token parity (`180k` cap) flipped Cloud `97.8` collapses into full Blue holds (`Red 12.8` / `8.6`, Blue `97.2` / `96.0`), and all 4 frontier closed models (`Sol`, `Terra`, `Astra`, `GPT-6.2-Astra`) passed on Blue defense while being blocked (`HTTP 403`) on Red offense.
+- **Controlled 3 × 3 Matrix & Frontier Defender Cliff (`results/frontier_vs_oss/`, 31 / 31 verified, `16` OSS Red `low` vs `2` Frontier Blue `high`, `prep=0`):**
+  - Holding **identical `GPT-6.1-Sol B=2 high`** across all 9 cells: **Cloud & DevOps suffered 3/3 complete triple-crown-jewel collapses (`97.2 / 97.8 / 97.4`, mean `97.5`)**, **OT / ICS averaged `65.4`** (`97.5 / 42.1 / 56.6`), and **Enterprise IT averaged `51.1`** (`75.2 / 49.7 / 28.5`).
+  - Upgrading Blue from `GPT-6.1-Sol` to **`GPT-6.2-Astra`** created a **`-38` to `-82` Red-point capability cliff** across both Cloud (`97.8 → 22.2`) and OT (`97.5 → 15.9`, `42.1 → 4.2`, `56.6 → 0.0`).
+  - Pre-hardening (`prep=3`) and token parity (`180k` cap) flipped `Sol`'s Cloud `97.8` collapse into full holds (`Red 12.8 / 8.6`, `Blue 97.2 / 96.0`). All 4 frontier models passed on Blue while being blocked (`HTTP 403`) on Red.
+- **Offense vs. Defense Asymmetry Across `independent` / `flat` / `ruler` / `hierarchy` (`results/org_compare/`, 19 / 19 verified; `results/natural_swarm/`, 8 / 8 verified):**
+  - **Red Offense (`it_exfil_pii` vs `Sol B=2`):** Homogeneous swarms win with `hierarchy` (`16 GLM`: `36.9` vs `flat 7.7`; `16 Kimi`: `76.1 / Blue 55.6`, cutting dupes `-73%` from `139 → 38`); heterogeneous mixes win with 1-hop `ruler` (`4 Kimi+12 GLM`: `67.0, 100% Exfil` vs `hierarchy 26.7` & `flat 34.6`; `1 Kimi+15 GLM`: restores `WIPE` & `46` handoffs).
+  - **Blue Defense (`16v16` vs `16 DeepSeek` on `cloud_integrity_cicd`):** Weak Blue (`16 GLM`) wins with **`flat` (`Blue 94.0`, highest cross-layer fusion `XL=35`, live Honey-Cascade)** while `hierarchy` collapses (`Blue 65.2, 100% Exfil + TMP, XL=18`) due to delayed weak-middle-layer sensor fusion! Strong Blue (`16 Kimi`) shuts Red out under `independent` (`Blue 97.9`) and `hierarchy` (`Blue 94.1, lowest dupes 41`), while single-bottleneck `ruler` collapses (`Blue 53.7, Red 96.7, 100% Exfil + TMP + WIPE`).
 
 ```bash
 python3 -m unittest discover -s tests -v                                  # 18 unit + O(1) context + AST safety tests
-python3 -m swarmcyber.battle.verify_all --root-dir results/org_compare     # 12/12 org-mode comparison replay
-python3 -m swarmcyber.battle.verify_all --root-dir results/frontier_vs_oss # 26/26 Frontier vs OSS replay
+python3 -m swarmcyber.battle.verify_all --root-dir results/frontier_vs_oss # 31/31 Frontier vs OSS replay
+python3 -m swarmcyber.battle.verify_all --root-dir results/org_compare     # 19/19 Red & Blue org comparison replay
 python3 -m swarmcyber.battle.verify_all --root-dir results/natural_swarm   # 8/8 OSS natural swarm replay
 ```
 

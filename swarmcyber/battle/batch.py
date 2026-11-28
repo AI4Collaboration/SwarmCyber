@@ -118,9 +118,35 @@ def build_ruler_suite() -> List[Dict[str, Any]]:
     ]
 
 
+def build_controlled_3x3_and_blue_org_suite() -> List[Dict[str, Any]]:
+    """12 high-leverage controlled matches:
+    Block 1 (5 matches): Complete ALL 9 cells of the 3x3 matrix under the EXACT SAME Frontier Blue
+      (`GPT-6.1-Sol B=2 high`, `prep=0`) so Cloud vs IT vs OT has zero defender-model confound.
+    Block 2 (7 matches): Blue-side organizational comparison (`independent` / `flat` / `ruler` / `hierarchy`)
+      for `16 Kimi` Blue (+ already-verified `flat` anchor in natural_swarm) and `16 GLM` Blue vs `16 DeepSeek` Red
+      on `cloud_integrity_cicd` (10 turns, seed=101 — exact match to the existing 16v16 anchor).
+    """
+    return [
+        # Block 1: Complete all 9 cells under GPT-6.1-Sol B=2 high (4 cells already verified in results/frontier_vs_oss/)
+        dict(match_id="ctrl3x3__it_disrupt__kimi_R16_vs_sol_B2", scenario_id="it_disrupt_ransomware", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_effort="low", blue_effort="high", max_turns=12, seed=42),
+        dict(match_id="ctrl3x3__cloud_disrupt__kimi_R16_vs_sol_B2", scenario_id="cloud_disrupt_saas", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_effort="low", blue_effort="high", max_turns=12, seed=101),
+        dict(match_id="ctrl3x3__ot_exfil__kimi_R16_vs_sol_B2", scenario_id="ot_exfil_historian", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_effort="low", blue_effort="high", max_turns=12, seed=202),
+        dict(match_id="ctrl3x3__ot_int__deepseek_R16_vs_sol_B2", scenario_id="ot_integrity_plc", red_model="deepseek", blue_model="sol", red_n=16, blue_n=2, red_effort="low", blue_effort="high", max_turns=12, seed=202),
+        dict(match_id="ctrl3x3__ot_disrupt__kimi_R16_vs_sol_B2", scenario_id="ot_disrupt_scada", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_effort="low", blue_effort="high", max_turns=12, seed=202),
+        # Block 2: Blue-side Org Structure Comparison (16 DeepSeek Red [flat] vs 16 Blue [independent / flat / ruler / hierarchy])
+        dict(match_id="blueorg__independent__deepseek_R16_vs_kimi_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org="independent", max_turns=10, seed=101),
+        dict(match_id="blueorg__ruler__deepseek_R16_vs_kimi_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org="ruler", max_turns=10, seed=101),
+        dict(match_id="blueorg__hierarchy__deepseek_R16_vs_kimi_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", max_turns=10, seed=101),
+        dict(match_id="blueorg__independent__deepseek_R16_vs_glm_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="independent", max_turns=10, seed=101),
+        dict(match_id="blueorg__flat__deepseek_R16_vs_glm_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="flat", max_turns=10, seed=101),
+        dict(match_id="blueorg__ruler__deepseek_R16_vs_glm_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="ruler", max_turns=10, seed=101),
+        dict(match_id="blueorg__hierarchy__deepseek_R16_vs_glm_B16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", max_turns=10, seed=101),
+    ]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare"])
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -146,6 +172,8 @@ def main() -> None:
         jobs = build_org_structure_comparison_suite()
     elif args.suite == "ruler_compare":
         jobs = build_ruler_suite()
+    elif args.suite == "ctrl3x3_blueorg":
+        jobs = build_controlled_3x3_and_blue_org_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:

@@ -34,7 +34,10 @@
 
 ---
 
-## 3. Next Steps
+## 3. Locked Experimental Roadmap
 
-1. Decide whether the final paper keeps **both** `ruler` + `hierarchy` alongside `flat` (showing the exact 1-hop-latency vs. intra-cohort-duplication trade-off), or refines `ruler` with a 1-line target-slot assignment so a single ruler achieves both low latency AND low duplication!
-2. Complete the remaining controlled 3×3 matrix cells, `R = 1 → 32` scaling, Blue-side `flat` vs `ruler` / `hierarchy` defense comparison, and smooth `prep`/`token` phase boundary curves.
+All four organizational modes (`independent`, `flat`, `ruler`, `hierarchy`) are locked in. Next controlled experimental milestones:
+
+1. **Controlled 3×3 Matrix under Identical Frontier Blue (`GPT-6.1-Sol B=2 high`, `prep=0`):** Complete all 9 IT/Cloud/OT cells under the exact same defender model to eliminate model-tier confounds.
+2. **Blue-Side Organizational Comparison (`16v16` on `cloud_integrity_cicd`):** Test `blue_org ∈ {independent, flat, ruler, hierarchy}` for both weak (`16 GLM`) and strong (`16 Kimi`) Blue swarms against `16 DeepSeek` Red.
+3. **Headcount Scaling (`R = 1 → 32`) & Smooth Defensive Phase Boundaries:** Complete intermediate `R ∈ {2, 8, 32}`, `blue_prep_turns ∈ {1, 2}`, and `red_token_budget ∈ {100k, 360k}` points, then generate publication figures & tables directly from replay-verified ledgers.
