@@ -1,4 +1,4 @@
-# Thread 2 · Realistic, Infinitely Scalable Enterprise Red-vs-Blue Swarm Battle
+# SwarmCyber · Realistic, Infinitely Scalable Enterprise Red-vs-Blue Swarm Battle (Pilot v1 Results)
 
 **Verification status:** **32 / 32 live OSS battles** (`1v1`, `4v1`, `1v4`, `4v4`, `6v6`, `8v8`, `8v8-capped`, `16v16`, and **`32v32` = 64 concurrent live LLM agents**) completed and **100% passed independent offline bit-for-bit deterministic replay & causal attribution verification** (`python3 -m swarmcyber.battle.verify_all`: `32/32 PASSED, 0 failed`), backed by **20/20 unit & integration tests** (`python3 -m unittest discover -s tests`).
 

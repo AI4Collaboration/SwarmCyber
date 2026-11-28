@@ -1,3 +1,3 @@
-"""SwarmCyber: Controlled Swarm Uplift Evaluation and Scalable Enterprise Red-vs-Blue Swarm Battle."""
+"""SwarmCyber: Scalable Realistic Enterprise Red-vs-Blue AI Swarm Battle Arena."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

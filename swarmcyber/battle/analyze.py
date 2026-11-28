@@ -1,4 +1,4 @@
-"""Quantitative report generator for Thread 2 (SwarmCyber Red-vs-Blue Battle Matrix)."""
+"""Quantitative report generator for SwarmCyber Red-vs-Blue Battle Matrix."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def build_battle_markdown(out_dir: Path) -> str:
 
     n_verified = sum(1 for r in rows if r["verified"])
     lines: List[str] = []
-    lines.append("# SwarmCyber Thread 2: Scalable Realistic Enterprise Red-vs-Blue Swarm Battles\n")
+    lines.append("# SwarmCyber: Scalable Realistic Enterprise Red-vs-Blue Swarm Battles\n")
     lines.append(
         f"**{len(rows)} completed matches, {n_verified}/{len(rows)} deterministically replay-verified (`replay_and_verify == True`).**\n"
     )
@@ -28,7 +28,7 @@ def build_battle_markdown(out_dir: Path) -> str:
     # Block A: Scale & Asymmetry Sweep
     scale_rows = [r for r in rows if r["match_id"].startswith("scale__")]
     if scale_rows:
-        lines.append("## 1. Infinite Scaling & Asymmetry Sweep (`1v1` → `16v16` + Capped-Budget Control)\n")
+        lines.append("## 1. Infinite Scaling & Asymmetry Sweep (`1v1` → `32v32` + Capped-Budget Control)\n")
         lines.append(
             "| Match | Red (N) | Blue (N) | Budget | Red Score | Blue Score | Exfil% | SLA% | FH | Pers | MTTD | MTTC | DistAtk | DistDef | Adapt | Dup(R/B) | Verified |"
         )

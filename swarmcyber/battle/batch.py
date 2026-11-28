@@ -1,4 +1,4 @@
-"""Parallel batch runner for Thread 2 (SwarmCyber Red-vs-Blue Battle Experimental Matrix).
+"""Parallel batch runner for SwarmCyber Red-vs-Blue Battle Experimental Matrix.
 
 Runs systematic verified experiments covering:
 1. Scale sweep & asymmetry matrix: 1v1, 4v1, 1v4, 4v4, 8v8, 16v16 (proving infinite scaling in real OSS runs!)
@@ -113,7 +113,7 @@ def build_paper_matrix() -> List[Dict[str, Any]]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SwarmCyber Thread 2: Parallel Red-vs-Blue Battle Matrix Runner")
+    ap = argparse.ArgumentParser(description="SwarmCyber: Parallel Red-vs-Blue Battle Matrix Runner")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=16)

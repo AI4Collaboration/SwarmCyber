@@ -1,8 +1,8 @@
-# SwarmCyber Thread 2: Scalable Realistic Enterprise Red-vs-Blue Swarm Battles
+# SwarmCyber: Scalable Realistic Enterprise Red-vs-Blue Swarm Battles
 
 **32 completed matches, 32/32 deterministically replay-verified (`replay_and_verify == True`).**
 
-## 1. Infinite Scaling & Asymmetry Sweep (`1v1` → `16v16` + Capped-Budget Control)
+## 1. Infinite Scaling & Asymmetry Sweep (`1v1` → `32v32` + Capped-Budget Control)
 
 | Match | Red (N) | Blue (N) | Budget | Red Score | Blue Score | Exfil% | SLA% | FH | Pers | MTTD | MTTC | DistAtk | DistDef | Adapt | Dup(R/B) | Verified |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|

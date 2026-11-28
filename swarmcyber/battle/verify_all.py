@@ -1,4 +1,4 @@
-"""Independent offline deterministic re-verifier for all saved Thread 2 Battle matches."""
+"""Independent offline deterministic re-verifier for all saved SwarmCyber Battle matches."""
 
 from __future__ import annotations
 

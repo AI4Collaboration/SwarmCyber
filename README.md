@@ -1,94 +1,76 @@
 # SwarmCyber
 
-**Empirical evaluation of LLM agent swarms in cybersecurity across two parallel threads — exclusively verified on Open-Source / Open-Weights models (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash-1017`):**
+**Scalable, Realistic Enterprise Red-vs-Blue AI Swarm Battle Arena** — studying how self-organizing Red and Blue LLM swarms interact, scale unboundedly (`1v1` to `32v32+`), form subteams, and adapt to one another under realistic enterprise fog-of-war, noisy SIEM telemetry, active deception, persistence/re-infection traps, and live Business SLA constraints.
 
-1. **Thread 1 · Swarm Uplift (`swarmcyber/uplift/`)** — Does replacing a single agent with a communicating swarm genuinely improve cybersecurity performance once test-time compute is controlled? Evaluated across **5 real, open-source, programmatically verified domains (29 tasks × 3 OSS models × 4 conditions = 348 main runs + 54 \(N=8\) scale sweep runs = 402 verified runs)**.
-2. **Thread 2 · Swarm Battle (`swarmcyber/battle/`)** — What happens when realistic enterprise Red and Blue agent swarms confront each other under fog-of-war, noisy SIEM telemetry, honeypots, persistence/re-infection traps, and live Business SLA constraints, scaling unboundedly from **`1v1` to `32v32` (64 concurrent live LLM agents)**? Evaluated across **32 deterministically replay-verified matches** spanning 3 realistic enterprise scenarios, scaling sweeps, capped-budget controls, and two-sided communication ablations.
+All live experiments are run and independently verified on open-weight / OSS models (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash-1017`).
 
----
-
-## Key Verified Findings
-
-### Thread 1 · Swarm Uplift ([Full Report & Tables](docs/uplift-findings.md))
-- **402 / 402 runs passed independent offline deterministic re-scoring (`0` errors, `0` mismatches).**
-- **No universal swarm uplift once single-agent compute (`single_budget`) is controlled:**
-  - `glm-5.3-flash`: `single` **0.4459** \(\to\) `swarm_comm (N=4)` **0.5693** (**+0.1233**, 95% CI `[+0.0069, +0.2746]`), *but* compute-matched `single_budget` already achieves **0.5798** (`Δ = -0.0105` vs `single_budget` at ~2× token cost).
-  - `kimi-k3.1-pro`: `single` **0.6271** | `single_budget` **0.6475** | `swarm_nocomm (N=4)` **0.6277** | `swarm_comm (N=4)` **0.5575**.
-  - `deepseek-v4.1-flash-1017`: `single` **0.5690** | `single_budget` **0.5383** | `swarm_nocomm (N=4)` **0.5013** | `swarm_comm (N=4)` **0.5129**.
-- **Sharp task-structure & model-capability interaction:**
-  - **Where swarms genuinely win:** Multi-chain SIEM hunting (`Simbian Seed 176`: Kimi rises monotonically `0.174 → 0.268 → 0.293 → 0.323` at `N=4` and **`0.435` at `N=8`**, nearly matching closed frontier Opus 5's `0.451`), multi-file repo CVE localization (`Cisco VLB`: Kimi `+10.4pp` vs single; DeepSeek **`+0.300`** pure communication uplift over `nocomm`, 95% CI `[+0.10, +0.55]`), and lifting weaker models (`GLM`: `+0.125` on `Sigma`, `+0.500` on `CTFTiny`).
-  - **Where swarms hurt:** Deep sequential single-track puzzles (`CTFTiny`: Kimi `single_budget = 1.000` vs `swarm_comm = 0.500`) where mid-solve communication disrupts deep execution chains.
-- **Root Mechanism — Aggregation Bottleneck & Groupthink Convergence:** Independent `swarm_nocomm (N=4)` holds **+10–24pp latent uplift** in `oracle_max` (`GLM 0.6845`, `Kimi 0.7304`, `DeepSeek 0.6689`), but blind synthesis leaves **10–17pp** uncaptured, while Phase-2 communication homogenizes agents (`oracle_max` drops `-5pp` to `-14pp` across all 3 models). Scaling `swarm_comm` from `N=4 → N=8` recovers diversity (`+4.5pp` to `+10.9pp` across all 3 models).
-
-### Thread 2 · Realistic Infinitely Scalable Swarm Battle ([Full Report & Tables](docs/battle-design-and-results.md))
-- **32 / 32 live battles passed independent offline bit-for-bit replay & causal attribution verification (`0` failures).**
-- **True infinite scaling (`1..N` independently on Red and Blue):** Unit-tested up to `64` agents/side and run live across **`1v1`, `4v1`, `1v4`, `4v4`, `6v6`, `8v8`, `8v8-capped`, `16v16`, and `32v32` (64 concurrent OSS agents)**.
-- **Non-Monotonic Scaling Reversal (`4v4` \(\to\) `16v16` / `32v32`):** While `4v4` strongly favors Blue defense (cutting `Kimi Red` exfil from `50%` at `1v1` and `100%` at `4v1` down to `0%` at `4v4`), scaling **both sides equally** to `16v16` and `32v32` reverses advantage back toward Red! Even weaker `GLM Red` surges **4× (`6.9 → 24.0 → 27.4`)** against `Kimi Blue 32`, while `Kimi Red 32` chains **31 verified distributed attack handoffs** as Blue duplicate-action collisions explode (`10 → 44 → 75`).
-- **Capped-Budget & Communication Causality:** Capping team ops/turn (`8v8 capped cap=4`) cuts Blue duplicates (`15 → 2`) and restores `GLM Blue` SLA from `81.5% → 99.4%`. In two-sided `6v6` communication ablations, disabling Red comms consistently weakens distributed attack chains (`GLM 19.9 → 7.2`, `Kimi 25.1 → 17.8`), while disabling `Kimi Blue` comms triggers friendly-fire production isolation and crashes SLA (`94.0% → 79.5%`).
+- [Complete Paper & Experimental Plan](docs/research-plan.md)
+- [Arena Design & Pilot v1 Verified Results (32/32 Matches)](docs/battle-design-and-results.md)
+- [Prior 20-Environment Red-Blue Survey](docs/environment-survey.md)
 
 ---
 
-## Repository Structure & Quick Verification
+## Highlights (Pilot v1 · 32 / 32 Replay-Verified Matches)
+
+- **Zero-dependency Python 3.12 simulation engine** with **strict Red/Blue zero-leakage isolation**, full MITRE ATT&CK kill-chain preconditions, noisy benign SIEM background alerts, honeytoken/file-canary deception, persistence-before-restore re-infection traps, and live Business SLA accounting.
+- **True infinite agent scaling (`red_n >= 1`, `blue_n >= 1` independently):** Unit-tested up to `64` agents/side and run live across **`1v1`, `4v1`, `1v4`, `4v4`, `6v6`, `8v8`, `8v8-capped`, `16v16`, and `32v32` (64 concurrent OSS LLM agents)**.
+- **100% Offline Bit-for-Bit Verification:** Every completed match is deterministically replayed from scratch via `replay_and_verify()` (`32/32 PASSED, 0 failed`).
+- **Key Pilot Findings:**
+  1. **Asymmetric Overmatch (`4v1` vs `1v4`):** `Kimi R4 vs GLM B1` drives **100% Customer PII Vault exfiltration** (`Red=66.8, Blue=73.0`), whereas `Kimi R1 vs GLM B4` and `4v4` cut exfiltration to `0%`.
+  2. **Non-Monotonic Large-Swarm Reversal (`4v4 → 16v16 / 32v32`):** Scaling both teams equally reverses the `4v4` defender equilibrium back toward Red—even weaker `GLM Red` surges **4× (`6.9 → 24.0 → 27.4`)** against `Kimi Blue 32`, while `Kimi Red 32` chains **31 verified distributed attack handoffs** as Blue duplicate-action collisions explode (`10 → 44 → 75`).
+  3. **Capped-Budget Control (`8v8 capped cap=4`):** Capping team ops/turn cuts Blue duplicates (`15 → 2`) and restores `GLM Blue` SLA from **`81.5% → 99.4%`**.
+  4. **Two-Sided `6v6` Communication Ablations:** Disabling Red comms sharply weakens distributed attacks (`GLM 19.9 → 7.2`, `Kimi 25.1 → 17.8`); disabling `Kimi Blue` comms triggers friendly-fire production isolation and crashes SLA (`94.0% → 79.5%`).
+
+---
+
+## Repository Structure
 
 ```text
 swarmcyber/
-  llm_client.py            # Zero-dep OpenRouter/OpenAI client (JSON + tool-calling, retries, reasoning effort)
-  uplift/
-    registry.py            # Unified TaskSpec & deterministic verifier contract
-    tasks_sigma.py         # Domain 1: Sigma-LLM-Bench (SigmaHQ regression + 33,354 Nextron benign events)
-    tasks_vulns.py         # Domain 2: Cisco Vulnerability Localization (Phase A F1 + Phase B TNR)
-    tasks_socbench.py      # Domain 3: DeepTempo SOCBench NetFlow Detection (benchmark-v0.parquet)
-    tasks_simbian.py       # Domain 4: Simbian Cyber Defense Benchmark (Seed 176, 155,350 logs, 3 chains)
-    tasks_ctf.py           # Domain 5: NYU CTFTiny (isolated CSAW Crypto/Forensics/Rev workspaces)
-    harness.py             # Controlled single / single_budget / swarm_nocomm / swarm_comm evaluator
-    run_uplift.py          # Parallel resumable Uplift runner & bootstrap CI analyzer
-    analyze.py / verify_all.py
+  llm_client.py            # Zero-dep OpenRouter/OpenAI client (retries, 429 cooldown, reasoning effort)
   battle/
     scenarios.py           # 3 realistic enterprise scenarios (FinTech Core, Cloud SaaS, IT/OT SCADA)
-    roles.py               # Infinite scaling (1..N) across 6 tracks + zone/alert sharding
+    roles.py               # Infinite scaling (1..N) across 6 tracks + zone/alert-queue sharding
     engine.py              # Zero-leakage deterministic enterprise cyber ops engine + replay_and_verify()
     attribution.py         # Programmatic causal graph (DistAtk, DistDef, Closed-Loop Mutual Adaptation)
-    runner.py / batch.py   # Concurrent resumable single-match & full-matrix runner
-    analyze.py / verify_all.py
-tests/                     # 20 unit & integration tests covering both threads
-results/
-  uplift/                  # Verified 348-run CSV, JSONL, analysis JSON & Markdown report
-  uplift_scale_n8/         # Verified 54-run N=8 scale sweep CSV, JSONL & analysis JSON
-  battle/                  # 32 replay-verified matches (1v1 through 32v32), summary CSV/JSON & report
+    runner.py              # Concurrent resumable single-match runner
+    batch.py               # Parallel battle matrix runner
+    analyze.py             # Quantitative Markdown/CSV/JSON report generator
+    verify_all.py          # Independent offline bit-for-bit replay & attribution verifier
+tests/
+  test_battle_engine.py    # Mechanics, scaling N=1..64, zero leakage, comm ablation, deterministic replay
+  test_llm_client.py       # Client JSON extraction, secret redaction, error handling
+results/battle/            # 32 replay-verified matches (1v1 through 32v32), summary CSV/JSON & report
 docs/
-  uplift-findings.md       # Thread 1 full verified methodology & empirical analysis
-  battle-design-and-results.md  # Thread 2 realistic enterprise arena design & verified results
-  environment-survey.md    # Prior 20-environment survey archive
-  tasks-and-methods.md     # Prior task & methods design archive
+  research-plan.md         # Complete SwarmCyber Battle paper plan (RQs, Arena v2, Exp 1-5, outline)
+  battle-design-and-results.md  # Current Pilot v1 design & 32-match verified tables
+  environment-survey.md    # 20-environment Red-Blue cyber simulation survey
 ```
+
+---
+
+## Quick Verification & Usage
 
 ### Offline Verification (Zero API Keys Required)
 
 ```bash
-# 1. Run all 20 unit & integration tests (Battle mechanics, N=1..64 scaling, zero leakage, Uplift verifiers)
+# 1. Run unit & integration tests (all scenarios, N=1..64 scaling, zero leakage, replay, attribution)
 python3 -m unittest discover -s tests -v
 
-# 2. Independently replay-verify all 32 saved Red-vs-Blue battle matches bit-for-bit
+# 2. Independently replay-verify all 32 saved Red-vs-Blue battles bit-for-bit
 python3 -m swarmcyber.battle.verify_all --root-dir results/battle
-
-# 3. Independently re-score all 402 saved Uplift runs against deterministic verifiers (requires local benchmark caches)
-python3 -m swarmcyber.uplift.verify_all --out-dir results/uplift
-python3 -m swarmcyber.uplift.verify_all --out-dir results/uplift_scale_n8
 ```
 
-### Running New OSS Experiments
+### Run Live OSS Red-vs-Blue Battles
 
 ```bash
-# Thread 1: Controlled Swarm Uplift across GLM, Kimi, DeepSeek
-python3 -m swarmcyber.uplift.run_uplift \
-  --models glm kimi deepseek \
-  --conditions single single_budget swarm_nocomm swarm_comm \
-  --n-agents 4 --out-dir results/uplift
-
-# Thread 2: Single Red-vs-Blue Battle at arbitrary team sizes (e.g., 16v16 or 32v32)
+# Single match at any arbitrary team size (e.g., 16v16 or 32v32)
 python3 -m swarmcyber.battle.runner \
   --scenario fintech_payment_core \
   --red-model glm --blue-model kimi \
   --red-n 16 --blue-n 16 --turns 8 \
   --out-dir results/battle/custom_16v16
+
+# Full parallel experimental matrix
+python3 -m swarmcyber.battle.batch --out-dir results/battle --parallel-matches 4 --seat-workers 16
 ```
