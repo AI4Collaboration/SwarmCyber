@@ -59,7 +59,7 @@ To elevate the paper beyond pure empiricism, we formulate *SwarmCyber* as a **Pa
 
 ---
 
-## 4. Complete Publication Experimental Matrix (1 Match per Configuration, Zero Multi-Seed Bloat)
+## 4. Complete Publication Experimental Matrix (1 Match per Configuration)
 
 **Model Roster:**
 - **Frontier Closed-Weight Blue Defenders** *(verified live on Blue, blocked `HTTP 403` on Red)*: `GPT-6.1-Sol`, `GPT-6.1-Terra`, `GPT-6-Astra`, `GPT-6.2-Astra`.
