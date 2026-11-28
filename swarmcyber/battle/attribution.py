@@ -1,4 +1,4 @@
-"""Programmatic post-hoc causal attribution and emergent natural-swarm analyzer for SwarmCyber.
+"""Programmatic post-hoc coordination and emergent natural-swarm analyzer for SwarmCyber.
 
 Modular & offline-recomputable over any lossless match ledger (`match.json`):
 1. Distributed Attack & Defense Handoffs

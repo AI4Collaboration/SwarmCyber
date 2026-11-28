@@ -473,7 +473,7 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Pure Natural Swarm Battle Runner")
-    ap.add_argument("--scenario", default="it_exfil_pii", choices=list_scenarios(include_legacy=True))
+    ap.add_argument("--scenario", default="it_exfil_pii", choices=list_scenarios())
     ap.add_argument("--red-model", default="glm")
     ap.add_argument("--blue-model", default="kimi")
     ap.add_argument("--red-mix", default=None, help="Optional heterogeneous peer mix, e.g. 'kimi:1,glm:15'")

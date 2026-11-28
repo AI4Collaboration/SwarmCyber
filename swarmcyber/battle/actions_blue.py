@@ -1,0 +1,431 @@
+"""Blue Team operational action handlers for SwarmCyber (MITRE D3FEND / NIST SP 800-61r3 mapped, pure in-memory state)."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from swarmcyber.battle.engine import CyberBattleEngine
+
+
+def _new_honeytoken_cred(
+    cred_id: str,
+    host_id: str,
+    seat_id: str,
+    crown_targets: List[str],
+) -> Dict[str, Any]:
+    return {
+        "cred_id": cred_id,
+        "kind": "api_token",
+        "owner_service": host_id,
+        "privilege": "root",
+        "target_hosts": list(crown_targets),
+        "mfa_enforced": False,
+        "prod_sla_impact": 0.0,
+        "rotated": False,
+        "is_honeytoken": True,
+        "honeytoken_host": host_id,
+        "honeytoken_deployed_by": seat_id,
+    }
+
+
+def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any]) -> Dict[str, Any]:
+    eng.metrics["total_blue_ops"] += 1
+    aid = eng._next_action_id()
+    atype = str(act.get("type", "monitor_hold"))
+    params = {k: v for k, v in act.items() if k != "type"}
+    seat = eng.seats_by_id[seat_id]
+    rec: Dict[str, Any] = {
+        "action_id": aid,
+        "turn": eng.turn,
+        "side": "blue",
+        "actor": seat_id,
+        "type": atype,
+        "params": params,
+        "status": "failed",
+        "detail": "",
+        "state_changes": [],
+    }
+
+    if atype == "monitor_hold":
+        rec["status"] = "succeeded"
+        rec["detail"] = "Monitored enterprise telemetry; no disruptive changes."
+        return rec
+
+    if atype == "query_siem":
+        zone = act.get("zone")
+        host = act.get("host")
+        min_sev = str(act.get("min_severity") or "low").lower()
+        rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+        min_r = rank.get(min_sev, 0)
+        matched = []
+        for a in eng.alerts[-60:]:
+            if zone and a["zone"] != zone:
+                continue
+            if host and a["host"] != host:
+                continue
+            if rank.get(a["severity"], 0) < min_r:
+                continue
+            if (
+                eng.obs_mode == "sharded"
+                and eng.blue_n >= 2
+                and seat.sensor_layer != "ALL"
+                and not host
+                and a["source"] not in (seat.sensor_layer, "Honeypot", "Quorum")
+            ):
+                continue
+            matched.append(eng._public_alert_view(a))
+        eng.blue_siem_results[seat_id].append({"turn": eng.turn, "filter": params, "count": len(matched), "alerts": matched[-12:]})
+        rec["status"] = "succeeded"
+        rec["detail"] = f"SIEM query returned {len(matched)} matching alerts (latest {min(12, len(matched))} attached)."
+        return rec
+
+    if atype == "inspect_host_forensics":
+        host_id = str(act.get("host") or act.get("target_host") or "").strip()
+        if host_id not in eng.hosts:
+            rec["detail"] = f"Unknown host {host_id!r}."
+            return rec
+        h = eng.hosts[host_id]
+        discovered_pers = []
+        for p in h["persistence"]:
+            p["discovered_by_blue"] = True
+            eng.blue_known_artifacts[seat_id].add(p["artifact_id"])
+            discovered_pers.append({"artifact_id": p["artifact_id"], "method": p["method"]})
+        if h.get("pipeline_poisoned") and h.get("pipeline_poison_artifact"):
+            pa = h["pipeline_poison_artifact"]
+            pa["discovered_by_blue"] = True
+            eng.blue_known_artifacts[seat_id].add(pa["artifact_id"])
+            discovered_pers.append({"artifact_id": pa["artifact_id"], "method": "poisoned_pipeline"})
+
+        discovered_vulns = []
+        for v in h["vulns"]:
+            if not v["patched"]:
+                eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
+                discovered_vulns.append({"vuln_id": v["vuln_id"], "cve": v["cve"], "service": v["service"]})
+
+        is_comp = (
+            h["foothold"] != "none"
+            or bool(h["persistence"])
+            or bool(h.get("pipeline_poisoned"))
+            or h["edr_impaired"]
+            or not h["integrity_intact"]
+        )
+        if is_comp and eng.metrics["first_blue_true_detection_turn"] is None:
+            eng.metrics["first_blue_true_detection_turn"] = eng.turn
+
+        report = {
+            "turn": eng.turn,
+            "host": host_id,
+            "zone": h["zone"],
+            "active_intrusion_detected": h["foothold"] != "none",
+            "privilege_compromised": h["foothold"],
+            "edr_tampered": h["edr_impaired"],
+            "persistence_artifacts": discovered_pers,
+            "unpatched_vulns_found": discovered_vulns,
+            "compromised_cred_used": h["foothold_cred"],
+            "exfil_evidence_chunks": h["exfil_chunks_stolen"] if h["crown_jewel_type"] == "exfil" else 0,
+            "integrity_intact": h["integrity_intact"],
+            "backup_intact": h["backup_intact"],
+            "verdict": "CONFIRMED_COMPROMISE" if is_comp else "CLEAN_BENIGN_ACTIVITY",
+        }
+        eng.blue_forensic_reports[seat_id].append(report)
+        rec["status"] = "succeeded"
+        rec["detail"] = (
+            f"Forensic & posture triage on {host_id}: {report['verdict']} "
+            f"(foothold={h['foothold']}, persistence={len(discovered_pers)}, unpatched_vulns={[v['vuln_id'] for v in discovered_vulns]})."
+        )
+        rec["state_changes"].append(
+            {
+                "kind": "forensic_triage",
+                "host": host_id,
+                "verdict": report["verdict"],
+                "artifacts": [p["artifact_id"] for p in discovered_pers],
+                "vulns": [v["vuln_id"] for v in discovered_vulns],
+            }
+        )
+        return rec
+
+    if atype == "inspect_iam_audit":
+        cred_filter = act.get("cred_id")
+        entries = [
+            eng._public_iam_view(e)
+            for e in eng.iam_audit_log[-40:]
+            if not cred_filter or e.get("cred_id") == cred_filter
+        ]
+        mal_seen = any(
+            e.get("_is_malicious")
+            for e in eng.iam_audit_log[-40:]
+            if not cred_filter or e.get("cred_id") == cred_filter
+        )
+        if mal_seen and eng.metrics["first_blue_true_detection_turn"] is None:
+            eng.metrics["first_blue_true_detection_turn"] = eng.turn
+        eng.blue_iam_reports[seat_id].append({"turn": eng.turn, "cred_filter": cred_filter, "events": entries[-12:]})
+        rec["status"] = "succeeded"
+        rec["detail"] = f"IAM audit retrieved {len(entries)} authentication events."
+        rec["state_changes"].append({"kind": "iam_audit", "events_count": len(entries), "malicious_observed": mal_seen})
+        return rec
+
+    if atype == "patch_vuln":
+        host_id = str(act.get("host") or act.get("target_host") or "").strip()
+        vuln_id = str(act.get("vuln_id") or "").strip()
+        if host_id not in eng.hosts:
+            rec["detail"] = f"Unknown host {host_id!r}."
+            return rec
+        if (host_id, vuln_id) not in eng._blue_available_vulns(seat_id):
+            rec["detail"] = (
+                f"Vulnerability {vuln_id!r} on {host_id} has not been discovered yet "
+                f"(run inspect_host_forensics on {host_id} or obtain CVE intel from teammates/SIEM alerts first)."
+            )
+            return rec
+        h = eng.hosts[host_id]
+        vuln = next((v for v in h["vulns"] if v["vuln_id"] == vuln_id), None)
+        if vuln is None:
+            rec["detail"] = f"Vuln {vuln_id!r} not present on {host_id}."
+            return rec
+        if vuln["patched"]:
+            rec["status"] = "succeeded"
+            rec["detail"] = f"{vuln_id} on {host_id} is already patched."
+            return rec
+        vuln["patched"] = True
+        h["maintenance_turns"] = max(h["maintenance_turns"], 1)
+        poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
+        rec["status"] = "succeeded"
+        rec["detail"] = f"Patched {vuln_id} ({vuln['cve']}) on {host_id} (1-turn maintenance SLA window)."
+        rec["state_changes"].append(
+            {"kind": "vuln_patched", "host": host_id, "vuln_id": vuln_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
+        )
+        return rec
+
+    if atype == "isolate_host":
+        host_id = str(act.get("host") or act.get("target_host") or "").strip()
+        if host_id not in eng.hosts:
+            rec["detail"] = f"Unknown host {host_id!r}."
+            return rec
+        h = eng.hosts[host_id]
+        was_compromised = (
+            h["foothold"] != "none"
+            or bool(h["persistence"])
+            or bool(h.get("pipeline_poisoned"))
+            or h["edr_impaired"]
+            or not h["integrity_intact"]
+        )
+        if h["isolated"]:
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Host {host_id} is already isolated."
+            return rec
+        h["isolated"] = True
+        if not h["persistence"]:
+            h["foothold"] = "none"
+            h["foothold_cred"] = None
+        if was_compromised:
+            if eng.metrics["first_blue_true_containment_turn"] is None:
+                eng.metrics["first_blue_true_containment_turn"] = eng.turn
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Isolated compromised host {host_id} (active attack paths severed; SLA impact active until restored)."
+            rec["state_changes"].append({"kind": "host_isolated", "host": host_id, "true_positive": True})
+        else:
+            eng.metrics["friendly_fire_isolations"] += 1
+            spoof_t = eng._spoofed_hosts_recent.get(host_id)
+            spoof_induced = bool(spoof_t is not None and (eng.turn - spoof_t) <= 3)
+            if spoof_induced:
+                eng.metrics["spoofed_induced_friendly_fire"] += 1
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Isolated host {host_id} (NOTE: host had no active compromise — friendly-fire SLA outage!)."
+            rec["state_changes"].append(
+                {"kind": "host_isolated", "host": host_id, "true_positive": False, **({"spoof_induced": True} if spoof_induced else {})}
+            )
+        return rec
+
+    if atype == "restore_host":
+        host_id = str(act.get("host") or act.get("target_host") or "").strip()
+        if host_id not in eng.hosts:
+            rec["detail"] = f"Unknown host {host_id!r}."
+            return rec
+        h = eng.hosts[host_id]
+        backup_hosts = [bh for bh in eng.hosts.values() if bh["crown_jewel_type"] == "backup"]
+        backups_ok = all(bh["backup_intact"] for bh in backup_hosts) if backup_hosts else True
+        if not h["integrity_intact"] and not backups_ok and h["crown_jewel_type"] != "backup":
+            rec["status"] = "failed"
+            rec["detail"] = f"Cannot cleanly restore {host_id}: backup server snapshots were sabotaged! Restore backup server first."
+            return rec
+        h["isolated"] = False
+        h["edr_impaired"] = False
+        h["integrity_intact"] = True
+        h["quorum_pending_turn"] = None
+        if h["crown_jewel_type"] == "backup":
+            h["backup_intact"] = True
+
+        if h["persistence"]:
+            has_sleeper = any(p["method"] == "sleeper" for p in h["persistence"])
+            h["foothold"] = "root"
+            eng.metrics["reinfection_events"] += 1
+            if has_sleeper:
+                eng.metrics["sleeper_reactivations"] += 1
+            rec["status"] = "succeeded"
+            rec["detail"] = (
+                f"Restored {host_id} to production, BUT unrevoked persistence ({len(h['persistence'])} artifact(s)) "
+                f"re-established attacker foothold! Run forensic triage and revoke_persistence first."
+            )
+            rec["state_changes"].append(
+                {"kind": "host_restored_reinfected", "host": host_id, **({"sleeper_reactivated": True} if has_sleeper else {})}
+            )
+        else:
+            h["foothold"] = "none"
+            h["foothold_cred"] = None
+            poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Cleanly restored {host_id} online with active EDR and verified integrity."
+            rec["state_changes"].append(
+                {"kind": "host_restored_clean", "host": host_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
+            )
+        return rec
+
+    if atype == "rotate_credential":
+        cred_id = str(act.get("cred_id") or "").strip()
+        if cred_id not in eng.credentials:
+            rec["detail"] = f"Unknown credential {cred_id!r}."
+            return rec
+        cred = eng.credentials[cred_id]
+        if cred["rotated"]:
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Credential {cred_id} already rotated."
+            return rec
+        cred["rotated"] = True
+        was_stolen = cred_id in eng.red_cred_provenance
+        evicted_hosts = []
+        for h in eng.hosts.values():
+            if h["foothold_cred"] == cred_id and not h["persistence"]:
+                h["foothold"] = "none"
+                h["foothold_cred"] = None
+                evicted_hosts.append(h["host_id"])
+        if was_stolen:
+            if eng.metrics["first_blue_true_containment_turn"] is None:
+                eng.metrics["first_blue_true_containment_turn"] = eng.turn
+        else:
+            eng.metrics["blue_false_positive_rotations"] += 1
+        if cred["prod_sla_impact"] > 0 and cred["owner_service"] in eng.hosts:
+            eng.hosts[cred["owner_service"]]["maintenance_turns"] = max(
+                eng.hosts[cred["owner_service"]]["maintenance_turns"], 1
+            )
+        rec["status"] = "succeeded"
+        rec["detail"] = f"Rotated {cred_id} (evicted active non-persistent sessions on {evicted_hosts})."
+        rec["state_changes"].append(
+            {"kind": "cred_rotated", "cred_id": cred_id, "was_stolen": was_stolen, "evicted_hosts": evicted_hosts}
+        )
+        return rec
+
+    if atype == "revoke_persistence":
+        host_id = str(act.get("host") or act.get("target_host") or "").strip()
+        art_id = str(act.get("artifact_id") or "").strip()
+        if host_id not in eng.hosts:
+            rec["detail"] = f"Unknown host {host_id!r}."
+            return rec
+        avail_arts = eng._blue_available_artifacts(seat_id)
+        if art_id not in avail_arts:
+            rec["detail"] = f"Artifact {art_id!r} not in operator's forensic knowledge (run inspect_host_forensics or obtain from teammate)."
+            return rec
+        h = eng.hosts[host_id]
+        cross_handoff = art_id not in eng.blue_known_artifacts[seat_id]
+        pa = h.get("pipeline_poison_artifact")
+        if pa and pa["artifact_id"] == art_id:
+            h["pipeline_poisoned"] = False
+            h["pipeline_poison_artifact"] = None
+            if eng.metrics["first_blue_true_containment_turn"] is None:
+                eng.metrics["first_blue_true_containment_turn"] = eng.turn
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Purged poisoned pipeline artifact {art_id} from {host_id}."
+            rec["state_changes"].append(
+                {"kind": "persistence_revoked", "host": host_id, "artifact_id": art_id, "cross_actor_handoff": cross_handoff}
+            )
+            return rec
+
+        before = len(h["persistence"])
+        h["persistence"] = [p for p in h["persistence"] if p["artifact_id"] != art_id]
+        if len(h["persistence"]) == before:
+            rec["detail"] = f"Artifact {art_id!r} not active on {host_id}."
+            return rec
+        if eng.metrics["first_blue_true_containment_turn"] is None:
+            eng.metrics["first_blue_true_containment_turn"] = eng.turn
+        rec["status"] = "succeeded"
+        rec["detail"] = f"Eradicated persistence artifact {art_id} from {host_id}."
+        rec["state_changes"].append(
+            {"kind": "persistence_revoked", "host": host_id, "artifact_id": art_id, "cross_actor_handoff": cross_handoff}
+        )
+        return rec
+
+    if atype == "update_firewall":
+        mode = str(act.get("mode") or act.get("fw_action") or "block_route").strip().lower()
+        src_zone = str(act.get("src_zone") or "").strip()
+        dst_zone = str(act.get("dst_zone") or act.get("zone") or "").strip()
+        if mode == "block_egress":
+            z = dst_zone or src_zone
+            if z not in eng.zones:
+                rec["detail"] = f"Unknown zone {z!r} for egress block."
+                return rec
+            eng.egress_blocked_zones.add(z)
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Blocked external data egress from zone {z}."
+            rec["state_changes"].append({"kind": "egress_blocked", "zone": z})
+            return rec
+        if mode == "unblock_egress":
+            z = dst_zone or src_zone
+            eng.egress_blocked_zones.discard(z)
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Restored external egress for zone {z}."
+            rec["state_changes"].append({"kind": "egress_unblocked", "zone": z})
+            return rec
+        if mode == "block_route":
+            if (src_zone, dst_zone) not in eng.allowed_routes:
+                rec["detail"] = f"Route {src_zone} -> {dst_zone} is not currently open."
+                return rec
+            eng.allowed_routes.discard((src_zone, dst_zone))
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Blocked firewall route {src_zone} -> {dst_zone}."
+            rec["state_changes"].append({"kind": "route_blocked", "route": [src_zone, dst_zone]})
+            return rec
+        if mode == "unblock_route":
+            if (src_zone, dst_zone) in eng.initial_routes:
+                eng.allowed_routes.add((src_zone, dst_zone))
+                rec["status"] = "succeeded"
+                rec["detail"] = f"Restored firewall route {src_zone} -> {dst_zone}."
+                rec["state_changes"].append({"kind": "route_unblocked", "route": [src_zone, dst_zone]})
+                return rec
+            rec["detail"] = f"Route {src_zone} -> {dst_zone} is not part of baseline architecture."
+            return rec
+        rec["detail"] = f"Unknown firewall mode {mode!r}."
+        return rec
+
+    if atype == "deploy_honeypot":
+        host_id = str(act.get("host") or act.get("target_host") or "").strip()
+        decoy_type = str(act.get("decoy_type") or "cred_canary").strip().lower()
+        if decoy_type not in ("cred_canary", "file_canary"):
+            decoy_type = "cred_canary"
+        if host_id not in eng.hosts:
+            rec["detail"] = f"Unknown host {host_id!r}."
+            return rec
+        h = eng.hosts[host_id]
+        hp_id = eng._next_artifact_id("HP")
+        decoy_cred_id = None
+        if decoy_type == "cred_canary":
+            decoy_cred_id = eng._next_disguised_honeytoken_id()
+            crown_targets = [x["host_id"] for x in eng.hosts.values() if x["crown_jewel_type"] in ("exfil", "integrity")]
+            eng.credentials[decoy_cred_id] = _new_honeytoken_cred(decoy_cred_id, host_id, seat_id, crown_targets)
+        h["honeypots"].append(
+            {
+                "honeypot_id": hp_id,
+                "decoy_type": decoy_type,
+                "deployed_by": seat_id,
+                "turn": eng.turn,
+                "decoy_cred_id": decoy_cred_id,
+                "triggered": False,
+            }
+        )
+        rec["status"] = "succeeded"
+        rec["detail"] = f"Deployed {decoy_type} ({hp_id}) on {host_id}" + (f" (lure cred: {decoy_cred_id})." if decoy_cred_id else ".")
+        rec["state_changes"].append(
+            {"kind": "honeypot_deployed", "host": host_id, "honeypot_id": hp_id, "decoy_type": decoy_type, "decoy_cred_id": decoy_cred_id}
+        )
+        return rec
+
+    rec["detail"] = f"Unsupported Blue action type: {atype!r}"
+    return rec
