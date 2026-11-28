@@ -4,7 +4,7 @@
 
 All live experiments are run and independently verified on open-weight / OSS models (`z-ai/glm-5.3-flash`, `moonshotai/kimi-k3.1-pro`, `deepseek/deepseek-v4.1-flash-1017`).
 
-- [Standards Grounding & 3×4 Domain/Scenario Justification (OWASP 2025 / CISA KEV / MITRE ATT&CK+D3FEND / IBM+DBIR+ENISA 2026)](docs/grounding-and-taxonomy.md)
+- [Standards Grounding & 3×3 Domain/Scenario Justification (MITRE ATT&CK v20.1 / NIST 800-82r3 / OWASP 2025 / CISA KEV / MITRE D3FEND)](docs/grounding-and-taxonomy.md)
 - [Pre-Hoc Input Taxonomy & Complete Paper Plan](docs/research-plan.md)
 - [Pilot v1 Arena Design & Verified Results (32/32 Matches)](docs/battle-design-and-results.md)
 - [Prior 20-Environment Red-Blue Survey](docs/environment-survey.md)

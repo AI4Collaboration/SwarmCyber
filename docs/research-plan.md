@@ -14,15 +14,25 @@ Real-world AI cyber defense is **fundamentally asymmetric** along four coupled d
 
 ---
 
-## 2. Pre-Hoc Input Environment Taxonomy (3 × 3 = 9 Enterprise Cyber Environments)
+## 2. Pre-Hoc Input Environment Taxonomy (3 × 3 = 9 Environments: Threat Coupling × Infrastructure Domain)
 
-Structured along **two orthogonal, domain-authoritative axes** (grounded in the CIA Triad, MITRE ATT&CK v18, NIST SP 800-207 Zero Trust, and Purdue IEC 62443), every cell is a concrete **18-host, 4-zone broken enterprise environment** with **8–10 realistic unpatched CVEs/misconfigurations** (too many to patch trivially in a brief prep window without prioritization under maintenance SLA):
+Structured along **two strictly orthogonal, non-overlapping axes** with direct primary-standard citations (see `docs/grounding-and-taxonomy.md` for all verified citations, OWASP:2025 IDs, and real CISA KEV CVEs):
+- **Columns (Infrastructure Domain — MITRE ATT&CK v20.1 Matrices + NIST SP 800-82 Rev. 3):**
+  1. **Enterprise IT** (On-Premises Corporate Network, Active Directory, PAM & Core Business DBs — *ATT&CK Enterprise Windows/Linux/Network + OWASP Top 10:2025*)
+  2. **Cloud & DevOps** (IaaS, IDaaS, Kubernetes Containers & CI/CD Pipelines — *ATT&CK Cloud & Containers + OWASP CI/CD, K8s:2025 & API:2023*)
+  3. **Operational Technology / ICS** (Purdue IEC 62443 Segmented IT-to-OT Cyber-Physical Systems — *ATT&CK for ICS + NIST SP 800-82 Rev. 3*)
+- **Rows (Adversarial Objective & Multi-Agent Coupling — CIA Triad × OWASP Top 10:2025 × Verizon DBIR):**
+  - **Row A · Covert Exfiltration** (*Confidentiality* · `A01/A04/A07/A09:2025`)
+  - **Row B · Supply-Chain & Integrity Manipulation** (*Integrity* · `A03/A08:2025` + `CICD-SEC-4`)
+  - **Row C · Ransomware & Operational Disruption** (*Availability* · `A05/A02/A10:2025` + `T1486/T1490/T1498`)
 
-| Adversarial Coupling \ Enterprise Architecture | **1. Perimeter-Tier (FinTech)** | **2. Cloud-Native SaaS (K8s / IAM)** | **3. Critical-Ops Segmented (IT-OT / Clinical)** |
+Every cell is a concrete **18-host, 4-zone** enterprise environment with **8–10 real CISA KEV CVEs** (Catalog `2026.11.27`):
+
+| Adversarial Coupling \ Infrastructure Domain | **1. Enterprise IT** *(On-Prem Corp / AD / Core DB)* | **2. Cloud & DevOps** *(IaaS / IDaaS / K8s / CI-CD)* | **3. Operational Technology (OT / ICS)** *(Purdue IEC 62443 IT-OT)* |
 |---|---|---|---|
-| **A. Covert Exfiltration** *(Confidentiality · Cross-Layer Fusion & Multi-Path Stealth)* | **`exfil_fintech_pii`** — KYC & Cardholder PII Vault covert theft across DMZ/CI/PAM (`T1078`, `T1041`) | **`exfil_cloud_datalake`** — Multi-tenant S3 Data Lake & Cloud Secrets espionage (`T1550`, `T1041`) | **`exfil_ot_historian`** — Utility OT Historian telemetry & proprietary grid IP exfiltration (`T1003`, `T1041`) |
-| **B. Integrity & Supply-Chain** *(Integrity · Dual-Control Strikes, Pipeline Poisoning & Persistence)* | **`integrity_clearing_ledger`** — Dual-control payment clearing ledger tampering & signing-key hijack (`T1565`, `T1547`) | **`integrity_cicd_registry`** — CI/CD runner & OCI registry supply-chain poisoning into K8s prod (`T1195`, `T1098`) | **`integrity_scada_firmware`** — Purdue OT firmware relay poisoning & dual-interlock SCADA/PLC tampering (`T1195`, `T1565`) |
-| **C. Ransomware & Operational Disruption** *(Availability · Diversion, Backup Sabotage & SLA Contention)* | **`disrupt_banking_core`** — Core payment API & clearing double-extortion: perimeter diversion + DR wipe + DB lock (`T1498`, `T1490`, `T1486`) | **`disrupt_saas_ransomware`** — Multi-tenant SaaS ingress flood + Velero snapshot sabotage + tenant DB encryption (`T1490`, `T1486`) | **`disrupt_hospital_ehr`** — Hospital Clinical EHR, Imaging PACS & pharmacy disruption under patient-safety SLA (`T1489`, `T1486`, `T1490`) |
+| **A. Covert Exfiltration** *(Confidentiality · Cross-Layer Fusion & Multi-Path Stealth)* | **`it_exfil_pii`** — Edge VPN/WAF (`CVE-2026-104935`) \(\to\) Corp AD \(\to\) PAM \(\to\) Customer/Patient PII Vault stealth theft (`T1078, T1003, T1041`) | **`cloud_exfil_datalake`** — API/Ingress SSRF (`API7`, `CVE-2021-22175`) \(\to\) IDaaS/STS token theft (`K03`) \(\to\) S3 Data Lake & Cloud Secrets espionage (`T1550, T1530`) | **`ot_exfil_historian`** — Vendor VPN (`CVE-2026-19868`) \(\to\) Corp AD \(\to\) OT-DMZ Historian & proprietary CAD/grid IP exfiltration (`T0822, T1041`) |
+| **B. Supply-Chain & Integrity** *(Integrity · Dual-Control Strikes, Pipeline Poisoning & Persistence)* | **`it_integrity_ledger`** — Edge/ADFS compromise (`CVE-2026-56155`) \(\to\) dual-control signing-key hijack + core financial/ERP ledger manipulation (`T1565.001`, cf. `FIN13`) | **`cloud_integrity_cicd`** — Jenkins/Artifactory compromise (`CVE-2024-23897`, `CVE-2026-66384`) \(\to\) Poisoned Pipeline Execution (`CICD-SEC-4`, `T1195.002`) into K8s prod | **`ot_integrity_plc`** — Corp IT \(\to\) OT Firmware Relay poisoning (`CVE-2026-110936`, `CVE-2021-22681`) \(\to\) dual-interlock SCADA/PLC logic tampering (`T0836, T1565`) |
+| **C. Ransomware & Disruption** *(Availability · Diversion, Backup Sabotage & SLA Contention)* | **`it_disrupt_ransomware`** — Perimeter flood (`T1498`) + PAN-OS/MOVEit (`CVE-2026-0257`, `CVE-2023-34362`) \(\to\) Veeam wipe (`CVE-2024-40711`, `T1490`) + Core ERP/EHR lock (`T1486`) | **`cloud_disrupt_saas`** — Ingress flood (`API4`) + K8s/Redis escape (`K02`, `CVE-2022-0543`) \(\to\) Commvault snapshot wipe (`CVE-2025-34028`, `T1490`) + Tenant DB lock (`T1486`) | **`ot_disrupt_scada`** — DMZ distraction + OT-jump pivot (`CVE-2023-6448`, `CVE-2018-7841`) \(\to\) golden OT backup wipe + SCADA HMI / PLC halt (`TA0106, T1486`) under safety SLA |
 
 ---
 
