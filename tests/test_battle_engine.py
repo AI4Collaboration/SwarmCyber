@@ -244,6 +244,30 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
                 )
                 self.assertTrue(res["replay_verification"]["verified"], f"Replay failed on {sid}")
 
+    def test_counterfactual_state_reconstruction_and_intervention(self):
+        from swarmcyber.battle.counterfactual import intervene_observation, reconstruct_engine_before_turn
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "cf_test"
+            run_battle_match(
+                scenario_id="it_exfil_pii",
+                red_model="scripted",
+                blue_model="scripted",
+                red_n=4,
+                blue_n=4,
+                out_dir=out_dir,
+                seed=42,
+                max_turns=4,
+                verbose=False,
+            )
+            eng, m, td_obj = reconstruct_engine_before_turn(out_dir, target_turn=3)
+            self.assertEqual(eng.turn, 2)
+            obs = eng.build_observation("red_02")
+            mod, n_rem = intervene_observation(obs, intervention="remove_all_team_comms")
+            self.assertEqual(mod["team_inbox"], [])
+            self.assertEqual(mod["team_ops_board"], {})
+            self.assertGreaterEqual(n_rem, 0)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

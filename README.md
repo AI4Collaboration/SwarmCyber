@@ -1,4 +1,4 @@
-# SwarmCyber
+# SwarmCyber: Evaluating Self-Organizing AI Swarms in Cyber Combat
 
 **Can a large natural swarm of weaker AI attackers break through fewer, stronger AI defenders in realistic enterprise networks?**
 

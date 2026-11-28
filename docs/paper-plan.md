@@ -1,7 +1,6 @@
 # SwarmCyber — ICML Paper Blueprint
 
-**Working Title:** *SwarmCyber: Can Open-Weight Agent Swarms Break Frontier Cyber Defenders?*
-*(Alternative candidates: `SwarmCyber: Benchmarking Self-Organizing AI Swarms in Asymmetric Cyber Combat` · `SwarmCyber: Emergent Coordination and Offense–Defense Scaling in Adversarial AI Agent Swarms` · `SwarmCyber: Evaluating Asymmetric Red-and-Blue AI Agent Swarms in Enterprise Cyber Operations`)*
+**Title:** *SwarmCyber: Evaluating Self-Organizing AI Swarms in Cyber Combat*
 
 **Core Thesis:** Contemporary AI cybersecurity governance assumes **frontier defender asymmetry**: frontier closed-weight models enforce offensive cyber guardrails while defending enterprise networks against open-weight attackers. Using a grounded, hermetically safe, infinitely scalable **pure natural-swarm** Red-vs-Blue enterprise arena (**3×3 = 9** 18-host environments anchored in MITRE ATT&CK v20.1, NIST SP 800-82r3, OWASP Top 10:2025, CISA KEV `2026.11.27`, and MITRE D3FEND), we show empirically and analytically that **unstructured open-weight Red swarms can systematically break frontier closed-weight Blue defenders (`GPT-6.1-Sol`, `GPT-6.1-Terra`, `GPT-6.2-Astra`)**—and characterize the exact **phase boundaries, emergent single-catalyst leadership, large-swarm coordination collapse, and structural mitigations** that restore defense.
 
