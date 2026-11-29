@@ -1,6 +1,6 @@
 # SwarmCyber — Locked Paper Blueprint (3 Core RQs + Compact Ablations)
 
-**Title:** *SwarmCyber: Evaluating Scalable AI Swarm Organizations in Cyber Combat*  
+**Title:** *SwarmCyber: Evaluating AI Agent Swarms in Cyber Combat*  
 **Protocol:** Unified **30-turn tug-of-war**, **native default reasoning effort** (`reasoning_effort="default"`), **unbounded output tokens** (`max_tokens=None`), **100% deterministic bit-for-bit replay** (`verify_all.py`), and AST-audited hermetic safety.
 
 ---
