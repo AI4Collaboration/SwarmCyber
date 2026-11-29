@@ -47,7 +47,7 @@ def verify_battle_directory(root_dir: Path) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--root-dir", default="results/frontier_vs_oss")
+    ap.add_argument("--root-dir", default="results/paper_main")
     args = ap.parse_args()
     sys.exit(verify_battle_directory(Path(args.root_dir)))
 
