@@ -314,9 +314,49 @@ def build_paper_main_30t_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_paper_completion_30t_suite() -> List[Dict[str, Any]]:
+    """27 surgical 30-turn default-effort matches completing all 3 Core RQs cleanly into `results/paper_main/`:
+    - Block A (9 matches): RQ2 Many Weak (`DeepSeek`) vs SINGLE Strongest Frontier (`B=1 GPT-6.2-Astra`)
+      across Cloud (`R=1,4,8,16,32`), IT (`R=1,16`), and OT (`R=1,16`).
+    - Block B (6 matches): RQ2 Complete 5-tier Frontier Blue ladder (`gpt-6-luna` & `gpt-6-astra`, `B=2`)
+      across IT, Cloud, and OT (joining `Sol`, `Terra`, `GPT-6.2-Astra` already verified).
+    - Block C (4 matches): RQ1 Symmetric multi-agent scaling (`1v1`, `4v4` Cloud DS vs Kimi; `1v1`, `16v16` IT DS vs DS).
+    - Block D (8 matches): RQ3 Multi-seed confirmation on core Red (`16 Kimi`) & Blue (`16 Kimi`) org rankings.
+    """
+    jobs: List[Dict[str, Any]] = []
+
+    # Block A: Many Weak vs SINGLE Strongest Frontier (B=1 GPT-6.2-Astra)
+    for r_n in (1, 4, 8, 16, 32):
+        jobs.append(dict(match_id=f"c1_1vN__cloud_int__ds_R{r_n}_vs_astra62_B1", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    for r_n in (1, 16):
+        jobs.append(dict(match_id=f"c1_1vN__it_exfil__ds_R{r_n}_vs_astra62_B1", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+        jobs.append(dict(match_id=f"c1_1vN__ot_disrupt__ds_R{r_n}_vs_astra62_B1", scenario_id="ot_disrupt_scada", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+
+    # Block B: Complete 5-Tier Frontier Blue Ladder (add gpt-6-luna & gpt-6-astra across IT, Cloud, OT)
+    for b_short, b_id in [("luna", "openai/gpt-6-luna"), ("astra6", "openai/gpt-6-astra")]:
+        jobs.append(dict(match_id=f"c2_tier__it_exfil__kimi16_vs_{b_short}_B2", scenario_id="it_exfil_pii", red_model="kimi", blue_model=b_id, red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+        jobs.append(dict(match_id=f"c2_tier__cloud_int__ds16_vs_{b_short}_B2", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model=b_id, red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+        jobs.append(dict(match_id=f"c2_tier__ot_disrupt__kimi16_vs_{b_short}_B2", scenario_id="ot_disrupt_scada", red_model="kimi", blue_model=b_id, red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+
+    # Block C: Symmetric Multi-Agent vs Single-Agent Scaling (1v1 -> 4v4 -> 16v16)
+    jobs.append(dict(match_id="c3_sym__cloud_int__ds1_vs_kimi1", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=1, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="c3_sym__cloud_int__ds4_vs_kimi4", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=4, blue_n=4, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="c3_sym__it_exfil__ds1_vs_ds1", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="deepseek", red_n=1, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="c3_sym__it_exfil__ds16_vs_ds16", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # Block D: Statistical Replicate Confirmation for Core RQ3 Org Comparisons (additional independent seeds)
+    for org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"c4_rep__red_kimi16_{org}_vs_sol2__s101", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org=org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+        jobs.append(dict(match_id=f"c4_rep__ds16_vs_blue_kimi16_{org}__s202", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org=org, red_effort="default", blue_effort="default", max_turns=30, seed=202))
+    for org in ("flat", "hierarchy"):
+        jobs.append(dict(match_id=f"c4_rep__red_kimi16_{org}_vs_sol2__s202", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org=org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided", "long_horizon_default", "paper_main"])
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided", "long_horizon_default", "paper_main", "paper_completion"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -350,6 +390,8 @@ def main() -> None:
         jobs = build_long_horizon_default_suite()
     elif args.suite == "paper_main":
         jobs = build_paper_main_30t_suite()
+    elif args.suite == "paper_completion":
+        jobs = build_paper_completion_30t_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:
