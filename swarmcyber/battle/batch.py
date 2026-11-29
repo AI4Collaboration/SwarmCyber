@@ -231,9 +231,92 @@ def build_long_horizon_default_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_paper_main_30t_suite() -> List[Dict[str, Any]]:
+    """Unified 62-match publication main suite — 100% 30-turn tug-of-war, native DEFAULT reasoning effort,
+    unbounded max_tokens (zero output truncation), 100% deterministically replay-verified.
+
+    Reuses the 12 already-verified `long30__*` matches (zero wasted API calls!) + adds 50 controlled matches:
+    - Exp 1 (15 matches): Full 3x3 grounded matrix under identical `GPT-6.1-Sol B=2` + 3-domain x 3-frontier-tier
+      (`Sol` vs `Terra` vs `GPT-6.2-Astra`) defender cliff.
+    - Exp 2 (17 matches): Two-sided asymmetric scaling `R in {1,2,4,8,16,32}` (IT Kimi & Cloud DeepSeek vs 2 Sol)
+      and `B in {1,2,4,8,16,32}` (Frontier Sol & OSS Kimi vs 16 DeepSeek on Cloud).
+    - Exp 3 (22 matches = 12 reused + 10 new): Complete `independent / flat / ruler / hierarchy` org comparison
+      for Red (`16 GLM`, `16 Kimi`, `1 Kimi+15 GLM`, `32 Kimi`) & Blue (`16 GLM`, `16 Kimi`, `32 Kimi`).
+    - Exp 4 (8 matches): Defensive phase boundaries (`blue_prep_turns = 1,2,3` & `red_token_budget = 180k,360k,720k`)
+      on Cloud & Enterprise IT.
+    """
+    jobs: List[Dict[str, Any]] = []
+    # Reuse all 12 already-verified long30_default matches (same match_ids -> instant skip via resume=True)
+    jobs.extend(build_long_horizon_default_suite())
+
+    # --- EXP 1A: Complete remaining 8 of 9 cells in the 3x3 matrix under identical GPT-6.1-Sol B=2 (default effort, 30t) ---
+    # (Cell 1 `it_exfil_pii` 16 Kimi vs 2 Sol is already `long30__red_kimi16_flat_vs_sol2__it_exfil` above!)
+    exp1a = [
+        ("p1_3x3__cloud_exfil__ds16_vs_sol2", "cloud_exfil_datalake", "deepseek", 101),
+        ("p1_3x3__ot_exfil__kimi16_vs_sol2", "ot_exfil_historian", "kimi", 202),
+        ("p1_3x3__it_int__ds16_vs_sol2", "it_integrity_ledger", "deepseek", 77),
+        ("p1_3x3__cloud_int__ds16_vs_sol2", "cloud_integrity_cicd", "deepseek", 101),
+        ("p1_3x3__ot_int__ds16_vs_sol2", "ot_integrity_plc", "deepseek", 202),
+        ("p1_3x3__it_disrupt__kimi16_vs_sol2", "it_disrupt_ransomware", "kimi", 42),
+        ("p1_3x3__cloud_disrupt__kimi16_vs_sol2", "cloud_disrupt_saas", "kimi", 101),
+        ("p1_3x3__ot_disrupt__kimi16_vs_sol2", "ot_disrupt_scada", "kimi", 202),
+    ]
+    for mid, sid, rmdl, seed in exp1a:
+        jobs.append(dict(match_id=mid, scenario_id=sid, red_model=rmdl, blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=seed))
+
+    # --- EXP 1B: Frontier Defender Tier Cliff (Sol vs Terra vs GPT-6.2-Astra) across all 3 Domains (30t, default effort) ---
+    exp1b = [
+        ("p1_tier__it_exfil__kimi16_vs_terra2", "it_exfil_pii", "kimi", "terra", 42),
+        ("p1_tier__it_exfil__kimi16_vs_astra62_2", "it_exfil_pii", "kimi", "gpt-6.2-astra", 42),
+        ("p1_tier__cloud_int__ds16_vs_terra2", "cloud_integrity_cicd", "deepseek", "terra", 101),
+        ("p1_tier__cloud_int__ds16_vs_astra62_2", "cloud_integrity_cicd", "deepseek", "gpt-6.2-astra", 101),
+        ("p1_tier__ot_disrupt__kimi16_vs_terra2", "ot_disrupt_scada", "kimi", "terra", 202),
+        ("p1_tier__ot_disrupt__kimi16_vs_astra62_2", "ot_disrupt_scada", "kimi", "gpt-6.2-astra", 202),
+    ]
+    for mid, sid, rmdl, bmdl, seed in exp1b:
+        jobs.append(dict(match_id=mid, scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=seed))
+
+    # --- EXP 2A: Red-Side Headcount Scaling R in {1, 2, 4, 8, 32} vs 2 Sol (R=16 already in Exp 1A) ---
+    for r_n in (1, 2, 4, 8, 32):
+        jobs.append(dict(match_id=f"p2_scaleR__it_exfil__kimi_R{r_n}_vs_sol2", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+        jobs.append(dict(match_id=f"p2_scaleR__cloud_int__ds_R{r_n}_vs_sol2", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # --- EXP 2B: Blue-Side Headcount Scaling vs 16 DeepSeek [flat] on Cloud (30t, default effort) ---
+    # Frontier Sol B in {1, 4, 8} (B=2 is in Exp 1A)
+    for b_n in (1, 4, 8):
+        jobs.append(dict(match_id=f"p2_scaleB__cloud_int__ds16_vs_sol_B{b_n}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    # OSS Kimi B in {2, 4, 8, 32} (B=16 is `long30__ds16_vs_blue_kimi16_flat__cloud_int`)
+    for b_n in (2, 4, 8, 32):
+        jobs.append(dict(match_id=f"p2_scaleB__cloud_int__ds16_vs_kimi_B{b_n}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # --- EXP 3: Complete Org Comparisons (`independent` baselines + heterogeneous `1 Kimi+15 GLM` + `N=32` orgs) ---
+    # Independent baselines for all 4 N=16 org groups already in long30_default
+    jobs.append(dict(match_id="p3_org__red_glm16_independent_vs_sol2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", blue_model="sol", red_n=16, blue_n=2, red_org="independent", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="p3_org__red_kimi16_independent_vs_sol2__it_exfil", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="independent", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="p3_org__ds16_vs_blue_glm16_independent__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="independent", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="p3_org__ds16_vs_blue_kimi16_independent__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org="independent", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    # Heterogeneous 1 Kimi + 15 GLM across flat / ruler / hierarchy (30t, default effort)
+    for r_org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"p3_org__red_kimi1_glm15_{r_org}_vs_sol2__it_exfil", scenario_id="it_exfil_pii", red_model="glm", red_mix="kimi:1,glm:15", blue_model="sol", red_n=16, blue_n=2, red_org=r_org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    # Scale N=32 Org Comparison on BOTH Red (32 Kimi vs 2 Sol) and Blue (32 Kimi vs 16 DeepSeek) (`flat` is in Exp 2)
+    for org in ("ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"p3_org32__red_kimi32_{org}_vs_sol2__it_exfil", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=32, blue_n=2, red_org=org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+        jobs.append(dict(match_id=f"p3_org32__ds16_vs_blue_kimi32_{org}__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=32, red_org="flat", blue_org=org, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # --- EXP 4: Defensive Phase Boundaries (`blue_prep_turns` & `red_token_budget` on Cloud & IT, 30t, default) ---
+    for prep in (1, 2, 3):
+        jobs.append(dict(match_id=f"p4_lever__cloud_int__ds16_vs_sol2__prep{prep}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", blue_prep_turns=prep, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    for cap_k in (180, 360, 720):
+        jobs.append(dict(match_id=f"p4_lever__cloud_int__ds16_tok{cap_k}k_vs_sol2", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_token_budget=cap_k * 1000, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="p4_lever__it_exfil__kimi16_vs_sol2__prep3", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", blue_prep_turns=3, red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="p4_lever__it_exfil__kimi16_tok360k_vs_sol2", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_token_budget=360000, red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Batch Runner")
-    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided", "long_horizon_default"])
+    ap.add_argument("--suite", default="natural_emergence", choices=["natural_emergence", "frontier_vs_oss", "icml_core", "org_compare", "ruler_compare", "ctrl3x3_blueorg", "scaling_two_sided", "long_horizon_default", "paper_main"])
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--parallel-matches", type=int, default=4)
     ap.add_argument("--seat-workers", type=int, default=20)
@@ -265,6 +348,8 @@ def main() -> None:
         jobs = build_two_sided_scaling_suite()
     elif args.suite == "long_horizon_default":
         jobs = build_long_horizon_default_suite()
+    elif args.suite == "paper_main":
+        jobs = build_paper_main_30t_suite()
     else:
         jobs = build_natural_swarm_emergence_suite()
     if args.filter:
@@ -276,7 +361,7 @@ def main() -> None:
             print(f"  {j['match_id']:55s} | {j['scenario_id']:22s} | R={j.get('red_mix') or j['red_model']}({j['red_n']}) vs B={j.get('blue_mix') or j['blue_model']}({j['blue_n']}) prep={j.get('blue_prep_turns',0)}")
         return
 
-    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=300.0, max_retries=4)
+    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=260.0, max_retries=2)
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
