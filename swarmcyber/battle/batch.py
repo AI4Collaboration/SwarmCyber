@@ -321,7 +321,7 @@ def build_paper_completion_30t_suite() -> List[Dict[str, Any]]:
     - Block B (6 matches): RQ2 Complete 5-tier Frontier Blue ladder (`gpt-6-luna` & `gpt-6-astra`, `B=2`)
       across IT, Cloud, and OT (joining `Sol`, `Terra`, `GPT-6.2-Astra` already verified).
     - Block C (4 matches): RQ1 Symmetric multi-agent scaling (`1v1`, `4v4` Cloud DS vs Kimi; `1v1`, `16v16` IT DS vs DS).
-    - Block D (8 matches): RQ3 Multi-seed confirmation on core Red (`16 Kimi`) & Blue (`16 Kimi`) org rankings.
+    - Block D (8 matches): RQ3 independent-run replicate confirmation on core Red (`16 Kimi`) & Blue (`16 Kimi`) org rankings.
     """
     jobs: List[Dict[str, Any]] = []
 
