@@ -23,5 +23,5 @@
 ## 2. Compact Operational Ablations (Section 5.4)
 - Pre-attack hardening (`blue_prep_turns = 0..3`), compute/token parity (`red_token_budget = 180k/360k/720k`), and protocol ablation (`12 turns + low effort` vs `30 turns + native default effort`).
 
-## 3. Unified Dataset (`results/paper_main/`: `107 / 107` Replay-Verified Matches)
-- All 107 matches follow the identical 30-turn default-effort unbounded-token protocol and pass `verify_all.py` bit-for-bit.
+## 3. Unified Dataset (`results/paper_main/`: `129 / 129` Replay-Verified Matches)
+- All 129 matches follow the identical 30-turn default-effort unbounded-token protocol and pass `verify_all.py` bit-for-bit (including action-capped scaling, sharded-vs-shared observability, 3×3 org game matrix, live 80-agent `64v16` combat, pure-OSS 1-vs-N, and scripted anchors).

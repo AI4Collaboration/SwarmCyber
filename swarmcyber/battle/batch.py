@@ -142,9 +142,47 @@ def build_paper_polish_30t_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_paper_mechanisms_30t_suite() -> List[Dict[str, Any]]:
+    """22 pure-OSS / scripted 30-turn default-effort mechanism & extreme-scale matches:
+    - Block 1 (4 matches, pure OSS): Action-capped scaling (`budget_mode="capped"`, cap=4) R=4,8,16 + R=4 linear vs 2 Kimi.
+    - Block 2 (4 matches, pure OSS): Shared observability ablation (`obs_mode="shared"`) for B=2 and 16v16 (ind/flat/hier).
+    - Block 3 (6 matches, pure OSS): Complete 3x3 Org Game Matrix (`Red in {ruler,hierarchy} x Blue in {flat,ruler,hierarchy}`).
+    - Block 4 (3 matches, pure OSS): 80-agent extreme-scale live combat (`64 DeepSeek` vs `16 Kimi`, flat/ruler/hierarchy).
+    - Block 5 (5 matches, OSS + scripted): Pure-OSS 1-vs-N (`DeepSeek R=4,8,16` vs `1 Kimi`) + 2 scripted baselines.
+    """
+    jobs: List[Dict[str, Any]] = []
+
+    # Block 1: Capped action budget (separates pure cognitive/exploration scaling from action throughput)
+    jobs.append(dict(match_id="m1_cap__cloud_int__ds_R4_linear_vs_kimi2", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=4, blue_n=2, red_org="flat", blue_org="flat", budget_mode="linear", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    for r_n in (4, 8, 16):
+        jobs.append(dict(match_id=f"m1_cap__cloud_int__ds_R{r_n}_cap4_vs_kimi2", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", budget_mode="capped", team_action_cap=4, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # Block 2: Shared vs Sharded observability ablation (isolates cross-layer fusion from de-duplication)
+    jobs.append(dict(match_id="m2_obs__cloud_int__ds16_vs_kimi2__shared", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=2, red_org="flat", blue_org="flat", obs_mode="shared", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    for b_org in ("independent", "flat", "hierarchy"):
+        jobs.append(dict(match_id=f"m2_obs__cloud_int__ds16_vs_kimi16_{b_org}__shared", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, obs_mode="shared", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # Block 3: Complete 3x3 Org Game Matrix (16 DeepSeek vs 16 Kimi on Cloud; Red=flat row already verified)
+    for r_org in ("ruler", "hierarchy"):
+        for b_org in ("flat", "ruler", "hierarchy"):
+            jobs.append(dict(match_id=f"m3_game__cloud_int__ds16_{r_org}_vs_kimi16_{b_org}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org=r_org, blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # Block 4: 80-agent extreme-scale live combat (64 DeepSeek Red vs 16 Kimi Blue)
+    for r_org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"m4_n64__cloud_int__ds64_{r_org}_vs_kimi16_flat", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=64, blue_n=16, red_org=r_org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # Block 5: Pure-OSS 1-vs-N (`DeepSeek R=4,8,16` vs `1 Kimi`; R=1 already verified) + Scripted baselines
+    for r_n in (4, 8, 16):
+        jobs.append(dict(match_id=f"m5_oss1vN__cloud_int__ds_R{r_n}_vs_kimi_B1", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="m5_anchor__cloud_int__ds16_vs_scripted16", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="scripted", red_n=16, blue_n=16, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="m5_anchor__cloud_int__scripted16_vs_kimi16", scenario_id="cloud_integrity_cicd", red_model="scripted", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
-    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "all"])
+    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "paper_mechanisms", "all"])
     ap.add_argument("--out-dir", default="results/paper_main")
     ap.add_argument("--parallel-matches", type=int, default=6)
     ap.add_argument("--seat-workers", type=int, default=24)
@@ -168,8 +206,10 @@ def main() -> None:
         jobs = build_paper_completion_30t_suite()
     elif args.suite == "paper_polish":
         jobs = build_paper_polish_30t_suite()
+    elif args.suite == "paper_mechanisms":
+        jobs = build_paper_mechanisms_30t_suite()
     else:
-        jobs = build_paper_main_30t_suite() + build_paper_completion_30t_suite() + build_paper_polish_30t_suite()
+        jobs = build_paper_main_30t_suite() + build_paper_completion_30t_suite() + build_paper_polish_30t_suite() + build_paper_mechanisms_30t_suite()
 
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
