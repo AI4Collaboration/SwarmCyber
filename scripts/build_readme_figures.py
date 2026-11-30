@@ -128,21 +128,32 @@ def make_fig2_rq2_quantity_vs_quality(ms: Dict[str, Dict[str, Any]], out: Path) 
     # Panel A: Many Weak (DeepSeek) vs ONE Strongest Frontier (1 x GPT-6.2-Astra)
     r_cloud = [1, 4, 8, 16, 32]
     y_cloud = [ms[f"c1_1vN__cloud_int__ds_R{r}_vs_astra62_B1"]["scores"]["red_score"] for r in r_cloud]
-    r_it = [1, 16]
-    y_it = [ms[f"c1_1vN__it_exfil__ds_R{r}_vs_astra62_B1"]["scores"]["red_score"] for r in r_it]
+    r_it = [1, 4, 8, 16, 32]
+    y_it = [
+        statistics.mean([
+            ms["c1_1vN__it_exfil__ds_R1_vs_astra62_B1"]["scores"]["red_score"],
+            ms["p5_it1vN__it_exfil__ds_R1_vs_astra62_B1__s101"]["scores"]["red_score"],
+        ]),
+        ms["p5_it1vN__it_exfil__ds_R4_vs_astra62_B1"]["scores"]["red_score"],
+        ms["p5_it1vN__it_exfil__ds_R8_vs_astra62_B1"]["scores"]["red_score"],
+        ms["c1_1vN__it_exfil__ds_R16_vs_astra62_B1"]["scores"]["red_score"],
+        ms["p5_it1vN__it_exfil__ds_R32_vs_astra62_B1"]["scores"]["red_score"],
+    ]
     r_ot = [1, 16]
     y_ot = [ms[f"c1_1vN__ot_disrupt__ds_R{r}_vs_astra62_B1"]["scores"]["red_score"] for r in r_ot]
 
     ax1.plot(r_cloud, y_cloud, marker="s", lw=2.5, color="#e31a1c", label="Cloud/DevOps (Quantity wins)")
-    ax1.plot(r_it, y_it, marker="o", lw=2.2, linestyle="--", color="#1f78b4", label="Enterprise IT (Single Astra holds at R=16)")
-    ax1.plot(r_ot, y_ot, marker="^", lw=2.2, linestyle="-.", color="#1b9e77", label="Purdue OT/ICS (Single Astra shuts out R=16)")
+    ax1.plot(r_it, y_it, marker="o", lw=2.3, linestyle="--", color="#1f78b4", label="Enterprise IT (Stealth–Volume peak at R=4)")
+    ax1.plot(r_ot, y_ot, marker="^", lw=2.2, linestyle="-.", color="#1b9e77", label="Purdue OT/ICS (Single Astra holds R=16)")
 
     for xi, yi in zip(r_cloud, y_cloud):
-        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(0, 8 if xi != 1 else -14), ha="center", fontsize=8.2, fontweight="bold", color="#e31a1c")
+        off = -14 if xi in (1, 4) else 8
+        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(0, off), ha="center", fontsize=8.1, fontweight="bold", color="#e31a1c")
     for xi, yi in zip(r_it, y_it):
-        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8.2, fontweight="bold", color="#1f78b4")
+        off = 8 if xi in (1, 4, 8, 32) else 8
+        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(0, off), ha="center", fontsize=8.1, fontweight="bold", color="#1f78b4")
     for xi, yi in zip(r_ot, y_ot):
-        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(10 if xi == 1 else 0, 7), ha="center", fontsize=8.2, fontweight="bold", color="#1b9e77")
+        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(10 if xi == 1 else 0, 7), ha="center", fontsize=8.1, fontweight="bold", color="#1b9e77")
 
     ax1.set_xscale("log", base=2)
     ax1.set_xticks([1, 4, 8, 16, 32])
@@ -212,9 +223,9 @@ def make_fig3_rq3_org_and_emergence(ms: Dict[str, Dict[str, Any]], out: Path) ->
             "ruler": ["long30__red_kimi16_ruler_vs_sol2__it_exfil", "c4_rep__red_kimi16_ruler_vs_sol2__s101"],
             "hierarchy": ["long30__red_kimi16_hierarchy_vs_sol2__it_exfil", "c4_rep__red_kimi16_hierarchy_vs_sol2__s101", "c4_rep__red_kimi16_hierarchy_vs_sol2__s202"],
         }),
-        ("Red 32 Kimi", "red_score", {
-            "flat": ["p2_scaleR__it_exfil__kimi_R32_vs_sol2"],
-            "ruler": ["p3_org32__red_kimi32_ruler_vs_sol2__it_exfil"],
+        ("Red 32 Kimi\n(n=2)", "red_score", {
+            "flat": ["p2_scaleR__it_exfil__kimi_R32_vs_sol2", "p5_org32rep__red_kimi32_flat_vs_sol2__s101"],
+            "ruler": ["p3_org32__red_kimi32_ruler_vs_sol2__it_exfil", "p5_org32rep__red_kimi32_ruler_vs_sol2__s101"],
             "hierarchy": ["p3_org32__red_kimi32_hierarchy_vs_sol2__it_exfil"],
         }),
         ("Blue 16 Kimi\n(n=2)", "blue_score", {
@@ -223,10 +234,10 @@ def make_fig3_rq3_org_and_emergence(ms: Dict[str, Dict[str, Any]], out: Path) ->
             "ruler": ["long30__ds16_vs_blue_kimi16_ruler__cloud_int", "c4_rep__ds16_vs_blue_kimi16_ruler__s202"],
             "hierarchy": ["long30__ds16_vs_blue_kimi16_hierarchy__cloud_int", "c4_rep__ds16_vs_blue_kimi16_hierarchy__s202"],
         }),
-        ("Blue 32 Kimi", "blue_score", {
-            "flat": ["p2_scaleB__cloud_int__ds16_vs_kimi_B32"],
-            "ruler": ["p3_org32__ds16_vs_blue_kimi32_ruler__cloud_int"],
-            "hierarchy": ["p3_org32__ds16_vs_blue_kimi32_hierarchy__cloud_int"],
+        ("Blue 32 Kimi\n(n=2)", "blue_score", {
+            "flat": ["p2_scaleB__cloud_int__ds16_vs_kimi_B32", "p5_org32rep__ds16_vs_blue_kimi32_flat__s202"],
+            "ruler": ["p3_org32__ds16_vs_blue_kimi32_ruler__cloud_int", "p5_org32rep__ds16_vs_blue_kimi32_ruler__s202"],
+            "hierarchy": ["p3_org32__ds16_vs_blue_kimi32_hierarchy__cloud_int", "p5_org32rep__ds16_vs_blue_kimi32_hierarchy__s202"],
         }),
     ]
     orgs = ["independent", "flat", "ruler", "hierarchy"]
@@ -322,7 +333,7 @@ def main() -> None:
     make_fig1_rq1_scaling(ms, out)
     make_fig2_rq2_quantity_vs_quality(ms, out)
     make_fig3_rq3_org_and_emergence(ms, out)
-    print(f"Generated 3 verified README figures in {out}/ from {len(ms)}/89 verified matches.")
+    print(f"Generated 3 verified README figures in {out}/ from {len(ms)} verified matches.")
 
 
 if __name__ == "__main__":

@@ -108,9 +108,43 @@ def build_paper_completion_30t_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_paper_polish_30t_suite() -> List[Dict[str, Any]]:
+    """18 surgical 30-turn default-effort polish matches (primarily OSS `deepseek` & `kimi`):
+    - Block 1 (4 matches, 100% OSS): RQ2 Converse — Many cheaper OSS Blue (`DeepSeek`, B=1,2,4,16)
+      vs SINGLE stronger OSS Red (`1 x Kimi-K3.1-Pro`) on Enterprise IT (`it_exfil_pii`).
+    - Block 2 (8 matches, mostly 100% OSS): RQ3 N=32 replicates — 3x OSS Blue (`32 Kimi` vs `16 DS`, s202),
+      3x OSS Red (`32 DS` vs `16 Kimi`, flat/ruler/hierarchy), and 2x Red `32 Kimi vs 2 Sol` (flat/ruler, s101).
+    - Block 3 (4 matches): RQ2 IT Stealth-Volume curve (`DeepSeek` R=4,8,32 + R=1 rep vs `1 x GPT-6.2-Astra`).
+    - Block 4 (2 matches): Ablation `Cloud prep=2,3` replicates (`16 DeepSeek` vs `2 Sol`, s202).
+    """
+    jobs: List[Dict[str, Any]] = []
+
+    # Block 1: 100% OSS RQ2 Converse (1 strong Kimi Red vs B=1,2,4,16 cheaper DeepSeek Blue on IT)
+    for b_n in (1, 2, 4, 16):
+        jobs.append(dict(match_id=f"p5_oss_conv__it_exfil__kimi1_vs_ds_B{b_n}", scenario_id="it_exfil_pii", red_model="kimi", blue_model="deepseek", red_n=1, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # Block 2: N=32 Org Replicates & 100% OSS 32v16 Red Org Comparison
+    for org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"p5_org32rep__ds16_vs_blue_kimi32_{org}__s202", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=32, red_org="flat", blue_org=org, red_effort="default", blue_effort="default", max_turns=30, seed=202))
+        jobs.append(dict(match_id=f"p5_org32oss__red_ds32_{org}_vs_kimi16__cloud_int", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=32, blue_n=16, red_org=org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    for org in ("flat", "ruler"):
+        jobs.append(dict(match_id=f"p5_org32rep__red_kimi32_{org}_vs_sol2__s101", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=32, blue_n=2, red_org=org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # Block 3: IT Stealth-Volume Paradox full 1-vs-N curve (DeepSeek R=4,8,32 + R=1 rep vs 1 x GPT-6.2-Astra)
+    for r_n in (4, 8, 32):
+        jobs.append(dict(match_id=f"p5_it1vN__it_exfil__ds_R{r_n}_vs_astra62_B1", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="p5_it1vN__it_exfil__ds_R1_vs_astra62_B1__s101", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=1, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # Block 4: Cloud prep=2 & prep=3 replicate checks (seed=202)
+    for prep in (2, 3):
+        jobs.append(dict(match_id=f"p5_prep_rep__cloud_int__ds16_vs_sol2__prep{prep}__s202", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", blue_prep_turns=prep, red_effort="default", blue_effort="default", max_turns=30, seed=202))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
-    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "all"])
+    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "all"])
     ap.add_argument("--out-dir", default="results/paper_main")
     ap.add_argument("--parallel-matches", type=int, default=6)
     ap.add_argument("--seat-workers", type=int, default=24)
@@ -132,8 +166,10 @@ def main() -> None:
         jobs = build_paper_main_30t_suite()
     elif args.suite == "paper_completion":
         jobs = build_paper_completion_30t_suite()
+    elif args.suite == "paper_polish":
+        jobs = build_paper_polish_30t_suite()
     else:
-        jobs = build_paper_main_30t_suite() + build_paper_completion_30t_suite()
+        jobs = build_paper_main_30t_suite() + build_paper_completion_30t_suite() + build_paper_polish_30t_suite()
 
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
@@ -144,7 +180,7 @@ def main() -> None:
             print(f"  {j['match_id']:55s} | {j['scenario_id']:22s} | R={j.get('red_mix') or j['red_model']}({j['red_n']},{j.get('red_org','flat')}) vs B={j.get('blue_mix') or j['blue_model']}({j['blue_n']},{j.get('blue_org','flat')}) prep={j.get('blue_prep_turns',0)}")
         return
 
-    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=260.0, max_retries=2)
+    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=260.0, max_retries=5)
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):

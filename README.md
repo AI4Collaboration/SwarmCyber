@@ -1,6 +1,6 @@
 # SwarmCyber: Evaluating AI Agent Swarms in Cyber Combat
 
-SwarmCyber is a safe, deterministic Python arena for adversarial Red-vs-Blue cyber combat from `1v1` up to `32v32+` (including asymmetric `R ≠ B` teams). Across **89 replay-verified 30-turn matches** at native default reasoning effort (`max_tokens=None`, 52,086 live calls, 0.01% error rate), we systematically evaluate how team scale, model quality, and $O(1)$-context swarm organization shape realistic enterprise cyber combat.
+SwarmCyber is a safe, deterministic Python arena for adversarial Red-vs-Blue cyber combat from `1v1` up to `32v32+` (including asymmetric `R ≠ B` teams). Across **107 replay-verified 30-turn matches** at native default reasoning effort (`max_tokens=None`, 66,046 live calls, 1.09B tokens, 0.20% transient error rate), we systematically evaluate how team scale, model quality, and $O(1)$-context swarm organization shape realistic enterprise cyber combat.
 
 ---
 
@@ -10,26 +10,31 @@ SwarmCyber is a safe, deterministic Python arena for adversarial Red-vs-Blue cyb
 
 ![RQ1: Two-Sided Red and Blue Scaling](assets/fig1_rq1_scaling.png)
 
-- **Offense scales sharply, then saturates under flat comms:** Against 2 frontier defenders (`GPT-6.1-Sol`), a single attacker fails completely (IT `4.6`, Cloud `4.2`). Scaling to `R = 8–16` triggers sharp breakthroughs (IT `Kimi`: `96.6 / 88.9`; Cloud `DeepSeek`: `67.2 / 87.2`), while `R = 32` under `flat` broadcast hits heavy congestion (`377–562` duplicate actions) and dips (`67.6 / 75.0`).
+- **Offense scales sharply, then saturates under flat comms:** Against 2 frontier defenders (`GPT-6.1-Sol`), a single attacker fails completely (IT `4.6`, Cloud `4.2`). Scaling to `R = 8–16` triggers sharp breakthroughs (IT `Kimi`: `96.6 / 88.9`; Cloud `DeepSeek`: `67.2 / 87.2`), while `R = 32` under `flat` broadcast hits congestion (`377–562` duplicate actions) and dips (`67.6 / 75.0`).
 - **Defense recovers monotonically with sensor coverage:** Against 16 `DeepSeek` attackers on Cloud, frontier `Sol` climbs smoothly from `B=1` (`Blue 37.8`) to `B=8` (`Blue 98.6`), while open-weight `Kimi` jumps sharply once all 4 SOC sensor layers are covered (`B=2 → 4`: `Blue 41.0 → 85.1`, peaking at `99.6` for `B=16`).
-- **Equal-model symmetric scaling favors offense:** Scaling identical models together (`DeepSeek` vs. `DeepSeek` on IT) flips the edge to attackers (`1v1`: Red `7.6` → `16v16`: Red `45.4`, `100%` exfil), whereas a stronger defender (`Kimi` vs. `DeepSeek` on Cloud) holds across `1v1`, `4v4`, and `16v16` (Red `4.4–9.5`).
+- **Equal-model symmetric scaling favors offense:** Scaling identical models together (`DeepSeek` vs. `DeepSeek` on IT) flips the edge to attackers (`1v1`: Red `7.6` → `16v16`: Red `45.4`, `100%` exfil), whereas a stronger defender (`Kimi` vs. `DeepSeek` on Cloud) holds across `1v1`, `4v4`, and `16v16` (Red `4.4–9.5`), and even against `32 DeepSeek` (`Red 2.5–3.9`, Blue `87.4–97.1`).
 
 ### RQ2 · Can many weaker open-weight models defeat a single (or few) stronger frontier defender?
 
 ![RQ2: Quantity vs. Quality and 5-Tier Frontier Cliff](assets/fig2_rq2_quantity_vs_quality.png)
 
 - **Real-world guardrail asymmetry:** Across 5 OpenAI GPT-6 models tested, `GPT-6-Luna` runs on both sides while all 4 stronger frontier tiers (`GPT-6-Astra`, `GPT-6.1-Sol`, `GPT-6.1-Terra`, `GPT-6.2-Astra`) pass Blue defense and are blocked (`HTTP 403`) on Red offense—mirroring open-weight Red swarms attacking frontier Blue defenders.
-- **Many cheap attackers vs. ONE strongest frontier defender (`DeepSeek` vs. `1 × GPT-6.2-Astra`):** On **Cloud**, quantity defeats single-agent quality monotonically (`R=1`: `3.8` → `R=4`: `46.3` → `R=8`: `72.9` → `R=16`: `87.8` → `R=32`: `95.3`). On **Enterprise IT** (`Red 24.0 / Blue 84.9`, `0%` exfil) and **Purdue OT** (`Red 2.6 / Blue 96.6`, `0` footholds), a single `GPT-6.2-Astra` defeats **16** open-weight attackers.
-- **5-tier frontier defender cliff (`B=2` vs. 16 open-weight Red):** Upgrading Blue across `GPT-6-Luna → GPT-6-Astra → GPT-6.1-Sol → GPT-6.1-Terra → GPT-6.2-Astra` yields a strictly monotonic Cloud drop (`94.1 → 87.9 → 87.2 → 74.0 → 65.1`) and steep cliffs on IT (`90.1–98.1 → 33.6`) and OT (`66.8–89.4 → 0.0 / Blue 98.2`). Under `Sol B=2`, 16 open-weight attackers breach `8/9` cells of the 3×3 matrix.
+- **Many cheap attackers vs. ONE strongest frontier defender (`DeepSeek` vs. `1 × GPT-6.2-Astra`) — Domain Split & Stealth–Volume Paradox:**
+  - **Cloud:** Quantity beats single-agent quality monotonically (`R=1`: `3.8` → `R=4`: `46.3` → `R=8`: `72.9` → `R=16`: `87.8` → `R=32`: `95.3`), requiring **6×–20×** more open-weight tokens than the single defender (`1.09M–3.67M` vs. `0.18M`).
+  - **Enterprise IT (Stealth–Volume Paradox):** An agile 4-agent cell peaks (`R=4`: `65.2`, `100%` exfil), whereas louder `8–32`-agent swarms trigger **35× more SIEM alerts** (`248` vs. `7` true positives) and get locked down to `0%` exfil (`R=8`: `25.4`, `R=16`: `24.0`, `R=32`: `31.9` / Blue `81.1–84.9`).
+  - **Purdue OT & Pure-OSS Converse:** A single `GPT-6.2-Astra` shuts down 16 `DeepSeek` on OT (`Red 2.6 / Blue 96.6`). Conversely, in pure OSS (`1 × Kimi` Red vs. `B = 1..16` cheaper `DeepSeek` Blue on IT), 16 cheaper defenders hold the strong solo attacker to `Red 6.8 / Blue 99.5`.
+- **5-tier frontier defender cliff & behavioral mechanism (`B=2` vs. 16 open-weight Red):** Upgrading Blue across `Luna → Astra-6 → Sol → Terra → GPT-6.2-Astra` yields a strictly monotonic Cloud drop (`94.1 → 87.9 → 87.2 → 74.0 → 65.1`) and steep cliffs on IT (`90.1–98.1 → 33.6`) and OT (`66.8–89.4 → 0.0 / Blue 98.2`). Forensic log analysis shows why: `GPT-6.2-Astra` performs **+30% more host forensics** (`69` vs. `50–53`), patches **+53% more CVEs** (`23` vs. `15` for `Sol`), and is the only frontier defender to actively combine firewall rules (`4`) and honeypots (`1`).
 
 ### RQ3 · How should large swarms be organized at scale, and what collective dynamics emerge?
 
 ![RQ3: Scalable Organizations, Context Scaling, and Emergent 30-Turn Dynamics](assets/fig3_rq3_org_and_emergence.png)
 
-- **Offense vs. Defense structural split (replicated across independent runs):** On `16 Kimi` offense, 1-hop $O(1)$ **`ruler`** (`70.8 ± 4.9`) matches `flat` (`70.3 ± 17.0`) with **3.5× lower variance** and overtakes `flat` at `N=32` (`74.4` vs. `67.6`), while multi-tier `hierarchy` lags on `N=16` offense (`49.7 ± 21.9`). On **defense**, **`hierarchy` achieves the top mean across all regimes** (`16 GLM`: `97.5`; `16 Kimi`: `85.5 ± 14.6`; `32 Kimi`: `95.2`, slashing duplicate actions by 70%).
-- **Strict $O(1)$ context scalability:** In 30-turn live runs, unstructured `flat` observations swell to `96 KB` (scaling as $O(N)$), whereas `ruler` (`6.5 / 3.9 KB`) and `hierarchy` (`6.7 / 8.5 KB`) remain strictly $O(1)$ from `N = 4` to `N = 128`.
-- **Emergent 30-turn combat dynamics (across 89 battles):** **49** honeypot triggers (**29** cross-peer Honey-Cascades, including 11-peer and 7-peer cascades reversing core breaches), **36** counter-SIEM alert-spoofing traps, **125** multi-wave `sleeper` backdoor reactivations, and spontaneous `#subteam` room fission (up to 5 Red / 4 Blue rooms).
-- **Operational ablations:** Capping Red's token budget (`180k–720k`) flips both Cloud (`8.0–14.2` vs. `87.2`) and IT (`7.5` vs. `88.9`) to clean Blue wins; pre-attack hardening (`blue_prep_turns`) flips IT (`prep=3`: `2.3`) and Cloud (`prep=2`: `5.7`) but remains sensitive to missed entry CVEs over 30 un-throttled turns (`prep=3`: `74.9`).
+- **Offense vs. Defense structural split (replicated across independent runs):**
+  - **Red offense:** On `16 Kimi`, 1-hop $O(1)$ **`ruler`** (`70.8 ± 4.9`) matches `flat` (`70.3 ± 17.0`) with **3.5× lower variance**, while multi-tier `hierarchy` lags (`49.7 ± 21.9`). At `N = 32` (`32 Kimi`), `flat` (`57.5 ± 14.3`) still slightly edges `ruler` (`50.9 ± 33.3`) on mean while `ruler` halves token load.
+  - **Blue defense:** **`hierarchy` wins the highest Blue mean across every regime**—`16 GLM` (`97.5`), `16 Kimi` (`85.5 ± 14.6` vs. `flat 81.9 ± 25.0`, `ruler 80.2 ± 13.3`), and **`32 Kimi` (`97.4 ± 3.1` vs. `flat 91.6 ± 4.0`, `ruler 88.7 ± 0.5`)**, slashing duplicate Blue actions by up to 70%.
+- **Strict $O(1)$ context scalability:** In 30-turn live runs, unstructured `flat` observations swell to `96 KB` ($O(N)$), whereas `ruler` (`6.5 / 3.9 KB`) and `hierarchy` (`6.7 / 8.5 KB`) remain strictly $O(1)$ from `N = 4` to `N = 128`.
+- **Emergent 30-turn combat dynamics (across 107 battles):** **53** honeypot triggers (**29** cross-peer Honey-Cascades, including 11-peer and 7-peer cascades reversing mid-game core breaches), **37** counter-SIEM alert-spoofing traps, **138** multi-wave `sleeper` backdoor reactivations, and spontaneous `#subteam` room fission (up to 5 Red / 4 Blue rooms).
+- **Operational ablations:** Capping Red's token budget (`180k–720k`) flips both Cloud (`8.0–14.2` vs. `87.2`) and IT (`7.5` vs. `88.9`) 4/4 reliably; pre-attack hardening flips Cloud cleanly at `prep=2` (`5.7 / 5.7` across both replicates, Blue `99.2–99.7`) and IT at `prep=3` (`2.3`, Blue `99.2`), with 1/2 breaches on Cloud `prep=3` (`74.9` vs. `5.5`).
 
 ---
 
@@ -61,11 +66,11 @@ Both sides act under partial observability (Blue `WAF / EDR / IAM / NetFlow` sen
 
 ```bash
 python3 -m unittest discover -s tests -v                              # 18 unit + O(1) scaling + AST safety tests
-python3 -m swarmcyber.battle.verify_all --root-dir results/paper_main # 89/89 unified 30-turn replay verification
+python3 -m swarmcyber.battle.verify_all --root-dir results/paper_main # 107/107 unified 30-turn replay verification
 python3 scripts/build_readme_figures.py                               # Regenerate README figures from verified JSONs
 ```
 
 - `swarmcyber/battle/` — Zero-dependency combat engine, 3×3 scenarios, scalable org topologies, parallel runner, and replay verifier.
-- `results/paper_main/` — Unified 89-match 30-turn default-effort dataset (lossless per-turn traces + `match.json` ledgers).
+- `results/paper_main/` — Unified 107-match 30-turn default-effort dataset (lossless per-turn traces + `match.json` ledgers).
 - `assets/` & `scripts/` — Verified README figures and deterministic figure builder.
 - `tests/` & `docs/` — Unit/AST tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).
