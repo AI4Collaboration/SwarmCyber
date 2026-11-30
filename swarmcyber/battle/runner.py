@@ -185,6 +185,7 @@ def run_battle_match(
     obs_mode: Optional[str] = None,
     budget_mode: str = "linear",
     team_action_cap: Optional[int] = None,
+    assumed_breach: bool = True,
     blue_prep_turns: int = 0,
     global_channel_window: int = GLOBAL_CHANNEL_WINDOW,
     red_reasoning_effort: str = "default",
@@ -234,6 +235,7 @@ def run_battle_match(
         obs_mode=obs_mode,
         budget_mode=budget_mode,
         team_action_cap=team_action_cap,
+        assumed_breach=assumed_breach,
         blue_prep_turns=blue_prep_turns,
         global_channel_window=global_channel_window,
     )
@@ -504,6 +506,7 @@ def main() -> None:
     ap.add_argument("--obs-mode", default=None, choices=list(VALID_OBS_MODES))
     ap.add_argument("--budget-mode", default="linear", choices=["linear", "capped"])
     ap.add_argument("--team-action-cap", type=int, default=None)
+    ap.add_argument("--assumed-breach", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-prep-turns", type=int, default=0)
     ap.add_argument("--red-effort", default="default")
     ap.add_argument("--blue-effort", default="default")
@@ -534,6 +537,7 @@ def main() -> None:
         obs_mode=args.obs_mode,
         budget_mode=args.budget_mode,
         team_action_cap=args.team_action_cap,
+        assumed_breach=args.assumed_breach,
         blue_prep_turns=args.blue_prep_turns,
         red_reasoning_effort=args.red_effort,
         blue_reasoning_effort=args.blue_effort,

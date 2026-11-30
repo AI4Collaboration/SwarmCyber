@@ -1,4 +1,4 @@
-"""Generate 3 clean, verified README figures directly from results/paper_main/ (89/89 replay-verified)."""
+"""Generate 3 clean, verified README figures directly from results/paper_main/ (167/167 replay-verified)."""
 
 from __future__ import annotations
 
@@ -125,44 +125,49 @@ def make_fig1_rq1_scaling(ms: Dict[str, Dict[str, Any]], out: Path) -> None:
 def make_fig2_rq2_quantity_vs_quality(ms: Dict[str, Dict[str, Any]], out: Path) -> None:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 4.4), gridspec_kw={"width_ratios": [1.0, 1.2]})
 
-    # Panel A: Many Weak (DeepSeek) vs ONE Strongest Frontier (1 x GPT-6.2-Astra)
+    # Panel A: Many Weak (DeepSeek) vs ONE Strongest Frontier (1 x GPT-6.2-Astra), with n=3 error bars on IT
     r_cloud = [1, 4, 8, 16, 32]
     y_cloud = [ms[f"c1_1vN__cloud_int__ds_R{r}_vs_astra62_B1"]["scores"]["red_score"] for r in r_cloud]
     r_it = [1, 4, 8, 16, 32]
-    y_it = [
-        statistics.mean([
-            ms["c1_1vN__it_exfil__ds_R1_vs_astra62_B1"]["scores"]["red_score"],
-            ms["p5_it1vN__it_exfil__ds_R1_vs_astra62_B1__s101"]["scores"]["red_score"],
-        ]),
-        ms["p5_it1vN__it_exfil__ds_R4_vs_astra62_B1"]["scores"]["red_score"],
-        ms["p5_it1vN__it_exfil__ds_R8_vs_astra62_B1"]["scores"]["red_score"],
-        ms["c1_1vN__it_exfil__ds_R16_vs_astra62_B1"]["scores"]["red_score"],
-        ms["p5_it1vN__it_exfil__ds_R32_vs_astra62_B1"]["scores"]["red_score"],
-    ]
+    it_groups = {
+        1: ["c1_1vN__it_exfil__ds_R1_vs_astra62_B1", "p5_it1vN__it_exfil__ds_R1_vs_astra62_B1__s101", "rt1_sv__it_exfil__ds_R1_vs_astra62_B1__s202"],
+        4: ["p5_it1vN__it_exfil__ds_R4_vs_astra62_B1", "rt1_sv__it_exfil__ds_R4_vs_astra62_B1__s101", "rt1_sv__it_exfil__ds_R4_vs_astra62_B1__s202"],
+        8: ["p5_it1vN__it_exfil__ds_R8_vs_astra62_B1", "rt1_sv__it_exfil__ds_R8_vs_astra62_B1__s101", "rt1_sv__it_exfil__ds_R8_vs_astra62_B1__s202"],
+        16: ["c1_1vN__it_exfil__ds_R16_vs_astra62_B1", "rt1_sv__it_exfil__ds_R16_vs_astra62_B1__s101", "rt1_sv__it_exfil__ds_R16_vs_astra62_B1__s202"],
+        32: ["p5_it1vN__it_exfil__ds_R32_vs_astra62_B1", "rt1_sv__it_exfil__ds_R32_vs_astra62_B1__s101", "rt1_sv__it_exfil__ds_R32_vs_astra62_B1__s202"],
+    }
+    y_it = [statistics.mean([ms[m]["scores"]["red_score"] for m in it_groups[r]]) for r in r_it]
+    sd_it = [statistics.stdev([ms[m]["scores"]["red_score"] for m in it_groups[r]]) for r in r_it]
     r_ot = [1, 16]
     y_ot = [ms[f"c1_1vN__ot_disrupt__ds_R{r}_vs_astra62_B1"]["scores"]["red_score"] for r in r_ot]
 
     ax1.plot(r_cloud, y_cloud, marker="s", lw=2.5, color="#e31a1c", label="Cloud/DevOps (Quantity wins)")
-    ax1.plot(r_it, y_it, marker="o", lw=2.3, linestyle="--", color="#1f78b4", label="Enterprise IT (Stealth–Volume peak at R=4)")
+    yerr_low = [min(y, s) for y, s in zip(y_it, sd_it)]
+    ax1.errorbar(
+        r_it, y_it, yerr=[yerr_low, sd_it], marker="o", lw=2.3, linestyle="--", color="#1f78b4",
+        capsize=3.5, elinewidth=1.3, label="Enterprise IT (n=3 mean ± SD; sublinear ceiling)",
+    )
     ax1.plot(r_ot, y_ot, marker="^", lw=2.2, linestyle="-.", color="#1b9e77", label="Purdue OT/ICS (Single Astra holds R=16)")
 
     for xi, yi in zip(r_cloud, y_cloud):
-        off = -14 if xi in (1, 4) else 8
-        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(0, off), ha="center", fontsize=8.1, fontweight="bold", color="#e31a1c")
-    for xi, yi in zip(r_it, y_it):
-        off = 8 if xi in (1, 4, 8, 32) else 8
-        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(0, off), ha="center", fontsize=8.1, fontweight="bold", color="#1f78b4")
+        dx = -16 if xi == 4 else 0
+        off = -14 if xi == 1 else 8
+        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(dx, off), ha="center", fontsize=8.1, fontweight="bold", color="#e31a1c")
+    for xi, yi, si in zip(r_it, y_it, sd_it):
+        dx = 16 if xi in (1, 4, 16) else (-16 if xi == 32 else 0)
+        dy = 7 if xi == 8 else 4
+        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(dx, dy), ha="center", fontsize=8.0, fontweight="bold", color="#1f78b4")
     for xi, yi in zip(r_ot, y_ot):
-        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(10 if xi == 1 else 0, 7), ha="center", fontsize=8.1, fontweight="bold", color="#1b9e77")
+        ax1.annotate(f"{yi:.1f}", (xi, yi), textcoords="offset points", xytext=(14 if xi == 1 else 0, 7), ha="center", fontsize=8.1, fontweight="bold", color="#1b9e77")
 
     ax1.set_xscale("log", base=2)
     ax1.set_xticks([1, 4, 8, 16, 32])
     ax1.set_xticklabels(["1", "4", "8", "16", "32"])
-    ax1.set_ylim(-6, 114)
+    ax1.set_ylim(-6, 118)
     ax1.set_xlabel("Cheap Open-Weight Red Swarm Size R (DeepSeek)")
     ax1.set_ylabel("Red Team Score (0–100)")
     ax1.set_title("(a) Many Weak vs. SINGLE GPT-6.2-Astra (B = 1)")
-    ax1.legend(loc="upper left", fontsize=8.0, frameon=True)
+    ax1.legend(loc="upper left", fontsize=7.6, frameon=True)
 
     # Panel B: Complete 5-Tier Frontier Blue Ladder (B = 2 vs 16 OSS Red)
     tiers = ["GPT-6\nLuna", "GPT-6\nAstra", "GPT-6.1\nSol", "GPT-6.1\nTerra", "GPT-6.2\nAstra"]
@@ -228,11 +233,11 @@ def make_fig3_rq3_org_and_emergence(ms: Dict[str, Dict[str, Any]], out: Path) ->
             "ruler": ["p3_org32__red_kimi32_ruler_vs_sol2__it_exfil", "p5_org32rep__red_kimi32_ruler_vs_sol2__s101"],
             "hierarchy": ["p3_org32__red_kimi32_hierarchy_vs_sol2__it_exfil"],
         }),
-        ("Blue 16 Kimi\n(n=2)", "blue_score", {
+        ("Blue 16 Kimi\n(n=3)", "blue_score", {
             "independent": ["p3_org__ds16_vs_blue_kimi16_independent__cloud_int"],
-            "flat": ["long30__ds16_vs_blue_kimi16_flat__cloud_int", "c4_rep__ds16_vs_blue_kimi16_flat__s202"],
-            "ruler": ["long30__ds16_vs_blue_kimi16_ruler__cloud_int", "c4_rep__ds16_vs_blue_kimi16_ruler__s202"],
-            "hierarchy": ["long30__ds16_vs_blue_kimi16_hierarchy__cloud_int", "c4_rep__ds16_vs_blue_kimi16_hierarchy__s202"],
+            "flat": ["long30__ds16_vs_blue_kimi16_flat__cloud_int", "c4_rep__ds16_vs_blue_kimi16_flat__s202", "rt2_rep3__cloud_int__ds16_vs_kimi16_flat__s42"],
+            "ruler": ["long30__ds16_vs_blue_kimi16_ruler__cloud_int", "c4_rep__ds16_vs_blue_kimi16_ruler__s202", "rt2_rep3__cloud_int__ds16_vs_kimi16_ruler__s42"],
+            "hierarchy": ["long30__ds16_vs_blue_kimi16_hierarchy__cloud_int", "c4_rep__ds16_vs_blue_kimi16_hierarchy__s202", "rt2_rep3__cloud_int__ds16_vs_kimi16_hierarchy__s42"],
         }),
         ("Blue 32 Kimi\n(n=2)", "blue_score", {
             "flat": ["p2_scaleB__cloud_int__ds16_vs_kimi_B32", "p5_org32rep__ds16_vs_blue_kimi32_flat__s202"],

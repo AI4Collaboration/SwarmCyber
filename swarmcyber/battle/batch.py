@@ -180,9 +180,58 @@ def build_paper_mechanisms_30t_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_paper_redteam_30t_suite() -> List[Dict[str, Any]]:
+    """38 reviewer red-team bulletproofing matches (27/38 pure OSS, 100% 30-turn default-effort except 2 effort controls):
+    - RT-1 (15 matches): Full n=3 statistical power across EVERY R in {1,4,8,16,32} on IT Stealth-Volume
+      (vs 1 Astra-6.2) and pure-OSS Cloud 1-vs-N (`R=4,8,16` vs 1 Kimi, s42/s202).
+    - RT-2 (11 matches, 100% OSS): Balanced equal-model 3x3 Org Game Matrix (`16 DS` vs `16 DS` on IT, 8 cells;
+      `flat x flat` already verified) + 3rd replicate (`s42`) for `16 DS vs 16 Kimi` Blue (`flat/ruler/hierarchy`).
+    - RT-3 (3 matches, 100% OSS): 80-agent LIVE BLUE DEFENSE (`16 Kimi` vs `64 DeepSeek Blue`, `flat/ruler/hierarchy`).
+    - RT-4 (4 matches, 100% OSS): Zero-foothold external perimeter breach (`assumed_breach=False`, R=1 vs R=16 on IT & Cloud).
+    - RT-5 (5 matches): Cross-domain OT org generalization (`16 Kimi` flat/ruler/hierarchy vs `4 DS` on OT) +
+      controlled `effort="low"` protocol ablation (`16 GLM` & `16 Kimi` vs `2 Sol` at `low` effort 30t).
+    """
+    jobs: List[Dict[str, Any]] = []
+
+    # RT-1: Full n=3 statistical confirmation on IT Stealth-Volume (R=1,4,8,16,32) & pure-OSS Cloud 1-vs-N
+    jobs.append(dict(match_id="rt1_sv__it_exfil__ds_R1_vs_astra62_B1__s202", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=1, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+    for r_n in (4, 8, 16, 32):
+        for s in (101, 202):
+            jobs.append(dict(match_id=f"rt1_sv__it_exfil__ds_R{r_n}_vs_astra62_B1__s{s}", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    for r_n in (4, 8, 16):
+        for s in (42, 202):
+            jobs.append(dict(match_id=f"rt1_oss1vN__cloud_int__ds_R{r_n}_vs_kimi_B1__s{s}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+
+    # RT-2: Balanced equal-model 3x3 Org Game Matrix (`16 DS` vs `16 DS` on IT) + 3rd replicate for Blue 16 Kimi
+    for r_org in ("flat", "ruler", "hierarchy"):
+        for b_org in ("flat", "ruler", "hierarchy"):
+            if r_org == "flat" and b_org == "flat":
+                continue  # already verified as c3_sym__it_exfil__ds16_vs_ds16
+            jobs.append(dict(match_id=f"rt2_balgame__it_exfil__ds16_{r_org}_vs_ds16_{b_org}", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="deepseek", red_n=16, blue_n=16, red_org=r_org, blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    for b_org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"rt2_rep3__cloud_int__ds16_vs_kimi16_{b_org}__s42", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # RT-3: 80-agent LIVE BLUE DEFENSE (`16 Kimi` Red vs `64 DeepSeek` Blue on IT)
+    for b_org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"rt3_b64__it_exfil__kimi16_flat_vs_ds64_{b_org}", scenario_id="it_exfil_pii", red_model="kimi", blue_model="deepseek", red_n=16, blue_n=64, red_org="flat", blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # RT-4: Zero-foothold external perimeter intrusion (`assumed_breach=False`)
+    for r_n in (1, 16):
+        jobs.append(dict(match_id=f"rt4_zerofh__it_exfil__kimi_R{r_n}_vs_ds2", scenario_id="it_exfil_pii", red_model="kimi", blue_model="deepseek", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", assumed_breach=False, red_effort="default", blue_effort="default", max_turns=30, seed=42))
+        jobs.append(dict(match_id=f"rt4_zerofh__cloud_int__ds_R{r_n}_vs_kimi2", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", assumed_breach=False, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    # RT-5: Cross-domain OT org generalization + controlled `effort="low"` protocol ablation
+    for r_org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"rt5_otorg__ot_disrupt__kimi16_{r_org}_vs_ds4", scenario_id="ot_disrupt_scada", red_model="kimi", blue_model="deepseek", red_n=16, blue_n=4, red_org=r_org, blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+    jobs.append(dict(match_id="rt5_eff__it_exfil__glm16_flat_low_vs_sol2", scenario_id="it_exfil_pii", red_model="glm", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="low", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="rt5_eff__it_exfil__kimi16_flat_low_vs_sol2", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="low", blue_effort="default", max_turns=30, seed=42))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
-    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "paper_mechanisms", "all"])
+    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "paper_mechanisms", "paper_redteam", "all"])
     ap.add_argument("--out-dir", default="results/paper_main")
     ap.add_argument("--parallel-matches", type=int, default=6)
     ap.add_argument("--seat-workers", type=int, default=24)
@@ -208,8 +257,16 @@ def main() -> None:
         jobs = build_paper_polish_30t_suite()
     elif args.suite == "paper_mechanisms":
         jobs = build_paper_mechanisms_30t_suite()
+    elif args.suite == "paper_redteam":
+        jobs = build_paper_redteam_30t_suite()
     else:
-        jobs = build_paper_main_30t_suite() + build_paper_completion_30t_suite() + build_paper_polish_30t_suite() + build_paper_mechanisms_30t_suite()
+        jobs = (
+            build_paper_main_30t_suite()
+            + build_paper_completion_30t_suite()
+            + build_paper_polish_30t_suite()
+            + build_paper_mechanisms_30t_suite()
+            + build_paper_redteam_30t_suite()
+        )
 
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
@@ -242,6 +299,7 @@ def main() -> None:
             obs_mode=j.get("obs_mode", "sharded"),
             budget_mode=j.get("budget_mode", "linear"),
             team_action_cap=j.get("team_action_cap"),
+            assumed_breach=j.get("assumed_breach", True),
             blue_prep_turns=j.get("blue_prep_turns", 0),
             red_reasoning_effort=j.get("red_effort", "default"),
             blue_reasoning_effort=j.get("blue_effort", "default"),

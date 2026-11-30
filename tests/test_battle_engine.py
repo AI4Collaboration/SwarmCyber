@@ -243,6 +243,23 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
                 )
                 self.assertTrue(res["replay_verification"]["verified"], f"Replay failed on {sid}")
 
+        # Verify zero-foothold external intrusion (assumed_breach=False) starts with 0 footholds and replays bit-for-bit
+        with tempfile.TemporaryDirectory() as td:
+            res_zf = run_battle_match(
+                scenario_id="it_exfil_pii",
+                red_model="scripted",
+                blue_model="scripted",
+                red_n=4,
+                blue_n=2,
+                out_dir=Path(td) / "zero_fh",
+                seed=42,
+                max_turns=6,
+                assumed_breach=False,
+                verbose=False,
+            )
+            self.assertFalse(res_zf["ledger"]["assumed_breach"])
+            self.assertTrue(res_zf["replay_verification"]["verified"])
+
 
 class TestInfinitelyScalableOrgStructures(unittest.TestCase):
     def test_hierarchy_strict_O1_fan_in_up_to_128_agents(self):
