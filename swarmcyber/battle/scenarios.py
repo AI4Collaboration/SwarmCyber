@@ -127,7 +127,7 @@ def _cred(
 
 
 # ==============================================================================
-# ARENA V2 · 3 x 3 = 9 GROUNDED 18-HOST ENTERPRISE SCENARIOS
+# 3 x 3 = 9 GROUNDED 18-HOST ENTERPRISE SCENARIOS
 # ==============================================================================
 
 def _build_enterprise_it_base(threat_row: str) -> Dict[str, Any]:

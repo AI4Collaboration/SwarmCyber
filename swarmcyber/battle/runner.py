@@ -198,7 +198,7 @@ def run_battle_match(
     resume: bool = True,
     verbose: bool = True,
 ) -> Dict[str, Any]:
-    """Execute one pure-natural-swarm Red-vs-Blue match with atomic checkpoints and deterministic replay check."""
+    """Execute one Red-vs-Blue cyber combat match with atomic checkpoints and deterministic replay check."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     final_path = out_dir / "match.json"
