@@ -1,6 +1,6 @@
 """Realistic enterprise Red-vs-Blue cybersecurity scenarios grounded in authoritative standards.
 
-Arena v2 Pre-Hoc Taxonomy (3 Threat Couplings x 3 Infrastructure Domains = 9 frozen 18-host scenarios):
+Pre-Hoc 3x3 Taxonomy (3 Threat Goals x 3 Infrastructure Domains = 9 frozen 18-host scenarios):
 - Columns (MITRE ATT&CK v20.1 Matrices + NIST SP 800-82 Rev. 3):
   1. Enterprise IT       (On-prem Corp / AD / PAM / Core DB)
   2. Cloud & DevOps      (IaaS / IDaaS / K8s / CI-CD / S3)

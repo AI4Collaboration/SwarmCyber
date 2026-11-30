@@ -1,4 +1,4 @@
-"""Deterministic Pure-Natural-Swarm Enterprise Cyber Combat Engine.
+"""Deterministic Enterprise Cyber Combat Engine for SwarmCyber.
 
 Hermetic safety guarantee:
 - Pure in-memory symbolic state machine with closed action allowlists.
@@ -16,7 +16,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from swarmcyber.battle.actions_blue import execute_blue_op
 from swarmcyber.battle.actions_red import execute_red_op
 from swarmcyber.battle.org_structures import (
-    VALID_ORG_MODES,
     build_org_topology,
     build_ruler_sitrep,
     deduplicate_ops_board_for_ruler,

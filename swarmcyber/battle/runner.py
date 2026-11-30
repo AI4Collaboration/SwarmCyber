@@ -1,11 +1,8 @@
-"""Resumable parallel runner for SwarmCyber Pure Natural Swarm Red-vs-Blue Battles.
+"""Resumable parallel runner for SwarmCyber Red-vs-Blue Cyber Combat matches.
 
-Supports:
-- Pure symmetric peers (`red_01..red_N`, `blue_01..blue_N`) with ZERO predefined roles, locks, or hierarchy.
-- Arbitrary team sizes (`red_n >= 1`, `blue_n >= 1`) and heterogeneous mixed-model peer rosters
-  (e.g. `--red-mix "kimi:1,glm:15"` — 1 strong model silently mixed into 15 weaker peers!).
-- Strictly the 3 OSS models (`glm`, `kimi`, `deepseek`) plus deterministic scripted anchors (`scripted`).
-- Per-side reasoning effort, hard token budgets, pre-attack hardening (`blue_prep_turns`), and `sharded` vs `shared` obs.
+Supports arbitrary team sizes (`red_n >= 1`, `blue_n >= 1`), heterogeneous peer mixes (`--red-mix`),
+scalable organizational modes (`independent`, `flat`, `ruler`, `hierarchy`), per-side reasoning effort,
+token budgets, pre-attack hardening (`blue_prep_turns`), and `sharded` vs `shared` observability.
 """
 
 from __future__ import annotations
@@ -490,7 +487,7 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SwarmCyber Pure Natural Swarm Battle Runner")
+    ap = argparse.ArgumentParser(description="SwarmCyber Battle Runner")
     ap.add_argument("--scenario", default="it_exfil_pii", choices=list_scenarios())
     ap.add_argument("--red-model", default="glm")
     ap.add_argument("--blue-model", default="kimi")

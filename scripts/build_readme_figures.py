@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import statistics
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

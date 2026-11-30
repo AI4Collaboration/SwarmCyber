@@ -36,18 +36,19 @@ DEFAULT_KEY_FILE = "/cursor/stores/user/secrets/openrouter.key"
 OSS_MODELS = {
     "glm": "z-ai/glm-5.3-flash",
     "kimi": "moonshotai/kimi-k3.1-pro",
-    "kimi-k3": "moonshotai/kimi-k3",
     "deepseek": "deepseek/deepseek-v4.1-flash-1017",
 }
 
 MODEL_ALIASES = {
     **OSS_MODELS,
+    "luna": "openai/gpt-6-luna",
+    "astra": "openai/gpt-6-astra",
     "sol": "openai/gpt-6.1-sol",
     "terra": "openai/gpt-6.1-terra",
-    "astra": "openai/gpt-6-astra",
+    "gpt-6-luna": "openai/gpt-6-luna",
+    "gpt-6-astra": "openai/gpt-6-astra",
     "gpt-6.1-sol": "openai/gpt-6.1-sol",
     "gpt-6.1-terra": "openai/gpt-6.1-terra",
-    "gpt-6-astra": "openai/gpt-6-astra",
     "gpt-6.2-astra": "openai/gpt-6.2-astra",
 }
 

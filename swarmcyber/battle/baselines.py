@@ -2,7 +2,7 @@
 
 Provides `ScriptedAPTRed` and `ScriptedSOCBlue` that operate strictly through each seat's public
 observation packet (`engine.build_observation(seat_id)`), enabling:
-1. Fast zero-cost verification of all 9 Arena v2 scenarios at any `(R, B)` scale (up to 128x128).
+1. Fast zero-cost verification of all 9 grounded scenarios at any `(R, B)` scale (up to 128x128).
 2. Absolute capability anchors for OSS model evaluation (OSS Red vs ScriptedSOCBlue; ScriptedAPTRed vs OSS Blue).
 """
 

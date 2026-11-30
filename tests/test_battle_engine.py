@@ -1,19 +1,18 @@
-"""Comprehensive verification & hermetic safety test suite for SwarmCyber Pure Natural Swarm Arena.
+"""Verification & hermetic safety test suite for SwarmCyber.
 
 Verifies:
 1. All 9 grounded 18-host scenarios (3x3: Enterprise IT / Cloud & DevOps / OT-ICS x Exfil/Integrity/Disrupt)
    with real CISA KEV CVEs, OWASP tags, valid routes, creds, dual-control, and pipeline nodes.
-2. Pure symmetric peer rosters (ZERO predefined roles, tracks, or commander titles) scaling N=1..128
-   plus heterogeneous mixed-model parsing (`kimi:1,glm:15`).
+2. Symmetric peer rosters scaling N=1..128 plus heterogeneous mixed-model parsing (`kimi:1,glm:15`).
 3. Strict zero-leakage isolation & sensor-layer / surface sharding (`obs_mode="sharded"` vs `"shared"`).
-4. Natural swarm emergence physics:
-   - Global `team` channel bandwidth truncation (`GLOBAL_CHANNEL_WINDOW`) while `#room` subteam channels preserve history
-   - Disguised honeytokens (indistinguishable from real creds!) triggering Honey-Cascades across peers
+4. Swarm emergence physics:
+   - Global `team` channel congestion vs `#room` subteam history
+   - Disguised honeytokens triggering Honey-Cascades across peers
    - Counter-SIEM `inject_false_alert` inducing Blue friendly-fire SLA outages
    - Stealth `sleeper` backdoors surviving naive restore and reactivating
-   - `generate_decoy_noise`, `poison_pipeline`, dual-control solo warning vs synchronized strike, multi-path stealth exfil
-5. Pre-attack hardening (`blue_prep_turns > 0`) rewarding proactive patching before Red enters.
-6. Scripted anchor 8-turn battles across all 9 scenarios with 100% bit-for-bit `replay_and_verify()`.
+   - `generate_decoy_noise`, `poison_pipeline`, dual-control quorum, and multi-path stealth exfil
+5. Infinitely scalable $O(1)$-context org modes (`independent`, `flat`, `ruler`, `hierarchy`) up to N=128.
+6. Scripted anchor battles across all 9 scenarios with 100% bit-for-bit deterministic replay.
 7. Automated AST Hermetic Safety Audit guaranteeing zero shell/exec/socket/network capabilities in `swarmcyber/battle/`.
 """
 
@@ -26,14 +25,14 @@ import tempfile
 import unittest
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
-from swarmcyber.battle.engine import CyberBattleEngine, GLOBAL_CHANNEL_WINDOW, replay_and_verify
+from swarmcyber.battle.engine import CyberBattleEngine
 from swarmcyber.battle.roles import build_roster, parse_model_mix
 from swarmcyber.battle.runner import run_battle_match
 from swarmcyber.battle.scenarios import V2_SCENARIO_IDS, build_scenario, list_scenarios
 
 
 class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
-    def test_all_9_v2_scenarios_valid_and_grounded(self):
+    def test_all_9_scenarios_valid_and_grounded(self):
         scens = list_scenarios()
         self.assertEqual(len(scens), 9)
         self.assertEqual(set(scens), set(V2_SCENARIO_IDS))
