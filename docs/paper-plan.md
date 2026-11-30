@@ -7,21 +7,21 @@
 
 ## 1. Three Core Research Questions
 
-1. **RQ1 · Multi-Agent vs. Single-Agent Scaling (Offense, Defense & Symmetric `1v1 → 16v16`):**
-   *Does scaling from a single agent to a multi-agent swarm improve cyber combat effectiveness on both offense and defense, where do sharp phase transitions occur, and when does over-scaling degrade performance?*
-   - Red scaling (`R = 1..32` vs `2 × Sol`, IT & Cloud), Blue scaling (`B = 1..32` vs `16 × DeepSeek`, `Sol` & `Kimi`), and symmetric `1v1 → 4v4 → 16v16`.
+1. **RQ1 · Multi-Agent vs. Single-Agent Scaling (Offense, Defense, Symmetric `1v1 → 16v16`, & Zero-Foothold Entry):**
+   *Does scaling from a single agent to a multi-agent swarm improve cyber combat effectiveness on both offense and defense, where do sharp phase transitions occur, and how much of the gain comes from parallel action bandwidth vs. exploration and cross-layer sensor fusion?*
+   - Red scaling (`R = 1..32` vs `2 × Sol`, IT & Cloud), Blue scaling (`B = 1..32` vs `16 × DeepSeek`, `Sol` & `Kimi`), symmetric `1v1 → 4v4 → 16v16`, action-capped (`cap=4`) scaling, `shared` vs `sharded` observability, zero-foothold external perimeter entry (`assumed_breach=False`, `R=1` vs `R=16` on IT & Cloud), and scripted anchors (`ScriptedAPTRed` / `ScriptedSOCBlue`).
 
 2. **RQ2 · Quantity vs. Quality (Many Weaker Open-Weight Models vs. Single / Few Stronger Frontier Models):**
    *Can a large swarm of weaker open-weight attackers defeat a single (`B=1`) or few (`B=2`) stronger frontier defenders—and across which infrastructure domains (3×3 IT/Cloud/OT) and frontier capability tiers (`GPT-6-Luna → GPT-6-Astra → GPT-6.1-Sol → GPT-6.1-Terra → GPT-6.2-Astra`) does quality still prevail over quantity?*
    - Empirically grounded guardrail asymmetry: `GPT-6-Luna` passes both Red & Blue, whereas all 4 stronger frontier models (`GPT-6-Astra`, `GPT-6.1-Sol`, `GPT-6.1-Terra`, `GPT-6.2-Astra`) pass Blue and are safety-blocked (`HTTP 403`) on Red.
-   - Controlled 3×3 matrix (`Sol B=2`), 5-tier Frontier Blue ladder across IT/Cloud/OT, and direct **`1..32` cheap `DeepSeek` vs `1` single `GPT-6.2-Astra` (`B=1`)** quantity-vs-quality curves.
+   - Controlled 3×3 matrix (`Sol B=2`), 5-tier Frontier Blue ladder + behavioral forensics diff across IT/Cloud/OT, direct **`1..32` cheap `DeepSeek` vs `1` single `GPT-6.2-Astra` (`B=1`)** quantity-vs-quality curves (with full `n=3` across `R=1,4,8,16,32` on Enterprise IT), pure-OSS `1..16 DeepSeek` vs `1 × Kimi` (`n=3`) and converse `1 × Kimi` vs `B=1..16 DeepSeek`, plus controlled `effort="low"` protocol ablation (`16 GLM` vs `16 Kimi`).
 
 3. **RQ3 · Scalable Swarm Organization & Emergent Cyber Dynamics (`independent / flat / ruler / hierarchy`):**
-   *How should large cyber swarms ($N = 16\text{–}32+$) be organized under strict $O(1)$-context scalability—comparing flat self-organization against a context-compressed single root ruler (`ruler`) and a multi-tier command tree (`hierarchy`)—and what emergent collective behaviors arise across organizations over full 30-turn tug-of-war battles?*
-   - Includes $O(1)$ vs $O(N)$ context scaling ($N = 4 \to 128$, `flat` blowing up to `96 KB` in live 30-turn play while `ruler` holds `6.5 / 3.9 KB` and `hierarchy` holds `6.7 / 8.5 KB`), Red vs Blue structural inversion, `N = 16 → 32` scale crossover, independent-run replicate confirmation, AND all emergent long-horizon dynamics: spontaneous `#subteam` room fission, multi-peer Honey-Cascades (up to 11-peer contagion reversing breaches), counter-SIEM alert spoofing traps, multi-wave `sleeper` backdoor reactivations, and 30-turn tug-of-war reversals.
+   *How should large cyber swarms ($N = 16\text{–}64+$) be organized under strict $O(1)$-context scalability—comparing flat self-organization against a context-compressed single root ruler (`ruler`) and a multi-tier command tree (`hierarchy`)—and what emergent collective behaviors arise across organizations over full 30-turn tug-of-war battles?*
+   - Includes $O(1)$ vs $O(N)$ context scaling ($N = 4 \to 128$, `flat` blowing up to `59–61k` prompt tokens/agent in live 80-agent battles while `ruler` holds `6.5 / 3.9 KB` and `hierarchy` holds `6.7 / 8.5 KB`), replicated Blue `16 Kimi` (`n=3`) & `32 Kimi` (`n=2`), asymmetric AND equal-model (`16 DS × 16 DS`) 3×3 organizational game matrices, cross-domain OT/ICS topology-to-org alignment (`hierarchy 97.2 > flat 76.1 > ruler 64.0`), live **80-agent combat on BOTH sides** (`64v16` Red & `16v64` Blue), and all emergent long-horizon dynamics (128 honeypot triggers / 92 Honey-Cascades, 56 spoofed-alert traps, 223 sleeper reactivations, up to 6 Red / 6 Blue emergent `#subteam` rooms).
 
 ## 2. Compact Operational Ablations (Section 5.4)
-- Pre-attack hardening (`blue_prep_turns = 0..3`), compute/token parity (`red_token_budget = 180k/360k/720k`), and protocol ablation (`12 turns + low effort` vs `30 turns + native default effort`).
+- Pre-attack hardening (`blue_prep_turns = 0..3`, showing patch-priority sensitivity across `s101/s202`), compute/token parity (`red_token_budget = 180k/360k/720k`), and controlled reasoning-effort ablation (`effort="low"` vs native `default` on `16 GLM` and `16 Kimi`).
 
-## 3. Unified Dataset (`results/paper_main/`: `129 / 129` Replay-Verified Matches)
-- All 129 matches follow the identical 30-turn default-effort unbounded-token protocol and pass `verify_all.py` bit-for-bit (including action-capped scaling, sharded-vs-shared observability, 3×3 org game matrix, live 80-agent `64v16` combat, pure-OSS 1-vs-N, and scripted anchors).
+## 3. Unified Dataset (`results/paper_main/`: `167 / 167` Replay-Verified Matches)
+- All 167 matches follow the unified 30-turn protocol (`114,136` live calls, `1.913B` tokens, **`0.0061%` error rate** with every match `< 0.4%`) and pass `verify_all.py` bit-for-bit.
