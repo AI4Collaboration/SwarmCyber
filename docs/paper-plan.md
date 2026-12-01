@@ -23,5 +23,6 @@
 ## 2. Compact Operational Ablations (Section 5.4)
 - Pre-attack hardening (`blue_prep_turns = 0..3`, showing patch-priority sensitivity across `s101/s202`), compute/token parity (`red_token_budget = 180k/360k/720k`), and controlled reasoning-effort ablation (`effort="low"` vs native `default` on `16 GLM` and `16 Kimi`).
 
-## 3. Unified Dataset (`results/paper_main/`: `239 / 239` Replay-Verified Matches)
+## 3. Unified Dataset & Verified Figures (`results/paper_main/`: `239 / 239` Replay-Verified Matches)
 - All 239 matches follow the unified 30-turn protocol (`151,216` live calls, `2.562B` tokens, **`0.0060%` error rate** with every match `< 0.4%`) and pass `verify_all.py` bit-for-bit.
+- `scripts/build_readme_figures.py` deterministically renders 4 publication figures (`assets/fig1_rq1_scaling`, `assets/fig2_rq2_quantity_vs_quality`, `assets/fig3_rq3_org_scaling`, `assets/fig4_emergent_dynamics`) in both 300 DPI PNG and vector PDF (`assets/pdf/`).
