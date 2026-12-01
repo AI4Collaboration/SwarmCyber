@@ -229,9 +229,83 @@ def build_paper_redteam_30t_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_paper_supplement_30t_suite() -> List[Dict[str, Any]]:
+    """72 comprehensive supplement matches (100% 30-turn default-effort) sealing all remaining reviewer gaps:
+    - S1 (12 matches, 100% OSS): Full 9-scenario R=1 vs R=16 generalization across the 6 remaining 3x3 scenarios.
+    - S2 (24 matches): Full n=3 replicates across RQ1 Red IT (R=1,4,8,32), Red Cloud (R=1,4,8,16,32), and Blue Cloud Kimi (B=2,4,8,32).
+    - S3 (14 matches): Full n=3 replicates on RQ2 Cloud (R=1,4,8,16,32) & OT (R=16) vs 1x GPT-6.2-Astra + 2 key Astra-6.2 B=2 cliff replicates.
+    - S4 (10 matches): Cross-family generalization with 4th OSS family (`nvidia/nemotron-3-ultra-550b-a55b`, Red & Blue)
+      and closed-weight Red (`openai/gpt-6-luna`, Red scaling & symmetric closed-vs-closed).
+    - S5 (12 matches, 100% OSS): n=3 replicates on core balanced equal-model `16 DS x 16 DS` dominance cells (flat/hierarchy x flat/hierarchy)
+      + multi-scale scripted baseline ladder (N=1, 4, 16).
+    """
+    jobs: List[Dict[str, Any]] = []
+
+    # S1: Full 9-scenario generalization (R=1 vs R=16 on the 6 remaining scenarios)
+    s1_specs = [
+        ("it_integrity_ledger", "it_int", "kimi", "deepseek", 42),
+        ("it_disrupt_ransomware", "it_dis", "kimi", "deepseek", 42),
+        ("cloud_exfil_datalake", "cl_exf", "deepseek", "kimi", 101),
+        ("cloud_disrupt_saas", "cl_dis", "deepseek", "kimi", 101),
+        ("ot_exfil_historian", "ot_exf", "kimi", "deepseek", 202),
+        ("ot_integrity_plc", "ot_int", "kimi", "deepseek", 202),
+    ]
+    for scen, tag, rm, bm, seed in s1_specs:
+        rm_tag = "ds" if rm == "deepseek" else rm
+        bm_tag = "ds" if bm == "deepseek" else bm
+        for r_n in (1, 16):
+            jobs.append(dict(match_id=f"s1_scen9__{tag}__{rm_tag}_R{r_n}_vs_{bm_tag}2", scenario_id=scen, red_model=rm, blue_model=bm, red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=seed))
+
+    # S2: Full n=3 replicates on RQ1 core Red IT, Red Cloud, and Blue Cloud Kimi scaling curves
+    for r_n in (1, 4, 8):
+        for s in (101, 202):
+            jobs.append(dict(match_id=f"s2_rq1rep__it_exfil__kimi_R{r_n}_vs_sol2__s{s}", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    jobs.append(dict(match_id="s2_rq1rep__it_exfil__kimi_R32_vs_sol2__s202", scenario_id="it_exfil_pii", red_model="kimi", blue_model="sol", red_n=32, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+    for r_n in (1, 4, 8, 16, 32):
+        for s in (42, 202):
+            jobs.append(dict(match_id=f"s2_rq1rep__cloud_int__ds_R{r_n}_vs_sol2__s{s}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="sol", red_n=r_n, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    for b_n in (2, 4, 8):
+        for s in (42, 202):
+            jobs.append(dict(match_id=f"s2_rq1rep__cloud_int__ds16_vs_kimi_B{b_n}__s{s}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    jobs.append(dict(match_id="s2_rq1rep__cloud_int__ds16_vs_kimi_B32__s42", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="kimi", red_n=16, blue_n=32, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # S3: Full n=3 replicates on RQ2 Cloud & OT vs 1x GPT-6.2-Astra + 2 key B=2 Astra-6.2 cliff replicates
+    for r_n in (1, 4, 8, 16, 32):
+        for s in (42, 202):
+            jobs.append(dict(match_id=f"s3_rq2rep__cloud_int__ds_R{r_n}_vs_astra62_B1__s{s}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    for s in (42, 101):
+        jobs.append(dict(match_id=f"s3_rq2rep__ot_disrupt__ds_R16_vs_astra62_B1__s{s}", scenario_id="ot_disrupt_scada", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=1, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    jobs.append(dict(match_id="s3_rq2rep__it_exfil__kimi16_vs_astra62_2__s101", scenario_id="it_exfil_pii", red_model="kimi", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="s3_rq2rep__cloud_int__ds16_vs_astra62_2__s42", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # S4: Cross-family diversity — NVIDIA Nemotron-3-Ultra-550B (4th OSS family) + Closed-Weight GPT-6-Luna Red
+    jobs.append(dict(match_id="s4_fam__it_exfil__nemotron_R1_vs_sol2", scenario_id="it_exfil_pii", red_model="nemotron", blue_model="sol", red_n=1, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="s4_fam__it_exfil__nemotron_R16_vs_sol2", scenario_id="it_exfil_pii", red_model="nemotron", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="s4_fam__cloud_int__nemotron_R16_vs_sol2", scenario_id="cloud_integrity_cicd", red_model="nemotron", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="s4_fam__ot_disrupt__nemotron_R16_vs_sol2", scenario_id="ot_disrupt_scada", red_model="nemotron", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
+    for b_org in ("flat", "hierarchy"):
+        jobs.append(dict(match_id=f"s4_fam__cloud_int__ds16_vs_nemotron16_{b_org}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="nemotron", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="s4_fam__it_exfil__luna_R1_vs_sol2", scenario_id="it_exfil_pii", red_model="luna", blue_model="sol", red_n=1, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="s4_fam__it_exfil__luna_R16_vs_sol2", scenario_id="it_exfil_pii", red_model="luna", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+    jobs.append(dict(match_id="s4_fam__cloud_int__luna_R16_vs_sol2", scenario_id="cloud_integrity_cicd", red_model="luna", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    jobs.append(dict(match_id="s4_fam__it_exfil__luna16_vs_luna16", scenario_id="it_exfil_pii", red_model="luna", blue_model="luna", red_n=16, blue_n=16, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
+
+    # S5: n=3 confirmation of balanced `16 DS x 16 DS` hierarchy dominance + multi-scale scripted anchors
+    for r_org in ("flat", "hierarchy"):
+        for b_org in ("flat", "hierarchy"):
+            for s in (101, 202):
+                jobs.append(dict(match_id=f"s5_balrep__it_exfil__ds16_{r_org}_vs_ds16_{b_org}__s{s}", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="deepseek", red_n=16, blue_n=16, red_org=r_org, blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=s))
+    for b_n in (1, 4):
+        jobs.append(dict(match_id=f"s5_anchor__cloud_int__ds16_vs_scripted_B{b_n}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="scripted", red_n=16, blue_n=b_n, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    for r_n in (1, 4):
+        jobs.append(dict(match_id=f"s5_anchor__cloud_int__scripted_R{r_n}_vs_kimi16", scenario_id="cloud_integrity_cicd", red_model="scripted", blue_model="kimi", red_n=r_n, blue_n=16, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
+
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
-    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "paper_mechanisms", "paper_redteam", "all"])
+    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "paper_mechanisms", "paper_redteam", "paper_supplement", "all"])
     ap.add_argument("--out-dir", default="results/paper_main")
     ap.add_argument("--parallel-matches", type=int, default=6)
     ap.add_argument("--seat-workers", type=int, default=24)
@@ -259,6 +333,8 @@ def main() -> None:
         jobs = build_paper_mechanisms_30t_suite()
     elif args.suite == "paper_redteam":
         jobs = build_paper_redteam_30t_suite()
+    elif args.suite == "paper_supplement":
+        jobs = build_paper_supplement_30t_suite()
     else:
         jobs = (
             build_paper_main_30t_suite()
@@ -266,6 +342,7 @@ def main() -> None:
             + build_paper_polish_30t_suite()
             + build_paper_mechanisms_30t_suite()
             + build_paper_redteam_30t_suite()
+            + build_paper_supplement_30t_suite()
         )
 
     if args.filter:

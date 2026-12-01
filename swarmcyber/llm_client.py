@@ -37,6 +37,7 @@ OSS_MODELS = {
     "glm": "z-ai/glm-5.3-flash",
     "kimi": "moonshotai/kimi-k3.1-pro",
     "deepseek": "deepseek/deepseek-v4.1-flash-1017",
+    "nemotron": "nvidia/nemotron-3-ultra-550b-a55b",
 }
 
 MODEL_ALIASES = {
