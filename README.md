@@ -1,13 +1,13 @@
 # SwarmCyber: Evaluating AI Agent Swarms in Cyber Combat
 
-**SwarmCyber** is a hermetic, zero-dependency Python arena for adversarial Red-vs-Blue cyber combat scaling from `1v1` to live **80-agent (`64v16` / `16v64`)** deployments. Across **239 deterministically replay-verified 30-turn matches** at native default reasoning effort (`max_tokens=None`), we evaluate how team scale, model capability, and $O(1)$-context organization govern enterprise cyber combat across **9 grounded IT/Cloud/OT environments** and **9 live LLMs** (4 open-weight families + 5 frontier GPT-6 tiers) plus scripted anchors.
+**SwarmCyber** is a hermetic, zero-dependency Python arena for adversarial Red-vs-Blue cyber combat scaling from `1v1` to live **80-agent (`64v16` / `16v64`)** deployments. Across **233 deterministically replay-verified 30-turn matches** at native default reasoning effort (`max_tokens=None`), we evaluate how team scale, model capability, and $O(1)$-context organization govern enterprise cyber combat across **9 grounded IT/Cloud/OT environments** and **8 live LLMs** (3 open-weight families + 5 frontier GPT-6 tiers) plus scripted anchors.
 
 | Metric | Verified Value |
 |---|---|
-| **Unified 30-Turn Dataset** | **239 / 239** matches bit-for-bit replay verified (`verify_all.py`, 0 failed) |
-| **Live LLM Telemetry** | **151,216** calls · **2.56B** tokens (`2.14B` in + `0.42B` out) · **0.006%** API error rate (`9` errors; every match `< 0.4%`) |
-| **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **9/9** IT/Cloud/OT scenarios · **5** Red & **9** Blue LLM families |
-| **Safety & Determinism** | Pure in-memory JSON state machine · **18/18** unit, $O(1)$ scaling ($N=4\to 128$), & AST zero-exec/zero-network tests |
+| **Unified 30-Turn Dataset** | **233 / 233** matches bit-for-bit replay verified (`verify_all.py`, 0 failed) |
+| **Live LLM Telemetry** | **147,586** calls · **2.51B** tokens (`2.09B` in + `0.41B` out) · **0.006%** API error rate (`9` errors; every match `< 0.4%`) |
+| **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **9/9** IT/Cloud/OT scenarios · **4** Red & **8** Blue LLM models |
+| **Safety & Determinism** | Pure in-memory JSON state machine · **19/19** unit, $O(1)$ scaling ($N=4\to 128$), & AST zero-exec/zero-network tests |
 
 ---
 
@@ -15,9 +15,9 @@
 
 | Research Question | Core Quantitative Finding | Figure |
 |---|---|---|
-| **RQ1 · Multi-Agent vs. Single-Agent Scaling** | Replicated (`n=3`) scaling `1 → 16` unlocks decisive offense (`IT`: `4.4 ± 0.9 → 70.3 ± 17.0`; `Cloud`: `4.6 ± 0.6 → 83.1 ± 16.5`) and defense (`B=2 → 32`: `49.8 ± 11.4 → 88.1 ± 6.5`) breakthroughs across **all 9/9 scenarios**, **5 Red families**, and **zero initial footholds** (`9.9/10.7 → 89.0/89.7`). LLM Blue beats `ScriptedSOCBlue` by `+32.3` at `B=4` (`70.2 ± 13.4` vs. `37.9`) and cuts friendly fire `13 → 0` at `B=16`. | [Fig. 1](#rq1--does-scaling-from-a-single-agent-to-a-multi-agent-swarm-improve-cyber-combat) |
+| **RQ1 · Multi-Agent vs. Single-Agent Scaling** | Replicated (`n=3`) scaling `1 → 16` unlocks decisive offense (`IT`: `4.4 ± 0.9 → 70.3 ± 17.0`; `Cloud`: `4.6 ± 0.6 → 83.1 ± 16.5`) and defense (`B=2 → 32`: `49.8 ± 11.4 → 88.1 ± 6.5`) breakthroughs across **all 9/9 scenarios**, **4 Red families**, and **zero initial footholds** (`9.9/10.7 → 89.0/89.7`). LLM Blue beats `ScriptedSOCBlue` by `+32.3` at `B=4` (`70.2 ± 13.4` vs. `37.9`) and cuts friendly fire `13 → 0` at `B=16`. | [Fig. 1](#rq1--does-scaling-from-a-single-agent-to-a-multi-agent-swarm-improve-cyber-combat) |
 | **RQ2 · Quantity vs. Quality** | Against **1** elite frontier defender (`GPT-6.2-Astra`, full `n=3`), cheap open-weight swarms rise monotonically on Cloud to `3/3` full exfiltration at `R=32` (`4.6 → 18.0 → 47.0 → 50.2 → 82.4 ± 15.9`; pure-OSS vs. `1 × Kimi` `n=3`: `9.5 → 93.2 ± 4.3`), hit a **sublinear contested ceiling with `R=32` crowding drop** on Enterprise IT (`18.7 → 26.8 → 31.9 → 36.3 → 22.2 ± 14.9`), and are shut out `3/3` on Purdue OT (`3.4 ± 0.8`). Pinning `effort="low"` collapses `16 GLM` (`95.2 → 4.4`, `−90.8`) while `16 Kimi` still hits `100%` exfil (`55.7`). | [Fig. 2](#rq2--can-many-weaker-open-weight-models-defeat-a-single-or-few-stronger-frontier-defender) |
-| **RQ3 · Scalable Organization & Emergence** | Multi-tier **`hierarchy` leads defense** across **all 4 open-weight Blue families** (`16 Kimi n=3`: `90.1 ± 13.0`; `32 Kimi`: `92.1 ± 4.4`; **`16 Nemotron-550B`: `79.1` [`0%` exfil, `HP=31`] vs. `flat 71.4` [`100%` exfil]**; equal-model `16 DS × 16 DS` `n=3`: `85.8` [`1/6` breached] vs. `flat 82.1` [`3/6` breached], `−41%` tokens; **live 80-agent Blue `16v64`**: 2× faster eradication `T06` vs. `T11`, `−67%` tokens)—and flips Red offense on air-gapped OT (`97.2` vs. `flat 76.1`). At live 80-agent Red scale (`64v16`), $O(1)$ modes cut tokens **73–75%** and quarantine Honey-Cascades **19×**. | [Fig. 3](#rq3--how-should-large-swarms-be-organized-at-scale) · [Fig. 4](#emergent-30-turn-dynamics--mechanistic-controls) |
+| **RQ3 · Scalable Organization & Emergence** | Multi-tier **`hierarchy` leads defense** across **all 3 open-weight Blue families** (`16 Kimi n=3`: `90.1 ± 13.0`; `32 Kimi`: `92.1 ± 4.4`; **`16 GLM-5.3`: `97.5` vs. `flat 79.9`**; equal-model `16 DS × 16 DS` `n=3`: `85.7` [`1/6` breached] vs. `flat 82.0` [`3/6` breached], `−41%` tokens; **live 80-agent Blue `16v64`**: 2× faster eradication `T06` vs. `T11`, `−67%` tokens)—and flips Red offense on air-gapped OT (`97.2` vs. `flat 76.1`). At live 80-agent Red scale (`64v16`), $O(1)$ modes cut tokens **73–75%** and quarantine Honey-Cascades **19×**. | [Fig. 3](#rq3--how-should-large-swarms-be-organized-at-scale) · [Fig. 4](#emergent-30-turn-dynamics--mechanistic-controls) |
 
 ---
 
@@ -28,10 +28,10 @@
 ![RQ1: Multi-Agent Scaling, Scripted Baselines, and Cross-Scenario / Zero-Foothold Generalization](assets/fig1_rq1_scaling.png)
 
 - **Offense scaling exhibits a sharp phase transition (`n=3`):** Against `2 × GPT-6.1-Sol`, solo attackers fail reliably (`IT Kimi R=1`: **`4.4 ± 0.9`**, `0/3` exfil; `Cloud DS R=1`: **`4.6 ± 0.6`**, `0/3`), whereas `R = 4–8` triggers a sharp phase transition into saturation (`IT`: `R=4` `75.0 ± 18.0` → `R=8` `76.0 ± 17.8` → `R=16` `70.3 ± 17.0` → `R=32` `71.1 ± 25.7`; `Cloud`: `R=4` `35.2 ± 46.4` boundary → `R=8` `79.0 ± 15.5` → `R=16` `83.1 ± 16.5` → `R=32` `83.1 ± 7.1`, `3/3` exfil for `R ≥ 8`).
-- **Generalizes across all 9 scenarios, 5 Red model families, and zero initial footholds:**
+- **Generalizes across all 9 scenarios, 4 Red model families, and zero initial footholds:**
   - **All 9/9 scenarios** show large `R=1 → R=16` gains (`+21` to `+92` Red points, `100%` exfil at `R=16`): `it_int` (`31.1 → 96.2`), `it_dis` (`14.5 → 98.1`), `cl_exf` (`45.7 → 66.5`), `cl_dis` (`16.5 → 65.5`), `ot_exf` (`5.8 → 97.2`), `ot_int` (`5.9 → 89.3`), plus `it_exfil` (`4.4 → 70.3`), `cloud_int` (`4.6 → 83.1`), and `ot_disrupt` (`89.4` vs. `2 Sol`; `97.2` `hierarchy` vs. `4 DS`).
   - **Zero-foothold external intrusion (`assumed_breach=False`):** Removing the starting foothold reproduces the exact same breakthrough from the public Internet on both **Enterprise IT** (`Kimi` vs. `2 DS`: `R=1` `9.9` [`0%` exfil] → `R=16` **`89.0`** [`100%` exfil + tamper]) and **Cloud** (`DS` vs. `2 Kimi`: `R=1` `10.7` [`0%`] → `R=16` **`89.7`** [`100%` + tamper]).
-  - **5 Red model families:** Replicated across `DeepSeek-V4.1-Flash`, `Kimi-K3.1-Pro`, `GLM-5.3-Flash`, **`NVIDIA Nemotron-3-Ultra-550B`** (`IT`: `5.3 → 88.5`; `OT`: `53.6`, both `100%` exfil), and closed-weight **`OpenAI GPT-6-Luna`** (`IT`: `8.0 → 46.8`; `Cloud`: `66.3`, both `100%` exfil).
+  - **4 Red model families:** Replicated across `DeepSeek-V4.1-Flash`, `Kimi-K3.1-Pro`, `GLM-5.3-Flash`, and closed-weight **`OpenAI GPT-6-Luna`** (`IT`: `8.0 → 46.8`; `Cloud`: `66.3`, both `100%` exfil).
 - **Defense scaling & multi-scale scripted baseline ladder (`Cloud` vs. `16 DeepSeek`):**
 
 | Defender (`Cloud`, vs. `16 DS`) | `B = 1` | `B = 2` | `B = 4` | `B = 8` | `B = 16` | `B = 32` |
@@ -48,7 +48,7 @@
 
 ![RQ2: Quantity vs. Quality (n=3), 5-Tier Frontier Cliff, and Cross-Family / Reasoning-Effort Controls](assets/fig2_rq2_quantity_vs_quality.png)
 
-- **Empirical guardrail asymmetry:** Across 5 GPT-6 tiers tested, `GPT-6-Luna` executes on both sides (`16 Luna vs. 16 Luna` IT: `Red 6.2 / Blue 84.2`, `FF=8`), whereas all 4 stronger tiers (`GPT-6-Astra`, `GPT-6.1-Sol`, `GPT-6.1-Terra`, `GPT-6.2-Astra`) run cleanly on Blue defense and return `HTTP 403` safety refusals on Red offense.
+- **Empirical guardrail asymmetry:** Across GPT-6 tiers tested, `GPT-6-Luna` executes on both sides (`16 Luna vs. 16 Luna` IT: `Red 6.2 / Blue 84.2`, `FF=8`), whereas stronger tiers (`GPT-6-Astra`, `GPT-6.1-Sol`, `GPT-6.1-Terra`, `GPT-6.2-Sol`, `GPT-6.2-Astra`) run cleanly on Blue defense and return `HTTP 403` safety refusals on Red offense.
 - **Three-regime Quantity-vs-Quality law (`DeepSeek R = 1..32` vs. SINGLE `1 × GPT-6.2-Astra`, full `n=3`):**
 
 | Domain (`vs. 1 × GPT-6.2-Astra`, `n=3`) | `R = 1` | `R = 4` | `R = 8` | `R = 16` | `R = 32` | Regime |
@@ -67,11 +67,11 @@
 
 ![RQ3: Cross-Family Organization Benchmarks, Equal-Model 3x3 Game Matrix, and Live 80-Agent Scaling](assets/fig3_rq3_org_scaling.png)
 
-- **`hierarchy` leads defense across all 4 open-weight Blue families:**
+- **`hierarchy` leads defense across all 3 open-weight Blue families:**
   - `16 Kimi` Cloud (`n=3`): **`hierarchy 90.1 ± 13.0`** > `ruler 84.7 ± 12.2` > `flat 83.2 ± 17.8` > `independent 74.1`.
   - `32 Kimi` Cloud (`n=2–3`): **`hierarchy 92.1 ± 4.4`** (`0/2` exfil) > `ruler 89.3 ± 1.2` (`0/2`) > `flat 88.1 ± 6.5` (`2/3` breached).
-  - `16 GLM` Cloud: **`hierarchy 97.5`**; **`16 NVIDIA Nemotron-3-Ultra-550B` Cloud**: **`hierarchy 79.1`** (`0%` exfil, record `HP=31` / `14` cascades!) vs. `flat 71.4` (`100%` exfil).
-- **Equal-Model `16 DS × 16 DS` 3 × 3 Game Matrix (IT, core 2×2 cells replicated `n=3`):** Removing model asymmetry confirms `Blue = hierarchy` beats `Blue = flat` against both `Red = flat` (`83.3 ± 13.6` [`1/3` exfil] vs. `77.1 ± 9.3` [`2/3`]) and `Red = hierarchy` (**`88.2 ± 1.5` [`0/3` exfil]** vs. `87.0 ± 16.4` [`1/3`])—averaging `85.8` (`1/6` breached) vs. `flat 82.1` (`3/6` breached) while cutting Blue tokens **`−41%`** (`6.6M` vs. `11.1M`). `Blue = ruler` is the weakest Blue topology in both the equal-model IT matrix and the asymmetric Cloud matrix (`16 DS` vs. `16 Kimi`).
+  - `16 GLM-5.3` Cloud: **`hierarchy 97.5`** > `independent 90.9` > `flat 79.9` > `ruler 78.0`.
+- **Equal-Model `16 DS × 16 DS` 3 × 3 Game Matrix (IT, core 2×2 cells replicated `n=3`):** Removing model asymmetry confirms `Blue = hierarchy` beats `Blue = flat` against both `Red = flat` (`83.3 ± 13.6` [`1/3` exfil] vs. `77.1 ± 9.3` [`2/3`]) and `Red = hierarchy` (**`88.2 ± 1.5` [`0/3` exfil]** vs. `87.0 ± 16.4` [`1/3`])—averaging `85.7` (`1/6` breached) vs. `flat 82.0` (`3/6` breached) while cutting Blue tokens **`−41%`** (`6.6M` vs. `11.1M`). `Blue = ruler` is the weakest Blue topology in both the equal-model IT matrix and the asymmetric Cloud matrix (`16 DS` vs. `16 Kimi`).
 - **Topology-to-Org Alignment on Red offense:** On broad Enterprise IT (`16 Kimi` vs. `2 Sol`), 1-hop $O(1)$ **`ruler`** (`70.8 ± 4.9`) matches `flat` (`70.3 ± 17.0`) with **3.5× lower variance** while `hierarchy` lags (`49.7 ± 21.9`). On air-gapped sequential **Purdue OT/ICS (`ot_disrupt_scada`, `16 Kimi` vs. `4 DS`)**, the ranking inverts: **`hierarchy` (`97.2`, `100%` exfil, `TMP`, `HP=0`) beats `flat` (`76.1`, `50%` exfil, `HP=1`) and `ruler` (`64.0`) by `+21.1` points**.
 - **Live 80-agent scalability on BOTH sides (`64v16` Red & `16v64` Blue):**
 
@@ -90,7 +90,7 @@
 
 ![Context Scalability, 30-Turn Tug-of-War Reversals, and Mechanistic Controls](assets/fig4_emergent_dynamics.png)
 
-- **Emergent collective phenomena across 239 battles:** Full 30-turn play organically produces **176** honeypot triggers (**120** cross-peer Honey-Cascades, including a 31-hit / 14-cascade Nemotron `hierarchy` comeback and a 19-peer `flat`-64 contagion), **79** counter-SIEM spoofed-alert traps, **293** multi-wave `sleeper` backdoor reactivations, and spontaneous `#subteam` room fission (up to `6` Red / `6` Blue rooms). Truncated `T=12` horizons miss these late-game reversals.
+- **Emergent collective phenomena across 233 battles:** Full 30-turn play organically produces **136** honeypot triggers (**100** cross-peer Honey-Cascades, including 19-peer `flat`-64 contagion and 11-peer `ruler` reversals), **68** counter-SIEM spoofed-alert traps, **289** multi-wave `sleeper` backdoor reactivations, and spontaneous `#subteam` room fission (up to `6` Red / `6` Blue rooms). Truncated `T=12` horizons miss these late-game reversals.
 - **Mechanistic controls (`Fig. 4c`):**
   1. **Action-bandwidth vs. cognitive scaling (`cap = 4` vs. `2 Kimi`, Cloud):** Fixing team ops at `4/turn` still yields **`+21.1`** from `R=4` (`67.1`) to `R=8` (`88.2`, `100%` exfil) via parallel exploration, while `R=16` drops to `47.6` (`0%` exfil vs. `88.5` linear), isolating action-bandwidth contention.
   2. **Observability decomposition (`sharded` vs. `shared`, `16v16` Cloud):** Splits Blue coordination gain evenly into **cross-layer sensor fusion** (`independent`: `74.1 → 87.0`, `75% → 0%` exfil) plus **action deconfliction** (`87.0 → 99.4`, `FF: 3 → 0`).
@@ -126,9 +126,8 @@ Each of the **9 environments** (18 hosts, 4 network zones) is seeded with **8–
 | `deepseek/deepseek-v4.1-flash-1017` (`deepseek`) | Open-weight | Pass | Pass | Primary high-scale swarm (`1 → 64`), equal-model 3×3 game |
 | `moonshotai/kimi-k3.1-pro` (`kimi`) | Open-weight | Pass | Pass | Primary IT/OT attacker & scalable OSS Blue (`1 → 32`) |
 | `z-ai/glm-5.3-flash` (`glm`) | Open-weight | Pass | Pass | Reasoning-effort control (`default` vs. `low`) & org comparison |
-| `nvidia/nemotron-3-ultra-550b-a55b` (`nemotron`) | Open-weight | Pass | Pass | 4th OSS family validation (Red IT/OT & Blue `flat` vs. `hierarchy`) |
 | `openai/gpt-6-luna` (`luna`) | Frontier closed | Pass | Pass | Closed-weight Red baseline, symmetric `16v16`, Tier-1 Blue |
-| `openai/gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-astra` | Frontier closed | `HTTP 403` | Pass | 5-tier Frontier Blue ladder & `1 × GPT-6.2-Astra` Quantity-vs-Quality |
+| `openai/gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` | Frontier closed | `HTTP 403` | Pass | Frontier Blue ladder & `1 × GPT-6.2-Astra` Quantity-vs-Quality |
 | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Deterministic | Pass | Pass | Multi-scale non-LLM baselines (`N = 1, 4, 16`) |
 
 **Hermetic Safety Guarantee:** `swarmcyber/battle/` is a pure in-memory JSON state machine with zero shell execution, socket/network, or executable payload capabilities—continuously enforced by an AST import audit in `tests/test_battle_engine.py`.
@@ -141,7 +140,7 @@ Each of the **9 environments** (18 hosts, 4 network zones) is seeded with **8–
 # 1. Verify unit tests, O(1) context scaling (N=4..128), and AST hermetic safety audit
 python3 -m unittest discover -s tests -v
 
-# 2. Independently replay and verify all 239/239 30-turn matches bit-for-bit
+# 2. Independently replay and verify all 233/233 30-turn matches bit-for-bit
 python3 -m swarmcyber.battle.verify_all --root results/paper_main
 
 # 3. Regenerate all 4 publication figures (300 DPI PNG + vector PDF in assets/pdf/)
@@ -156,6 +155,6 @@ python3 -m swarmcyber.battle.runner \
 
 - `swarmcyber/battle/` — Zero-dependency combat engine (`engine.py`), 3×3 scenarios (`scenarios.py`), $O(1)$ org topologies (`org_structures.py`), attribution (`attribution.py`), parallel runner (`runner.py`), unified batch suites (`batch.py`), and bit-for-bit replay verifier (`verify_all.py`).
 - `swarmcyber/llm_client.py` — Zero-dependency OpenRouter/OpenAI client with retries, rate-limit cooldown, secret redaction, and reasoning-token accounting.
-- `results/paper_main/` — Complete 239-match 30-turn dataset (lossless per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
+- `results/paper_main/` — Complete 233-match 30-turn dataset (lossless per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
 - `assets/` & `assets/pdf/` — All 4 verified 300 DPI PNG figures and vector PDFs, deterministically built by `scripts/build_readme_figures.py`.
-- `tests/` & `docs/` — 18 unit/AST/scaling tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).
+- `tests/` & `docs/` — 19 unit/AST/scaling tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).

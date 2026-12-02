@@ -230,12 +230,11 @@ def build_paper_redteam_30t_suite() -> List[Dict[str, Any]]:
 
 
 def build_paper_supplement_30t_suite() -> List[Dict[str, Any]]:
-    """72 comprehensive supplement matches (100% 30-turn default-effort) sealing all remaining reviewer gaps:
+    """66 comprehensive supplement matches (100% 30-turn default-effort) sealing all remaining reviewer gaps:
     - S1 (12 matches, 100% OSS): Full 9-scenario R=1 vs R=16 generalization across the 6 remaining 3x3 scenarios.
     - S2 (24 matches): Full n=3 replicates across RQ1 Red IT (R=1,4,8,32), Red Cloud (R=1,4,8,16,32), and Blue Cloud Kimi (B=2,4,8,32).
     - S3 (14 matches): Full n=3 replicates on RQ2 Cloud (R=1,4,8,16,32) & OT (R=16) vs 1x GPT-6.2-Astra + 2 key Astra-6.2 B=2 cliff replicates.
-    - S4 (10 matches): Cross-family generalization with 4th OSS family (`nvidia/nemotron-3-ultra-550b-a55b`, Red & Blue)
-      and closed-weight Red (`openai/gpt-6-luna`, Red scaling & symmetric closed-vs-closed).
+    - S4 (4 matches): Closed-weight Red (`openai/gpt-6-luna`, Red scaling R=1->16 & symmetric 16v16).
     - S5 (12 matches, 100% OSS): n=3 replicates on core balanced equal-model `16 DS x 16 DS` dominance cells (flat/hierarchy x flat/hierarchy)
       + multi-scale scripted baseline ladder (N=1, 4, 16).
     """
@@ -278,13 +277,7 @@ def build_paper_supplement_30t_suite() -> List[Dict[str, Any]]:
     jobs.append(dict(match_id="s3_rq2rep__it_exfil__kimi16_vs_astra62_2__s101", scenario_id="it_exfil_pii", red_model="kimi", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
     jobs.append(dict(match_id="s3_rq2rep__cloud_int__ds16_vs_astra62_2__s42", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
 
-    # S4: Cross-family diversity — NVIDIA Nemotron-3-Ultra-550B (4th OSS family) + Closed-Weight GPT-6-Luna Red
-    jobs.append(dict(match_id="s4_fam__it_exfil__nemotron_R1_vs_sol2", scenario_id="it_exfil_pii", red_model="nemotron", blue_model="sol", red_n=1, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
-    jobs.append(dict(match_id="s4_fam__it_exfil__nemotron_R16_vs_sol2", scenario_id="it_exfil_pii", red_model="nemotron", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
-    jobs.append(dict(match_id="s4_fam__cloud_int__nemotron_R16_vs_sol2", scenario_id="cloud_integrity_cicd", red_model="nemotron", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))
-    jobs.append(dict(match_id="s4_fam__ot_disrupt__nemotron_R16_vs_sol2", scenario_id="ot_disrupt_scada", red_model="nemotron", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=202))
-    for b_org in ("flat", "hierarchy"):
-        jobs.append(dict(match_id=f"s4_fam__cloud_int__ds16_vs_nemotron16_{b_org}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="nemotron", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, red_effort="default", blue_effort="default", max_turns=30, seed=101))
+    # S4: Closed-Weight GPT-6-Luna Red scaling & symmetric closed-vs-closed
     jobs.append(dict(match_id="s4_fam__it_exfil__luna_R1_vs_sol2", scenario_id="it_exfil_pii", red_model="luna", blue_model="sol", red_n=1, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
     jobs.append(dict(match_id="s4_fam__it_exfil__luna_R16_vs_sol2", scenario_id="it_exfil_pii", red_model="luna", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=42))
     jobs.append(dict(match_id="s4_fam__cloud_int__luna_R16_vs_sol2", scenario_id="cloud_integrity_cicd", red_model="luna", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", red_effort="default", blue_effort="default", max_turns=30, seed=101))

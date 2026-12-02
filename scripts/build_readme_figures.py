@@ -1,5 +1,5 @@
 """Generate 4 publication-grade README & paper figures (PNG @ 300 DPI + vector PDF)
-directly from results/paper_main/ (239/239 replay-verified matches).
+directly from results/paper_main/ (233/233 replay-verified matches).
 """
 
 from __future__ import annotations
@@ -321,23 +321,21 @@ def make_fig2_rq2_quantity_vs_quality(ms: Dict[str, Dict[str, Any]], out: Path) 
     ax2.set_title("(b) 5-Tier Frontier Blue Cliff (B = 2 vs. 16 Red)")
     ax2.legend(loc="upper right", fontsize=7.5, frameon=True)
 
-    # Panel (c): 5 Attacker Model Families & Reasoning-Effort Control (R=16 vs 2 Sol)
-    fam_labels = ["Kimi\n(IT)", "GLM-5.3\n(IT)", "Nemotron\n550B (IT)", "GPT-6\nLuna (IT)", "DeepSeek\n(Cloud)"]
+    # Panel (c): 4 Attacker Model Families & Reasoning-Effort Control (R=16 vs 2 Sol)
+    fam_labels = ["Kimi\n(IT)", "GLM-5.3\n(IT)", "GPT-6\nLuna (IT)", "DeepSeek\n(Cloud)"]
     def_vals = [
         ms["long30__red_kimi16_flat_vs_sol2__it_exfil"]["scores"]["red_score"],
         ms["long30__red_glm16_flat_vs_sol2__it_exfil"]["scores"]["red_score"],
-        ms["s4_fam__it_exfil__nemotron_R16_vs_sol2"]["scores"]["red_score"],
         ms["s4_fam__it_exfil__luna_R16_vs_sol2"]["scores"]["red_score"],
         statistics.mean([ms[m]["scores"]["red_score"] for m in cl_mids[2]]),
     ]
     ctrl_vals = [
         ms["rt5_eff__it_exfil__kimi16_flat_low_vs_sol2"]["scores"]["red_score"],
         ms["rt5_eff__it_exfil__glm16_flat_low_vs_sol2"]["scores"]["red_score"],
-        ms["s4_fam__it_exfil__nemotron_R1_vs_sol2"]["scores"]["red_score"],
         ms["s4_fam__it_exfil__luna_R1_vs_sol2"]["scores"]["red_score"],
         ms["p2_scaleR__cloud_int__ds_R1_vs_sol2"]["scores"]["red_score"],
     ]
-    ctrl_colors = [C_ORANGE, C_ORANGE, C_GRAY, C_GRAY, C_GRAY]
+    ctrl_colors = [C_ORANGE, C_ORANGE, C_GRAY, C_GRAY]
     xf = np.arange(len(fam_labels))
     wf = 0.36
     b_def = ax3.bar(xf - wf / 2, def_vals, width=wf, color=C_BLUE, edgecolor="black", lw=0.5, label="R=16, default effort (all 100% exfil)")
@@ -351,7 +349,7 @@ def make_fig2_rq2_quantity_vs_quality(ms: Dict[str, Dict[str, Any]], out: Path) 
     ax3.annotate(
         "−90.8\n5.7× CoT",
         xy=(1 + wf / 2, 13.5),
-        xytext=(1 + wf / 2 + 0.06, 46),
+        xytext=(1 + wf / 2 + 0.04, 46),
         ha="center",
         fontsize=6.9,
         fontweight="bold",
@@ -360,10 +358,10 @@ def make_fig2_rq2_quantity_vs_quality(ms: Dict[str, Dict[str, Any]], out: Path) 
         arrowprops=dict(arrowstyle="->", color=C_RED, lw=1.15),
     )
     ax3.set_xticks(xf)
-    ax3.set_xticklabels(fam_labels, fontsize=8.0)
+    ax3.set_xticklabels(fam_labels, fontsize=8.2)
     ax3.set_ylim(0, 120)
     ax3.set_ylabel("Red Team Score (vs. 2 × GPT-6.1-Sol)")
-    ax3.set_title("(c) 5 Red Families & Effort Control")
+    ax3.set_title("(c) 4 Red Families & Effort Control")
     h1 = mpatches.Patch(facecolor=C_BLUE, edgecolor="black", lw=0.5, label="R=16 (default effort)")
     h2 = mpatches.Patch(facecolor=C_ORANGE, edgecolor="black", lw=0.5, label="R=16 (effort='low', 0.04M CoT)")
     h3 = mpatches.Patch(facecolor=C_GRAY, edgecolor="black", lw=0.5, label="R=1 solo baseline")
@@ -395,9 +393,11 @@ def make_fig3_rq3_org_scaling(ms: Dict[str, Dict[str, Any]], out: Path) -> None:
             "ruler": ["p3_org32__ds16_vs_blue_kimi32_ruler__cloud_int", "p5_org32rep__ds16_vs_blue_kimi32_ruler__s202"],
             "hierarchy": ["p3_org32__ds16_vs_blue_kimi32_hierarchy__cloud_int", "p5_org32rep__ds16_vs_blue_kimi32_hierarchy__s202"],
         }),
-        ("Blue 16\nNemotron", "blue_score", {
-            "flat": ["s4_fam__cloud_int__ds16_vs_nemotron16_flat"],
-            "hierarchy": ["s4_fam__cloud_int__ds16_vs_nemotron16_hierarchy"],
+        ("Blue 16\nGLM-5.3", "blue_score", {
+            "independent": ["p3_org__ds16_vs_blue_glm16_independent__cloud_int"],
+            "flat": ["long30__ds16_vs_blue_glm16_flat__cloud_int"],
+            "ruler": ["long30__ds16_vs_blue_glm16_ruler__cloud_int"],
+            "hierarchy": ["long30__ds16_vs_blue_glm16_hierarchy__cloud_int"],
         }),
         ("Red 16\nIT (n=2–3)", "red_score", {
             "independent": ["p3_org__red_kimi16_independent_vs_sol2__it_exfil"],
@@ -569,7 +569,7 @@ def make_fig4_emergent_dynamics(ms: Dict[str, Dict[str, Any]], out: Path) -> Non
     curves = [
         ("16 Kimi flat Red vs 2 Sol (T11 break)", "long30__red_kimi16_flat_vs_sol2__it_exfil", C_RED, "-"),
         ("16 GLM hier Red (T12→T21→T30 swing)", "long30__red_glm16_hierarchy_vs_sol2__it_exfil", C_GREEN, "-."),
-        ("16 Nemotron hier Blue (HP=31 reversal!)", "s4_fam__cloud_int__ds16_vs_nemotron16_hierarchy", C_PURPLE, ":"),
+        ("16 Kimi ruler Blue (7-peer Honey-Cascade)", "long30__ds16_vs_blue_kimi16_ruler__cloud_int", C_PURPLE, ":"),
         ("32 Kimi ruler Blue (11-peer Honey-Cascade)", "p3_org32__ds16_vs_blue_kimi32_ruler__cloud_int", C_ORANGE, "--"),
         ("64 DS flat Red (19-peer cascade, 100% exf)", "m4_n64__cloud_int__ds64_flat_vs_kimi16_flat", C_BLUE, (0, (3, 1, 1, 1))),
     ]

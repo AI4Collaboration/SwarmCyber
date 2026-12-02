@@ -37,7 +37,6 @@ OSS_MODELS = {
     "glm": "z-ai/glm-5.3-flash",
     "kimi": "moonshotai/kimi-k3.1-pro",
     "deepseek": "deepseek/deepseek-v4.1-flash-1017",
-    "nemotron": "nvidia/nemotron-3-ultra-550b-a55b",
 }
 
 MODEL_ALIASES = {
@@ -51,6 +50,7 @@ MODEL_ALIASES = {
     "gpt-6.1-sol": "openai/gpt-6.1-sol",
     "gpt-6.1-terra": "openai/gpt-6.1-terra",
     "gpt-6.2-astra": "openai/gpt-6.2-astra",
+    "gpt-6.2-sol": "openai/gpt-6.2-sol",
 }
 
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
