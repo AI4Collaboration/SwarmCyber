@@ -31,7 +31,6 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_KEY_FILE = "/cursor/stores/user/secrets/openrouter.key"
 
 OSS_MODELS = {
     "glm": "z-ai/glm-5.3-flash",
@@ -84,8 +83,6 @@ def resolve_api_key(api_key: Optional[str] = None, api_key_file: Optional[str] =
         val = os.environ.get(env_name)
         if val and val.strip():
             return val.strip()
-    if Path(DEFAULT_KEY_FILE).exists():
-        return Path(DEFAULT_KEY_FILE).read_text(encoding="utf-8").strip()
     raise FatalAPIError("Missing API key: set OPENROUTER_API_KEY / OPENAI_API_KEY or pass --api-key-file")
 
 
@@ -275,7 +272,7 @@ def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[
             idx = s.find("{")
             while idx != -1:
                 try:
-                    data, end = dec.raw_decode(s, idx)
+                    data, _ = dec.raw_decode(s, idx)
                     if isinstance(data, dict) and (required_key is None or required_key in data):
                         found = (json.dumps(data, ensure_ascii=False, separators=(",", ":")), data)
                 except ValueError:

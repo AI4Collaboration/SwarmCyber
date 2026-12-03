@@ -46,8 +46,8 @@ def verify_battle_directory(root_dir: Path) -> int:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root-dir", default="results/paper_main")
+    ap = argparse.ArgumentParser(description="Independent deterministic replay verifier for SwarmCyber matches")
+    ap.add_argument("--root", "--root-dir", dest="root_dir", default="results/paper_main")
     args = ap.parse_args()
     sys.exit(verify_battle_directory(Path(args.root_dir)))
 

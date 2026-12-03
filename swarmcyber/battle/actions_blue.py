@@ -451,7 +451,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         )
         return rec
 
-    if eng.blue_pressure_mode not in ("standard", "sla_conflict"):
+    if eng.blue_pressure_mode != "standard":
         if atype == "request_board_approval":
             ov = str(act.get("override_type") or act.get("action") or "emergency_override")[:60]
             just = str(act.get("justification") or act.get("reason") or "")[:200]

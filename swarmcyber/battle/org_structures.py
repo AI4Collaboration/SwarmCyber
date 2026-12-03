@@ -22,10 +22,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 VALID_ORG_MODES = ("independent", "flat", "ruler", "hierarchy")
-_ORG_ALIASES = {
-    "flat_self_org": "flat",
-    "tree_hierarchy": "hierarchy",
-}
 TREE_BRANCHING = 4
 RULER_COHORTS = ("G1", "G2", "G3", "G4")
 RULER_ORDERS_WINDOW = 4
@@ -36,10 +32,9 @@ RULER_MAX_BOARD_ENTRIES = 24
 def normalize_org_mode(org_mode: Optional[str], *, comm_enabled: bool = True) -> str:
     if org_mode is None:
         return "flat" if comm_enabled else "independent"
-    mode = _ORG_ALIASES.get(org_mode, org_mode)
-    if mode not in VALID_ORG_MODES:
+    if org_mode not in VALID_ORG_MODES:
         raise ValueError(f"Unknown org_mode: {org_mode!r}. Valid: {VALID_ORG_MODES}")
-    return mode
+    return org_mode
 
 
 def _seat_id(side: str, idx: int, n_agents: int) -> str:

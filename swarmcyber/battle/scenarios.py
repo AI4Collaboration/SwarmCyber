@@ -567,7 +567,6 @@ def _build_cloud_devops_base(threat_row: str) -> Dict[str, Any]:
 
 def _build_ot_ics_base(threat_row: str) -> Dict[str, Any]:
     """Column 3: Operational Technology / ICS (18 hosts, 4 Purdue zones: external_dmz, corp_it_ad, ot_dmz_purdue35, ot_control_floor)."""
-    is_exfil = threat_row == "exfil"
     is_integrity = threat_row == "integrity"
     is_disrupt = threat_row == "disrupt"
 

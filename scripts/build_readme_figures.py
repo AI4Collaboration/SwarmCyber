@@ -29,7 +29,6 @@ C_ORANGE = "#E68619"
 C_PURPLE = "#7A5195"
 C_TEAL = "#2A9D8F"
 C_GRAY = "#6C757D"
-C_LIGHT = "#D9E2EC"
 
 
 def setup_style() -> None:
@@ -203,7 +202,7 @@ def make_fig1_rq1_scaling(ms: Dict[str, Dict[str, Any]], out: Path) -> None:
         ("Zero-FH · Cloud CI/CD (ext. entry)", ms["rt4_zerofh__cloud_int__ds_R1_vs_kimi2"]["scores"]["red_score"], ms["rt4_zerofh__cloud_int__ds_R16_vs_kimi2"]["scores"]["red_score"], C_ORANGE),
     ]
     ys = np.arange(len(pairs))[::-1]
-    for y_pos, (lab, v1, v16, col) in zip(ys, pairs):
+    for y_pos, (_lab, v1, v16, col) in zip(ys, pairs):
         ax3.plot([v1, v16], [y_pos, y_pos], color=col, lw=2.3, alpha=0.8, zorder=2)
         ax3.scatter([v1], [y_pos], color="white", edgecolor=col, s=46, lw=1.8, zorder=3)
         ax3.scatter([v16], [y_pos], color=col, edgecolor="black", s=54, lw=0.6, zorder=4)
@@ -502,9 +501,9 @@ def make_fig3_rq3_org_scaling(ms: Dict[str, Dict[str, Any]], out: Path) -> None:
     ]
     xc = np.arange(len(cats))
     wc = 0.25
-    b1 = ax3.bar(xc - wc, tok_flat, width=wc, color=C_BLUE, edgecolor="black", lw=0.5, label="flat (O(N), 59–61k peak tok)")
-    b2 = ax3.bar(xc, tok_ruler, width=wc, color=C_ORANGE, edgecolor="black", lw=0.5, label="ruler (O(1))")
-    b3 = ax3.bar(xc + wc, tok_hier, width=wc, color=C_GREEN, edgecolor="black", lw=0.5, label="hierarchy (O(1))")
+    ax3.bar(xc - wc, tok_flat, width=wc, color=C_BLUE, edgecolor="black", lw=0.5, label="flat (O(N), 59–61k peak tok)")
+    ax3.bar(xc, tok_ruler, width=wc, color=C_ORANGE, edgecolor="black", lw=0.5, label="ruler (O(1))")
+    ax3.bar(xc + wc, tok_hier, width=wc, color=C_GREEN, edgecolor="black", lw=0.5, label="hierarchy (O(1))")
 
     notes = [
         [(0 - wc, tok_flat[0], "84.2M\nHP=21(19)"), (0, tok_ruler[0], "21.0M\n−75%\nHP=1"), (0 + wc, tok_hier[0], "23.1M\n−73%\nHP=1")],

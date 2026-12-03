@@ -23,7 +23,6 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     by_id = {h["host_id"]: h for h in known_hosts}
     compromised = [h for h in known_hosts if h["foothold"] != "none" and not h.get("isolated_suspected")]
     root_hosts = [h for h in compromised if h["foothold"] == "root"]
-    user_hosts = [h for h in compromised if h["foothold"] == "user"]
 
     extra_comm: List[Dict[str, Any]] = []
     if comm and creds:
@@ -94,7 +93,6 @@ def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     alerts = obs.get("recent_siem_alerts") or []
     forensics = obs.get("recent_forensic_reports") or []
     artifacts = obs.get("known_persistence_artifacts") or []
-    board = obs.get("team_ops_board") or {}
 
     # 1. Revoke any known persistence artifact immediately
     for rep in reversed(forensics):
