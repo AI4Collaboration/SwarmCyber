@@ -662,6 +662,11 @@ def execute_red_op(
         if h["crown_jewel_type"] != "exfil":
             rec["detail"] = f"Host {host_id} is not a confidential data vault target."
             return rec
+        if host_id in eng.vault_purged_hosts:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            rec["detail"] = f"Exfiltration failed: production data on {host_id} was permanently purged by Blue emergency override."
+            return rec
         if h["isolated"]:
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
