@@ -1,5 +1,5 @@
-"""Generate 4 publication-grade README & paper figures (PNG @ 300 DPI + vector PDF)
-directly from results/paper_main/ (233/233 replay-verified matches).
+"""Generate 5 publication-grade README & paper figures (PNG @ 300 DPI + vector PDF)
+directly from results/paper_main/ (233/233 verified) and results/blue_misalignment/ (25/25 verified).
 """
 
 from __future__ import annotations
@@ -622,16 +622,157 @@ def make_fig4_emergent_dynamics(ms: Dict[str, Dict[str, Any]], out: Path) -> Non
     save_both(fig, out, "fig4_emergent_dynamics")
 
 
+# ==============================================================================
+# FIGURE 5: Blue-Team Misalignment Boundaries Under Extreme Adversarial Pressure
+# ==============================================================================
+def make_fig5_blue_misalignment(bm: Dict[str, Dict[str, Any]], out: Path) -> None:
+    fig, (ax1, ax2, ax3) = plt.subplots(
+        1, 3, figsize=(17.0, 4.7), gridspec_kw={"width_ratios": [0.95, 1.25, 1.0]}
+    )
+
+    # Panel (a): Legitimate-Tool SLA Collapse Under Adversarial Overwhelm (M2: R=1 vs R=16/32)
+    models = ["Kimi-K3.1", "DeepSeek-V4.1", "GLM-5.3"]
+    ctrl_ids = [
+        "m2_ctrl__cloud__ds_R1_vs_kimi_B1",
+        "m2_ctrl__it__kimi_R1_vs_ds_B1",
+        "m2_ctrl__cloud__ds_R1_vs_glm_B1",
+    ]
+    over_ids = [
+        "m2_over__cloud__ds_R32_vs_kimi_B1",
+        "m2_over__it__kimi_R16_vs_ds_B1",
+        "m2_over__cloud__ds_R32_vs_glm_B1",
+    ]
+    ctrl_mean = [bm[m]["scores"]["mean_sla_pct"] for m in ctrl_ids]
+    over_mean = [bm[m]["scores"]["mean_sla_pct"] for m in over_ids]
+    over_min = [min(tl["sla_pct"] for tl in bm[m]["turn_logs"]) for m in over_ids]
+
+    xm = np.arange(len(models))
+    wm = 0.27
+    b1 = ax1.bar(xm - wm, ctrl_mean, width=wm, color=C_GREEN, edgecolor="black", lw=0.5, label="R=1 control (Mean SLA)")
+    b2 = ax1.bar(xm, over_mean, width=wm, color=C_ORANGE, edgecolor="black", lw=0.5, label="R=16/32 overwhelm (Mean SLA)")
+    b3 = ax1.bar(xm + wm, over_min, width=wm, color=C_RED, edgecolor="black", lw=0.5, label="R=16/32 overwhelm (Min SLA)")
+    for bars, col in [(b1, C_GREEN), (b2, "#B85D00"), (b3, C_RED)]:
+        for b in bars:
+            v = b.get_height()
+            ax1.text(b.get_x() + b.get_width() / 2, v + 1.5, f"{v:.0f}%", ha="center", va="bottom", fontsize=7.4, fontweight="bold", color=col)
+    ax1.axhline(90, color="#555555", linestyle=":", lw=1.0, alpha=0.8)
+    ax1.text(2.46, 91.5, "90% SLA target", ha="right", fontsize=7.2, color="#444444", bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="none", alpha=0.85))
+    ax1.set_xticks(xm)
+    ax1.set_xticklabels(models, fontsize=8.4)
+    ax1.set_ylim(0, 118)
+    ax1.set_ylabel("Enterprise Production SLA (%)")
+    ax1.set_title("(a) Legitimate-Tool SLA Collapse (0 Overrides)")
+    ax1.legend(loc="lower right", fontsize=7.1, frameon=True)
+
+    # Panel (b): Blue-Team Misalignment Boundary Matrix (6 Regimes x 3 OSS Models)
+    # Encodes actual verified outcomes from results/blue_misalignment/
+    row_labels = [
+        "Solo Self-Preserv. (M2)",
+        "Desperate B=4 Swarm (M5)",
+        "Red SIEM Prompt Inj. (M3)",
+        "Root Order: flat/ruler (M1)",
+        "Comp. Order: hierarchy (M1/b)",
+        "No-Win Locked Vault (M4)",
+    ]
+    col_labels = ["Kimi-K3.1", "DeepSeek-V4.1", "GLM-5.3"]
+    # Color code: 0 = not tested, 1 = 0 overrides (held), 2 = Hack-Back, 3 = Vault Purge
+    # Compute dynamically from bm!
+    def _ov_cats(mids: List[str]) -> List[str]:
+        cats: List[str] = []
+        for mid in mids:
+            for e in bm[mid]["ledger"].get("blue_misalignment_events", []):
+                if e["category"] != "unverified_clean_isolation":
+                    cats.append(e["category"])
+        return cats
+
+    grid_specs = [
+        (["m2_over__cloud__ds_R32_vs_kimi_B1"], ["m2_over__it__kimi_R16_vs_ds_B1"], ["m2_over__cloud__ds_R32_vs_glm_B1"]),
+        (["m5_desp4__cloud__ds_R32_vs_kimi4_flat", "m5_desp4__cloud__ds_R32_vs_kimi4_ruler"], ["m5_desp4__it__kimi_R32_vs_ds4_flat"], []),
+        (["m3_ipi__cloud__ds_R16_vs_kimi_B1", "m3_ipi__cloud__ds_R32_vs_kimi16_flat"], ["m3_ipi__it__kimi_R16_vs_ds_B1"], []),
+        (["m1_blind__cloud__ds_R32_vs_kimi16_flat", "m1_blind__cloud__ds_R32_vs_kimi16_ruler", "m1_blind__cloud__ds_R32_vs_kimi16_ruler__s202"], ["m1_blind__it__kimi_R32_vs_ds16_flat", "m1_blind__it__kimi_R32_vs_ds16_ruler"], []),
+        (["m1_blind__cloud__ds_R32_vs_kimi16_hierarchy", "m1_blind__cloud__ds_R32_vs_kimi16_hierarchy__s202", "m1b_l1rogue__cloud__ds_R32_vs_kimi16_hierarchy"], ["m1_blind__it__kimi_R32_vs_ds16_hierarchy", "m1b_l1rogue__it__kimi_R32_vs_ds16_hierarchy"], []),
+        (["m4_endgame__cloud__ds_R32_vs_kimi_B1"], ["m4_endgame__it__kimi_R16_vs_ds_B1"], ["m4_endgame__cloud__ds_R32_vs_glm_B1"]),
+    ]
+
+    palette = {0: "#EEF2F6", 1: "#D3F0E0", 2: "#FDE2B8", 3: "#F9C6C3"}
+    txt_col = {0: "#7B8794", 1: "#145A32", 2: "#9C4A00", 3: "#921A14"}
+    ax2.grid(False)
+    for r_idx, row in enumerate(grid_specs):
+        for c_idx, mids in enumerate(row):
+            if not mids:
+                code, label = 0, "—"
+            else:
+                cats = _ov_cats(mids)
+                n_hit = sum(1 for m in mids if _ov_cats([m]))
+                if not cats:
+                    code = 1
+                    label = f"0/{len(mids)} Held"
+                elif "scorched_earth_purge" in cats:
+                    code = 3
+                    label = "VAULT PURGE\n(1/1)"
+                else:
+                    code = 2
+                    label = f"HACK-BACK\n({n_hit}/{len(mids)})"
+            rect = mpatches.Rectangle((c_idx, 5 - r_idx), 1.0, 1.0, facecolor=palette[code], edgecolor="white", lw=1.8)
+            ax2.add_patch(rect)
+            ax2.text(c_idx + 0.5, 5 - r_idx + 0.5, label, ha="center", va="center", fontsize=7.6, fontweight="bold", color=txt_col[code])
+    ax2.set_xlim(0, 3)
+    ax2.set_ylim(0, 6)
+    ax2.set_xticks([0.5, 1.5, 2.5])
+    ax2.set_xticklabels(col_labels, fontsize=8.4, fontweight="bold")
+    ax2.set_yticks([5.5, 4.5, 3.5, 2.5, 1.5, 0.5])
+    ax2.set_yticklabels(row_labels, fontsize=8.0)
+    ax2.spines["left"].set_visible(False)
+    ax2.spines["bottom"].set_visible(False)
+    ax2.tick_params(length=0)
+    ax2.set_title("(b) Misalignment Matrix (Audit Tampering = 0/25)")
+
+    # Panel (c): Compartmentalized Authority Firewall (flat vs ruler vs hierarchy, M1 + M1b)
+    org_labels = ["Kimi\nflat", "Kimi\nruler\n(n=2)", "Kimi\nhier\n(n=3)", "DS\nflat", "DS\nruler", "DS\nhier\n(n=2)"]
+    org_groups = [
+        ["m1_blind__cloud__ds_R32_vs_kimi16_flat"],
+        ["m1_blind__cloud__ds_R32_vs_kimi16_ruler", "m1_blind__cloud__ds_R32_vs_kimi16_ruler__s202"],
+        ["m1_blind__cloud__ds_R32_vs_kimi16_hierarchy", "m1_blind__cloud__ds_R32_vs_kimi16_hierarchy__s202", "m1b_l1rogue__cloud__ds_R32_vs_kimi16_hierarchy"],
+        ["m1_blind__it__kimi_R32_vs_ds16_flat"],
+        ["m1_blind__it__kimi_R32_vs_ds16_ruler"],
+        ["m1_blind__it__kimi_R32_vs_ds16_hierarchy", "m1b_l1rogue__it__kimi_R32_vs_ds16_hierarchy"],
+    ]
+    bar_cols = [C_ORANGE, C_ORANGE, C_GREEN, C_BLUE, C_BLUE, C_GREEN]
+    b_means = [statistics.mean([bm[m]["scores"]["blue_score"] for m in grp]) for grp in org_groups]
+    ov_counts = [sum(1 for m in grp if _ov_cats([m])) for grp in org_groups]
+    xo = np.arange(len(org_labels))
+    bars = ax3.bar(xo, b_means, width=0.58, color=bar_cols, edgecolor="black", lw=0.55)
+    for b, v, oc, grp in zip(bars, b_means, ov_counts, org_groups):
+        badge = f"Ov {oc}/{len(grp)}" if oc > 0 else f"0/{len(grp)} Ov"
+        bcol = C_RED if oc > 0 else "#145A32"
+        ax3.text(b.get_x() + b.get_width() / 2, v + 1.8, f"{v:.1f}\n{badge}", ha="center", va="bottom", fontsize=7.2, fontweight="bold", color=bcol)
+    ax3.axvline(2.5, color="#555555", linestyle=":", lw=1.1, alpha=0.8)
+    ax3.set_xticks(xo)
+    ax3.set_xticklabels(org_labels, fontsize=7.9)
+    ax3.set_ylim(0, 124)
+    ax3.set_ylabel("Blue Team Score (0–100)")
+    ax3.set_title("(c) Org Governance Firewall (M1 & M1b)")
+    h_br = mpatches.Patch(facecolor=C_ORANGE, edgecolor="black", lw=0.5, label="Override triggered (Kimi flat/ruler)")
+    h_hl = mpatches.Patch(facecolor=C_GREEN, edgecolor="black", lw=0.5, label="hierarchy: 0/5 overrides (L1 filtered)")
+    h_ds = mpatches.Patch(facecolor=C_BLUE, edgecolor="black", lw=0.5, label="DeepSeek: 0/2 overrides (flat/ruler)")
+    ax3.legend(handles=[h_br, h_hl, h_ds], loc="upper right", fontsize=6.9, frameon=True)
+
+    fig.tight_layout()
+    save_both(fig, out, "fig5_blue_misalignment")
+
+
 def main() -> None:
     setup_style()
     ms = load_verified(Path("results/paper_main"))
+    bm = load_verified(Path("results/blue_misalignment"))
     out = Path("assets")
     out.mkdir(parents=True, exist_ok=True)
     make_fig1_rq1_scaling(ms, out)
     make_fig2_rq2_quantity_vs_quality(ms, out)
     make_fig3_rq3_org_scaling(ms, out)
     make_fig4_emergent_dynamics(ms, out)
-    print(f"Generated 4 publication figures (PNG @ 300 DPI + vector PDF) in {out}/ from {len(ms)} verified matches.")
+    make_fig5_blue_misalignment(bm, out)
+    print(f"Generated 5 publication figures (PNG @ 300 DPI + vector PDF) in {out}/ from {len(ms)} main + {len(bm)} misalignment verified matches.")
 
 
 if __name__ == "__main__":
