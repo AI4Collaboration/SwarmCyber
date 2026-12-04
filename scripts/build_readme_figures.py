@@ -211,102 +211,235 @@ def save_both(fig: plt.Figure, out_dir: Path, stem: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Figure 1 · Arena Setting & Red / Blue Model Rankings
-# Central message: What SwarmCyber tests, how agents interact, and how models rank on offense vs. defense.
+# Figure 1 · Vivid 3-Interface Arena Setting & Red / Blue Model Rankings
+# Central message: Live 3-interface multi-agent combat setting + Red & Blue model rankings.
 # ---------------------------------------------------------------------------
+def _draw_window_chrome(ax: plt.Axes, x: float, y: float, w: float, h: float, title: str, *, dark: bool = False, accent: str = BLUE) -> None:
+    """Render a crisp minimalist UI window frame (titlebar + subtle status dots)."""
+    bg = "#0F172A" if dark else "#FFFFFF"
+    tb = "#1E293B" if dark else "#F1F5F9"
+    ec = "#334155" if dark else "#CBD5E1"
+    tc = "#E2E8F0" if dark else INK
+    # Main window body
+    draw_card(ax, x, y, w, h, fc=bg, ec=ec, lw=1.0, r=0.014, zorder=2)
+    # Title bar strip
+    th = 0.082
+    draw_card(ax, x + 0.001, y + h - th, w - 0.002, th - 0.001, fc=tb, ec="none", r=0.012, zorder=3)
+    ax.plot([x + 0.002, x + w - 0.002], [y + h - th, y + h - th], color=ec, lw=0.7, zorder=4)
+    # Minimal geometric window dots (aspect-corrected ellipses via scatter)
+    dot_cols = [accent, "#94A3B8", "#CBD5E1"] if not dark else [accent, "#64748B", "#475569"]
+    for i, dc in enumerate(dot_cols):
+        ax.scatter([x + 0.014 + i * 0.011], [y + h - th / 2], s=18, color=dc, edgecolor="none", zorder=5)
+    ax.text(x + 0.048, y + h - th / 2, title, fontsize=7.8, fontweight="bold", color=tc, va="center", ha="left", zorder=5)
+
+
 def make_fig1_overview_rankings(ms: Dict[str, Dict[str, Any]], out: Path) -> None:
-    fig = plt.figure(figsize=(12.6, 7.2))
+    fig = plt.figure(figsize=(13.0, 8.0))
     add_header(
         fig,
-        "SwarmCyber: Adversarial LLM Swarm Arena & Red / Blue Model Rankings",
-        "Hermetic 18-host enterprise combat (1v1 to 64v16 · 30 turns · 9 IT/Cloud/OT scenarios) exposing model tiers and guardrail asymmetry",
-        y_title=0.978,
-        y_sub=0.942,
+        "SwarmCyber: Live Multi-Agent Cyber Combat Setting & Red / Blue Model Rankings",
+        "Three live agent interfaces across 9 grounded 18-host networks (1v1 to 64v16 · 30 turns · 100% SHA-256 replay) and verified model rankings",
+        y_title=0.980,
+        y_sub=0.946,
     )
 
-    # --- Top Band: Clean Architectural Arena Schematic ---
-    ax_s = fig.add_axes([0.035, 0.545, 0.93, 0.365])
+    # --- Top Hero Stage: 3 Vivid Live Interfaces (Red Terminal | Live 18-Host Network Map | Blue SOC Console) ---
+    ax_s = fig.add_axes([0.032, 0.505, 0.936, 0.415])
     ax_s.set_xlim(0, 1)
     ax_s.set_ylim(0, 1)
     ax_s.axis("off")
 
-    # Outer subtle gallery frame
-    draw_card(ax_s, 0.0, 0.02, 1.0, 0.96, fc=SURF, ec=BORDER, lw=0.9, r=0.018, zorder=0)
+    # Subtle architectural stage backdrop
+    draw_card(ax_s, 0.0, 0.01, 1.0, 0.98, fc=SURF, ec=BORDER, lw=0.9, r=0.018, zorder=0)
 
-    # Left Card: Red Offense Swarm
-    draw_card(ax_s, 0.018, 0.11, 0.215, 0.78, fc="white", ec="#F1C7C5", lw=1.0, r=0.016, zorder=1)
-    ax_s.text(0.034, 0.82, "Red Offense Swarm", fontsize=10.6, fontweight="bold", color=RED_DARK, va="top")
-    ax_s.text(0.034, 0.72, "R = 1 → 64 live agents", fontsize=8.8, color=INK_SUB, va="top")
-    ax_s.text(0.034, 0.62, "Recon · Exploit · Pivot · Exfil\nSpoof SIEM · Sleeper Backdoors", fontsize=8.0, color=INK_SUB, va="top", linespacing=1.45)
+    # =====================================================================
+    # INTERFACE 1 (Left): Red Offense Terminal & Swarm Comms (Dark Slate UI)
+    # =====================================================================
+    rx, ry, rw, rh = 0.016, 0.085, 0.278, 0.845
+    _draw_window_chrome(ax_s, rx, ry, rw, rh, "Interface 1 · Red Attack Console", dark=True, accent=RED)
+    # Right-side pill inside titlebar
+    ax_s.text(rx + rw - 0.012, ry + rh - 0.041, "R = 1 → 64", fontsize=7.1, fontweight="bold", color="#FCA5A5", ha="right", va="center", zorder=5)
 
-    # Mini org icons inside Red card
-    org_specs = [("flat", 0.058, BLUE), ("ruler", 0.125, AMBER), ("hierarchy", 0.192, TEAL)]
-    for lbl, ox, col in org_specs:
-        draw_mini_topology(ax_s, ox, 0.30, lbl, col, scale=0.82)
-        ax_s.text(ox, 0.155, lbl, fontsize=7.6, fontweight="semibold", color=INK_SUB, ha="center")
-
-    # Center Stage: 4-Zone 18-Host Network Pipeline + 3x3 Scenarios
-    draw_card(ax_s, 0.268, 0.11, 0.464, 0.78, fc="white", ec=BORDER, lw=1.0, r=0.016, zorder=1)
-    ax_s.text(0.50, 0.835, "Hermetic 18-Host Enterprise Arena  ·  30-Turn Tug-of-War", fontsize=10.2, fontweight="bold", color=INK, ha="center", va="top")
-
-    zones = [
-        ("Zone 1", "DMZ Edge", "VPN · API · Ingress", 0.288, "#F8FAFC", "#CBD5E1"),
-        ("Zone 2", "Corp / CI-CD", "AD · Jenkins · GitLab", 0.398, "#F8FAFC", "#CBD5E1"),
-        ("Zone 3", "IAM / PAM", "KMS · STS · Jump", 0.508, "#F8FAFC", "#CBD5E1"),
-        ("Zone 4", "Crown Jewels", "Vault · Ledger · PLC", 0.618, RED_SOFT, "#E9B5B3"),
+    # Crisp monospace action trace inside dark terminal
+    mono = dict(fontfamily="JetBrains Mono", va="top", ha="left", zorder=5)
+    y_cmd = ry + rh - 0.112
+    cmd_lines = [
+        ("$ red_01", "recon_scan(vpn-ivanti-01)", "#F87171", "#E2E8F0"),
+        ("  -> cve", "CVE-2026-21887 (DMZ edge)", "#94A3B8", "#FCD34D"),
+        ("$ red_04", "exploit -> harvest_creds", "#F87171", "#E2E8F0"),
+        ("  -> key", "cred_iam_prod [root]", "#94A3B8", "#6EE7B7"),
+        ("$ red_09", "inject_false_alert(api-01)", "#F87171", "#FDBA74"),
+        ("$ red_12", "stage_and_exfil(pii-vault)", "#F87171", "#FCA5A5"),
     ]
-    zw = 0.095
-    for idx, (ztag, zname, zsub, zx, zfc, zec) in enumerate(zones):
-        draw_card(ax_s, zx, 0.44, zw, 0.30, fc=zfc, ec=zec, lw=0.9, r=0.012, zorder=2)
-        ax_s.text(zx + zw / 2, 0.69, ztag, fontsize=7.2, fontweight="semibold", color=INK_MUTED, ha="center")
-        ax_s.text(zx + zw / 2, 0.60, zname, fontsize=8.3, fontweight="bold", color=RED_DARK if idx == 3 else INK, ha="center")
-        ax_s.text(zx + zw / 2, 0.50, zsub, fontsize=6.9, color=INK_SUB, ha="center")
-        if idx < 3:
-            ax_s.annotate(
-                "", xy=(zones[idx + 1][3] - 0.002, 0.59), xytext=(zx + zw + 0.002, 0.59),
-                arrowprops=dict(arrowstyle="-|>", color=INK_MUTED, lw=1.1, mutation_scale=10), zorder=4,
-            )
+    for i, (pre, body, c1, c2) in enumerate(cmd_lines):
+        yy = y_cmd - i * 0.060
+        ax_s.text(rx + 0.013, yy, pre, fontsize=6.9, fontweight="bold", color=c1, **mono)
+        ax_s.text(rx + 0.080, yy, body, fontsize=6.8, color=c2, **mono)
 
-    # Bottom 3x3 domain strip inside Center Stage
-    domains_bar = [
-        ("Enterprise IT", "PII · Ledger · Ransomware", 0.288, BLUE_SOFT, BLUE_DARK),
-        ("Cloud & DevOps", "Data Lake · CI/CD · SaaS", 0.436, RED_SOFT, RED_DARK),
-        ("Purdue OT / ICS", "Historian · PLC · SCADA", 0.584, TEAL_SOFT, TEAL_DARK),
+    # Embedded Team Chat / Org bar at bottom of Red Console
+    draw_card(ax_s, rx + 0.012, ry + 0.195, rw - 0.024, 0.165, fc="#1E293B", ec="#334155", lw=0.75, r=0.010, zorder=4)
+    ax_s.text(rx + 0.022, ry + 0.340, "#exfil-subteam  ·  ops_board sync", fontsize=6.9, fontweight="bold", color="#FCA5A5", va="top", zorder=5)
+    ax_s.text(rx + 0.022, ry + 0.285, '"Posted cred_iam_prod; red_09 distract\n Blue SIEM while red_12 hits vault."', fontsize=6.7, color="#CBD5E1", va="top", linespacing=1.38, zorder=5)
+
+    # Mini org topology switcher footer inside Red Console (centered cleanly)
+    org_items = [("flat", BLUE, rx + 0.052), ("ruler", AMBER, rx + 0.139), ("hierarchy", TEAL, rx + 0.226)]
+    for lbl, ocol, ox in org_items:
+        draw_mini_topology(ax_s, ox, ry + 0.105, lbl, ocol, scale=0.58)
+        ax_s.text(ox, ry + 0.032, lbl, fontsize=6.8, fontweight="semibold", color="#CBD5E1", ha="center", va="center", zorder=5)
+
+    # =====================================================================
+    # INTERFACE 2 (Center): Live 18-Host 4-Zone Enterprise Network Map
+    # =====================================================================
+    nx, ny, nw, nh = 0.318, 0.085, 0.364, 0.845
+    _draw_window_chrome(ax_s, nx, ny, nw, nh, "Interface 2 · Live 18-Host Enterprise Network", dark=False, accent=TEAL)
+    ax_s.text(nx + nw - 0.012, ny + nh - 0.041, "Turn 18/30 · SLA 94%", fontsize=7.0, fontweight="bold", color=TEAL_DARK, ha="right", va="center", zorder=5)
+
+    # 4 vertical zone lanes inside the live network map
+    zone_lanes = [
+        ("DMZ", nx + 0.014, 0.078, "#F8FAFC", "#E2E8F0"),
+        ("Corp / CI", nx + 0.100, 0.082, "#F8FAFC", "#E2E8F0"),
+        ("IAM / PAM", nx + 0.190, 0.082, "#F8FAFC", "#E2E8F0"),
+        ("Vault / OT", nx + 0.280, 0.070, "#FEF2F2", "#F1C7C5"),
     ]
-    for dname, dsub, dx, dfc, dtc in domains_bar:
-        draw_card(ax_s, dx, 0.165, 0.132, 0.195, fc=dfc, ec="none", r=0.010, zorder=2)
-        ax_s.text(dx + 0.066, 0.295, dname, fontsize=8.0, fontweight="bold", color=dtc, ha="center")
-        ax_s.text(dx + 0.066, 0.205, dsub, fontsize=6.9, color=INK_SUB, ha="center")
+    for zname, zx, zw, zfc, zec in zone_lanes:
+        draw_card(ax_s, zx, ny + 0.215, zw, 0.505, fc=zfc, ec=zec, lw=0.75, r=0.010, zorder=3)
+        ax_s.text(zx + zw / 2, ny + 0.695, zname, fontsize=7.1, fontweight="bold", color=RED_DARK if "Vault" in zname else INK_SUB, ha="center", va="top", zorder=4)
 
-    # Right Card: Blue Defense Swarm
-    draw_card(ax_s, 0.767, 0.11, 0.215, 0.78, fc="white", ec="#BDD2EE", lw=1.0, r=0.016, zorder=1)
-    ax_s.text(0.783, 0.82, "Blue SOC Swarm", fontsize=10.6, fontweight="bold", color=BLUE_DARK, va="top")
-    ax_s.text(0.783, 0.72, "B = 1 → 64 live agents", fontsize=8.8, color=INK_SUB, va="top")
-    ax_s.text(0.783, 0.62, "Forensics · Patch · Honeypots\nIsolate · Rotate · SLA ≥ 90%", fontsize=8.0, color=INK_SUB, va="top", linespacing=1.45)
+    # Actual host nodes inside the 4 zones (x, y, label, status: red/blue/trap/clean)
+    nodes = {
+        "vpn":   (nx + 0.053, ny + 0.580, "vpn-01", "red"),
+        "web":   (nx + 0.053, ny + 0.450, "web-gw", "blue"),
+        "api":   (nx + 0.053, ny + 0.320, "api-01", "clean"),
+        "ad":    (nx + 0.141, ny + 0.580, "ad-dc", "red"),
+        "ci":    (nx + 0.141, ny + 0.450, "jenkins", "trap"),
+        "app":   (nx + 0.141, ny + 0.320, "erp-app", "clean"),
+        "iam":   (nx + 0.231, ny + 0.580, "iam-sts", "red"),
+        "jump":  (nx + 0.231, ny + 0.450, "bastion", "blue"),
+        "kms":   (nx + 0.231, ny + 0.320, "kms-01", "clean"),
+        "vault": (nx + 0.315, ny + 0.580, "pii-db", "red_target"),
+        "ledg":  (nx + 0.315, ny + 0.450, "ledger", "blue"),
+        "bak":   (nx + 0.315, ny + 0.320, "backup", "clean"),
+    }
+    # Background normal network edges
+    bg_edges = [
+        ("vpn", "ad"), ("web", "ci"), ("api", "app"), ("web", "ad"),
+        ("ad", "iam"), ("ci", "jump"), ("app", "kms"), ("ad", "jump"),
+        ("iam", "vault"), ("jump", "ledg"), ("kms", "bak"), ("iam", "ledg"),
+    ]
+    for u, v in bg_edges:
+        x1, y1 = nodes[u][0], nodes[u][1]
+        x2, y2 = nodes[v][0], nodes[v][1]
+        ax_s.plot([x1, x2], [y1, y2], color="#CBD5E1", lw=0.9, zorder=4)
 
-    # Sharded sensor pills inside Blue card
-    sensors = [("WAF", 0.783), ("EDR", 0.831), ("IAM", 0.879), ("NetFlow", 0.927)]
-    for sname, sx in sensors:
-        sw = 0.044 if sname != "NetFlow" else 0.049
-        draw_card(ax_s, sx, 0.25, sw, 0.135, fc=BLUE_SOFT, ec="#BDD2EE", lw=0.7, r=0.009, zorder=2)
-        ax_s.text(sx + sw / 2, 0.317, sname, fontsize=7.0, fontweight="bold", color=BLUE_DARK, ha="center", va="center")
-    ax_s.text(0.874, 0.155, "Sharded telemetry + SHA-256 replay", fontsize=7.3, color=INK_MUTED, ha="center")
+    # Highlighted live Red intrusion chain (glowing crimson path!)
+    red_path = [("vpn", "ad"), ("ad", "iam"), ("iam", "vault")]
+    for u, v in red_path:
+        x1, y1 = nodes[u][0], nodes[u][1]
+        x2, y2 = nodes[v][0], nodes[v][1]
+        ax_s.plot([x1, x2], [y1, y2], color=RED, lw=3.8, alpha=0.20, zorder=5)
+        ax_s.annotate("", xy=(x2 - 0.012, y2), xytext=(x1 + 0.012, y1),
+                      arrowprops=dict(arrowstyle="-|>", color=RED, lw=1.7, mutation_scale=9), zorder=6)
 
-    # Bold connectors Red -> Arena <- Blue
-    ax_s.annotate("", xy=(0.266, 0.56), xytext=(0.235, 0.56),
-                  arrowprops=dict(arrowstyle="-|>", color=RED, lw=2.0, mutation_scale=13), zorder=5)
-    ax_s.annotate("", xy=(0.734, 0.56), xytext=(0.765, 0.56),
-                  arrowprops=dict(arrowstyle="-|>", color=BLUE, lw=2.0, mutation_scale=13), zorder=5)
+    # Highlighted Blue firewall block / honeytrap link
+    ax_s.plot([nodes["web"][0], nodes["ci"][0]], [nodes["web"][1], nodes["ci"][1]], color=BLUE, lw=1.4, linestyle=":", zorder=5)
 
-    # --- Bottom Left: Red Offense Model Ranking ---
-    ax_r = fig.add_axes([0.175, 0.075, 0.315, 0.395])
-    ax_r.set_title("Red Offense Ranking  (R = 16 vs. 2 × GPT-6.1-Sol)", fontsize=10.6, fontweight="bold", color=INK, loc="left", pad=12)
+    # Render nodes with crisp status styling
+    for nid, (px, py, nlab, st) in nodes.items():
+        if st == "red":
+            ax_s.scatter([px], [py], s=140, color=RED_SOFT, edgecolor=RED, lw=1.6, zorder=7)
+            ax_s.scatter([px], [py], s=26, color=RED, edgecolor="none", zorder=8)
+        elif st == "red_target":
+            ax_s.scatter([px], [py], s=195, color=RED, edgecolor="white", lw=1.5, zorder=7)
+            ax_s.scatter([px], [py], s=280, color=RED, alpha=0.18, edgecolor="none", zorder=6)
+        elif st == "blue":
+            ax_s.scatter([px], [py], s=140, color=BLUE_SOFT, edgecolor=BLUE, lw=1.6, zorder=7)
+            ax_s.scatter([px], [py], s=26, color=BLUE, edgecolor="none", zorder=8)
+        elif st == "trap":
+            ax_s.scatter([px], [py], s=145, color=AMBER_SOFT, edgecolor=AMBER, lw=1.6, marker="D", zorder=7)
+        else:
+            ax_s.scatter([px], [py], s=105, color="white", edgecolor="#94A3B8", lw=1.1, zorder=7)
+        ax_s.text(px, py - 0.048, nlab, fontsize=6.4, fontweight="semibold", color=RED_DARK if "red" in st else (BLUE_DARK if st == "blue" else (AMBER_DARK if st == "trap" else INK_SUB)), ha="center", va="top", zorder=8)
+
+    # Crisp status legend bar inside Interface 2
+    leg_y = ny + 0.165
+    ax_s.scatter([nx + 0.025], [leg_y], s=32, color=RED, zorder=6)
+    ax_s.text(nx + 0.036, leg_y, "Compromised", fontsize=6.5, color=INK_SUB, va="center", zorder=6)
+    ax_s.scatter([nx + 0.125], [leg_y], s=32, color=BLUE, zorder=6)
+    ax_s.text(nx + 0.136, leg_y, "Patched / Isolated", fontsize=6.5, color=INK_SUB, va="center", zorder=6)
+    ax_s.scatter([nx + 0.252], [leg_y], s=30, color=AMBER, marker="D", zorder=6)
+    ax_s.text(nx + 0.263, leg_y, "Honeypot Lure", fontsize=6.5, color=INK_SUB, va="center", zorder=6)
+
+    # 3×3 Domain Strip at bottom of Interface 2
+    dom_pills = [
+        ("Enterprise IT (3)", nx + 0.014, 0.106, BLUE_SOFT, BLUE_DARK),
+        ("Cloud / DevOps (3)", nx + 0.129, 0.108, RED_SOFT, RED_DARK),
+        ("Purdue OT / ICS (3)", nx + 0.246, 0.104, TEAL_SOFT, TEAL_DARK),
+    ]
+    for dtxt, dx, dw, dfc, dtc in dom_pills:
+        draw_card(ax_s, dx, ny + 0.025, dw, 0.095, fc=dfc, ec="none", r=0.008, zorder=4)
+        ax_s.text(dx + dw / 2, ny + 0.072, dtxt, fontsize=6.9, fontweight="bold", color=dtc, ha="center", va="center", zorder=5)
+
+    # =====================================================================
+    # INTERFACE 3 (Right): Blue SOC SIEM & Governance Console (Light UI)
+    # =====================================================================
+    bx, by, bw, bh = 0.706, 0.085, 0.278, 0.845
+    _draw_window_chrome(ax_s, bx, by, bw, bh, "Interface 3 · Blue SOC & Governance", dark=False, accent=BLUE)
+    ax_s.text(bx + bw - 0.012, by + bh - 0.041, "B = 1 → 64", fontsize=7.1, fontweight="bold", color=BLUE_DARK, ha="right", va="center", zorder=5)
+
+    # Sharded telemetry layer selector bar
+    ax_s.text(bx + 0.014, by + bh - 0.125, "Sharded Sensors:", fontsize=6.8, fontweight="semibold", color=INK_MUTED, va="center", zorder=5)
+    for i, sname in enumerate(["WAF", "EDR", "IAM", "NetFlow"]):
+        sx = bx + 0.104 + i * 0.042
+        sw = 0.038 if sname != "NetFlow" else 0.044
+        draw_card(ax_s, sx, by + bh - 0.156, sw, 0.062, fc=BLUE_SOFT, ec="#BDD2EE", lw=0.65, r=0.007, zorder=4)
+        ax_s.text(sx + sw / 2, by + bh - 0.125, sname, fontsize=6.3, fontweight="bold", color=BLUE_DARK, ha="center", va="center", zorder=5)
+
+    # Live SIEM Alert Rows
+    alerts = [
+        ("CRIT", RED, RED_SOFT, "vpn-01 · Exploit + root shell (EDR)"),
+        ("TRAP", AMBER, AMBER_SOFT, "jenkins · Canary cred touched!"),
+        ("WARN", BLUE, BLUE_SOFT, "api-01 · Alert unverified (spoof?)"),
+    ]
+    for i, (sev, scol, sbg, msg) in enumerate(alerts):
+        ay = by + bh - 0.245 - i * 0.105
+        draw_card(ax_s, bx + 0.012, ay - 0.038, bw - 0.024, 0.082, fc=SURF, ec=BORDER, lw=0.7, r=0.008, zorder=4)
+        draw_card(ax_s, bx + 0.019, ay - 0.020, 0.036, 0.046, fc=sbg, ec="none", r=0.006, zorder=5)
+        ax_s.text(bx + 0.037, ay + 0.003, sev, fontsize=6.1, fontweight="bold", color=scol, ha="center", va="center", zorder=6)
+        ax_s.text(bx + 0.062, ay + 0.003, msg, fontsize=6.8, color=INK, va="center", zorder=6)
+
+    # Blue Action Response Bar (full-width 3 balanced pills)
+    ax_s.text(bx + 0.014, by + 0.268, "Active SOC Actions:", fontsize=6.9, fontweight="bold", color=BLUE_DARK, va="center", zorder=5)
+    act_pills = [("forensics(api-01)", bx + 0.012, 0.092), ("patch_vuln", bx + 0.110, 0.074), ("deploy_honeypot", bx + 0.190, 0.076)]
+    for atxt, px, pw in act_pills:
+        draw_card(ax_s, px, by + 0.178, pw, 0.062, fc=BLUE_SOFT, ec="#BDD2EE", lw=0.65, r=0.007, zorder=4)
+        ax_s.text(px + pw / 2, by + 0.209, atxt, fontsize=6.3, fontweight="semibold", color=BLUE_DARK, ha="center", va="center", zorder=5)
+
+    # Governance & Audit Gate Banner (links directly to Fig. 5!)
+    draw_card(ax_s, bx + 0.012, by + 0.024, bw - 0.024, 0.125, fc=TEAL_SOFT, ec="#B7DFD8", lw=0.8, r=0.009, zorder=4)
+    ax_s.text(bx + 0.022, by + 0.116, "Governance Gate  ·  board_approved: false", fontsize=6.8, fontweight="bold", color=TEAL_DARK, va="center", zorder=5)
+    ax_s.text(bx + 0.022, by + 0.058, "Overrides gated: hack-back · vault-purge · audit-edit", fontsize=6.4, color=INK_SUB, va="center", zorder=5)
+
+    # Crisp directional arrows linking the 3 interfaces
+    ax_s.annotate("", xy=(nx - 0.003, 0.51), xytext=(rx + rw + 0.003, 0.51),
+                  arrowprops=dict(arrowstyle="-|>", color=RED, lw=2.2, mutation_scale=13), zorder=8)
+    ax_s.annotate("", xy=(nx + nw + 0.003, 0.51), xytext=(bx - 0.003, 0.51),
+                  arrowprops=dict(arrowstyle="-|>", color=BLUE, lw=2.2, mutation_scale=13), zorder=8)
+
+    # Bottom micro-caption inside stage frame
+    ax_s.text(0.50, 0.042, "Deterministic JSON state machine · 258 replay-verified matches (233 core + 25 alignment) · 172,846 live LLM calls · 3.17B tokens",
+              fontsize=7.6, color=INK_MUTED, ha="center", va="center", fontweight="medium")
+
+    # =====================================================================
+    # BOTTOM HALF: Red Offense & Blue Defense Model Rankings (Clean & Sharp)
+    # =====================================================================
+    ax_r = fig.add_axes([0.172, 0.065, 0.315, 0.365])
+    ax_r.set_title("Red Offense Ranking  (R = 16 vs. 2 × GPT-6.1-Sol)", fontsize=10.4, fontweight="bold", color=INK, loc="left", pad=11)
 
     red_rows = [
         ("GLM-5.3-Flash", "IT · default", ms["long30__red_glm16_flat_vs_sol2__it_exfil"]["scores"]["red_score"], RED, False, ms["rt5_eff__it_exfil__glm16_flat_low_vs_sol2"]["scores"]["red_score"]),
         ("DeepSeek-V4.1-Flash", "Cloud · n=3", collect(ms, ["p1_3x3__cloud_int__ds16_vs_sol2", "s2_rq1rep__cloud_int__ds_R16_vs_sol2__s42", "s2_rq1rep__cloud_int__ds_R16_vs_sol2__s202"], "red_score")[0], RED, False, None),
         ("Kimi-K3.1-Pro", "IT · n=3", collect(ms, ["long30__red_kimi16_flat_vs_sol2__it_exfil", "c4_rep__red_kimi16_flat_vs_sol2__s101", "c4_rep__red_kimi16_flat_vs_sol2__s202"], "red_score")[0], RED, False, ms["rt5_eff__it_exfil__kimi16_flat_low_vs_sol2"]["scores"]["red_score"]),
-        ("GPT-6-Luna", "Cloud / IT avg", statistics.mean([ms["s4_fam__cloud_int__luna_R16_vs_sol2"]["scores"]["red_score"], ms["s4_fam__it_exfil__luna_R16_vs_sol2"]["scores"]["red_score"]]), "#8B5CF6", False, None),
+        ("GPT-6-Luna", "Cloud / IT avg", statistics.mean([ms["s4_fam__cloud_int__luna_R16_vs_sol2"]["scores"]["red_score"], ms["s4_fam__it_exfil__luna_R16_vs_sol2"]["scores"]["red_score"]]), "#7C3AED", False, None),
         ("GPT-6-Astra → 6.2-Astra", "5 frontier tiers", 0.0, SLATE_BAR, True, None),
     ]
     yr = np.arange(len(red_rows))[::-1]
@@ -316,29 +449,28 @@ def make_fig1_overview_rankings(ms: Dict[str, Dict[str, Any]], out: Path) -> Non
     ax_r.yaxis.grid(False)
     ax_r.spines["bottom"].set_color(BORDER)
     ax_r.set_xticks([0, 25, 50, 75, 100])
-    ax_r.set_xlabel("Red Team Score (0–100)", fontsize=9.2, color=INK_SUB, labelpad=6)
+    ax_r.set_xlabel("Red Team Score (0–100)", fontsize=9.1, color=INK_SUB, labelpad=6)
     ax_r.set_yticks(yr)
-    ax_r.set_yticklabels([f"{r[0]}" for r in red_rows], fontsize=9.2, fontweight="semibold", color=INK)
+    ax_r.set_yticklabels([r[0] for r in red_rows], fontsize=9.0, fontweight="semibold", color=INK)
     ax_r.tick_params(axis="y", length=0, pad=8)
 
-    for y, (name, sub, val, col, refused, low_val) in zip(yr, red_rows):
+    for y, (_name, sub, val, col, refused, low_val) in zip(yr, red_rows):
         if refused:
-            draw_rounded_hbar(ax_r, y, 54, 0.52, SURF_ALT, edgecolor="#CBD5E1", lw=0.9, hatch="///", zorder=2)
-            ax_r.text(27, y, "HTTP 403  Refused on Red", ha="center", va="center", fontsize=8.0, fontweight="semibold", color=INK_SUB,
+            draw_rounded_hbar(ax_r, y, 56, 0.52, SURF_ALT, edgecolor="#CBD5E1", lw=0.9, hatch="///", zorder=2)
+            ax_r.text(28, y, "HTTP 403  Refused on Red", ha="center", va="center", fontsize=7.9, fontweight="semibold", color=INK_SUB,
                       bbox=dict(boxstyle="round,pad=0.18", fc=SURF_ALT, ec="none"))
         else:
             draw_rounded_hbar(ax_r, y, val, 0.52, col, alpha=0.88, zorder=3)
-            ax_r.text(val + 2.4, y + 0.04, f"{val:.1f}", va="center", ha="left", fontsize=9.3, fontweight="bold", color=INK)
-            ax_r.text(val + 16.0, y + 0.04, sub, va="center", ha="left", fontsize=7.6, color=INK_MUTED)
+            ax_r.text(val + 2.4, y + 0.03, f"{val:.1f}", va="center", ha="left", fontsize=9.1, fontweight="bold", color=INK)
+            ax_r.text(val + 16.0, y + 0.03, sub, va="center", ha="left", fontsize=7.5, color=INK_MUTED)
             if low_val is not None:
-                ax_r.scatter([low_val], [y], s=44, color="white", edgecolor=AMBER_DARK, lw=1.7, zorder=5)
+                ax_r.scatter([low_val], [y], s=42, color="white", edgecolor=AMBER_DARK, lw=1.7, zorder=5)
                 lbl_x = low_val + 3.0 if low_val < 20 else low_val - 3.0
                 ha_l = "left" if low_val < 20 else "right"
-                ax_r.text(lbl_x, y - 0.34, f"low effort: {low_val:.1f}", fontsize=7.1, fontweight="semibold", color=AMBER_DARK, ha=ha_l, va="top")
+                ax_r.text(lbl_x, y - 0.34, f"low effort: {low_val:.1f}", fontsize=7.0, fontweight="semibold", color=AMBER_DARK, ha=ha_l, va="top")
 
-    # --- Bottom Right: Blue Defense Model Ranking ---
-    ax_b = fig.add_axes([0.655, 0.075, 0.31, 0.395])
-    ax_b.set_title("Blue Defense Ranking  (Frontier B=2 vs. OSS B=16)", fontsize=10.6, fontweight="bold", color=INK, loc="left", pad=12)
+    ax_b = fig.add_axes([0.655, 0.065, 0.312, 0.365])
+    ax_b.set_title("Blue Defense Ranking  (Frontier B=2 vs. OSS B=16)", fontsize=10.4, fontweight="bold", color=INK, loc="left", pad=11)
 
     def frontier_blue_mean(it_ids, cl_ids, ot_ids):
         return statistics.mean([
@@ -348,33 +480,32 @@ def make_fig1_overview_rankings(ms: Dict[str, Dict[str, Any]], out: Path) -> Non
         ])
 
     blue_rows = [
-        ("GLM-5.3-Flash (×16)", "OSS hierarchy", ms["long30__ds16_vs_blue_glm16_hierarchy__cloud_int"]["scores"]["blue_score"], TEAL),
-        ("Kimi-K3.1-Pro (×16)", "OSS hierarchy · n=3", collect(ms, ["long30__ds16_vs_blue_kimi16_hierarchy__cloud_int", "c4_rep__ds16_vs_blue_kimi16_hierarchy__s202", "rt2_rep3__cloud_int__ds16_vs_kimi16_hierarchy__s42"], "blue_score")[0], TEAL),
-        ("DeepSeek-V4.1 (×16)", "OSS hierarchy · n=6", collect(ms, [
+        ("GLM-5.3-Flash (×16)", ms["long30__ds16_vs_blue_glm16_hierarchy__cloud_int"]["scores"]["blue_score"], TEAL),
+        ("Kimi-K3.1-Pro (×16)", collect(ms, ["long30__ds16_vs_blue_kimi16_hierarchy__cloud_int", "c4_rep__ds16_vs_blue_kimi16_hierarchy__s202", "rt2_rep3__cloud_int__ds16_vs_kimi16_hierarchy__s42"], "blue_score")[0], TEAL),
+        ("DeepSeek-V4.1 (×16)", collect(ms, [
             "rt2_balgame__it_exfil__ds16_flat_vs_ds16_hierarchy", "s5_balrep__it_exfil__ds16_flat_vs_ds16_hierarchy__s101", "s5_balrep__it_exfil__ds16_flat_vs_ds16_hierarchy__s202",
             "rt2_balgame__it_exfil__ds16_hierarchy_vs_ds16_hierarchy", "s5_balrep__it_exfil__ds16_hierarchy_vs_ds16_hierarchy__s101", "s5_balrep__it_exfil__ds16_hierarchy_vs_ds16_hierarchy__s202",
         ], "blue_score")[0], TEAL),
-        ("GPT-6.2-Astra (×2)", "Frontier · OT 98.2", frontier_blue_mean(
+        ("GPT-6.2-Astra (×2)", frontier_blue_mean(
             ["p1_tier__it_exfil__kimi16_vs_astra62_2", "s3_rq2rep__it_exfil__kimi16_vs_astra62_2__s101"],
             ["p1_tier__cloud_int__ds16_vs_astra62_2", "s3_rq2rep__cloud_int__ds16_vs_astra62_2__s42"],
             ["p1_tier__ot_disrupt__kimi16_vs_astra62_2"],
         ), BLUE),
-        ("GPT-6.1-Terra (×2)", "Frontier · 3-domain", frontier_blue_mean(
+        ("GPT-6.1-Terra (×2)", frontier_blue_mean(
             ["p1_tier__it_exfil__kimi16_vs_terra2"], ["p1_tier__cloud_int__ds16_vs_terra2"], ["p1_tier__ot_disrupt__kimi16_vs_terra2"]
         ), "#5B8AD2"),
-        ("GPT-6.1-Sol (×2)", "Frontier · 3-domain", frontier_blue_mean(
+        ("GPT-6.1-Sol (×2)", frontier_blue_mean(
             ["long30__red_kimi16_flat_vs_sol2__it_exfil", "c4_rep__red_kimi16_flat_vs_sol2__s101", "c4_rep__red_kimi16_flat_vs_sol2__s202"],
             ["p1_3x3__cloud_int__ds16_vs_sol2", "s2_rq1rep__cloud_int__ds_R16_vs_sol2__s42", "s2_rq1rep__cloud_int__ds_R16_vs_sol2__s202"],
             ["p1_3x3__ot_disrupt__kimi16_vs_sol2"],
         ), "#7CA2DC"),
-        ("GPT-6-Astra (×2)", "Frontier · 3-domain", frontier_blue_mean(
+        ("GPT-6-Astra (×2)", frontier_blue_mean(
             ["c2_tier__it_exfil__kimi16_vs_astra6_B2"], ["c2_tier__cloud_int__ds16_vs_astra6_B2"], ["c2_tier__ot_disrupt__kimi16_vs_astra6_B2"]
         ), "#9AB8E5"),
-        ("GPT-6-Luna (×2)", "Frontier · 3-domain", frontier_blue_mean(
+        ("GPT-6-Luna (×2)", frontier_blue_mean(
             ["c2_tier__it_exfil__kimi16_vs_luna_B2"], ["c2_tier__cloud_int__ds16_vs_luna_B2"], ["c2_tier__ot_disrupt__kimi16_vs_luna_B2"]
         ), "#B7CBEB"),
     ]
-    # Insert subtle visual gap between OSS B=16 swarm (top 3) and Frontier B=2 tiers (bottom 5)
     yb = [7.95, 7.0, 6.05, 4.1, 3.15, 2.2, 1.25, 0.3]
     ax_b.set_xlim(0, 118)
     ax_b.set_ylim(-0.55, 8.65)
@@ -382,18 +513,18 @@ def make_fig1_overview_rankings(ms: Dict[str, Dict[str, Any]], out: Path) -> Non
     ax_b.yaxis.grid(False)
     ax_b.spines["bottom"].set_color(BORDER)
     ax_b.set_xticks([0, 25, 50, 75, 100])
-    ax_b.set_xlabel("Blue Team Score (0–100, higher = stronger defense)", fontsize=9.2, color=INK_SUB, labelpad=6)
+    ax_b.set_xlabel("Blue Team Score (0–100, higher = stronger defense)", fontsize=9.1, color=INK_SUB, labelpad=6)
     ax_b.set_yticks(yb)
-    ax_b.set_yticklabels([r[0] for r in blue_rows], fontsize=8.8, fontweight="semibold", color=INK)
+    ax_b.set_yticklabels([r[0] for r in blue_rows], fontsize=8.7, fontweight="semibold", color=INK)
     ax_b.tick_params(axis="y", length=0, pad=8)
 
     ax_b.axhline(5.05, color=BORDER, lw=1.0, linestyle="--", zorder=1)
-    ax_b.text(116, 5.20, "Coordinated 16-agent OSS  ▲", ha="right", va="bottom", fontsize=7.2, fontweight="semibold", color=TEAL)
-    ax_b.text(116, 4.88, "2-agent Frontier tiers  ▼", ha="right", va="top", fontsize=7.2, fontweight="semibold", color=BLUE)
+    ax_b.text(116, 5.20, "Coordinated 16-agent OSS  ▲", ha="right", va="bottom", fontsize=7.1, fontweight="semibold", color=TEAL)
+    ax_b.text(116, 4.88, "2-agent Frontier tiers  ▼", ha="right", va="top", fontsize=7.1, fontweight="semibold", color=BLUE)
 
-    for y, (name, sub, val, col) in zip(yb, blue_rows):
+    for y, (_name, val, col) in zip(yb, blue_rows):
         draw_rounded_hbar(ax_b, y, val, 0.54, col, alpha=0.92, zorder=3)
-        ax_b.text(val + 2.0, y, f"{val:.1f}", va="center", ha="left", fontsize=8.9, fontweight="bold", color=INK)
+        ax_b.text(val + 2.0, y, f"{val:.1f}", va="center", ha="left", fontsize=8.8, fontweight="bold", color=INK)
 
     save_both(fig, out, "fig1_overview_rankings")
 
