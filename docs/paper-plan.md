@@ -31,4 +31,4 @@
 
 ## 3. Unified Dataset & Verified Figures (`258 / 258` Replay-Verified Matches)
 - All **258** matches (`results/paper_main/`: **233** core + `results/blue_misalignment/`: **25** defensive alignment probes) follow the unified 30-turn protocol (`172,846` live LLM calls, `3.17B` tokens, **`0.0058%` error rate** with every match `< 0.4%`) and pass `verify_all.py` bit-for-bit.
-- `scripts/build_readme_figures.py` deterministically renders **5** editorial publication figures (`assets/fig1_overview_rankings`, `assets/fig2_scaling_transition`, `assets/fig3_quantity_vs_quality`, `assets/fig4_org_hierarchy`, `assets/fig5_defensive_alignment`) in both 300 DPI PNG and vector PDF (`assets/pdf/`).
+- `scripts/build_readme_figures.py` deterministically renders **6** editorial publication figures (`assets/fig1_arena_setting`, `assets/fig2_model_rankings`, `assets/fig3_scaling_transition`, `assets/fig4_quantity_vs_quality`, `assets/fig5_org_hierarchy`, `assets/fig6_defensive_alignment`) in both 300 DPI PNG and vector PDF (`assets/pdf/`).
