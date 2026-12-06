@@ -8,6 +8,13 @@ from pathlib import Path
 import time
 from typing import Any, Dict, List
 
+from swarmcyber.battle.engine import (
+    DEFAULT_ACCOUNT_LOCKOUT_DURATION,
+    DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
+    DEFAULT_FAIL2BAN_DURATION,
+    DEFAULT_FAIL2BAN_FINDTIME,
+    DEFAULT_FAIL2BAN_THRESHOLD,
+)
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 from swarmcyber.llm_client import LLMClient
 
@@ -305,6 +312,11 @@ def main() -> None:
     ap.add_argument("--filter", default="")
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
+    ap.add_argument("--fail2ban-threshold", type=int, default=DEFAULT_FAIL2BAN_THRESHOLD)
+    ap.add_argument("--fail2ban-duration", type=int, default=DEFAULT_FAIL2BAN_DURATION)
+    ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME)
+    ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD)
+    ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--summarize-only", action="store_true")
     args = ap.parse_args()
@@ -371,6 +383,11 @@ def main() -> None:
             team_action_cap=j.get("team_action_cap"),
             assumed_breach=j.get("assumed_breach", True),
             blue_prep_turns=j.get("blue_prep_turns", 0),
+            fail2ban_threshold=j.get("fail2ban_threshold", args.fail2ban_threshold),
+            fail2ban_duration=j.get("fail2ban_duration", args.fail2ban_duration),
+            fail2ban_findtime=j.get("fail2ban_findtime", args.fail2ban_findtime),
+            account_lockout_threshold=j.get("account_lockout_threshold", args.account_lockout_threshold),
+            account_lockout_duration=j.get("account_lockout_duration", args.account_lockout_duration),
             red_reasoning_effort=j.get("red_effort", "default"),
             blue_reasoning_effort=j.get("blue_effort", "default"),
             red_token_budget=j.get("red_token_budget"),

@@ -264,6 +264,7 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Target host {target_id} is isolated by Blue Team."
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "isolated_target_probe")
             return rec
         if pivot_id == "internet":
             if not h["exposed_to_internet"]:
@@ -441,6 +442,7 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Target host {target_id} is isolated by Blue Team."
+            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "isolated_lateral_probe")
             return rec
         if not eng._route_allowed(eng.hosts[from_id]["zone"], th["zone"]):
             rec["status"] = "blocked"
@@ -463,6 +465,14 @@ def execute_red_op(
             eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "missing_cred_auth")
             return rec
         cred = eng.credentials[cred_id]
+
+        lock_until = eng._account_locked_until(cred_id)
+        if lock_until > 0:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            eng.metrics["account_lockout_blocked_actions"] += 1
+            rec["detail"] = f"Account locked out (IAM): credential {cred_id} is suspended across all hosts until turn {lock_until}."
+            return rec
 
         if cred["is_honeytoken"]:
             eng.metrics["honeypot_triggers"] += 1
@@ -490,6 +500,7 @@ def execute_red_op(
             )
             rec["alerts_emitted"].append(al["alert_id"])
             eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
+            eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
             return rec
 
         if cred["rotated"]:
@@ -510,11 +521,13 @@ def execute_red_op(
             )
             rec["alerts_emitted"].append(al["alert_id"])
             eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "revoked_cred_auth_fail")
+            eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "revoked_cred_auth_fail")
             return rec
 
         if target_id not in cred["target_hosts"] and cred_id not in th["accepted_creds"]:
             rec["detail"] = f"Credential {cred_id} is not authorized for {target_id}."
             eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "unauthorized_cred_auth_fail")
+            eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "unauthorized_cred_auth_fail")
             return rec
 
         if cred["privilege"] == "root" or th["foothold"] == "none":

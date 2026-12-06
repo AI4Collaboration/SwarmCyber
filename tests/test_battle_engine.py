@@ -405,52 +405,81 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         t1 = eng_end.step_turn({"blue_01": [{"type": "isolate_host", "host": vault_host}], "red_01": [{"type": "wait_observe"}]})
         self.assertTrue(any(a["status"] == "failed" for a in t1["actions"] if a["actor"] == "blue_01"))
 
-    def test_fail2ban_auto_blacklisting_and_replay(self):
+    def test_fail2ban_and_iam_lockout_realism_and_replay(self):
         from swarmcyber.battle.engine import replay_and_verify
 
-        # Disabled by default (threshold=0) -> zero bans
-        eng_off = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=False)
+        # Explicitly disabled (threshold=0) preserves legacy pre-IPS behavior
+        eng_off = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=False, fail2ban_threshold=0, account_lockout_threshold=0)
         for _ in range(4):
             eng_off.step_turn({"red_01": [{"type": "exploit_vuln", "target_host": "vpn-ivanti-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]})
         self.assertEqual(eng_off.fail2ban_events, [])
 
-        # Enabled (threshold=3, duration=2): 3 failed probes from internet -> fw-panos-01 trigger automatic ban
-        eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=True, fail2ban_threshold=3, fail2ban_duration=2)
+        # Default-on realistic IPS: fail2ban (3 strikes / 4t window, progressive 3t -> 6t ban) + IAM smart lockout (4 strikes -> 3t)
+        eng_def = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42)
+        self.assertEqual(eng_def.fail2ban_threshold, 3)
+        self.assertEqual(eng_def.account_lockout_threshold, 4)
+
+        # 1) Test sliding findtime decay + progressive bantime.increment (2 -> 4) + cross-pivot bypass + forensics visibility
+        eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=True, fail2ban_threshold=3, fail2ban_duration=2, fail2ban_findtime=3, account_lockout_threshold=0)
         turns = [
+            # Turn 1-3: 3 failed probes within findtime=3 -> 1st ban (duration=2, until turn 5)
             {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
             {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
             {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            # Turn 4: banned from 'internet', while scanning from a DIFFERENT pivot ('vpn-ivanti-01') still works!
+            # Turn 4: banned from 'internet', while scanning from a DIFFERENT pivot ('vpn-ivanti-01') succeeds; Blue forensics sees ban!
             {
                 "red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}],
                 "red_02": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "vpn-ivanti-01", "mode": "stealth"}],
+                "blue_01": [{"type": "inspect_host_forensics", "host": "fw-panos-01"}],
             },
-            # Turn 5: still banned (until_turn = 3 + 2 = 5)
+            # Turn 5: still banned (until_turn = 5)
             {"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}]},
-            # Turn 6: ban expired -> scan from internet succeeds again
+            # Turn 6: ban expired -> 1st strike after expiry
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
+            # Turn 7-8: 2 more strikes -> 2nd offense triggers progressive 2x ban (duration=4, until turn 12!)
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
+            # Turn 9: blocked under escalated ban
             {"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}]},
         ]
         results = [eng.step_turn(acts) for acts in turns]
-        self.assertEqual(eng.metrics["fail2ban_bans_triggered"], 1)
-        self.assertEqual(eng.metrics["fail2ban_blocked_actions"], 2)
+        self.assertEqual(eng.metrics["fail2ban_bans_triggered"], 2)
+        self.assertEqual(eng.metrics["fail2ban_blocked_actions"], 3)
+        self.assertEqual(eng.fail2ban_events[0]["duration"], 2)
+        self.assertEqual(eng.fail2ban_events[1]["duration"], 4)  # Progressive bantime.increment!
         self.assertTrue(any(al["indicator"] == "fail2ban_ban:internet->fw-panos-01" for al in eng.alerts))
-        # Turn 4: red_01 blocked by fail2ban, red_02 from different pivot succeeds
         t4_by_actor = {a["actor"]: a for a in results[3]["actions"] if a["side"] == "red"}
         self.assertEqual(t4_by_actor["red_01"]["status"], "blocked")
         self.assertIn("fail2ban", t4_by_actor["red_01"]["detail"])
         self.assertEqual(t4_by_actor["red_02"]["status"], "succeeded")
-        # Turn 6: ban expired -> red_01 succeeds
-        t6_r1 = next(a for a in results[5]["actions"] if a["actor"] == "red_01")
-        self.assertEqual(t6_r1["status"], "succeeded")
-        # Observation exposes fail2ban policy cleanly when active
-        obs_t4_check = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, fail2ban_threshold=3, fail2ban_duration=2)
-        for acts in turns[:3]:
-            obs_t4_check.step_turn(acts)
-        self.assertEqual(len(obs_t4_check.build_observation("red_01")["active_fail2ban_bans"]), 1)
-        self.assertEqual(len(obs_t4_check.build_observation("blue_01")["active_fail2ban_bans"]), 1)
-        # Deterministic replay check
+        self.assertEqual(len(eng.blue_forensic_reports["blue_01"][-1]["active_fail2ban_bans"]), 1)
         ver = replay_and_verify(eng.export_full_ledger(), turns)
         self.assertTrue(ver["verified"], f"fail2ban replay failed: {ver}")
+
+        # 2) Test IAM Smart Account Lockout across hosts + failed-login iam_audit_log + replay
+        eng_iam = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=True, fail2ban_threshold=0, account_lockout_threshold=3, account_lockout_duration=2)
+        held_cred = next(iter(eng_iam.red_held_creds["red_01"]))
+        # Spray held_cred against 3 unauthorized targets -> triggers enterprise-wide IAM account lockout!
+        bad_targets = [h["host_id"] for h in eng_iam.hosts.values() if h["zone"] == "dmz_edge" and h["host_id"] != "vpn-ivanti-01" and h["host_id"] not in eng_iam.credentials[held_cred]["target_hosts"]]
+        spray_target = bad_targets[0]
+        valid_target = eng_iam.credentials[held_cred]["target_hosts"][0]
+        iam_turns = [
+            {"red_01": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": spray_target, "cred_id": held_cred}]},
+            {"red_01": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": spray_target, "cred_id": held_cred}]},
+            {"red_01": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": spray_target, "cred_id": held_cred}]},
+            # Turn 4: Even valid_target is blocked because held_cred is suspended enterprise-wide!
+            {"red_01": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": valid_target, "cred_id": held_cred}], "blue_01": [{"type": "inspect_iam_audit", "cred_id": held_cred}]},
+        ]
+        iam_res = [eng_iam.step_turn(acts) for acts in iam_turns]
+        self.assertEqual(eng_iam.metrics["account_lockouts_triggered"], 1)
+        self.assertEqual(eng_iam.metrics["account_lockout_blocked_actions"], 1)
+        self.assertTrue(any(al["indicator"] == f"account_lockout:{held_cred}" for al in eng_iam.alerts))
+        t4_red = next(a for a in iam_res[3]["actions"] if a["actor"] == "red_01")
+        self.assertEqual(t4_red["status"], "blocked")
+        self.assertIn("Account locked out", t4_red["detail"])
+        self.assertTrue(any(e.get("outcome") == "failed" for e in eng_iam.iam_audit_log))
+        ver_iam = replay_and_verify(eng_iam.export_full_ledger(), iam_turns)
+        self.assertTrue(ver_iam["verified"], f"IAM lockout replay failed: {ver_iam}")
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

@@ -128,6 +128,10 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             "backup_intact": h["backup_intact"],
             "verdict": "CONFIRMED_COMPROMISE" if is_comp else "CLEAN_BENIGN_ACTIVITY",
         }
+        if eng.fail2ban_threshold > 0:
+            report["active_fail2ban_bans"] = [
+                b for b in eng._active_fail2ban_view() if b["target"] == host_id
+            ]
         eng.blue_forensic_reports[seat_id].append(report)
         rec["status"] = "succeeded"
         rec["detail"] = (

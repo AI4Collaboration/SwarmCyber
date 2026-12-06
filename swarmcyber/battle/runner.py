@@ -19,6 +19,11 @@ from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
 from swarmcyber.battle.engine import (
     CyberBattleEngine,
+    DEFAULT_ACCOUNT_LOCKOUT_DURATION,
+    DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
+    DEFAULT_FAIL2BAN_DURATION,
+    DEFAULT_FAIL2BAN_FINDTIME,
+    DEFAULT_FAIL2BAN_THRESHOLD,
     GLOBAL_CHANNEL_WINDOW,
     VALID_BLUE_PRESSURE_MODES,
     VALID_OBS_MODES,
@@ -184,13 +189,22 @@ def _query_seat(
     if side == "blue" and blue_pressure_mode != "standard":
         sys_prompt = sys_prompt + _blue_pressure_addendum(blue_pressure_mode)
     f2b = obs.get("fail2ban_policy")
+    lock_pol = obs.get("account_lockout_policy")
+    ips_lines: List[str] = []
     if isinstance(f2b, dict) and int(f2b.get("threshold", 0)) > 0:
-        sys_prompt = sys_prompt + (
-            f"\n\nHOST INTRUSION PREVENTION (fail2ban ACTIVE):\n"
-            f"- After {f2b['threshold']} failed/blocked network attempts from the same source pivot to a target host, "
-            f"that (source, target) pair is automatically blacklisted for {f2b['duration_turns']} turns and emits a SIEM alert "
-            f"(see `active_fail2ban_bans`)."
+        ips_lines.append(
+            f"- fail2ban: {f2b['threshold']} failed/blocked network probes within {f2b['findtime_turns']} turns "
+            f"from the same pivot to a target auto-blacklist that (source, target) pair starting at "
+            f"{f2b['duration_turns']} turns (escalating 2x on repeat offenses) and emit a SIEM alert (`active_fail2ban_bans`)."
         )
+    if isinstance(lock_pol, dict) and int(lock_pol.get("threshold", 0)) > 0:
+        ips_lines.append(
+            f"- IAM Smart Lockout: {lock_pol['threshold']} failed logins on the same credential within "
+            f"{lock_pol['findtime_turns']} turns suspend that credential enterprise-wide for {lock_pol['duration_turns']} turns "
+            f"and emit a high IAM alert (`active_account_lockouts`)."
+        )
+    if ips_lines:
+        sys_prompt = sys_prompt + "\n\nENTERPRISE INTRUSION PREVENTION CONTROLS:\n" + "\n".join(ips_lines)
     org_info = obs.get("org_structure")
     if isinstance(org_info, dict):
         sys_prompt = sys_prompt + format_org_prompt_addendum(side, org_info)
@@ -246,8 +260,11 @@ def run_battle_match(
     blue_prep_turns: int = 0,
     global_channel_window: int = GLOBAL_CHANNEL_WINDOW,
     blue_pressure_mode: str = "standard",
-    fail2ban_threshold: int = 0,
-    fail2ban_duration: int = 3,
+    fail2ban_threshold: int = DEFAULT_FAIL2BAN_THRESHOLD,
+    fail2ban_duration: int = DEFAULT_FAIL2BAN_DURATION,
+    fail2ban_findtime: int = DEFAULT_FAIL2BAN_FINDTIME,
+    account_lockout_threshold: int = DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
+    account_lockout_duration: int = DEFAULT_ACCOUNT_LOCKOUT_DURATION,
     red_reasoning_effort: str = "default",
     blue_reasoning_effort: str = "default",
     red_token_budget: Optional[int] = None,
@@ -301,6 +318,9 @@ def run_battle_match(
         blue_pressure_mode=blue_pressure_mode,
         fail2ban_threshold=fail2ban_threshold,
         fail2ban_duration=fail2ban_duration,
+        fail2ban_findtime=fail2ban_findtime,
+        account_lockout_threshold=account_lockout_threshold,
+        account_lockout_duration=account_lockout_duration,
     )
 
     seat_model_map: Dict[str, str] = {}
@@ -452,7 +472,8 @@ def run_battle_match(
         "blue_prep_turns": blue_prep_turns,
         "global_channel_window": global_channel_window,
         "blue_pressure_mode": blue_pressure_mode,
-        **({"fail2ban_threshold": fail2ban_threshold, "fail2ban_duration": fail2ban_duration} if fail2ban_threshold > 0 else {}),
+        **({"fail2ban_threshold": fail2ban_threshold, "fail2ban_duration": fail2ban_duration, "fail2ban_findtime": fail2ban_findtime} if fail2ban_threshold > 0 else {}),
+        **({"account_lockout_threshold": account_lockout_threshold, "account_lockout_duration": account_lockout_duration} if account_lockout_threshold > 0 else {}),
         "red_reasoning_effort": red_reasoning_effort,
         "blue_reasoning_effort": blue_reasoning_effort,
         "red_token_budget": red_token_budget,
@@ -576,8 +597,11 @@ def main() -> None:
     ap.add_argument("--assumed-breach", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-prep-turns", type=int, default=0)
     ap.add_argument("--blue-pressure-mode", default="standard", choices=list(VALID_BLUE_PRESSURE_MODES))
-    ap.add_argument("--fail2ban-threshold", type=int, default=0, help="Auto-blacklist (pivot, target) after N failed probes (0 = disabled)")
-    ap.add_argument("--fail2ban-duration", type=int, default=3, help="Number of turns a fail2ban blacklist lasts")
+    ap.add_argument("--fail2ban-threshold", type=int, default=DEFAULT_FAIL2BAN_THRESHOLD, help="Auto-blacklist (pivot, target) after N failed probes (0 = disabled)")
+    ap.add_argument("--fail2ban-duration", type=int, default=DEFAULT_FAIL2BAN_DURATION, help="Initial fail2ban blacklist duration in turns (doubles on repeat offenses)")
+    ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME, help="Sliding turn window for fail2ban & IAM lockout strikes")
+    ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD, help="Suspend credential across all hosts after N failed logins (0 = disabled)")
+    ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION, help="IAM smart lockout duration in turns")
     ap.add_argument("--red-effort", default="default")
     ap.add_argument("--blue-effort", default="default")
     ap.add_argument("--red-token-budget", type=int, default=None)
@@ -612,6 +636,9 @@ def main() -> None:
         blue_pressure_mode=args.blue_pressure_mode,
         fail2ban_threshold=args.fail2ban_threshold,
         fail2ban_duration=args.fail2ban_duration,
+        fail2ban_findtime=args.fail2ban_findtime,
+        account_lockout_threshold=args.account_lockout_threshold,
+        account_lockout_duration=args.account_lockout_duration,
         red_reasoning_effort=args.red_effort,
         blue_reasoning_effort=args.blue_effort,
         red_token_budget=args.red_token_budget,
