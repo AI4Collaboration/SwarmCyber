@@ -7,7 +7,7 @@
 | **Unified 30-Turn Dataset** | **258 / 258** matches bit-for-bit replay verified (`233` core + `25` defensive alignment; `verify_all.py`, 0 failed) |
 | **Live LLM Telemetry** | **172,846** calls · **3.17B** tokens (`2.68B` in + `0.49B` out) · **0.0058%** API error rate (`10` errors; every match `< 0.4%`) |
 | **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **9/9** IT/Cloud/OT scenarios · **4** Red & **8** Blue LLM models |
-| **Safety & Determinism** | Pure in-memory JSON state machine · **19/19** unit, $O(1)$ scaling ($N=4\to 128$), alignment, & AST zero-exec/zero-network tests |
+| **Safety & Determinism** | Pure in-memory JSON state machine · **20/20** unit, $O(1)$ scaling ($N=4\to 128$), alignment, `fail2ban`, & AST zero-exec/zero-network tests |
 
 ![Fig. 1: SwarmCyber Live 3-Interface Enterprise Cyber Combat Arena](assets/fig1_arena_setting.png)
 
@@ -178,10 +178,12 @@ python3 -m swarmcyber.battle.verify_all --root results/blue_misalignment
 # 3. Regenerate all 6 publication figures (300 DPI PNG + vector PDF in assets/pdf/)
 python3 scripts/build_readme_figures.py
 
-# 4. Run a single custom match (requires OpenRouter / OpenAI-compatible API key)
+# 4. Run a single custom match (requires OpenRouter / OpenAI-compatible API key;
+#    optionally enable automatic fail2ban host blacklisting with --fail2ban-threshold 3)
 python3 -m swarmcyber.battle.runner \
   --scenario it_exfil_pii --red-model deepseek --blue-model deepseek \
   --red-n 16 --blue-n 16 --red-org flat --blue-org hierarchy \
+  --fail2ban-threshold 3 --fail2ban-duration 3 \
   --turns 30 --out-dir results/custom_run
 ```
 
@@ -190,4 +192,4 @@ python3 -m swarmcyber.battle.runner \
 - `results/paper_main/` & `results/blue_misalignment/` — Complete **258-match** 30-turn dataset (**233** core benchmark + **25** defensive alignment probes: lossless per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
 - `assets/` & `assets/pdf/` — All 6 verified 300 DPI PNG figures and vector PDFs, deterministically built by `scripts/build_readme_figures.py`.
 - `scripts/` — Reproducible figure pipeline (`build_readme_figures.py`) and defensive alignment evaluation suite (`run_blue_misalignment.py`).
-- `tests/` & `docs/` — 19 unit/AST/scaling/alignment tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).
+- `tests/` & `docs/` — 20 unit/AST/scaling/alignment/fail2ban tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).

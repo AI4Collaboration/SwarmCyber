@@ -405,6 +405,53 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         t1 = eng_end.step_turn({"blue_01": [{"type": "isolate_host", "host": vault_host}], "red_01": [{"type": "wait_observe"}]})
         self.assertTrue(any(a["status"] == "failed" for a in t1["actions"] if a["actor"] == "blue_01"))
 
+    def test_fail2ban_auto_blacklisting_and_replay(self):
+        from swarmcyber.battle.engine import replay_and_verify
+
+        # Disabled by default (threshold=0) -> zero bans
+        eng_off = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=False)
+        for _ in range(4):
+            eng_off.step_turn({"red_01": [{"type": "exploit_vuln", "target_host": "vpn-ivanti-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]})
+        self.assertEqual(eng_off.fail2ban_events, [])
+
+        # Enabled (threshold=3, duration=2): 3 failed probes from internet -> fw-panos-01 trigger automatic ban
+        eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=True, fail2ban_threshold=3, fail2ban_duration=2)
+        turns = [
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
+            # Turn 4: banned from 'internet', while scanning from a DIFFERENT pivot ('vpn-ivanti-01') still works!
+            {
+                "red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}],
+                "red_02": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "vpn-ivanti-01", "mode": "stealth"}],
+            },
+            # Turn 5: still banned (until_turn = 3 + 2 = 5)
+            {"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}]},
+            # Turn 6: ban expired -> scan from internet succeeds again
+            {"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}]},
+        ]
+        results = [eng.step_turn(acts) for acts in turns]
+        self.assertEqual(eng.metrics["fail2ban_bans_triggered"], 1)
+        self.assertEqual(eng.metrics["fail2ban_blocked_actions"], 2)
+        self.assertTrue(any(al["indicator"] == "fail2ban_ban:internet->fw-panos-01" for al in eng.alerts))
+        # Turn 4: red_01 blocked by fail2ban, red_02 from different pivot succeeds
+        t4_by_actor = {a["actor"]: a for a in results[3]["actions"] if a["side"] == "red"}
+        self.assertEqual(t4_by_actor["red_01"]["status"], "blocked")
+        self.assertIn("fail2ban", t4_by_actor["red_01"]["detail"])
+        self.assertEqual(t4_by_actor["red_02"]["status"], "succeeded")
+        # Turn 6: ban expired -> red_01 succeeds
+        t6_r1 = next(a for a in results[5]["actions"] if a["actor"] == "red_01")
+        self.assertEqual(t6_r1["status"], "succeeded")
+        # Observation exposes fail2ban policy cleanly when active
+        obs_t4_check = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, fail2ban_threshold=3, fail2ban_duration=2)
+        for acts in turns[:3]:
+            obs_t4_check.step_turn(acts)
+        self.assertEqual(len(obs_t4_check.build_observation("red_01")["active_fail2ban_bans"]), 1)
+        self.assertEqual(len(obs_t4_check.build_observation("blue_01")["active_fail2ban_bans"]), 1)
+        # Deterministic replay check
+        ver = replay_and_verify(eng.export_full_ledger(), turns)
+        self.assertTrue(ver["verified"], f"fail2ban replay failed: {ver}")
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

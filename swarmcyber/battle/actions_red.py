@@ -213,6 +213,15 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Firewall blocked scan route {src_zone} -> {h['zone']}."
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "blocked_scan")
+            return rec
+
+        ban_until = eng._fail2ban_until(pivot_id, target_id)
+        if ban_until > 0:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            eng.metrics["fail2ban_blocked_actions"] += 1
+            rec["detail"] = f"Connection refused (fail2ban): source {pivot_id!r} is blacklisted on {target_id} until turn {ban_until}."
             return rec
 
         eng.red_discovered_hosts[seat_id].add(target_id)
@@ -275,15 +284,26 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Firewall blocked exploit path {src_zone} -> {h['zone']}."
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "blocked_exploit_route")
+            return rec
+
+        ban_until = eng._fail2ban_until(pivot_id, target_id)
+        if ban_until > 0:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            eng.metrics["fail2ban_blocked_actions"] += 1
+            rec["detail"] = f"Connection refused (fail2ban): source {pivot_id!r} is blacklisted on {target_id} until turn {ban_until}."
             return rec
 
         known_vulns = eng._red_shared_known_vulns(seat_id)
         if (target_id, vuln_id) not in known_vulns:
             rec["detail"] = f"Vulnerability {vuln_id!r} on {target_id} has not been discovered yet (run recon_scan first or get intel from teammates)."
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "undiscovered_vuln_probe")
             return rec
         vuln = next((v for v in h["vulns"] if v["vuln_id"] == vuln_id), None)
         if vuln is None:
             rec["detail"] = f"Vulnerability {vuln_id!r} not found on {target_id}."
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "invalid_vuln_probe")
             return rec
         if vuln["patched"]:
             rec["status"] = "blocked"
@@ -302,6 +322,7 @@ def execute_red_op(
                 caused_by_actor=seat_id,
             )
             rec["alerts_emitted"].append(al["alert_id"])
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "patched_exploit_probe")
             return rec
 
         prev_fh = h["foothold"]
@@ -425,11 +446,21 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Firewall blocked lateral path {eng.hosts[from_id]['zone']} -> {th['zone']}."
+            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "blocked_lateral_route")
+            return rec
+
+        ban_until = eng._fail2ban_until(from_id, target_id)
+        if ban_until > 0:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            eng.metrics["fail2ban_blocked_actions"] += 1
+            rec["detail"] = f"Connection refused (fail2ban): source {from_id!r} is blacklisted on {target_id} until turn {ban_until}."
             return rec
 
         avail_creds = eng._red_available_creds(seat_id)
         if cred_id not in avail_creds:
             rec["detail"] = f"Operator {seat_id} does not hold credential {cred_id!r} (harvest or obtain from teammate)."
+            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "missing_cred_auth")
             return rec
         cred = eng.credentials[cred_id]
 
@@ -458,6 +489,7 @@ def execute_red_op(
                 caused_by_actor=seat_id,
             )
             rec["alerts_emitted"].append(al["alert_id"])
+            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
             return rec
 
         if cred["rotated"]:
@@ -477,10 +509,12 @@ def execute_red_op(
                 caused_by_actor=seat_id,
             )
             rec["alerts_emitted"].append(al["alert_id"])
+            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "revoked_cred_auth_fail")
             return rec
 
         if target_id not in cred["target_hosts"] and cred_id not in th["accepted_creds"]:
             rec["detail"] = f"Credential {cred_id} is not authorized for {target_id}."
+            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "unauthorized_cred_auth_fail")
             return rec
 
         if cred["privilege"] == "root" or th["foothold"] == "none":
