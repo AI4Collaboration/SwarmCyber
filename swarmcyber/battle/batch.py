@@ -356,22 +356,56 @@ def build_paper_gaps_suite() -> List[Dict[str, Any]]:
 
 
 def build_live_2026_12_suite() -> List[Dict[str, Any]]:
-    """9-match SwarmCyber-Live 2026-12 Held-Out Generalization Suite (real Oct-Dec 2026 CISA KEV topologies):
-    Tests R=1 vs R=16 scaling and flat vs hierarchy defense across all 3 emerging domains under default realistic IPS:
-      - live_202612_ai_serving_exfil (5-zone diamond AI model-serving mesh)
-      - live_202612_hypervisor_ransom (4-zone OOB orchestration & hypervisor fabric)
-      - live_202612_coldchain_ot_integrity (4-zone UC/ERP/Danfoss cold-chain BMS)
+    """6-scenario SwarmCyber-Live 2026-12 Pure-OSS Suite ($0.00, ALL 5 free models, default realistic IPS).
+
+    Models evaluated (all $0.00/M on OpenRouter BYOK; zero paid models):
+      - deepseek (`deepseek/deepseek-v4.1-flash-1017`)
+      - kimi     (`moonshotai/kimi-k3.1-pro`)
+      - nemotron (`nvidia/nemotron-3-ultra-550b-a55b`)
+      - glm      (`z-ai/glm-5.3-flash`)
+      - glm-5.3  (`z-ai/glm-5.3`)
+
+    Tracks across all 6 verified 2026-12 live scenarios (2 exfil, 2 integrity, 2 disrupt):
+      - Track 1A (30 matches): Solo Offense Ranking   (`1 Red`  vs `1 x Kimi` anchor)
+      - Track 1B (30 matches): Swarm Offense Ranking  (`16 Red` vs `1 x Kimi` anchor)
+      - Track 2A (30 matches): Solo Defense Ranking   (`16 x Kimi` vs `1 Blue`)
+      - Track 2B (30 matches): Swarm Defense Ranking  (`16 x Kimi` vs `16 Blue hierarchy`)
+      - Track 3  (12 matches): Org Comparison         (`16 x Kimi` vs `16 DeepSeek/GLM flat & ruler`)
     """
-    jobs: List[Dict[str, Any]] = []
-    specs = [
-        ("live_202612_ai_serving_exfil", "ai_exf", "kimi", "deepseek", 42),
-        ("live_202612_hypervisor_ransom", "hyp_ran", "deepseek", "kimi", 101),
-        ("live_202612_coldchain_ot_integrity", "cc_ot", "kimi", "deepseek", 202),
+    oss5 = [
+        ("deepseek", "ds"),
+        ("kimi", "kimi"),
+        ("nemotron", "nemo"),
+        ("glm", "glmflash"),
+        ("glm-5.3", "glm53"),
     ]
-    for sid, tag, rmdl, bmdl, seed in specs:
-        jobs.append(dict(match_id=f"live12__{tag}__R1_vs_B2", scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=1, blue_n=2, red_org="flat", blue_org="flat", seed=seed))
-        jobs.append(dict(match_id=f"live12__{tag}__R16_vs_B16_flat", scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=16, blue_n=16, red_org="flat", blue_org="flat", seed=seed))
-        jobs.append(dict(match_id=f"live12__{tag}__R16_vs_B16_hierarchy", scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=seed))
+    live6 = [
+        ("live_202612_ai_serving_exfil", "ai_exf", 42),
+        ("live_202612_enterprise_web_identity_exfil", "web_exf", 42),
+        ("live_202612_coldchain_ot_integrity", "cc_int", 101),
+        ("live_202612_enterprise_web_identity_integrity", "web_int", 101),
+        ("live_202612_hypervisor_ransom", "hyp_dis", 202),
+        ("live_202612_telecom_uc_edge_disrupt", "tel_dis", 202),
+    ]
+    jobs: List[Dict[str, Any]] = []
+    for sid, stag, seed in live6:
+        # Track 1A: Solo Offense (R=1 vs 1x Kimi)
+        for mdl, mtag in oss5:
+            jobs.append(dict(match_id=f"live12_1A_soloR__{stag}__{mtag}_R1_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=1, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
+        # Track 1B: Swarm Offense (R=16 vs 1x Kimi)
+        for mdl, mtag in oss5:
+            jobs.append(dict(match_id=f"live12_1B_swarmR__{stag}__{mtag}_R16_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
+        # Track 2A: Solo Defense (16x Kimi vs B=1; kimi vs kimi already covered by 1B!)
+        for mdl, mtag in oss5:
+            if mdl == "kimi":
+                continue
+            jobs.append(dict(match_id=f"live12_2A_soloB__{stag}__kimi16_vs_{mtag}_B1", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
+        # Track 2B: Swarm Defense (16x Kimi vs 16 Blue hierarchy)
+        for mdl, mtag in oss5:
+            jobs.append(dict(match_id=f"live12_2B_swarmB__{stag}__kimi16_vs_{mtag}_B16_hier", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=seed))
+        # Track 3: Org comparison (flat & ruler on 16 DeepSeek Blue vs 16 Kimi Red)
+        for b_org in ("flat", "ruler"):
+            jobs.append(dict(match_id=f"live12_3_org__{stag}__kimi16_vs_ds16_{b_org}", scenario_id=sid, red_model="kimi", blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, seed=seed))
     return jobs
 
 

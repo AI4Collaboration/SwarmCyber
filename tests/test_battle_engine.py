@@ -547,10 +547,13 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         from swarmcyber.live.validator import validate_live_scenario
 
         live_ids = list_live_scenarios(since_date="2026-12-01")
-        self.assertGreaterEqual(len(live_ids), 3)
+        self.assertEqual(len(live_ids), 6)
         self.assertIn("live_202612_ai_serving_exfil", live_ids)
         self.assertIn("live_202612_hypervisor_ransom", live_ids)
         self.assertIn("live_202612_coldchain_ot_integrity", live_ids)
+        self.assertIn("live_202612_enterprise_web_identity_exfil", live_ids)
+        self.assertIn("live_202612_enterprise_web_identity_integrity", live_ids)
+        self.assertIn("live_202612_telecom_uc_edge_disrupt", live_ids)
 
         rel_dir = LIVE_SCENARIOS_ROOT / "2026-12"
         manifest = json.loads((rel_dir / "manifest.json").read_text(encoding="utf-8"))
