@@ -562,6 +562,72 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver = replay_and_verify(eng_rep.export_full_ledger(), turns)
         self.assertTrue(ver["verified"], f"Realistic physics replay failed: {ver}")
 
+    def test_clean_physics_artifact_lifecycle_and_decoy_reachability(self):
+        from swarmcyber.battle.engine import replay_and_verify
+
+        # 1) Persistence lifecycle: ops_board 'host:PERS-...' parsing, revocation clears known_persistence_artifacts,
+        #    and same-turn/subsequent duplicate revoke returns truthful 'already eradicated' instead of knowledge error.
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=2, seed=42, assumed_breach=True)
+        fh = eng.initial_red_foothold
+        eng.step_turn({"red_01": [{"type": "install_persistence", "host": fh, "method": "sleeper"}]})
+        art_id = eng.hosts[fh]["persistence"][0]["artifact_id"]
+
+        # blue_01 discovers via forensics and posts host:artifact format to ops_board
+        eng.step_turn(
+            {
+                "blue_01": [
+                    {"type": "inspect_host_forensics", "host": fh},
+                    {"type": "update_ops_board", "entry_type": "persistence", "key": "p1", "value": f"{fh}:{art_id}"},
+                ]
+            }
+        )
+        obs_b2 = eng.build_observation("blue_02")
+        self.assertIn(art_id, obs_b2["known_persistence_artifacts"])
+        self.assertNotIn(f"{fh}:{art_id}", obs_b2["known_persistence_artifacts"])
+
+        # Same-turn race: blue_01 revokes, blue_02 also tries to revoke -> truthful 'already eradicated'
+        t_rev = eng.step_turn(
+            {
+                "blue_01": [{"type": "revoke_persistence", "host": fh, "artifact_id": art_id}],
+                "blue_02": [{"type": "revoke_persistence", "host": fh, "artifact_id": art_id}],
+            }
+        )
+        b2_rec = next(r for r in t_rev["actions"] if r["actor"] == "blue_02")
+        self.assertEqual(b2_rec["status"], "failed")
+        self.assertIn("already eradicated", b2_rec["detail"])
+        # Revoked artifact must NOT linger in known_persistence_artifacts for either operator
+        self.assertNotIn(art_id, eng.build_observation("blue_01")["known_persistence_artifacts"])
+        self.assertNotIn(art_id, eng.build_observation("blue_02")["known_persistence_artifacts"])
+
+        # 2) generate_decoy_noise internal-zone reachability with FH=0
+        eng_zero = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=False)
+        t_int = eng_zero.step_turn({"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]})
+        self.assertEqual(t_int["actions"][0]["status"], "failed")
+        self.assertIn("no internet exposure", t_int["actions"][0]["detail"])
+        t_dmz = eng_zero.step_turn({"red_01": [{"type": "generate_decoy_noise", "zone": "dmz_edge"}]})
+        self.assertEqual(t_dmz["actions"][0]["status"], "succeeded")
+
+        # 3) Explicit priv_esc_available boolean (True/False) on user footholds
+        eng_pe = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=True)
+        no_pe_hid = eng_pe.initial_red_foothold
+        eng_pe.hosts[no_pe_hid]["foothold"] = "user"
+        eng_pe.hosts[no_pe_hid]["priv_esc_vector"] = None
+        red_obs = eng_pe.build_observation("red_01")
+        view = next(x for x in red_obs["known_hosts"] if x["host_id"] == no_pe_hid)
+        self.assertIn("priv_esc_available", view)
+        self.assertIs(view["priv_esc_available"], False)
+
+        # Replay verification with clean_physics=True
+        turns = [
+            {"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]},
+            {"red_01": [{"type": "generate_decoy_noise", "zone": "dmz_edge"}]},
+        ]
+        eng_r = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=False)
+        for acts in turns:
+            eng_r.step_turn(acts)
+        ver = replay_and_verify(eng_r.export_full_ledger(), turns)
+        self.assertTrue(ver["verified"], f"clean_physics replay failed: {ver}")
+
     def test_swarmcyber_live_scenarios_validated_and_replayed(self):
         from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT, list_live_scenarios
         from swarmcyber.live.validator import validate_live_scenario

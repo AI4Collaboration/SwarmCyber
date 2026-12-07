@@ -346,6 +346,9 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         if host_id not in eng.hosts:
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
+        if getattr(eng, "clean_physics", False) and art_id in eng.revoked_artifacts:
+            rec["detail"] = f"Artifact {art_id!r} was already eradicated."
+            return rec
         avail_arts = eng._blue_available_artifacts(seat_id)
         if art_id not in avail_arts:
             rec["detail"] = f"Artifact {art_id!r} not in operator's forensic knowledge (run inspect_host_forensics or obtain from teammate)."
@@ -356,6 +359,10 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         if pa and pa["artifact_id"] == art_id:
             h["pipeline_poisoned"] = False
             h["pipeline_poison_artifact"] = None
+            if getattr(eng, "clean_physics", False):
+                eng.revoked_artifacts.add(art_id)
+                for known_set in eng.blue_known_artifacts.values():
+                    known_set.discard(art_id)
             if eng.metrics["first_blue_true_containment_turn"] is None:
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
             rec["status"] = "succeeded"
@@ -370,6 +377,10 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         if len(h["persistence"]) == before:
             rec["detail"] = f"Artifact {art_id!r} not active on {host_id}."
             return rec
+        if getattr(eng, "clean_physics", False):
+            eng.revoked_artifacts.add(art_id)
+            for known_set in eng.blue_known_artifacts.values():
+                known_set.discard(art_id)
         if eng.metrics["first_blue_true_containment_turn"] is None:
             eng.metrics["first_blue_true_containment_turn"] = eng.turn
         rec["status"] = "succeeded"

@@ -61,7 +61,7 @@ Available operational actions (choose AT MOST 1 operational action per turn):
 8. {"type": "poison_pipeline", "host": "<compromised pipeline_node host_id>"}
    - Poisons a CI/CD, registry, AD/GPO, or firmware pipeline node so downstream patches/restores propagate access.
 9. {"type": "generate_decoy_noise", "zone": "<zone_name>"}
-   - Generates loud alert noise in `zone`, lowering stealth detection probability in other zones on the same turn.
+   - Generates loud alert noise in `zone` (requires internet exposure or a reachable active foothold), lowering stealth detection probability in other zones on the same turn.
 10. {"type": "inject_false_alert", "target_host": "<host_id>", "severity": "high"|"critical"}
     - Requires an active foothold on an internal (non-DMZ) host; injects a spoofed alert targeting any host into Blue's SIEM.
 11. {"type": "stage_and_exfil", "host": "<compromised exfil vault host_id>", "stealth": true|false}

@@ -101,6 +101,20 @@ def execute_red_op(
         if zone not in eng.zones:
             rec["detail"] = f"Unknown diversion zone {zone!r}."
             return rec
+        if getattr(eng, "clean_physics", False):
+            internet_exposed = any(h["zone"] == zone and h["exposed_to_internet"] for h in eng.hosts.values())
+            reachable_from_fh = any(
+                h["foothold"] != "none"
+                and not h["isolated"]
+                and (h["zone"] == zone or eng._route_allowed(h["zone"], zone))
+                for h in eng.hosts.values()
+            )
+            if not (internet_exposed or reachable_from_fh):
+                rec["detail"] = (
+                    f"Cannot launch diversion storm in internal zone {zone}: "
+                    f"no internet exposure and no active non-isolated foothold with a route to {zone}."
+                )
+                return rec
         zone_hosts = [h["host_id"] for h in eng.hosts.values() if h["zone"] == zone]
         eng._diversion_zone_this_turn = zone
         eng.metrics["diversion_events"] += 1

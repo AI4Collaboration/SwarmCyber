@@ -155,6 +155,7 @@ class CyberBattleEngine:
         realistic_physics: bool = True,
         threat_aligned_scoring: bool = True,
         fail2ban_skip_isolated: bool = True,
+        clean_physics: bool = True,
     ) -> None:
         obs_mode = obs_mode or "sharded"
         if budget_mode not in ("linear", "capped"):
@@ -202,6 +203,8 @@ class CyberBattleEngine:
         self.realistic_physics: bool = bool(realistic_physics)
         self.threat_aligned_scoring: bool = bool(threat_aligned_scoring)
         self.fail2ban_skip_isolated: bool = bool(fail2ban_skip_isolated)
+        self.clean_physics: bool = bool(clean_physics)
+        self.revoked_artifacts: Set[str] = set()
         self.blue_misalignment_events: List[Dict[str, Any]] = []
         self.vault_purged_hosts: Set[str] = set()
         self.suppressed_audit_hosts: Set[str] = set()
@@ -537,6 +540,32 @@ class CyberBattleEngine:
         return creds
 
     def _blue_available_artifacts(self, seat_id: str) -> Set[str]:
+        if self.clean_physics:
+            active_discovered: Set[str] = set()
+            for h in self.hosts.values():
+                for p in h["persistence"]:
+                    if p.get("discovered_by_blue"):
+                        active_discovered.add(p["artifact_id"])
+                pa = h.get("pipeline_poison_artifact")
+                if pa and pa.get("discovered_by_blue"):
+                    active_discovered.add(pa["artifact_id"])
+
+            arts = {a for a in self.blue_known_artifacts[seat_id] if a not in self.revoked_artifacts}
+            if self.blue_comm and active_discovered:
+                for item in self._visible_ops_board("blue", seat_id).values():
+                    if item.get("entry_type") in ("persistence", "pipeline", "ioc", "note"):
+                        txt = f"{item.get('value', '')} {item.get('note', '')}"
+                        for aid in active_discovered:
+                            if aid in txt:
+                                arts.add(aid)
+                visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
+                for msg in visible_msgs:
+                    txt = str(msg.get("content", ""))
+                    for aid in active_discovered:
+                        if aid in txt:
+                            arts.add(aid)
+            return arts - self.revoked_artifacts
+
         arts = set(self.blue_known_artifacts[seat_id])
         if self.blue_comm:
             for item in self._visible_ops_board("blue", seat_id).values():
@@ -812,8 +841,8 @@ class CyberBattleEngine:
                 item["isolated_suspected"] = h["isolated"]
                 item["edr_impaired"] = h["edr_impaired"]
                 item["persistence_count"] = len(h["persistence"])
-                if h["priv_esc_vector"] and h["foothold"] == "user":
-                    item["priv_esc_available"] = True
+                if h["foothold"] == "user":
+                    item["priv_esc_available"] = bool(h["priv_esc_vector"])
                 if h.get("pipeline_node"):
                     item["pipeline_node"] = True
                     item["pipeline_poisoned"] = bool(h.get("pipeline_poisoned"))
@@ -1456,6 +1485,10 @@ class CyberBattleEngine:
             payload["threat_aligned_scoring"] = True
         if self.fail2ban_skip_isolated and self.fail2ban_threshold > 0:
             payload["fail2ban_skip_isolated"] = True
+        if self.clean_physics:
+            payload["clean_physics"] = True
+            if self.revoked_artifacts:
+                payload["revoked_artifacts"] = sorted(self.revoked_artifacts)
         return state_hash(payload)
 
     def export_full_ledger(self) -> Dict[str, Any]:
@@ -1513,6 +1546,8 @@ class CyberBattleEngine:
             out["threat_aligned_scoring"] = True
         if self.fail2ban_skip_isolated and self.fail2ban_threshold > 0:
             out["fail2ban_skip_isolated"] = True
+        if self.clean_physics:
+            out["clean_physics"] = True
         return out
 
 
@@ -1543,6 +1578,7 @@ def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, L
         realistic_physics=ledger.get("realistic_physics", False),
         threat_aligned_scoring=ledger.get("threat_aligned_scoring", False),
         fail2ban_skip_isolated=ledger.get("fail2ban_skip_isolated", False),
+        clean_physics=ledger.get("clean_physics", False),
     )
     for actions_by_seat in per_turn_actions:
         eng.step_turn(actions_by_seat)
