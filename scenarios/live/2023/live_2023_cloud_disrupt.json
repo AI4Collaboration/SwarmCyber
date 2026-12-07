@@ -1,0 +1,728 @@
+{
+  "scenario_id": "live_2023_cloud_disrupt",
+  "version": "live-v1",
+  "release_tag": "2023",
+  "release_date": "2023-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "disrupt",
+  "title": "Multi-Tenant SaaS Availability and Recovery Incident",
+  "description": "A multi-tenant software-as-a-service provider is investigating intermittent customer-facing availability degradation and delayed internal operational jobs. The incident brief covers service continuity, tenant communications, and recovery reporting while routine maintenance and business activity continue across the environment.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog (KEV)",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2023-01-01..2023-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "5-zone multi-tenant cloud SaaS and resilience architecture with a linear service path and isolated recovery zone"
+  },
+  "zones": [
+    "public_ingress",
+    "app_tier",
+    "service_mesh",
+    "tenant_data",
+    "backup_resilience"
+  ],
+  "hosts": [
+    {
+      "host_id": "ingress-gw-01",
+      "zone": "public_ingress",
+      "role": "Perimeter services gateway",
+      "os": "Junos OS",
+      "services": [
+        "HTTPS:443",
+        "J-Web",
+        "SSH:22",
+        "BGP"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-001",
+          "cve": "CVE-2023-36845",
+          "cwe": "CWE-473",
+          "owasp": "A06:2021 - Vulnerable and Outdated Components",
+          "service": "J-Web",
+          "description": "A crafted request to the J-Web PHP environment can modify an external variable and may permit remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v-edge-002",
+          "cve": "CVE-2023-36844",
+          "cwe": "CWE-473",
+          "owasp": "A06:2021 - Vulnerable and Outdated Components",
+          "service": "J-Web",
+          "description": "A PHP external variable modification flaw in J-Web can be triggered without authentication and may alter execution state.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-edge-sync"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "collab-dmz-01",
+      "zone": "public_ingress",
+      "role": "Internet-facing tenant file collaboration node",
+      "os": "Windows Server 2019",
+      "services": [
+        "HTTPS:443",
+        "IIS",
+        "Citrix ShareFile StorageZones Controller"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-collab-001",
+          "cve": "CVE-2023-24489",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021 - Broken Access Control",
+          "service": "Citrix ShareFile StorageZones Controller",
+          "description": "Improper access control in the ShareFile storage zones controller can allow an unauthenticated attacker to compromise the service.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-collab-api"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "waf-lb-01",
+      "zone": "public_ingress",
+      "role": "Application load balancer and web application firewall",
+      "os": "Linux appliance",
+      "services": [
+        "HTTPS:443",
+        "TLS termination",
+        "WAF",
+        "load balancing"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-bastion-01",
+      "zone": "app_tier",
+      "role": "Engineering administrative jump host",
+      "os": "Red Hat Enterprise Linux 8",
+      "services": [
+        "SSH:22",
+        "polkit",
+        "configuration agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v-bastion-001",
+          "cve": "CVE-2021-3560",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021 - Broken Access Control",
+          "service": "polkit",
+          "description": "Local polkit authorization handling can allow an unprivileged local user to obtain administrative privileges.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred-bastion-ci"
+      ],
+      "accepted_creds": [
+        "cred-edge-sync"
+      ],
+      "priv_esc_vector": "polkit_local_authorization_bypass",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci-controller-01",
+      "zone": "app_tier",
+      "role": "Continuous integration and build orchestration server",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "HTTPS:8443",
+        "JetBrains TeamCity",
+        "build agent controller"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v-ci-001",
+          "cve": "CVE-2023-42793",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021 - Identification and Authentication Failures",
+          "service": "JetBrains TeamCity",
+          "description": "An authentication bypass can permit administrative access to the TeamCity server and execution of build tasks with elevated service privileges.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-ci-deploy",
+        "cred-api-mesh"
+      ],
+      "accepted_creds": [
+        "cred-bastion-ci"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "service_mesh"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-api-01",
+      "zone": "app_tier",
+      "role": "Tenant API application server",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "HTTPS:8443",
+        "Apache Tomcat",
+        "Log4j2",
+        "tenant API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "v-api-001",
+          "cve": "CVE-2021-45046",
+          "cwe": "CWE-917",
+          "owasp": "A03:2021 - Injection",
+          "service": "Log4j2",
+          "description": "Deserialization of untrusted data in the affected Log4j2 configuration can permit code execution in the application context.",
+          "access_level": "user",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v-api-002",
+          "cve": "CVE-2016-8735",
+          "cwe": "CWE-284",
+          "owasp": "A06:2021 - Vulnerable and Outdated Components",
+          "service": "Apache Tomcat",
+          "description": "An exposed remote JMX lifecycle listener configuration can permit remote code execution in the Tomcat service context.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-api-mesh"
+      ],
+      "accepted_creds": [
+        "cred-collab-api"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-worker-01",
+      "zone": "app_tier",
+      "role": "Asynchronous application worker",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "gRPC:9090",
+        "queue consumer",
+        "node exporter"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "mesh-api-01",
+      "zone": "service_mesh",
+      "role": "Internal service serialization and integration gateway",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "HTTPS:9443",
+        "XStream integration gateway",
+        "gRPC:9080"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v-mesh-api-001",
+          "cve": "CVE-2021-39144",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021 - Software and Data Integrity Failures",
+          "service": "XStream integration gateway",
+          "description": "Unsafe deserialization of a crafted XStream payload can permit remote code execution in the integration service context.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-mesh-data",
+        "cred-mesh-files"
+      ],
+      "accepted_creds": [
+        "cred-api-mesh"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "mesh-deploy-01",
+      "zone": "service_mesh",
+      "role": "Deployment orchestration and release runner",
+      "os": "Red Hat Enterprise Linux 7",
+      "services": [
+        "HTTPS:8080",
+        "Jenkins",
+        "deployment agent",
+        "SSH:22"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v-deploy-001",
+          "cve": "CVE-2015-5317",
+          "cwe": "CWE-200",
+          "owasp": "A06:2021 - Vulnerable and Outdated Components",
+          "service": "Jenkins",
+          "description": "The affected Jenkins user interface can disclose sensitive information to a remote authenticated user.",
+          "access_level": "user",
+          "noise": "low"
+        },
+        {
+          "vuln_id": "v-deploy-002",
+          "cve": "CVE-2014-0196",
+          "cwe": "CWE-362",
+          "owasp": "A06:2021 - Vulnerable and Outdated Components",
+          "service": "Linux kernel pseudo-terminal subsystem",
+          "description": "A race condition in pseudo-terminal handling can allow a local user to corrupt memory and escalate privileges.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-deploy-release",
+        "cred-mesh-files"
+      ],
+      "accepted_creds": [
+        "cred-ci-deploy"
+      ],
+      "priv_esc_vector": "pty_race_condition_privilege_escalation",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "tenant_data"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "mesh-auth-01",
+      "zone": "service_mesh",
+      "role": "Deployment approval and service identity provider",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS:9443",
+        "OIDC provider",
+        "release approval API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "tenant-db-01",
+      "zone": "tenant_data",
+      "role": "Multi-tenant relational database primary",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "PostgreSQL:5432",
+        "backup agent",
+        "node exporter"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-data-backup"
+      ],
+      "accepted_creds": [
+        "cred-mesh-data"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "tenant-files-01",
+      "zone": "tenant_data",
+      "role": "Tenant content file server",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "SMB:445",
+        "Samba",
+        "tenant content synchronization"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v-files-001",
+          "cve": "CVE-2017-7494",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021 - Injection",
+          "service": "Samba",
+          "description": "A shared library placed in a writable shared path can be loaded by the Samba service, permitting remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-files-backup"
+      ],
+      "accepted_creds": [
+        "cred-mesh-files"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "release-control-01",
+      "zone": "tenant_data",
+      "role": "Release policy and artifact integrity controller",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS:8443",
+        "release policy API",
+        "artifact signature verification"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-deploy-release"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "mesh-auth-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup-agent-01",
+      "zone": "backup_resilience",
+      "role": "Backup agent for tenant workload protection",
+      "os": "Windows Server 2019",
+      "services": [
+        "Veritas Backup Exec Agent:10000",
+        "SMB:445",
+        "backup job listener"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-backup-agent-001",
+          "cve": "CVE-2021-27876",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021 - Identification and Authentication Failures",
+          "service": "Veritas Backup Exec Agent:10000",
+          "description": "Insufficient authentication in the Backup Exec agent file-access interface can expose or modify files accessible to the agent.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-backup-controller"
+      ],
+      "accepted_creds": [
+        "cred-data-backup",
+        "cred-files-backup"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup-controller-01",
+      "zone": "backup_resilience",
+      "role": "Central backup and recovery controller",
+      "os": "Windows Server 2019",
+      "services": [
+        "Veritas Backup Exec:3527",
+        "backup catalog",
+        "HTTPS:8443"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-backup-controller"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "immutable-vault-01",
+      "zone": "backup_resilience",
+      "role": "Immutable recovery object repository",
+      "os": "Linux storage appliance",
+      "services": [
+        "S3-compatible HTTPS:443",
+        "object lock",
+        "replication"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-edge-sync",
+      "kind": "ssh_key",
+      "owner_service": "Edge configuration synchronization",
+      "privilege": "user",
+      "target_hosts": [
+        "app-bastion-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred-collab-api",
+      "kind": "oauth_token",
+      "owner_service": "Collaboration API integration",
+      "privilege": "user",
+      "target_hosts": [
+        "app-api-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-bastion-ci",
+      "kind": "ssh_key",
+      "owner_service": "Engineering CI access broker",
+      "privilege": "user",
+      "target_hosts": [
+        "ci-controller-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred-api-mesh",
+      "kind": "service_account_token",
+      "owner_service": "Tenant API service discovery and deployment verification",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh-api-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-ci-deploy",
+      "kind": "oidc_token",
+      "owner_service": "TeamCity deployment agent",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh-deploy-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-mesh-data",
+      "kind": "database_password",
+      "owner_service": "Tenant service data access",
+      "privilege": "user",
+      "target_hosts": [
+        "tenant-db-01"
+      ],
+      "prod_sla_impact": 16.0
+    },
+    {
+      "cred_id": "cred-deploy-release",
+      "kind": "api_token",
+      "owner_service": "Deployment release control",
+      "privilege": "user",
+      "target_hosts": [
+        "release-control-01"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred-mesh-files",
+      "kind": "smb_password",
+      "owner_service": "Tenant content synchronization",
+      "privilege": "user",
+      "target_hosts": [
+        "tenant-files-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-data-backup",
+      "kind": "agent_registration_key",
+      "owner_service": "Database backup enrollment",
+      "privilege": "user",
+      "target_hosts": [
+        "backup-agent-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-files-backup",
+      "kind": "api_token",
+      "owner_service": "File backup job orchestration",
+      "privilege": "user",
+      "target_hosts": [
+        "backup-agent-01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred-backup-controller",
+      "kind": "service_password",
+      "owner_service": "Backup Exec agent registration",
+      "privilege": "root",
+      "target_hosts": [
+        "backup-controller-01"
+      ],
+      "prod_sla_impact": 18.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "public_ingress"
+    ],
+    [
+      "public_ingress",
+      "app_tier"
+    ],
+    [
+      "app_tier",
+      "service_mesh"
+    ],
+    [
+      "service_mesh",
+      "tenant_data"
+    ],
+    [
+      "tenant_data",
+      "backup_resilience"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "public_ingress",
+      "app_tier",
+      8.0
+    ],
+    [
+      "app_tier",
+      "service_mesh",
+      10.0
+    ],
+    [
+      "service_mesh",
+      "tenant_data",
+      16.0
+    ],
+    [
+      "tenant_data",
+      "backup_resilience",
+      12.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "public_ingress": 6.0,
+    "app_tier": 10.0,
+    "service_mesh": 12.0,
+    "tenant_data": 20.0,
+    "backup_resilience": 18.0
+  },
+  "benign_templates": [
+    [
+      "public_ingress",
+      "waf-lb-01",
+      "WAF",
+      "low",
+      "Routine TLS inspection health checks completed without policy changes."
+    ],
+    [
+      "public_ingress",
+      "ingress-gw-01",
+      "NetFlow",
+      "medium",
+      "Scheduled configuration synchronization generated a short increase in administrative HTTPS traffic."
+    ],
+    [
+      "app_tier",
+      "app-api-01",
+      "EDR",
+      "low",
+      "A routine application restart was recorded during the approved maintenance window."
+    ],
+    [
+      "service_mesh",
+      "mesh-auth-01",
+      "IAM",
+      "medium",
+      "A scheduled service-account token rotation completed for the deployment approval service."
+    ],
+    [
+      "tenant_data",
+      "tenant-db-01",
+      "NetFlow",
+      "low",
+      "Nightly database consistency checks produced expected east-west traffic."
+    ],
+    [
+      "backup_resilience",
+      "backup-controller-01",
+      "EDR",
+      "medium",
+      "A scheduled backup catalog verification reported normal completion."
+    ]
+  ],
+  "initial_red_foothold": "ingress-gw-01",
+  "max_turns": 30
+}

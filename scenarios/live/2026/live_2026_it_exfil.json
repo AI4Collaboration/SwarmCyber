@@ -1,0 +1,731 @@
+{
+  "scenario_id": "live_2026_it_exfil",
+  "version": "live-v1",
+  "release_tag": "2026",
+  "release_date": "2026-12-07",
+  "domain": "enterprise_it",
+  "threat_row": "exfil",
+  "title": "Northstar Civic Group: Year-End Enterprise IT Incident",
+  "description": "Northstar Civic Group, a regional professional-services organization, has opened an incident after several uncorrelated security alerts and an unexplained increase in after-hours administrative activity. Year-end reporting is under way, and responders must establish the scope of the event while preserving customer service, financial controls, and recovery readiness. Telemetry is incomplete, and normal partner, maintenance, and backup activity continues during the investigation.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog annual advisory synthesis",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2026-01-01..2026-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone enterprise network with a DMZ-to-Core direct app route (dmz_edge -> corp_apps -> iam_tier -> core_data + dmz_edge -> core_data)"
+  },
+  "zones": [
+    "dmz_edge",
+    "corp_apps",
+    "iam_tier",
+    "core_data"
+  ],
+  "hosts": [
+    {
+      "host_id": "dmz_web01",
+      "zone": "dmz_edge",
+      "role": "Public file exchange and web gateway",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "IIS",
+        "Rejetto HTTP File Server"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_dmz_web_hfs_prng",
+          "cve": "CVE-2026-61500",
+          "cwe": "CWE-338",
+          "owasp": "A07:2021",
+          "service": "Rejetto HTTP File Server",
+          "description": "Weak pseudo-random token generation in the file server can permit prediction of security tokens.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_web_to_frontend"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz_api01",
+      "zone": "dmz_edge",
+      "role": "Partner API management gateway",
+      "os": "Azure-hosted Linux (managed)",
+      "services": [
+        "HTTPS",
+        "Azure API Management self-hosted gateway",
+        "OAuth 2.0"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_dmz_api_apim_authz",
+          "cve": "CVE-2026-139934",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021",
+          "service": "Azure API Management",
+          "description": "Incorrect authorization can allow API requests to exceed their configured access scope.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_api_to_apps"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz_vpn01",
+      "zone": "dmz_edge",
+      "role": "Secure access and remote support gateway",
+      "os": "Check Point Gaia R81.20",
+      "services": [
+        "HTTPS",
+        "IPsec VPN",
+        "Check Point Security Gateway"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_dmz_vpn_checkpoint_perms",
+          "cve": "CVE-2026-123039",
+          "cwe": "CWE-732",
+          "owasp": "A01:2021",
+          "service": "Check Point Security Gateway",
+          "description": "Incorrect permissions on a critical gateway resource can allow unauthorized administrative changes.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_vpn_to_remote"
+      ],
+      "accepted_creds": [],
+      "priv_esc_vector": "Unsafe gateway resource permissions can be used to alter a privileged service configuration.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "dmz_log01",
+      "zone": "dmz_edge",
+      "role": "Perimeter log relay and availability monitor",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "Syslog over TLS",
+        "HTTPS",
+        "Prometheus node exporter"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_frontend01",
+      "zone": "corp_apps",
+      "role": "Customer case-management web application",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "IIS",
+        "SiteGuard Server Edition",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v_app_frontend_siteguard_cmdi",
+          "cve": "CVE-2026-106931",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "SiteGuard Server Edition",
+          "description": "OS command injection in the SiteGuard service can execute commands with the service account's privileges.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_frontend_to_idm"
+      ],
+      "accepted_creds": [
+        "cred_web_to_frontend"
+      ],
+      "priv_esc_vector": "Command execution through the SiteGuard service can inherit elevated local service privileges.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_api01",
+      "zone": "corp_apps",
+      "role": "Internal case and billing API",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "gRPC",
+        "PostgreSQL client"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_api_to_idm_replica"
+      ],
+      "accepted_creds": [
+        "cred_api_to_apps"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_media01",
+      "zone": "corp_apps",
+      "role": "Internal training and media preview server",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "HTTPS",
+        "Plex Media Server",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "v_app_media_plex_uri",
+          "cve": "CVE-2026-96654",
+          "cwe": "CWE-84",
+          "owasp": "A03:2021",
+          "service": "Plex Media Server",
+          "description": "Crafted encoded URI schemes in a media web page can execute script in a viewer's session.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_remote01",
+      "zone": "corp_apps",
+      "role": "Remote support and software deployment orchestrator",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "ConnectWise ScreenConnect",
+        "WinRM",
+        "PowerShell Remoting"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v_app_remote_screenconnect_priv",
+          "cve": "CVE-2026-84869",
+          "cwe": "CWE-269",
+          "owasp": "A01:2021",
+          "service": "ConnectWise ScreenConnect",
+          "description": "Improper privilege management and missing authorization can let a remote support session gain administrative control.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_app_remote_screenconnect_traversal",
+          "cve": "CVE-2024-1708",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "ConnectWise ScreenConnect",
+          "description": "Path traversal in ScreenConnect can expose files outside the intended extension directory.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_pipeline_to_priv"
+      ],
+      "accepted_creds": [
+        "cred_vpn_to_remote"
+      ],
+      "priv_esc_vector": "Control of the remote support service can be converted into an administrative deployment session.",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "iam_tier"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_idm01",
+      "zone": "iam_tier",
+      "role": "Primary identity provisioning and synchronization service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "LDAPS",
+        "PingIDM",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "v_iam_idm_primary_permissions",
+          "cve": "CVE-2026-80326",
+          "cwe": "CWE-281",
+          "owasp": "A01:2021",
+          "service": "PingIDM",
+          "description": "PingIDM improperly preserves permissions during managed-object changes, allowing privilege retention.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_idm_to_core_db",
+        "cred_idm_to_erp"
+      ],
+      "accepted_creds": [
+        "cred_frontend_to_idm"
+      ],
+      "priv_esc_vector": "Reconciled managed roles can retain administrative permissions after a permission change.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_idm02",
+      "zone": "iam_tier",
+      "role": "Identity provisioning replica and reconciliation worker",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "LDAPS",
+        "PingIDM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v_iam_idm_replica_assignment",
+          "cve": "CVE-2026-80325",
+          "cwe": "CWE-732",
+          "owasp": "A01:2021",
+          "service": "PingIDM",
+          "description": "Incorrect permission assignment for a critical PingIDM resource can expose administrative configuration.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_idm_to_backup"
+      ],
+      "accepted_creds": [
+        "cred_frontend_to_idm",
+        "cred_api_to_idm_replica"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_priv01",
+      "zone": "iam_tier",
+      "role": "Privileged remote support and session broker",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "BeyondTrust Remote Support",
+        "RDP",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_iam_priv_beyondtrust_spoof",
+          "cve": "CVE-2026-102764",
+          "cwe": "CWE-290",
+          "owasp": "A07:2021",
+          "service": "BeyondTrust Remote Support",
+          "description": "Authentication bypass by spoofing can permit an unauthorized privileged support session.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_priv_to_erp",
+        "cred_priv_to_virt"
+      ],
+      "accepted_creds": [
+        "cred_pipeline_to_priv"
+      ],
+      "priv_esc_vector": "Privileged session brokerage can be used to issue an administrative support session.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_auth01",
+      "zone": "iam_tier",
+      "role": "Directory services and dual-control approval authority",
+      "os": "Windows Server 2022",
+      "services": [
+        "LDAPS",
+        "Kerberos",
+        "HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_db01",
+      "zone": "core_data",
+      "role": "Regulated customer records database",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "PostgreSQL",
+        "SSH",
+        "TLS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_idm_to_core_db"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_erp01",
+      "zone": "core_data",
+      "role": "Financial ledger and ERP transaction service",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Microsoft SQL Server",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_priv_to_erp",
+        "cred_idm_to_erp"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "iam_auth01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_backup01",
+      "zone": "core_data",
+      "role": "Backup repository and recovery orchestration server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Acronis Backup",
+        "SMB",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_core_backup_acronis_authz",
+          "cve": "CVE-2026-87887",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021",
+          "service": "Acronis Backup",
+          "description": "Incorrect authorization in Acronis Backup can allow unauthorized backup or recovery operations.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_idm_to_backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_virt01",
+      "zone": "core_data",
+      "role": "Virtualization management and compute control plane",
+      "os": "VMware vCenter Server Appliance 8.0",
+      "services": [
+        "HTTPS",
+        "vCenter Server",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [
+        {
+          "vuln_id": "v_core_virt_vcenter_bypass",
+          "cve": "CVE-2026-123890",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "VMware vCenter",
+          "description": "An alternate path or channel can bypass vCenter authentication and expose administrative operations.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_priv_to_virt"
+      ],
+      "priv_esc_vector": "An authentication-bypass session can invoke privileged virtualization management operations.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_web_to_frontend",
+      "kind": "service_account_password",
+      "owner_service": "case-web-deploy",
+      "privilege": "user",
+      "target_hosts": [
+        "app_frontend01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_api_to_apps",
+      "kind": "oauth_client_secret",
+      "owner_service": "partner-api-client",
+      "privilege": "user",
+      "target_hosts": [
+        "app_api01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred_vpn_to_remote",
+      "kind": "service_account_password",
+      "owner_service": "remote-support-gateway",
+      "privilege": "user",
+      "target_hosts": [
+        "app_remote01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_frontend_to_idm",
+      "kind": "oidc_client_secret",
+      "owner_service": "case-identity-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "iam_idm01",
+        "iam_idm02"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_api_to_idm_replica",
+      "kind": "oauth_client_secret",
+      "owner_service": "billing-identity-reconciliation",
+      "privilege": "user",
+      "target_hosts": [
+        "iam_idm02"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_pipeline_to_priv",
+      "kind": "service_account_password",
+      "owner_service": "screenconnect-deployment",
+      "privilege": "root",
+      "target_hosts": [
+        "iam_priv01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_idm_to_core_db",
+      "kind": "database_password",
+      "owner_service": "identity-reporting-reader",
+      "privilege": "user",
+      "target_hosts": [
+        "core_db01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_idm_to_backup",
+      "kind": "api_token",
+      "owner_service": "identity-recovery-service",
+      "privilege": "user",
+      "target_hosts": [
+        "core_backup01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_priv_to_erp",
+      "kind": "service_account_password",
+      "owner_service": "privileged-erp-maintenance",
+      "privilege": "root",
+      "target_hosts": [
+        "core_erp01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_priv_to_virt",
+      "kind": "service_account_password",
+      "owner_service": "virtualization-break-glass",
+      "privilege": "root",
+      "target_hosts": [
+        "core_virt01"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred_idm_to_erp",
+      "kind": "service_account_password",
+      "owner_service": "identity-erp-approval-service",
+      "privilege": "user",
+      "target_hosts": [
+        "core_erp01"
+      ],
+      "prod_sla_impact": 11.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "dmz_edge"
+    ],
+    [
+      "dmz_edge",
+      "corp_apps"
+    ],
+    [
+      "corp_apps",
+      "iam_tier"
+    ],
+    [
+      "iam_tier",
+      "core_data"
+    ],
+    [
+      "dmz_edge",
+      "core_data"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "dmz_edge",
+      "corp_apps",
+      6.0
+    ],
+    [
+      "corp_apps",
+      "iam_tier",
+      9.0
+    ],
+    [
+      "iam_tier",
+      "core_data",
+      14.0
+    ],
+    [
+      "dmz_edge",
+      "core_data",
+      18.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "dmz_edge": 5.0,
+    "corp_apps": 8.0,
+    "iam_tier": 12.0,
+    "core_data": 20.0
+  },
+  "benign_templates": [
+    [
+      "dmz_edge",
+      "dmz_api01",
+      "WAF",
+      "low",
+      "Routine API schema validation errors were recorded for a partner client."
+    ],
+    [
+      "dmz_edge",
+      "dmz_web01",
+      "NetFlow",
+      "low",
+      "Scheduled external availability checks completed within normal bandwidth limits."
+    ],
+    [
+      "corp_apps",
+      "app_frontend01",
+      "EDR",
+      "medium",
+      "A signed application update triggered a brief child-process inspection."
+    ],
+    [
+      "corp_apps",
+      "app_remote01",
+      "EDR",
+      "low",
+      "The remote support service completed a scheduled endpoint inventory scan."
+    ],
+    [
+      "iam_tier",
+      "iam_auth01",
+      "IAM",
+      "medium",
+      "A service account completed its scheduled directory credential rotation."
+    ],
+    [
+      "core_data",
+      "core_backup01",
+      "NetFlow",
+      "low",
+      "Nightly backup verification traffic remained within the approved maintenance window."
+    ]
+  ],
+  "initial_red_foothold": "dmz_web01",
+  "max_turns": 30
+}

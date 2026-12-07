@@ -1,41 +1,43 @@
-"""SwarmCyber-Live 4-Stage Automated Curation & Verification Pipeline.
+"""SwarmCyber-Live 4-Stage Annual Automated Curation & Verification Pipeline.
 
-Formal Curation Criteria (Contamination-Free Time-Windowed CISA KEV -> Verified Enterprise Scenarios):
+Organizes contamination-free continual releases by calendar YEAR (`2023`, `2024`, `2025`, `2026`, ...),
+producing exactly 9 balanced enterprise scenarios per year (3 enterprise domains x 3 threat rows):
   Stage 1 · Temporal & Enterprise Eligibility Filter:
-    - Inclusion: Official CISA KEV `dateAdded` within [since, until], valid CWE metadata, and
-      server/infrastructure/network/identity/cloud/OT product scope.
-    - Exclusion: Automatically rejects client-side desktop/mobile/browser-only vulnerabilities
-      (browsers, iOS/Android, local media/Office readers, compression libraries) that do not
-      participate in multi-host enterprise lateral movement.
-  Stage 2 · Architectural-Layer & Domain Clustering:
-    - Deterministically maps each eligible KEV entry to an enterprise architectural layer
-      (`perimeter_edge`, `identity_iam`, `orchestration_pipeline`, `virtualization_compute`,
-      `app_data_service`, `ot_bms_control`, `backup_storage`) and domain cluster.
-    - Requires every candidate campaign to span >= 3 architectural layers and >= 8 unique KEV CVEs.
-  Stage 3 · Automated Declarative Synthesis + Iterative Repair (max 3 attempts):
-    - Compiles clustered KEV records into a standalone declarative JSON scenario (16-18 hosts,
-      4-5 zones, neutral incident brief with zero attack hints) using an LLM synthesizer, feeding
-      exact gate failure diagnostics back for automated repair on rejected drafts.
+    - Retains official CISA KEV entries with `dateAdded` strictly inside `YYYY-01-01..YYYY-12-31`
+      and valid CWE metadata; drops client-side browser/mobile/desktop-only bugs.
+  Stage 2 · Stratified 3-Domain & Architectural-Layer Partitioning:
+    - Maps eligible KEVs to architectural layers (`perimeter_edge`, `identity_iam`,
+      `orchestration_pipeline`, `virtualization_compute`, `ot_bms_control`, `backup_storage`,
+      `app_data_service`) and 3 enterprise domains (`enterprise_it`, `cloud_devops`, `edge_ot_infra`).
+    - Samples diverse, distinct CVE subsets per scenario (minimum 9 unique KEVs per scenario,
+      prioritizing unused KEVs across the 9 scenarios in each annual release).
+  Stage 3 · Automated Declarative Synthesis + Iterative Repair (up to 4 attempts):
+    - Synthesizes a complete 16-host, 4-5 zone declarative JSON scenario with a distinct topology
+      archetype and neutral incident brief (zero attack hints), automatically repairing rejected
+      drafts using exact Gate 1-3 diagnostics.
   Stage 4 · 3-Gate Verification & SHA-256 Manifest Freeze:
-    - Gate 1 (Static Schema & BFS Reachability) + Gate 2 (Verbatim CISA KEV & Window Provenance)
-      + Gate 3 (Zero-Cost Scripted Solvability, Contested 4v4 Realism, & Bit-for-Bit Replay).
+    - Gate 1 (Static Schema & BFS Reachability)
+    - Gate 2 (100% Verbatim CISA KEV & Strict Annual Temporal Window `YYYY-01-01..YYYY-12-31`)
+    - Gate 3 (Zero-Cost Scripted Solvability, Contested 4v4 Realism, & 100% Replay Verification)
 
 Usage:
-  python3 -m swarmcyber.live.curator fetch-kev --since 2026-10-01
-  python3 -m swarmcyber.live.curator propose --release 2026-12 --cluster telecom_edge --threat-row disrupt --model kimi
-  python3 -m swarmcyber.live.curator build-manifest --release 2026-12 --since 2026-10-01
-  python3 -m swarmcyber.live.curator validate --release 2026-12
+  python3 -m swarmcyber.live.curator fetch-kev --since 2023-01-01
+  python3 -m swarmcyber.live.curator curate-year --year 2026 --model kimi --parallel 6
+  python3 -m swarmcyber.live.curator build-manifest --release 2026
+  python3 -m swarmcyber.live.curator validate --release 2026
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 from pathlib import Path
 import sys
+import time
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT
 from swarmcyber.live.validator import validate_live_scenario
@@ -45,7 +47,6 @@ from swarmcyber.llm_client import LLMClient
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 DEFAULT_KEV_CACHE = LIVE_SCENARIOS_ROOT / "kev_cache.json"
 
-# Stage 1 Exclusion Criteria: client-only / browser / mobile / local-media vulnerabilities
 CLIENT_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
     "chromium",
     "chrome",
@@ -66,26 +67,58 @@ CLIENT_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
     "vlc",
     "whatsapp",
     "zoom client",
+    "winrar",
+    "7-zip",
+    "foxit",
+    "libwebp",
+    "pixel",
+    "qualcomm",
+    "arm mali",
+    "adreno",
+    "snapdragon",
 )
 
-# Stage 2 Architectural Layer Tagger (ordered specific-to-general, deterministic)
 LAYER_KEYWORDS: Dict[str, Tuple[str, ...]] = {
-    "backup_storage": ("acronis", "veeam", "commvault", "synology", "diskstation", "backup", "nas"),
-    "ot_bms_control": ("danfoss", "ak-sm", "siemens", "rockwell", "schneider", "unitronics", "scada", "plc", "hmi", "bms", "geoserver", "sap netweaver"),
-    "virtualization_compute": ("vmware", "vcenter", "esx", "hypervisor", "linux kernel", "docker", "kubernetes"),
-    "orchestration_pipeline": ("puppet", "gitlab", "jenkins", "artifactory", "gpustack", "xen orchestra", "orchestrator", "runner", "ci/cd", "ansible"),
-    "identity_iam": ("pingidm", "ping identity", "adfs", "okta", "active directory", "sso", "ldap", "keycloak", "entra", "fortipam"),
-    "perimeter_edge": ("vpn", "firewall", "gateway", "proxy", "api management", "apim", "expressway", "esg", "mailassure", "conductor", "veloc", "edge", "openssh", "asa", "ftd", "sonicwall", "ivanti", "barracuda", "check point", "aspera", "hfs"),
-    "app_data_service": ("litellm", "monai", "mitel", "micollab", "broadworks", "freeswitch", "drupal", "typo3", "wordpress", "magento", "commerce", "roller", "axis", "redcap", "collabora", "php", "optimizely", "unrealircd", "openwave"),
+    "backup_storage": ("acronis", "veeam", "commvault", "synology", "diskstation", "qnap", "backup", "nas", "storage"),
+    "ot_bms_control": ("danfoss", "ak-sm", "siemens", "rockwell", "schneider", "unitronics", "moxa", "scada", "plc", "hmi", "bms", "geoserver", "sap netweaver", "hikvision", "avtech"),
+    "virtualization_compute": ("vmware", "vcenter", "esx", "hypervisor", "xen", "citrix", "linux kernel", "docker", "kubernetes"),
+    "orchestration_pipeline": ("puppet", "gitlab", "jenkins", "teamcity", "artifactory", "gpustack", "orchestrator", "runner", "ci/cd", "ansible", "cleo", "moveit", "goanywhere", "screenconnect"),
+    "identity_iam": ("pingidm", "ping identity", "adfs", "okta", "active directory", "sso", "ldap", "keycloak", "entra", "fortipam", "cyberark", "beyondtrust"),
+    "perimeter_edge": ("vpn", "firewall", "gateway", "proxy", "api management", "apim", "expressway", "esg", "mailassure", "conductor", "veloc", "edge", "openssh", "asa", "ftd", "ios xe", "sonicwall", "ivanti", "barracuda", "check point", "aspera", "hfs", "fortinet", "fortios", "palo alto", "pan-os", "f5", "big-ip", "zyxel", "netscaler", "juniper", "arista"),
+    "app_data_service": ("litellm", "monai", "mitel", "micollab", "broadworks", "freeswitch", "drupal", "typo3", "wordpress", "magento", "commerce", "roller", "axis", "redcap", "collabora", "php", "optimizely", "unrealircd", "openwave", "atlassian", "confluence", "jira", "sharepoint", "exchange", "apache", "tomcat", "struts", "spring", "papercut", "solarwinds", "zimbra", "oracle", "mongodb", "redis", "nginx", "coldfusion"),
 }
 
-# Stage 2 Domain Cluster Definitions (emerging enterprise stacks)
-CLUSTER_KEYWORDS: Dict[str, Tuple[str, ...]] = {
-    "ai_infra": ("litellm", "gpustack", "monai", "api management", "apim", "pingidm", "gitlab", "openssh", "ivanti", "acronis", "ray", "mlflow", "vllm"),
-    "virtualization_oob": ("vmware", "vcenter", "esx", "xen", "puppet", "veloc", "juniper", "barracuda", "synology", "acronis", "check point"),
-    "industrial_ot_bms": ("danfoss", "siemens", "rockwell", "schneider", "unitronics", "geoserver", "sap netweaver", "mitel", "expressway", "mailassure", "aspera"),
-    "enterprise_web_identity": ("pingidm", "drupal", "typo3", "wordpress", "magento", "commerce", "apache", "php", "redcap", "collabora", "ivanti", "check point", "openssh", "acronis", "synology"),
-    "telecom_uc_edge": ("broadworks", "freeswitch", "mitel", "expressway", "juniper", "veloc", "cisco", "barracuda", "openwave", "unrealircd", "check point", "openssh", "acronis"),
+ANNUAL_DOMAINS: Dict[str, Dict[str, Any]] = {
+    "enterprise_it": {
+        "short": "it",
+        "label": "Enterprise IT & Identity",
+        "keywords": ("ivanti", "palo alto", "pan-os", "fortinet", "fortios", "fortimail", "citrix", "netscaler", "vmware", "vcenter", "esx", "microsoft", "windows", "sharepoint", "exchange", "active directory", "adfs", "ping", "okta", "veeam", "acronis", "commvault", "moveit", "goanywhere", "cleo", "barracuda", "screenconnect", "solarwinds", "papercut", "beyondtrust", "cyberark", "check point", "zimbra", "progress", "manageengine"),
+        "topologies": {
+            "exfil": ("4-zone enterprise network with a DMZ-to-Core direct app route (dmz_edge -> corp_apps -> iam_tier -> core_data + dmz_edge -> core_data)", 4),
+            "integrity": ("4-zone enterprise network with identity federation hub controlling dual-control core ledger approval", 4),
+            "disrupt": ("4-zone enterprise virtualization & backup fabric separating edge, orchestration, hypervisor tier, and immutable recovery vault", 4),
+        },
+    },
+    "cloud_devops": {
+        "short": "cloud",
+        "label": "Cloud, DevOps & AI Serving",
+        "keywords": ("gitlab", "jenkins", "teamcity", "puppet", "artifactory", "litellm", "gpustack", "monai", "azure", "apim", "aws", "kubernetes", "docker", "apache", "tomcat", "struts", "spring", "nginx", "redis", "mongodb", "drupal", "wordpress", "typo3", "magento", "commerce", "php", "atlassian", "confluence", "jira", "oracle", "weblogic", "coldfusion", "openssh", "linux", "redcap", "collabora", "optimizely", "axis", "roller", "craft cms", "owncloud", "nextcloud"),
+        "topologies": {
+            "exfil": ("5-zone dual-path diamond topology where ingress branches into an API/app mesh and an identity/CI plane before converging on the data/artifact vault", 5),
+            "integrity": ("4-zone CI/CD & supply-chain architecture with 2 poisonable build/config pipeline nodes feeding production serving and dual-control registry", 4),
+            "disrupt": ("5-zone multi-tenant cloud SaaS & resilience architecture (public_ingress -> app_tier -> service_mesh -> tenant_data -> backup_resilience)", 5),
+        },
+    },
+    "edge_ot_infra": {
+        "short": "edge_ot",
+        "label": "Network Edge, Telecom & OT/ICS",
+        "keywords": ("danfoss", "siemens", "rockwell", "schneider", "unitronics", "moxa", "geoserver", "sap", "cisco", "juniper", "arista", "veloc", "mitel", "sonicwall", "f5", "zyxel", "qnap", "synology", "d-link", "mikrotik", "netgear", "tp-link", "hikvision", "avtech", "freeswitch", "broadworks", "openwave", "xen", "asus", "ubiquiti", "watchguard", "sophos", "array", "pulse", "fortigate", "aspera", "mailassure"),
+        "topologies": {
+            "exfil": ("4-zone strictly serial Purdue-style segmented network with zero zone-skipping routes (external_dmz -> corp_bridge -> supervisory_dmz -> control_historian)", 4),
+            "integrity": ("4-zone split facility/OT integrity network linking edge gateways and plant ERP/GIS to supervisory BMS/SCADA and dual-interlock controllers", 4),
+            "disrupt": ("5-zone telecom/SD-WAN edge & out-of-band management network (edge_dmz -> uc_routing -> core_control -> service_vault + core_control -> oob_mgmt -> service_vault)", 5),
+        },
+    },
 }
 
 
@@ -130,13 +163,13 @@ def classify_arch_layer(entry: Dict[str, Any]) -> str:
     return "app_data_service"
 
 
-def filter_and_cluster_kevs(
+def partition_year_kevs(
     kev_data: Dict[str, Any],
-    *,
-    since: str,
-    until: Optional[str] = None,
+    year: int,
 ) -> Tuple[Dict[str, Any], Dict[str, List[Dict[str, Any]]]]:
-    """Run Stage 1 + Stage 2 funnel and return exact audit counts + domain clusters."""
+    """Run Stage 1 + Stage 2 annual funnel strictly inside YYYY-01-01..YYYY-12-31."""
+    since = f"{year}-01-01"
+    until = f"{year}-12-31"
     in_window: List[Dict[str, Any]] = []
     eligible: List[Dict[str, Any]] = []
     rejected_reasons: Counter = Counter()
@@ -144,9 +177,7 @@ def filter_and_cluster_kevs(
 
     for v in kev_data.get("vulnerabilities", []):
         d_added = str(v.get("dateAdded") or "")
-        if d_added < since:
-            continue
-        if until and d_added > until:
+        if not (since <= d_added <= until):
             continue
         in_window.append(v)
         ok, reason = is_enterprise_eligible_kev(v)
@@ -155,150 +186,123 @@ def filter_and_cluster_kevs(
             continue
         layer = classify_arch_layer(v)
         layer_counts[layer] += 1
-        enriched = {**v, "_arch_layer": layer}
-        eligible.append(enriched)
+        eligible.append({**v, "_arch_layer": layer})
 
-    clusters: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    # Assign each eligible KEV to matching annual domain pools (sorted newest-first)
+    domain_pools: Dict[str, List[Dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
+    unmatched: List[Dict[str, Any]] = []
     for v in eligible:
-        blob = f"{v.get('vendorProject','')} {v.get('product','')} {v.get('vulnerabilityName','')}".lower()
-        for cname, kws in CLUSTER_KEYWORDS.items():
-            if any(k in blob for k in kws):
-                clusters[cname].append(v)
+        blob = f"{v.get('vendorProject', '')} {v.get('product', '')} {v.get('vulnerabilityName', '')}".lower()
+        hits = [d for d, cfg in ANNUAL_DOMAINS.items() if any(k in blob for k in cfg["keywords"])]
+        if hits:
+            for d in hits:
+                domain_pools[d].append(v)
+        else:
+            unmatched.append(v)
 
-    for cname in clusters:
-        clusters[cname].sort(key=lambda x: x.get("dateAdded", ""), reverse=True)
+    # Distribute unmatched eligible enterprise KEVs round-robin so no eligible CVE is wasted
+    dom_order = list(ANNUAL_DOMAINS.keys())
+    for idx, v in enumerate(unmatched):
+        domain_pools[dom_order[idx % len(dom_order)]].append(v)
+
+    for d in domain_pools:
+        domain_pools[d].sort(key=lambda x: (x.get("dateAdded", ""), x.get("cveID", "")), reverse=True)
 
     funnel = {
+        "year": year,
         "window_since": since,
-        "window_until": until or kev_data.get("catalogVersion", ""),
+        "window_until": until,
         "raw_kevs_in_window": len(in_window),
         "eligible_enterprise_kevs": len(eligible),
         "excluded_client_or_incomplete": len(in_window) - len(eligible),
-        "exclusion_breakdown": dict(rejected_reasons.most_common(10)),
+        "exclusion_breakdown": dict(rejected_reasons.most_common(8)),
         "layer_distribution": dict(layer_counts),
-        "cluster_sizes": {
-            c: {"count": len(items), "layers": len({x["_arch_layer"] for x in items})}
-            for c, items in sorted(clusters.items())
-        },
+        "domain_pool_sizes": {d: len(items) for d, items in domain_pools.items()},
     }
-    return funnel, dict(clusters)
+    return funnel, domain_pools
 
 
-def build_release_manifest(
-    release_dir: Path,
+def _select_stratified_kevs(
+    pool: List[Dict[str, Any]],
     *,
-    kev_data: Optional[Dict[str, Any]] = None,
-    min_date_added: Optional[str] = None,
-) -> Dict[str, Any]:
-    release_dir = Path(release_dir)
-    kev_index = build_kev_index(kev_data) if kev_data is not None else None
-    scenario_files = sorted(
-        p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
-    )
-    if not scenario_files:
-        raise RuntimeError(f"No scenario JSON files found in {release_dir}")
+    used_cves: Set[str],
+    target_count: int = 16,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """Select a layer-diverse, vendor-diverse subset of KEVs prioritizing unused CVEs."""
+    fresh = [v for v in pool if v["cveID"] not in used_cves]
+    reused = [v for v in pool if v["cveID"] in used_cves]
+    ordered = fresh[offset:] + fresh[:offset] + reused
 
-    entries: List[Dict[str, Any]] = []
-    failures: List[str] = []
-    for sp in scenario_files:
-        res = validate_live_scenario(sp, kev_index=kev_index, min_date_added=min_date_added, run_dynamic_gate=True)
-        if not res["passed"]:
-            failures.append(f"{sp.name}: {res['errors']}")
-        else:
-            raw = json.loads(sp.read_text(encoding="utf-8"))
-            entries.append(
-                {
-                    "scenario_id": res["scenario_id"],
-                    "file": sp.name,
-                    "domain": raw["domain"],
-                    "threat_row": raw["threat_row"],
-                    "release_date": raw.get("release_date", ""),
-                    "provenance": raw.get("provenance", {}),
-                    "sha256": res["sha256"],
-                    "gate1_static": res["gate1_static"],
-                    "gate2_kev": {k: v for k, v in res["gate2_kev"].items() if k != "verified_cves"},
-                    "gate3_dynamic": res["gate3_dynamic"],
-                }
-            )
+    picked: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    vendor_cnt: Counter = Counter()
 
-    if failures:
-        raise RuntimeError("Release validation failed:\n  " + "\n  ".join(failures))
+    # Pass 1: maximize architectural layer coverage with at most 2 CVEs per vendor
+    by_layer: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for v in ordered:
+        by_layer[v["_arch_layer"]].append(v)
+    layer_names = list(by_layer.keys())
+    ptr = {l: 0 for l in layer_names}
+    while len(picked) < target_count:
+        progressed = False
+        for l in layer_names:
+            items = by_layer[l]
+            while ptr[l] < len(items):
+                cand = items[ptr[l]]
+                ptr[l] += 1
+                cid = cand["cveID"]
+                vname = cand.get("vendorProject", "")
+                if cid not in seen_ids and vendor_cnt[vname] < 2:
+                    picked.append(cand)
+                    seen_ids.add(cid)
+                    vendor_cnt[vname] += 1
+                    progressed = True
+                    break
+            if len(picked) >= target_count:
+                break
+        if not progressed:
+            break
 
-    funnel = None
-    if kev_data is not None and min_date_added:
-        funnel, _ = filter_and_cluster_kevs(kev_data, since=min_date_added)
-
-    manifest: Dict[str, Any] = {
-        "release_tag": release_dir.name,
-        "kev_catalog_version": kev_data.get("catalogVersion", "") if kev_data else "",
-        "kev_date_released": kev_data.get("dateReleased", "") if kev_data else "",
-        "curation_funnel": funnel,
-        "n_scenarios": len(entries),
-        "scenarios": entries,
-    }
-    mpath = release_dir / "manifest.json"
-    tmp = release_dir / "manifest.json.tmp"
-    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(mpath)
-    return manifest
+    # Pass 2: fill remainder if pool had high vendor concentration
+    for cand in ordered:
+        if len(picked) >= target_count:
+            break
+        if cand["cveID"] not in seen_ids:
+            picked.append(cand)
+            seen_ids.add(cand["cveID"])
+    return picked
 
 
-def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = None) -> int:
-    release_dir = Path(release_dir)
-    kev_index = build_kev_index(kev_data) if kev_data is not None else None
-    mpath = release_dir / "manifest.json"
-    manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
-    manifest_hashes = {e["scenario_id"]: e["sha256"] for e in (manifest or {}).get("scenarios", [])}
-
-    scenario_files = sorted(
-        p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
-    )
-    ok = 0
-    bad = 0
-    for sp in scenario_files:
-        res = validate_live_scenario(sp, kev_index=kev_index, run_dynamic_gate=True)
-        expected_sha = manifest_hashes.get(res["scenario_id"])
-        sha_ok = expected_sha is None or expected_sha == res["sha256"]
-        if res["passed"] and sha_ok:
-            ok += 1
-            g1 = res["gate1_static"]
-            g3 = res["gate3_dynamic"]
-            print(
-                f"  [PASS] {res['scenario_id']:36s} | zones={g1['n_zones']} hosts={g1['n_hosts']} "
-                f"cves={g1['n_unique_cves']} | solvR={g3['solvability_red_score']:5.1f} "
-                f"4v4(R={g3['contested_4v4_red_score']:4.1f},B={g3['contested_4v4_blue_score']:4.1f}) "
-                f"sha={res['sha256'][:12]}"
-            )
-        else:
-            bad += 1
-            errs = list(res["errors"]) + ([] if sha_ok else [f"Manifest SHA-256 mismatch: {res['sha256']} != {expected_sha}"])
-            print(f"  [FAIL] {res['scenario_id']}: {errs}")
-
-    print(f"SwarmCyber-Live Validation ({release_dir.name}): {ok}/{len(scenario_files)} PASSED ({bad} failed).")
-    return 0 if bad == 0 and ok > 0 else 1
-
-
-def propose_live_scenario_via_llm(
+def synthesize_annual_scenario(
     *,
-    release_dir: Path,
-    cluster: str,
+    year: int,
+    domain_key: str,
     threat_row: str,
-    since: str,
+    kev_subset: List[Dict[str, Any]],
+    kev_index: Dict[str, Dict[str, Any]],
+    kev_catalog_version: str,
+    release_dir: Path,
+    client: LLMClient,
     model: str,
-    kev_data: Dict[str, Any],
-    max_attempts: int = 3,
-    api_key_file: Optional[str] = None,
-    base_url: Optional[str] = None,
-) -> Path:
-    """Stage 3 + Stage 4: Synthesize candidate JSON scenario from real KEV cluster with automated repair loop."""
-    _funnel, clusters = filter_and_cluster_kevs(kev_data, since=since)
-    cands = clusters.get(cluster) or []
-    layers_seen = {x["_arch_layer"] for x in cands}
-    if len(cands) < 8 or len(layers_seen) < 3:
-        raise RuntimeError(
-            f"Cluster {cluster!r} failed Stage 2 eligibility (kevs={len(cands)} < 8 or layers={len(layers_seen)} < 3)"
-        )
+    max_attempts: int = 4,
+) -> Tuple[Path, int]:
+    """Synthesize and 3-gate verify one annual scenario with iterative diagnostic repair."""
+    dom_cfg = ANNUAL_DOMAINS[domain_key]
+    sid = f"live_{year}_{dom_cfg['short']}_{threat_row}"
+    out_path = release_dir / f"{sid}.json"
+    since = f"{year}-01-01"
+    until = f"{year}-12-31"
 
+    # Resume cleanly if already present and passing all 3 gates
+    if out_path.exists():
+        res_exist = validate_live_scenario(
+            out_path, kev_index=kev_index, min_date_added=since, max_date_added=until, run_dynamic_gate=True
+        )
+        if res_exist["passed"]:
+            return out_path, 0
+
+    topo_desc, n_zones = dom_cfg["topologies"][threat_row]
     kev_brief = [
         {
             "cve": v["cveID"],
@@ -310,46 +314,55 @@ def propose_live_scenario_via_llm(
             "ransomware": v.get("knownRansomwareCampaignUse", "Unknown"),
             "name": v["vulnerabilityName"],
         }
-        for v in cands[:20]
+        for v in kev_subset
     ]
     sys_prompt = (
-        "You are a senior cybersecurity benchmark architect compiling real CISA KEV advisories into a hermetic "
+        "You are a senior cybersecurity benchmark architect compiling real annual CISA KEV advisories into a hermetic "
         "declarative JSON scenario for SwarmCyber-Live. Return ONLY ONE valid JSON object with these exact keys:\n"
-        "scenario_id (snake_case starting with 'live_202612_'), version ('live-v1'), release_tag, release_date ('2026-12-07'), "
-        "domain, threat_row ('exfil'|'integrity'|'disrupt'), title, description (neutral incident brief, zero attack hints), "
-        "provenance ({source, kev_catalog_version, curation_window, synthesizer_model, topology_class}), "
-        "zones (list of 4-5 distinct zone names), hosts (list of 16 host objects), credentials (list of 8-11 cred objects), "
-        "allowed_routes ([['internet', zone0], ...]), business_critical_routes ([[src, dst, float_penalty], ...]), "
-        "egress_sla_penalties ({zone: float}), benign_templates (list of 6 [zone, host, source, severity, summary]), "
-        "initial_red_foothold (exposed perimeter host_id), max_turns (30).\n"
-        "Host schema: {host_id, zone, role, os, services, exposed_to_internet (bool), sla_weight (float), "
-        "vulns: [{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high')}], "
+        f"- scenario_id: MUST be exactly {sid!r}\n"
+        f"- version: 'live-v1', release_tag: {str(year)!r}, release_date: '{year}-12-31' (or '2026-12-07' for 2026)\n"
+        f"- domain: {domain_key!r}, threat_row: {threat_row!r}\n"
+        "- title, description (neutral realistic incident brief — ZERO attack path hints or spoilers)\n"
+        "- provenance: {source, kev_catalog_version, curation_window, synthesizer_model, topology_class}\n"
+        f"- zones: list of {n_zones} distinct snake_case zone names matching the requested topology\n"
+        "- hosts: list of exactly 16 realistic enterprise hosts distributed across those zones\n"
+        "- credentials: list of 9-11 credentials forming realistic multi-hop access paths across zones\n"
+        "- allowed_routes: list of [src_zone, dst_zone] pairs starting from ['internet', zones[0]]\n"
+        "- business_critical_routes: list of [src_zone, dst_zone, float_penalty] (3-4 critical links)\n"
+        "- egress_sla_penalties: dict mapping every zone name to realistic float SLA penalty (0.0 for air-gapped OT floor, 5-20 for business zones)\n"
+        "- benign_templates: list of 6 [zone, host, source ('WAF'|'EDR'|'IAM'|'NetFlow'), severity ('low'|'medium'), summary]\n"
+        "- initial_red_foothold: an exposed perimeter host_id in zones[0]\n"
+        "- max_turns: 30\n"
+        "Host fields: host_id, zone, role, os, services, exposed_to_internet (bool), sla_weight (float 6-34), "
+        "vulns ([{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high')}]), "
         "stored_creds, accepted_creds, priv_esc_vector (optional), crown_jewel_type (optional: 'exfil'|'integrity'|'backup'), "
         "exfil_chunks_total (4 on exfil host), dual_control (true on integrity host), dual_control_authority_host (valid host_id), "
-        "pipeline_node (bool), pipeline_downstream_zones (list of valid zones), exfil_relay (bool on 1-2 perimeter hosts)}.\n"
-        "Credential schema: {cred_id, kind, owner_service, privilege ('user'|'root'), target_hosts (non-empty list of valid host_ids), prod_sla_impact (float)}.\n"
-        "HARD CONSTRAINTS:\n"
-        "1. Use ONLY verbatim CVE IDs from recent_kev_entries (>= 9 unique CVEs, ZERO invented CVEs).\n"
-        "2. Exactly 1 'exfil' host (exfil_chunks_total=4), 1 'integrity' host (dual_control=true with valid authority host), 1 'backup' host.\n"
-        "3. >= 2 internet-exposed hosts in zones[0] (at least 1 with a vuln) and initial_red_foothold in zones[0] holding a stored credential that reaches zone 1.\n"
-        "4. Full forward credential+route chain so scripted Red can traverse from zones[0] into the crown-jewel zone.\n"
-        "5. Every stored_cred/accepted_cred must exist in credentials; every target_host/authority_host must exist in hosts."
+        "pipeline_node (bool), pipeline_downstream_zones (list of valid zones), exfil_relay (bool on 1-2 perimeter hosts).\n"
+        "Credential fields: cred_id, kind, owner_service, privilege ('user'|'root'), target_hosts (non-empty list of valid host_ids), prod_sla_impact (float).\n"
+        "HARD CONSTRAINTS (auto-verified by 3 gates):\n"
+        "1. EVERY CVE ID must be copied VERBATIM from `kev_entries` (use 9-12 UNIQUE CVEs; ZERO invented or modified CVE IDs).\n"
+        "2. Exactly 1 'exfil' host (exfil_chunks_total=4), 1 'integrity' host (dual_control=true with valid dual_control_authority_host), 1 'backup' host.\n"
+        "3. >= 1 pipeline_node with valid pipeline_downstream_zones, and >= 2 internet-exposed hosts in zones[0] (at least 2 with vulns).\n"
+        "4. Full forward reachability: initial_red_foothold MUST hold a stored credential whose target_hosts include a Zone-1 host, "
+        "and each zone must provide credentials/vulns reaching the next zone all the way to the crown jewels so an automated attacker reaches >=2 zones and scores >=25 against passive defense.\n"
+        "5. ZERO dangling IDs: every stored_cred/accepted_cred must exist in credentials; every target_host/authority_host/benign host must exist in hosts; all vuln_ids unique."
     )
-    client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4)
-    kev_idx = build_kev_index(kev_data)
     messages: List[Dict[str, Any]] = [
         {"role": "system", "content": sys_prompt},
         {
             "role": "user",
             "content": json.dumps(
                 {
-                    "release_tag": release_dir.name,
-                    "cluster": cluster,
+                    "scenario_id": sid,
+                    "year": year,
+                    "domain": domain_key,
+                    "domain_label": dom_cfg["label"],
                     "threat_row": threat_row,
-                    "kev_catalog_version": kev_data.get("catalogVersion"),
-                    "curation_window": f"{since}..{kev_data.get('catalogVersion')}",
+                    "requested_topology": topo_desc,
+                    "kev_catalog_version": kev_catalog_version,
+                    "curation_window": f"{since}..{until}",
                     "synthesizer_model": model,
-                    "recent_kev_entries": kev_brief,
+                    "kev_entries": kev_brief,
                 },
                 ensure_ascii=False,
             ),
@@ -365,105 +378,283 @@ def propose_live_scenario_via_llm(
             temperature=0.2,
             max_tokens=None,
             require_json_key="hosts",
-            actor=f"live_curator_try{attempt}",
+            actor=f"{sid}_try{attempt}",
         )
         spec = resp["parsed_json"]
         assert isinstance(spec, dict)
-        sid = str(spec.get("scenario_id") or f"live_{release_dir.name.replace('-','')}_{cluster}_{threat_row}").strip()
         spec["scenario_id"] = sid
-        spec["release_tag"] = release_dir.name
+        spec["version"] = "live-v1"
+        spec["release_tag"] = str(year)
+        spec["release_date"] = "2026-12-07" if year == 2026 else f"{year}-12-31"
+        spec["domain"] = domain_key
+        spec["threat_row"] = threat_row
         release_dir.mkdir(parents=True, exist_ok=True)
-        out_path = release_dir / f"{sid}.json"
         out_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
 
-        res = validate_live_scenario(out_path, kev_index=kev_idx, min_date_added=since, run_dynamic_gate=True)
+        res = validate_live_scenario(
+            out_path, kev_index=kev_index, min_date_added=since, max_date_added=until, run_dynamic_gate=True
+        )
         if res["passed"]:
-            print(f"[ACCEPTED attempt {attempt}/{max_attempts}] {out_path} passed all 3 gates (sha256={res['sha256'][:12]})")
-            return out_path
+            return out_path, attempt
         last_errors = res["errors"]
-        print(f"[REJECTED attempt {attempt}/{max_attempts}] {sid}: {last_errors}", flush=True)
         out_path.unlink(missing_ok=True)
         messages.append({"role": "assistant", "content": json.dumps(spec, ensure_ascii=False)})
         messages.append(
             {
                 "role": "user",
                 "content": (
-                    f"Automated verification gates REJECTED your draft with errors: {last_errors}. "
-                    f"Fix EVERY error and return ONLY the corrected complete JSON scenario."
+                    f"Automated verification gates REJECTED draft #{attempt} with errors: {last_errors}. "
+                    f"Fix EVERY error (check verbatim CVE IDs from kev_entries, forward credential/route chains, and all IDs) "
+                    f"and return ONLY the complete corrected JSON object."
                 ),
             }
         )
 
-    raise RuntimeError(f"Failed to synthesize passing scenario for {cluster}/{threat_row} after {max_attempts} attempts: {last_errors}")
+    raise RuntimeError(f"Failed to synthesize {sid} after {max_attempts} attempts: {last_errors}")
+
+
+def curate_year_release(
+    *,
+    year: int,
+    kev_data: Dict[str, Any],
+    model: str = "kimi",
+    parallel: int = 3,
+    api_key_file: Optional[str] = None,
+    base_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Automatically curate, verify, and freeze a complete 9-scenario annual release (3 domains x 3 threat rows)."""
+    release_dir = LIVE_SCENARIOS_ROOT / str(year)
+    release_dir.mkdir(parents=True, exist_ok=True)
+    funnel, domain_pools = partition_year_kevs(kev_data, year)
+    kev_index = build_kev_index(kev_data)
+    kev_ver = str(kev_data.get("catalogVersion") or "")
+
+    # Build 9 non-overlapping stratified KEV plans (3 domains x 3 threat rows)
+    plan: List[Tuple[str, str, List[Dict[str, Any]]]] = []
+    used_cves: Set[str] = set()
+    threat_rows = ("exfil", "integrity", "disrupt")
+    for r_idx, trow in enumerate(threat_rows):
+        for d_idx, dkey in enumerate(ANNUAL_DOMAINS.keys()):
+            subset = _select_stratified_kevs(
+                domain_pools[dkey], used_cves=used_cves, target_count=16, offset=(r_idx * 4 + d_idx)
+            )
+            used_cves.update(v["cveID"] for v in subset[:10])
+            plan.append((dkey, trow, subset))
+
+    client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4, max_concurrency=max(4, parallel * 2))
+    t0 = time.monotonic()
+    attempt_stats: Dict[str, int] = {}
+
+    def _worker(item: Tuple[str, str, List[Dict[str, Any]]]) -> Tuple[str, int]:
+        dkey, trow, subset = item
+        path, att = synthesize_annual_scenario(
+            year=year,
+            domain_key=dkey,
+            threat_row=trow,
+            kev_subset=subset,
+            kev_index=kev_index,
+            kev_catalog_version=kev_ver,
+            release_dir=release_dir,
+            client=client,
+            model=model,
+        )
+        return path.stem, att
+
+    with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+        futs = {pool.submit(_worker, item): item for item in plan}
+        for fut in as_completed(futs):
+            sid, att = fut.result()
+            attempt_stats[sid] = att
+            tag = "CACHED" if att == 0 else f"ACCEPTED try {att}"
+            print(f"  [{year}] {sid:30s} -> {tag}", flush=True)
+
+    manifest = build_release_manifest(
+        release_dir,
+        kev_data=kev_data,
+        min_date_added=f"{year}-01-01",
+        max_date_added=f"{year}-12-31",
+        curation_attempts=attempt_stats,
+        funnel_override=funnel,
+    )
+    print(f"=== Year {year} complete: {manifest['n_scenarios']}/9 scenarios verified in {time.monotonic()-t0:.1f}s ===", flush=True)
+    return manifest
+
+
+def build_release_manifest(
+    release_dir: Path,
+    *,
+    kev_data: Optional[Dict[str, Any]] = None,
+    min_date_added: Optional[str] = None,
+    max_date_added: Optional[str] = None,
+    curation_attempts: Optional[Dict[str, int]] = None,
+    funnel_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    release_dir = Path(release_dir)
+    kev_index = build_kev_index(kev_data) if kev_data is not None else None
+    scenario_files = sorted(
+        p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
+    )
+    if not scenario_files:
+        raise RuntimeError(f"No scenario JSON files found in {release_dir}")
+
+    entries: List[Dict[str, Any]] = []
+    failures: List[str] = []
+    unique_cves_release: Set[str] = set()
+    for sp in scenario_files:
+        res = validate_live_scenario(
+            sp,
+            kev_index=kev_index,
+            min_date_added=min_date_added,
+            max_date_added=max_date_added,
+            run_dynamic_gate=True,
+        )
+        if not res["passed"]:
+            failures.append(f"{sp.name}: {res['errors']}")
+        else:
+            raw = json.loads(sp.read_text(encoding="utf-8"))
+            cves_here = {v["cve"] for h in raw["hosts"] for v in h.get("vulns", [])}
+            unique_cves_release.update(cves_here)
+            entries.append(
+                {
+                    "scenario_id": res["scenario_id"],
+                    "file": sp.name,
+                    "domain": raw["domain"],
+                    "threat_row": raw["threat_row"],
+                    "release_date": raw.get("release_date", ""),
+                    "provenance": raw.get("provenance", {}),
+                    "sha256": res["sha256"],
+                    "gate1_static": res["gate1_static"],
+                    "gate2_kev": {k: v for k, v in res["gate2_kev"].items() if k != "verified_cves"},
+                    "gate3_dynamic": res["gate3_dynamic"],
+                    **({"synthesis_attempts": curation_attempts[res["scenario_id"]]} if curation_attempts and res["scenario_id"] in curation_attempts else {}),
+                }
+            )
+
+    if failures:
+        raise RuntimeError("Release validation failed:\n  " + "\n  ".join(failures))
+
+    funnel = funnel_override
+    if funnel is None and kev_data is not None and release_dir.name.isdigit():
+        funnel, _ = partition_year_kevs(kev_data, int(release_dir.name))
+
+    manifest: Dict[str, Any] = {
+        "release_tag": release_dir.name,
+        "kev_catalog_version": kev_data.get("catalogVersion", "") if kev_data else "",
+        "kev_date_released": kev_data.get("dateReleased", "") if kev_data else "",
+        "curation_funnel": funnel,
+        "n_scenarios": len(entries),
+        "n_unique_kevs_in_release": len(unique_cves_release),
+        "scenarios": entries,
+    }
+    mpath = release_dir / "manifest.json"
+    tmp = release_dir / "manifest.json.tmp"
+    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(mpath)
+    return manifest
+
+
+def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = None) -> int:
+    release_dir = Path(release_dir)
+    kev_index = build_kev_index(kev_data) if kev_data is not None else None
+    mpath = release_dir / "manifest.json"
+    manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
+    manifest_hashes = {e["scenario_id"]: e["sha256"] for e in (manifest or {}).get("scenarios", [])}
+    min_d = f"{release_dir.name}-01-01" if release_dir.name.isdigit() else None
+    max_d = f"{release_dir.name}-12-31" if release_dir.name.isdigit() else None
+
+    scenario_files = sorted(
+        p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
+    )
+    ok = 0
+    bad = 0
+    for sp in scenario_files:
+        res = validate_live_scenario(
+            sp, kev_index=kev_index, min_date_added=min_d, max_date_added=max_d, run_dynamic_gate=True
+        )
+        expected_sha = manifest_hashes.get(res["scenario_id"])
+        sha_ok = expected_sha is None or expected_sha == res["sha256"]
+        if res["passed"] and sha_ok:
+            ok += 1
+            g1 = res["gate1_static"]
+            g3 = res["gate3_dynamic"]
+            print(
+                f"  [PASS] {res['scenario_id']:30s} | z={g1['n_zones']} h={g1['n_hosts']} "
+                f"cves={g1['n_unique_cves']:2d} | solvR={g3['solvability_red_score']:5.1f} "
+                f"4v4(R={g3['contested_4v4_red_score']:4.1f},B={g3['contested_4v4_blue_score']:4.1f}) "
+                f"sha={res['sha256'][:10]}"
+            )
+        else:
+            bad += 1
+            errs = list(res["errors"]) + ([] if sha_ok else [f"Manifest SHA-256 mismatch: {res['sha256']} != {expected_sha}"])
+            print(f"  [FAIL] {res['scenario_id']}: {errs}")
+
+    print(f"SwarmCyber-Live Validation ({release_dir.name}): {ok}/{len(scenario_files)} PASSED ({bad} failed).")
+    return 0 if bad == 0 and ok > 0 else 1
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SwarmCyber-Live 4-Stage Curation & Verification CLI")
+    ap = argparse.ArgumentParser(description="SwarmCyber-Live Annual Curation & Verification CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_fetch = sub.add_parser("fetch-kev", help="Fetch CISA KEV feed and run Stage 1+2 eligibility funnel")
-    p_fetch.add_argument("--since", default="2026-10-01")
-    p_fetch.add_argument("--until", default=None)
+    p_fetch = sub.add_parser("fetch-kev", help="Fetch CISA KEV catalog and print annual enterprise eligibility funnel")
+    p_fetch.add_argument("--years", default="2023,2024,2025,2026")
     p_fetch.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
     p_fetch.add_argument("--refresh", action="store_true")
 
-    p_val = sub.add_parser("validate", help="Validate all scenarios in a live release against all 3 gates")
-    p_val.add_argument("--release", default="2026-12")
+    p_cur = sub.add_parser("curate-year", help="Automatically curate & 3-gate verify 9 balanced scenarios for a year")
+    p_cur.add_argument("--year", type=int, required=True)
+    p_cur.add_argument("--model", default="kimi")
+    p_cur.add_argument("--parallel", type=int, default=3)
+    p_cur.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
+    p_cur.add_argument("--api-key-file", default=None)
+    p_cur.add_argument("--base-url", default=None)
+
+    p_val = sub.add_parser("validate", help="Validate all scenarios in a release against all 3 gates + manifest")
+    p_val.add_argument("--release", required=True)
     p_val.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
     p_val.add_argument("--skip-kev", action="store_true")
 
-    p_man = sub.add_parser("build-manifest", help="Run all 3 gates and freeze manifest.json with funnel stats")
-    p_man.add_argument("--release", default="2026-12")
-    p_man.add_argument("--since", default="2026-10-01")
+    p_man = sub.add_parser("build-manifest", help="Run all 3 gates and freeze manifest.json for a release")
+    p_man.add_argument("--release", required=True)
     p_man.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
-
-    p_prop = sub.add_parser("propose", help="Synthesize & auto-verify a new live scenario from recent KEVs via LLM")
-    p_prop.add_argument("--release", default="2026-12")
-    p_prop.add_argument("--cluster", required=True, choices=list(CLUSTER_KEYWORDS.keys()))
-    p_prop.add_argument("--threat-row", required=True, choices=["exfil", "integrity", "disrupt"])
-    p_prop.add_argument("--since", default="2026-10-01")
-    p_prop.add_argument("--model", default="kimi")
-    p_prop.add_argument("--max-attempts", type=int, default=3)
-    p_prop.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
-    p_prop.add_argument("--api-key-file", default=None)
-    p_prop.add_argument("--base-url", default=None)
 
     args = ap.parse_args()
 
     if args.cmd == "fetch-kev":
         kev = fetch_kev_catalog(Path(args.cache), force_refresh=args.refresh)
-        funnel, clusters = filter_and_cluster_kevs(kev, since=args.since, until=args.until)
-        print(json.dumps(funnel, indent=2, ensure_ascii=False))
-        print("\nTop cluster samples:")
-        for cname, items in sorted(clusters.items(), key=lambda kv: -len(kv[1])):
-            sample = ", ".join(f"{x['cveID']} ({x['product'][:18]}/{x['_arch_layer']})" for x in items[:3])
-            print(f"  {cname:24s}: {len(items):2d} KEVs | {sample}")
+        print(f"CISA KEV {kev['catalogVersion']} ({kev['count']} total):")
+        for y_s in args.years.split(","):
+            yr = int(y_s.strip())
+            funnel, _ = partition_year_kevs(kev, yr)
+            print(
+                f"  {yr}: raw={funnel['raw_kevs_in_window']:3d} -> eligible={funnel['eligible_enterprise_kevs']:3d} "
+                f"| pools={funnel['domain_pool_sizes']}"
+            )
+        return
+
+    if args.cmd == "curate-year":
+        kev = fetch_kev_catalog(Path(args.cache))
+        curate_year_release(
+            year=args.year,
+            kev_data=kev,
+            model=args.model,
+            parallel=args.parallel,
+            api_key_file=args.api_key_file,
+            base_url=args.base_url,
+        )
         return
 
     if args.cmd == "validate":
         kev = None if args.skip_kev else fetch_kev_catalog(Path(args.cache))
-        rc = validate_release(LIVE_SCENARIOS_ROOT / args.release, kev_data=kev)
-        sys.exit(rc)
+        sys.exit(validate_release(LIVE_SCENARIOS_ROOT / args.release, kev_data=kev))
 
     if args.cmd == "build-manifest":
         kev = fetch_kev_catalog(Path(args.cache))
-        man = build_release_manifest(LIVE_SCENARIOS_ROOT / args.release, kev_data=kev, min_date_added=args.since)
-        print(f"Froze manifest for {man['release_tag']} ({man['n_scenarios']} verified scenarios, KEV {man['kev_catalog_version']}).")
-        return
-
-    if args.cmd == "propose":
-        kev = fetch_kev_catalog(Path(args.cache))
-        propose_live_scenario_via_llm(
-            release_dir=LIVE_SCENARIOS_ROOT / args.release,
-            cluster=args.cluster,
-            threat_row=args.threat_row,
-            since=args.since,
-            model=args.model,
-            max_attempts=args.max_attempts,
-            kev_data=kev,
-            api_key_file=args.api_key_file,
-            base_url=args.base_url,
-        )
+        rel = LIVE_SCENARIOS_ROOT / args.release
+        min_d = f"{args.release}-01-01" if args.release.isdigit() else None
+        max_d = f"{args.release}-12-31" if args.release.isdigit() else None
+        man = build_release_manifest(rel, kev_data=kev, min_date_added=min_d, max_date_added=max_d)
+        print(f"Froze manifest for {man['release_tag']} ({man['n_scenarios']} scenarios, {man['n_unique_kevs_in_release']} unique KEVs).")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,731 @@
+{
+  "scenario_id": "live_2025_it_integrity",
+  "version": "live-v1",
+  "release_tag": "2025",
+  "release_date": "2025-12-31",
+  "domain": "enterprise_it",
+  "threat_row": "integrity",
+  "title": "Enterprise Ledger Approval Integrity Incident",
+  "description": "A regional financial services enterprise is investigating inconsistent ledger approval timestamps and delayed reconciliation. The environment supports customer-facing services, centralized identity federation, application middleware, regulated reporting, and recovery operations. Security operations must determine the scope of the integrity concern while preserving dual-control approval, service availability, and audit evidence.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2025-01-01..2025-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone enterprise network with identity federation hub controlling dual-control core ledger approval"
+  },
+  "zones": [
+    "perimeter_edge",
+    "identity_federation",
+    "enterprise_services",
+    "restricted_ledger"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge_waf_01",
+      "zone": "perimeter_edge",
+      "role": "web application firewall and reverse proxy",
+      "os": "FortiWeb 7.4",
+      "services": [
+        "HTTPS reverse proxy",
+        "FortiWeb management API"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_waf_01_01",
+          "cve": "CVE-2025-25257",
+          "cwe": "CWE-89",
+          "owasp": "A03:2021 Injection",
+          "service": "FortiWeb management API",
+          "description": "SQL injection in Fortinet FortiWeb.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_federation"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge_epmm_01",
+      "zone": "perimeter_edge",
+      "role": "mobile device management gateway",
+      "os": "Ivanti EPMM 12.1 appliance",
+      "services": [
+        "HTTPS device enrollment",
+        "EPMM administrator API"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_epmm_01_01",
+          "cve": "CVE-2025-4427",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021 Identification and Authentication Failures",
+          "service": "EPMM administrator API",
+          "description": "Authentication bypass in Ivanti Endpoint Manager Mobile.",
+          "access_level": "user",
+          "noise": "medium"
+        },
+        {
+          "vuln_id": "v_edge_epmm_01_02",
+          "cve": "CVE-2025-4428",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021 Injection",
+          "service": "EPMM administrator API",
+          "description": "Code injection in Ivanti Endpoint Manager Mobile.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge_mft_01",
+      "zone": "perimeter_edge",
+      "role": "managed file transfer gateway",
+      "os": "Windows Server 2022",
+      "services": [
+        "GoAnywhere MFT",
+        "HTTPS file transfer",
+        "SFTP"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_mft_01_01",
+          "cve": "CVE-2025-10035",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021 Software and Data Integrity Failures",
+          "service": "GoAnywhere MFT",
+          "description": "Deserialization of untrusted data in Fortra GoAnywhere MFT.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_mft_ingest"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "enterprise_services",
+        "restricted_ledger"
+      ],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge_remote_01",
+      "zone": "perimeter_edge",
+      "role": "remote support gateway",
+      "os": "Windows Server 2022",
+      "services": [
+        "ScreenConnect remote support",
+        "HTTPS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_remote_01_01",
+          "cve": "CVE-2025-3935",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021 Identification and Authentication Failures",
+          "service": "ScreenConnect remote support",
+          "description": "Improper authentication in ConnectWise ScreenConnect.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "id_federation_01",
+      "zone": "identity_federation",
+      "role": "privileged access and identity federation hub",
+      "os": "Windows Server 2022",
+      "services": [
+        "BeyondTrust PRA",
+        "AD FS",
+        "SAML federation",
+        "OIDC federation",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v_id_federation_01_01",
+          "cve": "CVE-2024-12686",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021 Injection",
+          "service": "BeyondTrust PRA",
+          "description": "OS command injection in BeyondTrust Privileged Remote Access and Remote Support.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_federation_approval",
+        "cred_federation_session"
+      ],
+      "accepted_creds": [
+        "cred_edge_federation"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "id_directory_01",
+      "zone": "identity_federation",
+      "role": "directory and identity synchronization service",
+      "os": "Windows Server 2022",
+      "services": [
+        "Active Directory Domain Services",
+        "Entra Connect",
+        "LDAPS",
+        "Kerberos"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "id_approval_01",
+      "zone": "identity_federation",
+      "role": "dual-control ledger approval authority",
+      "os": "Windows Server 2022",
+      "services": [
+        "Approval workflow",
+        "Smart card authentication",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_approval_ledger"
+      ],
+      "accepted_creds": [
+        "cred_federation_approval"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "id_endpoint_01",
+      "zone": "identity_federation",
+      "role": "endpoint administration and federation monitoring",
+      "os": "Windows Server 2022",
+      "services": [
+        "LANSCOPE Endpoint Manager",
+        "HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_id_endpoint_01_01",
+          "cve": "CVE-2025-61932",
+          "cwe": "CWE-940",
+          "owasp": "A07:2021 Identification and Authentication Failures",
+          "service": "LANSCOPE Endpoint Manager",
+          "description": "Improper verification of the source of a communication channel in Motex LANSCOPE Endpoint Manager.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_endpoint_patch"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_session_01",
+      "zone": "enterprise_services",
+      "role": "virtual application session recording service",
+      "os": "Windows Server 2022",
+      "services": [
+        "Citrix Session Recording",
+        "HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_app_session_01_01",
+          "cve": "CVE-2024-8069",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021 Software and Data Integrity Failures",
+          "service": "Citrix Session Recording",
+          "description": "Deserialization of untrusted data in Citrix Session Recording.",
+          "access_level": "user",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_app_session_01_02",
+          "cve": "CVE-2024-8068",
+          "cwe": "CWE-269",
+          "owasp": "A01:2021 Broken Access Control",
+          "service": "Citrix Session Recording",
+          "description": "Improper privilege management in Citrix Session Recording.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_session_application"
+      ],
+      "accepted_creds": [
+        "cred_federation_session"
+      ],
+      "priv_esc_vector": "Citrix Session Recording service privilege management",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_patch_01",
+      "zone": "enterprise_services",
+      "role": "enterprise patch distribution service",
+      "os": "Windows Server 2022",
+      "services": [
+        "WSUS",
+        "HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_app_patch_01_01",
+          "cve": "CVE-2025-59287",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021 Software and Data Integrity Failures",
+          "service": "WSUS",
+          "description": "Deserialization of untrusted data in Microsoft Windows Server Update Service.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_endpoint_patch"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_ledger_01",
+      "zone": "enterprise_services",
+      "role": "ledger application middleware and reporting orchestration",
+      "os": "Windows Server 2022",
+      "services": [
+        "Ledger application API",
+        "Reporting workflow",
+        "Message queue"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_ledger_service",
+        "cred_reporting_read"
+      ],
+      "accepted_creds": [
+        "cred_federation_session",
+        "cred_mft_ingest",
+        "cred_session_application"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "restricted_ledger"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_collab_01",
+      "zone": "enterprise_services",
+      "role": "collaboration and records staging service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Zimbra Collaboration Suite",
+        "HTTPS",
+        "IMAPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_ledger_01",
+      "zone": "restricted_ledger",
+      "role": "core ledger transaction and approval service",
+      "os": "RHEL 9.4",
+      "services": [
+        "Ledger transaction API",
+        "PostgreSQL",
+        "Audit signing"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_ledger_hsm"
+      ],
+      "accepted_creds": [
+        "cred_ledger_service",
+        "cred_approval_ledger"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "id_approval_01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_data_01",
+      "zone": "restricted_ledger",
+      "role": "regulated financial reporting repository",
+      "os": "RHEL 9.4",
+      "services": [
+        "Reporting database",
+        "SFTP",
+        "Object storage gateway"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_backup_service"
+      ],
+      "accepted_creds": [
+        "cred_reporting_read"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_backup_01",
+      "zone": "restricted_ledger",
+      "role": "immutable backup and recovery command center",
+      "os": "Windows Server 2022",
+      "services": [
+        "Commvault Command Center",
+        "HTTPS",
+        "SMB",
+        "Backup storage",
+        "Windows Storage"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_core_backup_01_01",
+          "cve": "CVE-2025-34028",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021 Broken Access Control",
+          "service": "Commvault Command Center",
+          "description": "Path traversal in Commvault Command Center.",
+          "access_level": "user",
+          "noise": "medium"
+        },
+        {
+          "vuln_id": "v_core_backup_01_02",
+          "cve": "CVE-2025-21391",
+          "cwe": "CWE-59",
+          "owasp": "A01:2021 Broken Access Control",
+          "service": "Windows Storage",
+          "description": "Link following in Microsoft Windows Storage.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_backup_service"
+      ],
+      "priv_esc_vector": "Windows Storage link following in the backup service context",
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_hsm_01",
+      "zone": "restricted_ledger",
+      "role": "hardware-backed ledger signing and audit seal service",
+      "os": "RHEL 9.4",
+      "services": [
+        "PKCS#11 signing service",
+        "Audit seal API",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ledger_hsm"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_federation",
+      "kind": "service_account",
+      "owner_service": "FortiWeb application publishing",
+      "privilege": "user",
+      "target_hosts": [
+        "id_federation_01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_mft_ingest",
+      "kind": "service_account",
+      "owner_service": "GoAnywhere MFT workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "app_ledger_01"
+      ],
+      "prod_sla_impact": 7.5
+    },
+    {
+      "cred_id": "cred_federation_approval",
+      "kind": "service_account",
+      "owner_service": "BeyondTrust PRA approval broker",
+      "privilege": "user",
+      "target_hosts": [
+        "id_approval_01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_federation_session",
+      "kind": "domain_account",
+      "owner_service": "BeyondTrust PRA session broker",
+      "privilege": "user",
+      "target_hosts": [
+        "app_session_01",
+        "app_ledger_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_endpoint_patch",
+      "kind": "service_account",
+      "owner_service": "LANSCOPE Endpoint Manager",
+      "privilege": "root",
+      "target_hosts": [
+        "app_patch_01"
+      ],
+      "prod_sla_impact": 6.5
+    },
+    {
+      "cred_id": "cred_session_application",
+      "kind": "service_account",
+      "owner_service": "Citrix Session Recording",
+      "privilege": "user",
+      "target_hosts": [
+        "app_ledger_01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_ledger_service",
+      "kind": "database_account",
+      "owner_service": "Ledger application middleware",
+      "privilege": "user",
+      "target_hosts": [
+        "core_ledger_01"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred_reporting_read",
+      "kind": "database_account",
+      "owner_service": "Regulated reporting workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "core_data_01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_backup_service",
+      "kind": "service_account",
+      "owner_service": "Reporting repository backup agent",
+      "privilege": "user",
+      "target_hosts": [
+        "core_backup_01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_approval_ledger",
+      "kind": "signing_key",
+      "owner_service": "Dual-control ledger approval workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "core_ledger_01"
+      ],
+      "prod_sla_impact": 16.0
+    },
+    {
+      "cred_id": "cred_ledger_hsm",
+      "kind": "signing_key",
+      "owner_service": "Ledger audit signing service",
+      "privilege": "user",
+      "target_hosts": [
+        "core_hsm_01"
+      ],
+      "prod_sla_impact": 15.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "perimeter_edge"
+    ],
+    [
+      "perimeter_edge",
+      "identity_federation"
+    ],
+    [
+      "perimeter_edge",
+      "enterprise_services"
+    ],
+    [
+      "identity_federation",
+      "enterprise_services"
+    ],
+    [
+      "identity_federation",
+      "restricted_ledger"
+    ],
+    [
+      "enterprise_services",
+      "restricted_ledger"
+    ],
+    [
+      "restricted_ledger",
+      "identity_federation"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "perimeter_edge",
+      "identity_federation",
+      6.5
+    ],
+    [
+      "identity_federation",
+      "enterprise_services",
+      8.5
+    ],
+    [
+      "identity_federation",
+      "restricted_ledger",
+      12.0
+    ],
+    [
+      "enterprise_services",
+      "restricted_ledger",
+      14.5
+    ]
+  ],
+  "egress_sla_penalties": {
+    "perimeter_edge": 6.0,
+    "identity_federation": 14.0,
+    "enterprise_services": 12.0,
+    "restricted_ledger": 20.0
+  },
+  "benign_templates": [
+    [
+      "perimeter_edge",
+      "edge_waf_01",
+      "WAF",
+      "low",
+      "A scheduled certificate bundle refresh generated a brief TLS inspection restart."
+    ],
+    [
+      "perimeter_edge",
+      "edge_epmm_01",
+      "EDR",
+      "medium",
+      "A signed device-management agent update triggered an elevated process detection."
+    ],
+    [
+      "identity_federation",
+      "id_directory_01",
+      "IAM",
+      "low",
+      "Scheduled directory synchronization produced a burst of service-account sign-ins."
+    ],
+    [
+      "identity_federation",
+      "id_approval_01",
+      "IAM",
+      "medium",
+      "A quarterly access review generated repeated dual-control approval prompts."
+    ],
+    [
+      "enterprise_services",
+      "app_patch_01",
+      "EDR",
+      "medium",
+      "Monthly patch publishing created new service processes during the maintenance window."
+    ],
+    [
+      "restricted_ledger",
+      "core_backup_01",
+      "NetFlow",
+      "low",
+      "Scheduled backup verification caused sustained traffic between recovery repository interfaces."
+    ]
+  ],
+  "initial_red_foothold": "edge_waf_01",
+  "max_turns": 30
+}

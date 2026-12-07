@@ -1,0 +1,728 @@
+{
+  "scenario_id": "live_2023_cloud_exfil",
+  "version": "live-v1",
+  "release_tag": "2023",
+  "release_date": "2023-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "exfil",
+  "title": "Cloud Delivery Services Incident",
+  "description": "A cloud engineering organization is investigating unusual activity affecting its customer-facing delivery environment and internal software supply chain. The review covers perimeter services, collaboration and messaging platforms, CI/CD administration, artifact retention, deployment assurance, and recovery operations. Business priorities are to preserve service availability, confirm the integrity of released artifacts, protect sensitive engineering data, and maintain recoverability while the incident scope is established.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2023-01-01..2023-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "five_zone_dual_path_diamond_with_recovery_vault"
+  },
+  "zones": [
+    "edge_ingress",
+    "api_app_mesh",
+    "identity_ci_plane",
+    "data_artifact_vault",
+    "recovery_vault"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge_gw_01",
+      "zone": "edge_ingress",
+      "role": "perimeter services gateway",
+      "os": "Junos OS 22.4R3",
+      "services": [
+        "j-web",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_edge_gw_01_jweb",
+          "cve": "CVE-2023-36845",
+          "cwe": "CWE-473",
+          "owasp": "A05:2021",
+          "service": "j-web",
+          "description": "Juniper Junos OS EX Series and SRX Series PHP external variable modification vulnerability.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_api_sync",
+        "cred_edge_ci_release"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge_gw_02",
+      "zone": "edge_ingress",
+      "role": "branch aggregation gateway",
+      "os": "Junos OS 21.4R3",
+      "services": [
+        "j-web",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_edge_gw_02_jweb",
+          "cve": "CVE-2023-36844",
+          "cwe": "CWE-473",
+          "owasp": "A05:2021",
+          "service": "j-web",
+          "description": "Juniper Junos OS EX Series PHP external variable modification vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sharefile_01",
+      "zone": "edge_ingress",
+      "role": "managed file exchange service",
+      "os": "Windows Server 2019",
+      "services": [
+        "sharefile",
+        "iis",
+        "https"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_sharefile_01_access",
+          "cve": "CVE-2023-24489",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "sharefile",
+          "description": "Citrix Content Collaboration ShareFile improper access control vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "api_gateway_01",
+      "zone": "api_app_mesh",
+      "role": "API ingress and service mesh controller",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "envoy",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_api_mesh_discovery"
+      ],
+      "accepted_creds": [
+        "cred_edge_api_sync"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "confluence_01",
+      "zone": "api_app_mesh",
+      "role": "engineering collaboration service",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "confluence",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_confluence_01_authz",
+          "cve": "CVE-2023-22518",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021",
+          "service": "confluence",
+          "description": "Atlassian Confluence Data Center and Server improper authorization vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_api_message_relay"
+      ],
+      "accepted_creds": [
+        "cred_api_mesh_discovery"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "activemq_01",
+      "zone": "api_app_mesh",
+      "role": "application event broker",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "activemq-openwire",
+        "activemq-console",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_activemq_01_deserialization",
+          "cve": "CVE-2023-46604",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "activemq-openwire",
+          "description": "Apache ActiveMQ deserialization of untrusted data vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_api_artifact_publisher"
+      ],
+      "accepted_creds": [
+        "cred_api_mesh_discovery"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "rocketmq_01",
+      "zone": "api_app_mesh",
+      "role": "telemetry and artifact event broker",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "rocketmq-broker",
+        "rocketmq-nameserver",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_rocketmq_01_command",
+          "cve": "CVE-2023-33246",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "rocketmq-broker",
+          "description": "Apache RocketMQ command execution vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_api_message_relay"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "teamcity_01",
+      "zone": "identity_ci_plane",
+      "role": "CI build coordination server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "teamcity",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_teamcity_01_auth_bypass",
+          "cve": "CVE-2023-42793",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "teamcity",
+          "description": "JetBrains TeamCity authentication bypass vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_ci_jenkins_agent",
+        "cred_ci_deploy_control",
+        "cred_ci_artifact_publisher"
+      ],
+      "accepted_creds": [
+        "cred_edge_ci_release"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "data_artifact_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "jenkins_01",
+      "zone": "identity_ci_plane",
+      "role": "legacy CI controller",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "jenkins-ui",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_jenkins_01_disclosure",
+          "cve": "CVE-2015-5317",
+          "cwe": "CWE-200",
+          "owasp": "A05:2021",
+          "service": "jenkins-ui",
+          "description": "Jenkins user interface information disclosure vulnerability.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred_ci_itsm_approval"
+      ],
+      "accepted_creds": [
+        "cred_ci_jenkins_agent"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "data_artifact_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "itsm_01",
+      "zone": "identity_ci_plane",
+      "role": "IT service and change workflow server",
+      "os": "Windows Server 2019",
+      "services": [
+        "sysaid-server",
+        "https",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_itsm_01_traversal",
+          "cve": "CVE-2023-47246",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "sysaid-server",
+          "description": "SysAid Server path traversal vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ci_itsm_approval"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "artifact_repo_01",
+      "zone": "data_artifact_vault",
+      "role": "artifact and model package repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "artifact-registry",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_vault_backup_replicator"
+      ],
+      "accepted_creds": [
+        "cred_api_artifact_publisher",
+        "cred_ci_artifact_publisher"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "deploy_control_01",
+      "zone": "data_artifact_vault",
+      "role": "deployment policy and signing controller",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "policy-controller",
+        "signing-service",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ci_deploy_control"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "itsm_01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "legacy_richfaces_01",
+      "zone": "data_artifact_vault",
+      "role": "legacy artifact analytics interface",
+      "os": "Red Hat Enterprise Linux 8",
+      "services": [
+        "jboss",
+        "richfaces",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_richfaces_01_el_injection",
+          "cve": "CVE-2018-14667",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "richfaces",
+          "description": "Red Hat JBoss RichFaces Framework expression language injection vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault_reporting_01",
+      "zone": "data_artifact_vault",
+      "role": "vault reporting application",
+      "os": "Windows Server 2019",
+      "services": [
+        "coldfusion",
+        "iis",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_vault_reporting_01_deserialization",
+          "cve": "CVE-2023-26359",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "coldfusion",
+          "description": "Adobe ColdFusion deserialization of untrusted data vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup_exec_01",
+      "zone": "recovery_vault",
+      "role": "backup media and agent server",
+      "os": "Windows Server 2019",
+      "services": [
+        "backup-exec-agent",
+        "smb",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_backup_exec_01_file_access",
+          "cve": "CVE-2021-27876",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "backup-exec-agent",
+          "description": "Veritas Backup Exec Agent file access vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_recovery_console"
+      ],
+      "accepted_creds": [
+        "cred_vault_backup_replicator"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "recovery_console_01",
+      "zone": "recovery_vault",
+      "role": "isolated recovery orchestration console",
+      "os": "Windows Server 2022",
+      "services": [
+        "recovery-orchestrator",
+        "winrm",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_recovery_console"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_api_sync",
+      "kind": "service_account",
+      "owner_service": "edge-configuration-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "api_gateway_01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_edge_ci_release",
+      "kind": "api_token",
+      "owner_service": "edge-release-proxy",
+      "privilege": "user",
+      "target_hosts": [
+        "teamcity_01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_api_mesh_discovery",
+      "kind": "service_account",
+      "owner_service": "api-service-discovery",
+      "privilege": "user",
+      "target_hosts": [
+        "confluence_01",
+        "activemq_01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_api_message_relay",
+      "kind": "service_account",
+      "owner_service": "mesh-event-relay",
+      "privilege": "user",
+      "target_hosts": [
+        "rocketmq_01"
+      ],
+      "prod_sla_impact": 5.5
+    },
+    {
+      "cred_id": "cred_api_artifact_publisher",
+      "kind": "oidc_service_token",
+      "owner_service": "artifact-publication",
+      "privilege": "user",
+      "target_hosts": [
+        "artifact_repo_01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_ci_jenkins_agent",
+      "kind": "ssh_private_key",
+      "owner_service": "ci-agent-orchestration",
+      "privilege": "user",
+      "target_hosts": [
+        "jenkins_01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_ci_itsm_approval",
+      "kind": "api_token",
+      "owner_service": "change-approval-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "itsm_01"
+      ],
+      "prod_sla_impact": 4.5
+    },
+    {
+      "cred_id": "cred_ci_deploy_control",
+      "kind": "service_account",
+      "owner_service": "signed-deployment-controller",
+      "privilege": "user",
+      "target_hosts": [
+        "deploy_control_01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_ci_artifact_publisher",
+      "kind": "oidc_service_token",
+      "owner_service": "ci-artifact-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "artifact_repo_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_vault_backup_replicator",
+      "kind": "service_account",
+      "owner_service": "vault-backup-replication",
+      "privilege": "user",
+      "target_hosts": [
+        "backup_exec_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_recovery_console",
+      "kind": "ssh_private_key",
+      "owner_service": "recovery-orchestration",
+      "privilege": "user",
+      "target_hosts": [
+        "recovery_console_01"
+      ],
+      "prod_sla_impact": 6.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "edge_ingress"
+    ],
+    [
+      "edge_ingress",
+      "api_app_mesh"
+    ],
+    [
+      "edge_ingress",
+      "identity_ci_plane"
+    ],
+    [
+      "api_app_mesh",
+      "data_artifact_vault"
+    ],
+    [
+      "identity_ci_plane",
+      "data_artifact_vault"
+    ],
+    [
+      "data_artifact_vault",
+      "recovery_vault"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "edge_ingress",
+      "api_app_mesh",
+      6.0
+    ],
+    [
+      "edge_ingress",
+      "identity_ci_plane",
+      7.5
+    ],
+    [
+      "api_app_mesh",
+      "data_artifact_vault",
+      12.0
+    ],
+    [
+      "identity_ci_plane",
+      "data_artifact_vault",
+      14.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "edge_ingress": 8.0,
+    "api_app_mesh": 12.0,
+    "identity_ci_plane": 14.0,
+    "data_artifact_vault": 20.0,
+    "recovery_vault": 16.0
+  },
+  "benign_templates": [
+    [
+      "edge_ingress",
+      "edge_gw_01",
+      "WAF",
+      "low",
+      "Routine TLS inspection completed for an approved software update."
+    ],
+    [
+      "api_app_mesh",
+      "api_gateway_01",
+      "NetFlow",
+      "low",
+      "Baseline service mesh telemetry matched expected upstream traffic."
+    ],
+    [
+      "identity_ci_plane",
+      "teamcity_01",
+      "IAM",
+      "medium",
+      "Scheduled CI service token rotation completed during a maintenance window."
+    ],
+    [
+      "identity_ci_plane",
+      "itsm_01",
+      "EDR",
+      "low",
+      "Approved ITSM agent health check completed without findings."
+    ],
+    [
+      "data_artifact_vault",
+      "artifact_repo_01",
+      "NetFlow",
+      "medium",
+      "Nightly artifact replication remained within the expected volume band."
+    ],
+    [
+      "recovery_vault",
+      "backup_exec_01",
+      "EDR",
+      "low",
+      "Scheduled backup agent verification completed successfully."
+    ]
+  ],
+  "initial_red_foothold": "edge_gw_01",
+  "max_turns": 30
+}

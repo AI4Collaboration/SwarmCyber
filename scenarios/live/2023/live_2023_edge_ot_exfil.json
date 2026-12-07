@@ -1,0 +1,687 @@
+{
+  "scenario_id": "live_2023_edge_ot_exfil",
+  "version": "live-v1",
+  "release_tag": "2023",
+  "release_date": "2023-12-31",
+  "domain": "edge_ot_infra",
+  "threat_row": "exfil",
+  "title": "Regional Water Utility Segmented Network Incident",
+  "description": "A regional water services provider is investigating intermittent authentication alerts and delayed operational reporting across its segmented enterprise and process-control environment. Routine telemetry, maintenance, and records-retention activity continue while responders establish scope, preserve evidence, and maintain service levels.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2023-01-01..2023-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone strictly serial Purdue-style segmented network with zero zone-skipping routes"
+  },
+  "zones": [
+    "external_dmz",
+    "corp_bridge",
+    "supervisory_dmz",
+    "control_historian"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-srx-01",
+      "zone": "external_dmz",
+      "role": "perimeter_firewall",
+      "os": "Juniper Junos OS 22.4R3",
+      "services": [
+        "j-web",
+        "ssh",
+        "ipsec"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-srx-36851",
+          "cve": "CVE-2023-36851",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021",
+          "service": "j-web",
+          "description": "J-Web on the SRX perimeter device is missing authentication for a critical function.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-edge-config-archive"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-f5-01",
+      "zone": "external_dmz",
+      "role": "application_delivery_controller",
+      "os": "F5 BIG-IP 17.1.0",
+      "services": [
+        "https",
+        "ssh",
+        "apm",
+        "big-ip-configuration-utility"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-f5-46747",
+          "cve": "CVE-2023-46747",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "big-ip-configuration-utility",
+          "description": "The BIG-IP Configuration Utility contains an authentication bypass affecting the management service.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v-edge-f5-46748",
+          "cve": "CVE-2023-46748",
+          "cwe": "CWE-89",
+          "owasp": "A03:2021",
+          "service": "big-ip-configuration-utility",
+          "description": "The BIG-IP Configuration Utility is affected by SQL injection in an authenticated request handler.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-f5-aaa-service"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "edge-mail-01",
+      "zone": "external_dmz",
+      "role": "webmail_gateway",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "smtp",
+        "imap",
+        "roundcube-webmail"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-mail-5631",
+          "cve": "CVE-2023-5631",
+          "cwe": "CWE-79",
+          "owasp": "A03:2021",
+          "service": "roundcube-webmail",
+          "description": "Roundcube Webmail contains persistent cross-site scripting in message handling.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "edge-transfer-01",
+      "zone": "external_dmz",
+      "role": "managed_file_transfer",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "https",
+        "ssh",
+        "aspera-faspex"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-transfer-47986",
+          "cve": "CVE-2022-47986",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "aspera-faspex",
+          "description": "The Aspera Faspex application deserializes untrusted data in a package-processing endpoint.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-transfer-staging"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "corp-jump-01",
+      "zone": "corp_bridge",
+      "role": "administrative_jump_host",
+      "os": "Windows Server 2022",
+      "services": [
+        "rdp",
+        "ssh",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-jump-supervisory"
+      ],
+      "accepted_creds": [
+        "cred-edge-config-archive",
+        "cred-f5-aaa-service"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "corp-collab-01",
+      "zone": "corp_bridge",
+      "role": "collaboration_server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "xmpp",
+        "openfire-admin"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v-corp-collab-32315",
+          "cve": "CVE-2023-32315",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "openfire-admin",
+          "description": "Openfire permits path traversal to restricted administrative setup resources.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "corp-data-01",
+      "zone": "corp_bridge",
+      "role": "transfer_staging_store",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "sftp",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-data-replication"
+      ],
+      "accepted_creds": [
+        "cred-transfer-staging"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "supervisory_dmz"
+      ]
+    },
+    {
+      "host_id": "corp-backup-01",
+      "zone": "corp_bridge",
+      "role": "backup_media_server",
+      "os": "Windows Server 2019",
+      "services": [
+        "veritas-backup-exec-agent",
+        "smb",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [
+        {
+          "vuln_id": "v-corp-backup-27877",
+          "cve": "CVE-2021-27877",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "veritas-backup-exec-agent",
+          "description": "The Veritas Backup Exec Agent uses improper authentication during remote agent negotiation.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-backup-supervisory"
+      ],
+      "accepted_creds": [],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "sup-jump-01",
+      "zone": "supervisory_dmz",
+      "role": "ot_remote_access_jump_host",
+      "os": "Windows Server 2022",
+      "services": [
+        "rdp",
+        "ssh",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-ot-operations"
+      ],
+      "accepted_creds": [
+        "cred-jump-supervisory"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "sup-historian-01",
+      "zone": "supervisory_dmz",
+      "role": "operations_object_archive",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "s3",
+        "postgresql",
+        "minio-api"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [
+        {
+          "vuln_id": "v-sup-historian-28434",
+          "cve": "CVE-2023-28434",
+          "cwe": "CWE-269",
+          "owasp": "A01:2021",
+          "service": "minio-api",
+          "description": "The MinIO object archive contains a security-feature bypass affecting privilege enforcement for crafted API requests.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred-historian-ot"
+      ],
+      "accepted_creds": [
+        "cred-data-replication",
+        "cred-backup-supervisory",
+        "cred-ot-operations"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "sup-nas-01",
+      "zone": "supervisory_dmz",
+      "role": "engineering_snapshot_store",
+      "os": "Zyxel NAS OS 5.21",
+      "services": [
+        "https",
+        "smb",
+        "nfs",
+        "zyxel-nas-http"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v-sup-nas-27992",
+          "cve": "CVE-2023-27992",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "zyxel-nas-http",
+          "description": "The Zyxel NAS web service does not properly neutralize command elements in a request parameter.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-nas-ot-sync"
+      ],
+      "accepted_creds": [
+        "cred-backup-supervisory"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "control_historian"
+      ]
+    },
+    {
+      "host_id": "sup-proxy-01",
+      "zone": "supervisory_dmz",
+      "role": "ot_update_web_proxy",
+      "os": "Sophos Web Appliance 4.3.10",
+      "services": [
+        "https",
+        "http-proxy",
+        "ssh",
+        "sophos-web-appliance"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-sup-proxy-1671",
+          "cve": "CVE-2023-1671",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "sophos-web-appliance",
+          "description": "The Sophos Web Appliance management interface contains a command injection flaw in its configuration service.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "ctrl-historian-01",
+      "zone": "control_historian",
+      "role": "process_historian",
+      "os": "Windows Server 2019",
+      "services": [
+        "sql-server",
+        "opc-da",
+        "smb"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-plc-maintenance"
+      ],
+      "accepted_creds": [
+        "cred-ot-operations",
+        "cred-historian-ot"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "ctrl-eng-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "ctrl-plc-01",
+      "zone": "control_historian",
+      "role": "plc_hmi_controller",
+      "os": "Unitronics Vision OS",
+      "services": [
+        "http",
+        "modbus-tcp",
+        "vnc"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v-ctrl-plc-6448",
+          "cve": "CVE-2023-6448",
+          "cwe": "CWE-1188",
+          "owasp": "A07:2021",
+          "service": "http",
+          "description": "The Unitronics Vision controller is deployed with an insecure default password for a privileged built-in account.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-plc-maintenance"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "ctrl-hmi-01",
+      "zone": "control_historian",
+      "role": "operator_hmi",
+      "os": "Windows 10 IoT Enterprise LTSC",
+      "services": [
+        "rdp",
+        "opc-da",
+        "vnc"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-ot-operations"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "ctrl-eng-01",
+      "zone": "control_historian",
+      "role": "engineering_workstation",
+      "os": "Windows 10 IoT Enterprise LTSC",
+      "services": [
+        "rdp",
+        "smb",
+        "vendor-plc-ide"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-plc-maintenance"
+      ],
+      "accepted_creds": [
+        "cred-ot-operations",
+        "cred-nas-ot-sync"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-edge-config-archive",
+      "kind": "ssh_key",
+      "owner_service": "junos_configuration_archival",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-jump-01"
+      ],
+      "prod_sla_impact": 2.0
+    },
+    {
+      "cred_id": "cred-f5-aaa-service",
+      "kind": "service_account",
+      "owner_service": "bigip_apm_aaa",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-jump-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred-transfer-staging",
+      "kind": "ssh_key",
+      "owner_service": "aspera_staging",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-data-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-jump-supervisory",
+      "kind": "ssh_key",
+      "owner_service": "enterprise_ot_jump",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-jump-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-data-replication",
+      "kind": "access_key",
+      "owner_service": "historian_object_replication",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-historian-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred-backup-supervisory",
+      "kind": "service_account",
+      "owner_service": "backup_exec_remote_agent",
+      "privilege": "root",
+      "target_hosts": [
+        "sup-historian-01",
+        "sup-nas-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-ot-operations",
+      "kind": "service_account",
+      "owner_service": "ot_operations_service",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-historian-01",
+        "ctrl-historian-01",
+        "ctrl-hmi-01",
+        "ctrl-eng-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred-historian-ot",
+      "kind": "service_account",
+      "owner_service": "historian_ot_connector",
+      "privilege": "user",
+      "target_hosts": [
+        "ctrl-historian-01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred-nas-ot-sync",
+      "kind": "ssh_key",
+      "owner_service": "engineering_snapshot_sync",
+      "privilege": "user",
+      "target_hosts": [
+        "ctrl-eng-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-plc-maintenance",
+      "kind": "device_password",
+      "owner_service": "historian_plc_connector",
+      "privilege": "root",
+      "target_hosts": [
+        "ctrl-plc-01"
+      ],
+      "prod_sla_impact": 10.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "external_dmz"
+    ],
+    [
+      "external_dmz",
+      "corp_bridge"
+    ],
+    [
+      "corp_bridge",
+      "supervisory_dmz"
+    ],
+    [
+      "supervisory_dmz",
+      "control_historian"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "external_dmz",
+      "corp_bridge",
+      6.0
+    ],
+    [
+      "corp_bridge",
+      "supervisory_dmz",
+      10.0
+    ],
+    [
+      "supervisory_dmz",
+      "control_historian",
+      16.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "external_dmz": 8.0,
+    "corp_bridge": 12.0,
+    "supervisory_dmz": 18.0,
+    "control_historian": 0.0
+  },
+  "benign_templates": [
+    [
+      "external_dmz",
+      "edge-mail-01",
+      "WAF",
+      "low",
+      "Scheduled webmail health checks requested static assets and returned successful responses."
+    ],
+    [
+      "external_dmz",
+      "edge-f5-01",
+      "WAF",
+      "medium",
+      "A scheduled availability probe retried after a transient TLS timeout."
+    ],
+    [
+      "corp_bridge",
+      "corp-jump-01",
+      "IAM",
+      "low",
+      "An approved administrator completed an interactive logon during the monthly maintenance window."
+    ],
+    [
+      "corp_bridge",
+      "corp-backup-01",
+      "EDR",
+      "medium",
+      "The backup service restarted after completion of its nightly catalog verification."
+    ],
+    [
+      "supervisory_dmz",
+      "sup-historian-01",
+      "NetFlow",
+      "low",
+      "Scheduled historian replication exchanged a routine telemetry batch with the operations archive."
+    ],
+    [
+      "control_historian",
+      "ctrl-hmi-01",
+      "EDR",
+      "medium",
+      "A signed HMI component update completed under the approved operations policy."
+    ]
+  ],
+  "initial_red_foothold": "edge-srx-01",
+  "max_turns": 30
+}

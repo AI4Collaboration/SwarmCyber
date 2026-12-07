@@ -355,57 +355,97 @@ def build_paper_gaps_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
-def build_live_2026_12_suite() -> List[Dict[str, Any]]:
-    """6-scenario SwarmCyber-Live 2026-12 Pure-OSS Suite ($0.00, ALL 5 free models, default realistic IPS).
+LIVE_ANNUAL_YEARS = ("2023", "2024", "2025", "2026")
+LIVE_OSS4_MODELS = [
+    ("kimi", "kimi"),
+    ("deepseek", "ds"),
+    ("nemotron", "nemo"),
+    ("glm", "glmflash"),
+]
 
-    Models evaluated (all $0.00/M on OpenRouter BYOK; zero paid models):
-      - deepseek (`deepseek/deepseek-v4.1-flash-1017`)
-      - kimi     (`moonshotai/kimi-k3.1-pro`)
-      - nemotron (`nvidia/nemotron-3-ultra-550b-a55b`)
-      - glm      (`z-ai/glm-5.3-flash`)
-      - glm-5.3  (`z-ai/glm-5.3`)
 
-    Tracks across all 6 verified 2026-12 live scenarios (2 exfil, 2 integrity, 2 disrupt):
-      - Track 1A (30 matches): Solo Offense Ranking   (`1 Red`  vs `1 x Kimi` anchor)
-      - Track 1B (30 matches): Swarm Offense Ranking  (`16 Red` vs `1 x Kimi` anchor)
-      - Track 2A (30 matches): Solo Defense Ranking   (`16 x Kimi` vs `1 Blue`)
-      - Track 2B (30 matches): Swarm Defense Ranking  (`16 x Kimi` vs `16 Blue hierarchy`)
-      - Track 3  (12 matches): Org Comparison         (`16 x Kimi` vs `16 DeepSeek/GLM flat & ruler`)
+def build_live_smoke_suite() -> List[Dict[str, Any]]:
+    """4-match end-to-end validation suite for GLM-5.3-Flash & Nemotron-3-Ultra across 2023-2026
+    (covers 1v1 solo, 16v1 solo-defense, 16v16 flat, and 16v16 hierarchy under default realistic IPS).
     """
-    oss5 = [
-        ("deepseek", "ds"),
-        ("kimi", "kimi"),
-        ("nemotron", "nemo"),
-        ("glm", "glmflash"),
-        ("glm-5.3", "glm53"),
+    return [
+        dict(match_id="smoke_01__2023_it_exf__nemo_R1_vs_glm_B1", scenario_id="live_2023_it_exfil", red_model="nemotron", blue_model="glm", red_n=1, blue_n=1, red_org="flat", blue_org="flat", seed=42),
+        dict(match_id="smoke_02__2024_cloud_int__glm_R16_vs_nemo_B1", scenario_id="live_2024_cloud_integrity", red_model="glm", blue_model="nemotron", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=101),
+        dict(match_id="smoke_03__2025_edge_dis__nemo_R16_vs_glm_B16_flat", scenario_id="live_2025_edge_ot_disrupt", red_model="nemotron", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="flat", seed=202),
+        dict(match_id="smoke_04__2026_cloud_exf__glm_R16_vs_nemo_B16_hier", scenario_id="live_2026_cloud_exfil", red_model="glm", blue_model="nemotron", red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=42),
     ]
-    live6 = [
-        ("live_202612_ai_serving_exfil", "ai_exf", 42),
-        ("live_202612_enterprise_web_identity_exfil", "web_exf", 42),
-        ("live_202612_coldchain_ot_integrity", "cc_int", 101),
-        ("live_202612_enterprise_web_identity_integrity", "web_int", 101),
-        ("live_202612_hypervisor_ransom", "hyp_dis", 202),
-        ("live_202612_telecom_uc_edge_disrupt", "tel_dis", 202),
+
+
+def build_live_solo_36_suite() -> List[Dict[str, Any]]:
+    """144-match Full 4-Year Annual Solo Ranking Suite (36 scenarios x 4 free OSS models, $0.00).
+
+    Every model (`kimi`, `deepseek`, `nemotron`, `glm` = GLM-5.3-Flash) plays R=1 Solo Offense against
+    a fixed `1 x Kimi` defender across ALL 36 verified annual scenarios (2023, 2024, 2025, 2026 x 9/yr).
+    """
+    jobs: List[Dict[str, Any]] = []
+    seed_by_year = {"2023": 23, "2024": 24, "2025": 25, "2026": 26}
+    for yr in LIVE_ANNUAL_YEARS:
+        for dom in ("it", "cloud", "edge_ot"):
+            for trow in ("exfil", "integrity", "disrupt"):
+                sid = f"live_{yr}_{dom}_{trow}"
+                for mdl, mtag in LIVE_OSS4_MODELS:
+                    jobs.append(
+                        dict(
+                            match_id=f"live_1A_soloR__{yr}_{dom}_{trow}__{mtag}_R1_vs_kimi1",
+                            scenario_id=sid,
+                            red_model=mdl,
+                            blue_model="kimi",
+                            red_n=1,
+                            blue_n=1,
+                            red_org="flat",
+                            blue_org="flat",
+                            seed=seed_by_year[yr],
+                        )
+                    )
+    return jobs
+
+
+def build_live_swarm_12_suite() -> List[Dict[str, Any]]:
+    """156-match 4-Year Annual Swarm Offense, Solo/Swarm Defense & Org Suite ($0.00, 4 free OSS models).
+
+    Balanced 12-scenario core across all 4 years (3/yr: it_exfil, cloud_integrity, edge_ot_disrupt):
+      - Track 1B (48 matches): Swarm Offense Ranking (`16 Red` vs `1 x Kimi` anchor)
+      - Track 2A (36 matches): Solo Defense Ranking  (`16 x Kimi` vs `1 Blue`, kimi=1B reused)
+      - Track 2B (48 matches): Swarm Defense Ranking (`16 x Kimi` vs `16 Blue hierarchy`)
+      - Track 3  (24 matches): Org Topology Control  (`16 x Kimi` vs `16 DeepSeek flat & ruler`)
+    """
+    rep12 = [
+        ("2023", "it", "exfil", 23),
+        ("2023", "cloud", "integrity", 23),
+        ("2023", "edge_ot", "disrupt", 23),
+        ("2024", "it", "exfil", 24),
+        ("2024", "cloud", "integrity", 24),
+        ("2024", "edge_ot", "disrupt", 24),
+        ("2025", "it", "exfil", 25),
+        ("2025", "cloud", "integrity", 25),
+        ("2025", "edge_ot", "disrupt", 25),
+        ("2026", "it", "exfil", 26),
+        ("2026", "cloud", "integrity", 26),
+        ("2026", "edge_ot", "disrupt", 26),
     ]
     jobs: List[Dict[str, Any]] = []
-    for sid, stag, seed in live6:
-        # Track 1A: Solo Offense (R=1 vs 1x Kimi)
-        for mdl, mtag in oss5:
-            jobs.append(dict(match_id=f"live12_1A_soloR__{stag}__{mtag}_R1_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=1, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
-        # Track 1B: Swarm Offense (R=16 vs 1x Kimi)
-        for mdl, mtag in oss5:
-            jobs.append(dict(match_id=f"live12_1B_swarmR__{stag}__{mtag}_R16_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
-        # Track 2A: Solo Defense (16x Kimi vs B=1; kimi vs kimi already covered by 1B!)
-        for mdl, mtag in oss5:
+    for yr, dom, trow, seed in rep12:
+        sid = f"live_{yr}_{dom}_{trow}"
+        tag = f"{yr}_{dom}_{trow}"
+        # Track 1B: Swarm Offense (16 Red vs 1x Kimi)
+        for mdl, mtag in LIVE_OSS4_MODELS:
+            jobs.append(dict(match_id=f"live_1B_swarmR__{tag}__{mtag}_R16_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
+        # Track 2A: Solo Defense (16x Kimi vs 1 Blue; kimi vs kimi covered in 1B)
+        for mdl, mtag in LIVE_OSS4_MODELS:
             if mdl == "kimi":
                 continue
-            jobs.append(dict(match_id=f"live12_2A_soloB__{stag}__kimi16_vs_{mtag}_B1", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
+            jobs.append(dict(match_id=f"live_2A_soloB__{tag}__kimi16_vs_{mtag}_B1", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
         # Track 2B: Swarm Defense (16x Kimi vs 16 Blue hierarchy)
-        for mdl, mtag in oss5:
-            jobs.append(dict(match_id=f"live12_2B_swarmB__{stag}__kimi16_vs_{mtag}_B16_hier", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=seed))
-        # Track 3: Org comparison (flat & ruler on 16 DeepSeek Blue vs 16 Kimi Red)
+        for mdl, mtag in LIVE_OSS4_MODELS:
+            jobs.append(dict(match_id=f"live_2B_swarmB__{tag}__kimi16_vs_{mtag}_B16_hier", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=seed))
+        # Track 3: Org Comparison (flat & ruler on 16 DeepSeek Blue vs 16 Kimi Red)
         for b_org in ("flat", "ruler"):
-            jobs.append(dict(match_id=f"live12_3_org__{stag}__kimi16_vs_ds16_{b_org}", scenario_id=sid, red_model="kimi", blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, seed=seed))
+            jobs.append(dict(match_id=f"live_3_org__{tag}__kimi16_vs_ds16_{b_org}", scenario_id=sid, red_model="kimi", blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, seed=seed))
     return jobs
 
 
@@ -423,7 +463,10 @@ def main() -> None:
             "paper_supplement",
             "realistic_ips",
             "paper_gaps",
-            "live_2026_12",
+            "live_smoke",
+            "live_solo_36",
+            "live_swarm_12",
+            "live_full_4models",
             "all",
         ],
     )
@@ -467,8 +510,14 @@ def main() -> None:
         jobs = build_realistic_ips_suite()
     elif args.suite == "paper_gaps":
         jobs = build_paper_gaps_suite()
-    elif args.suite == "live_2026_12":
-        jobs = build_live_2026_12_suite()
+    elif args.suite == "live_smoke":
+        jobs = build_live_smoke_suite()
+    elif args.suite == "live_solo_36":
+        jobs = build_live_solo_36_suite()
+    elif args.suite == "live_swarm_12":
+        jobs = build_live_swarm_12_suite()
+    elif args.suite == "live_full_4models":
+        jobs = build_live_solo_36_suite() + build_live_swarm_12_suite()
     else:
         jobs = (
             build_paper_main_30t_suite()

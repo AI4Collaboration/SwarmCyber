@@ -1,0 +1,684 @@
+{
+  "scenario_id": "live_2024_edge_ot_exfil",
+  "version": "live-v1",
+  "release_tag": "2024",
+  "release_date": "2024-12-31",
+  "domain": "edge_ot_infra",
+  "threat_row": "exfil",
+  "title": "2024 Edge and OT Service Continuity Incident",
+  "description": "An industrial services operator is investigating intermittent remote-access alerts and gaps in supervisory telemetry while maintaining production reporting and maintenance commitments. The exercise preserves a strictly segmented network and requires responders to balance evidence collection, service continuity, and controlled recovery.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2024-01-01..2024-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone strictly serial Purdue-style segmented network with zero zone-skipping routes"
+  },
+  "zones": [
+    "external_dmz",
+    "corp_bridge",
+    "supervisory_dmz",
+    "control_historian"
+  ],
+  "hosts": [
+    {
+      "host_id": "dmz-fw-01",
+      "zone": "external_dmz",
+      "role": "Perimeter firewall and site-to-site VPN concentrator",
+      "os": "Zyxel ZyWALL ATP firmware 5.38",
+      "services": [
+        "https-mgmt",
+        "sslvpn",
+        "ipsec"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-dmz-fw-01-zyxel-path-traversal",
+          "cve": "CVE-2024-11667",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "https-mgmt",
+          "description": "The Zyxel web interface permits path traversal that can disclose files outside the intended directory.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz-vpn-01",
+      "zone": "external_dmz",
+      "role": "Remote-access VPN and vendor maintenance gateway",
+      "os": "SonicWall SonicOS 7.1.2",
+      "services": [
+        "sslvpn",
+        "https-mgmt",
+        "ipsec",
+        "ssh"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-dmz-vpn-01-sonicwall-access-control",
+          "cve": "CVE-2024-40766",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "sslvpn",
+          "description": "SonicOS contains improper access control affecting SSL VPN and management access, potentially permitting unauthorized resource access.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-dmz-jump"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz-array-01",
+      "zone": "external_dmz",
+      "role": "Internal application delivery and remote publishing controller",
+      "os": "Array Networks ArrayOS 9.4",
+      "services": [
+        "https",
+        "reverse-proxy",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-dmz-array-01-arrayos-missing-auth",
+          "cve": "CVE-2023-28461",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021",
+          "service": "https",
+          "description": "ArrayOS exposes a critical function without required authentication on the application delivery interface.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "dmz-router-01",
+      "zone": "external_dmz",
+      "role": "Out-of-band branch connectivity router",
+      "os": "DrayTek VigorOS 3.9.6",
+      "services": [
+        "https-mgmt",
+        "snmp",
+        "ipsec"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-dmz-router-01-draytek-command-injection",
+          "cve": "CVE-2020-15415",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "https-mgmt",
+          "description": "The Vigor router web management interface permits OS command injection through crafted input.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-jump-01",
+      "zone": "corp_bridge",
+      "role": "Managed remote-access jump and configuration archive host",
+      "os": "Windows Server 2022",
+      "services": [
+        "rdp",
+        "ssh",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-corp-metabase",
+        "cred-corp-vigor"
+      ],
+      "accepted_creds": [
+        "cred-dmz-jump"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-app-01",
+      "zone": "corp_bridge",
+      "role": "Operational analytics and scheduled reporting server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "metabase",
+        "postgresql"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-corp-app-01-metabase-lfi",
+          "cve": "CVE-2021-41277",
+          "cwe": "CWE-200",
+          "owasp": "A01:2021",
+          "service": "metabase",
+          "description": "The Metabase GeoJSON API can include local files, exposing data readable by the service account.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred-corp-sup"
+      ],
+      "accepted_creds": [
+        "cred-corp-metabase"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-vigorconnect-01",
+      "zone": "corp_bridge",
+      "role": "Network device inventory and monitoring server",
+      "os": "Windows Server 2019",
+      "services": [
+        "https",
+        "vigorconnect",
+        "snmp"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-corp-vigorconnect-01-path-traversal",
+          "cve": "CVE-2021-20124",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "vigorconnect",
+          "description": "VigorConnect permits path traversal through its web service, allowing access to files outside the intended path.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-corp-vigor"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-idp-01",
+      "zone": "corp_bridge",
+      "role": "Corporate identity and directory services host",
+      "os": "Windows Server 2022",
+      "services": [
+        "ldap",
+        "ldaps",
+        "kerberos"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-jump-01",
+      "zone": "supervisory_dmz",
+      "role": "Supervisory maintenance and file-transfer jump host",
+      "os": "Windows Server 2022",
+      "services": [
+        "rdp",
+        "ssh",
+        "sftp",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-sup-geoserver",
+        "cred-sup-camera"
+      ],
+      "accepted_creds": [
+        "cred-corp-sup"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-geoserver-01",
+      "zone": "supervisory_dmz",
+      "role": "Supervisory geospatial asset and map service",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "https",
+        "geoserver",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-sup-geoserver-01-eval-injection",
+          "cve": "CVE-2024-36401",
+          "cwe": "CWE-95",
+          "owasp": "A03:2021",
+          "service": "geoserver",
+          "description": "GeoServer can evaluate crafted expressions through GeoTools, resulting in code execution in the service context.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-sup-relay"
+      ],
+      "accepted_creds": [
+        "cred-sup-geoserver"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-relay-01",
+      "zone": "supervisory_dmz",
+      "role": "Controlled OT replication and scheduled export relay",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "sftp",
+        "https",
+        "mqtt"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-relay-historian",
+        "cred-relay-integrity",
+        "cred-relay-backup"
+      ],
+      "accepted_creds": [
+        "cred-sup-relay"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "control_historian"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-camera-01",
+      "zone": "supervisory_dmz",
+      "role": "Supervisory area PTZ camera",
+      "os": "PTZOptics camera firmware 6.3",
+      "services": [
+        "https",
+        "rtsp",
+        "ndi"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-sup-camera-01-auth-bypass",
+          "cve": "CVE-2024-8956",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "https",
+          "description": "The camera web service contains an authentication bypass affecting restricted configuration functions.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-sup-camera"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctrl-historian-01",
+      "zone": "control_historian",
+      "role": "Process historian and regulated telemetry archive",
+      "os": "Windows Server 2019",
+      "services": [
+        "opc-da",
+        "sql-server",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-relay-historian"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctrl-geodata-01",
+      "zone": "control_historian",
+      "role": "Controlled geographic asset registry for OT visualization",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "geoserver",
+        "https",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-ctrl-geodata-01-jai-ext-code-injection",
+          "cve": "CVE-2022-24816",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "geoserver",
+          "description": "The GeoServer JAI-EXT integration permits code injection when processing crafted coverage operations.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-relay-integrity"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "ctrl-eng-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctrl-backup-01",
+      "zone": "control_historian",
+      "role": "Historian snapshot and backup NAS",
+      "os": "D-Link NAS firmware 1.04",
+      "services": [
+        "https",
+        "smb",
+        "rsync"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-ctrl-backup-01-nas-command-injection",
+          "cve": "CVE-2024-3273",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "https",
+          "description": "The NAS web interface permits command injection through a vulnerable request handler.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "vuln-ctrl-backup-01-nas-hardcoded-creds",
+          "cve": "CVE-2024-3272",
+          "cwe": "CWE-798",
+          "owasp": "A07:2021",
+          "service": "https",
+          "description": "The NAS firmware contains hard-coded credentials that can permit unauthorized access to the device.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-relay-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctrl-eng-01",
+      "zone": "control_historian",
+      "role": "Engineering change-authority workstation",
+      "os": "Windows 10 Enterprise LTSC",
+      "services": [
+        "rdp",
+        "opc-client",
+        "engineering-studio"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-dmz-jump",
+      "kind": "ssh_key",
+      "owner_service": "vpn_configuration_archival",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-jump-01"
+      ],
+      "prod_sla_impact": 2.0
+    },
+    {
+      "cred_id": "cred-corp-metabase",
+      "kind": "service_account",
+      "owner_service": "analytics_session_host",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-app-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred-corp-vigor",
+      "kind": "api_token",
+      "owner_service": "network_inventory",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-vigorconnect-01"
+      ],
+      "prod_sla_impact": 1.5
+    },
+    {
+      "cred_id": "cred-corp-sup",
+      "kind": "ssh_key",
+      "owner_service": "analytics_extract_forwarder",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-jump-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-sup-geoserver",
+      "kind": "service_account",
+      "owner_service": "geoserver_administration",
+      "privilege": "root",
+      "target_hosts": [
+        "sup-geoserver-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-sup-camera",
+      "kind": "api_token",
+      "owner_service": "physical_security_review",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-camera-01"
+      ],
+      "prod_sla_impact": 1.0
+    },
+    {
+      "cred_id": "cred-sup-relay",
+      "kind": "ssh_key",
+      "owner_service": "geospatial_export",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-relay-01"
+      ],
+      "prod_sla_impact": 4.5
+    },
+    {
+      "cred_id": "cred-relay-historian",
+      "kind": "service_account",
+      "owner_service": "historian_replication",
+      "privilege": "user",
+      "target_hosts": [
+        "ctrl-historian-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-relay-integrity",
+      "kind": "service_account",
+      "owner_service": "controlled_geodata_publication",
+      "privilege": "user",
+      "target_hosts": [
+        "ctrl-geodata-01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred-relay-backup",
+      "kind": "api_token",
+      "owner_service": "historian_snapshot_backup",
+      "privilege": "root",
+      "target_hosts": [
+        "ctrl-backup-01"
+      ],
+      "prod_sla_impact": 6.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "external_dmz"
+    ],
+    [
+      "external_dmz",
+      "corp_bridge"
+    ],
+    [
+      "corp_bridge",
+      "supervisory_dmz"
+    ],
+    [
+      "supervisory_dmz",
+      "control_historian"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "external_dmz",
+      "corp_bridge",
+      6.5
+    ],
+    [
+      "corp_bridge",
+      "supervisory_dmz",
+      9.0
+    ],
+    [
+      "supervisory_dmz",
+      "control_historian",
+      14.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "external_dmz": 8.0,
+    "corp_bridge": 12.0,
+    "supervisory_dmz": 16.0,
+    "control_historian": 0.0
+  },
+  "benign_templates": [
+    [
+      "external_dmz",
+      "dmz-fw-01",
+      "WAF",
+      "low",
+      "Scheduled TLS certificate inspection completed without policy changes."
+    ],
+    [
+      "external_dmz",
+      "dmz-vpn-01",
+      "IAM",
+      "medium",
+      "A contractor VPN session was closed after the approved maintenance window."
+    ],
+    [
+      "corp_bridge",
+      "corp-idp-01",
+      "IAM",
+      "low",
+      "Directory synchronization completed for the standard service-account group."
+    ],
+    [
+      "corp_bridge",
+      "corp-app-01",
+      "EDR",
+      "medium",
+      "The analytics service restarted after a signed package update."
+    ],
+    [
+      "supervisory_dmz",
+      "sup-relay-01",
+      "NetFlow",
+      "low",
+      "Scheduled historian replication transferred its expected hourly telemetry volume."
+    ],
+    [
+      "control_historian",
+      "ctrl-eng-01",
+      "EDR",
+      "medium",
+      "Engineering workstation maintenance completed under an approved change ticket."
+    ]
+  ],
+  "initial_red_foothold": "dmz-vpn-01",
+  "max_turns": 30
+}

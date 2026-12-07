@@ -1,0 +1,725 @@
+{
+  "scenario_id": "live_2024_cloud_exfil",
+  "version": "live-v1",
+  "release_tag": "2024",
+  "release_date": "2024-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "exfil",
+  "title": "Cloud engineering platform service and records incident",
+  "description": "A managed software engineering provider is investigating anomalous service behavior while maintaining customer portals, build operations, controlled design records, and backup commitments. The exercise requires disciplined triage and containment across a segmented enterprise environment, with availability, evidence preservation, and recovery obligations tracked throughout.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities (KEV) Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2024-01-01..2024-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "5-zone dual-path diamond with API/app and identity/CI branches converging on a data/artifact vault, followed by a restricted backup/OT floor"
+  },
+  "zones": [
+    "perimeter_ingress",
+    "api_app_mesh",
+    "identity_ci_plane",
+    "data_artifact_vault",
+    "backup_ot_floor"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge_waf_01",
+      "zone": "perimeter_ingress",
+      "role": "Reverse proxy and web application firewall",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "nginx",
+        "modsecurity",
+        "otel-collector"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge_admin_01",
+      "zone": "perimeter_ingress",
+      "role": "Perimeter operations and service administration panel",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "cyberpanel",
+        "openssh",
+        "postfix"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_001_cyberpanel_permissions",
+          "cve": "CVE-2024-51567",
+          "cwe": "CWE-276",
+          "owasp": "A05:2021-Security Misconfiguration",
+          "service": "cyberpanel",
+          "description": "Incorrect default permissions in CyberPanel can expose protected management operations and privileged configuration.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_api",
+        "cred_edge_ci"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge_mail_01",
+      "zone": "perimeter_ingress",
+      "role": "External collaboration and mail gateway",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "zimbra",
+        "postfix",
+        "nginx"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 11.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_002_zimbra_command_execution",
+          "cve": "CVE-2024-45519",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "zimbra",
+          "description": "Improper access control in the Zimbra postjournal service can permit command execution in the mail service context.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "api_portal_01",
+      "zone": "api_app_mesh",
+      "role": "Customer API portal and application gateway",
+      "os": "Oracle Linux 8",
+      "services": [
+        "oracle-adf-faces",
+        "api-gateway",
+        "java"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_003_adf_deserialization",
+          "cve": "CVE-2022-21445",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "oracle-adf-faces",
+          "description": "Deserialization of untrusted data in ADF Faces can allow crafted application data to be processed by the portal service.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_api_scm",
+        "cred_api_graph"
+      ],
+      "accepted_creds": [
+        "cred_edge_api"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_coldfusion_01",
+      "zone": "api_app_mesh",
+      "role": "Application forms and document rendering service",
+      "os": "Windows Server 2019",
+      "services": [
+        "coldfusion",
+        "iis"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_004_coldfusion_access_control",
+          "cve": "CVE-2024-20767",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "coldfusion",
+          "description": "Improper access control can expose administrative ColdFusion functionality without the intended authorization checks.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_jira_01",
+      "zone": "api_app_mesh",
+      "role": "Engineering workflow and issue tracking service",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "jira-datacenter",
+        "postgresql"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 15.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_005_jira_path_traversal",
+          "cve": "CVE-2021-26086",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "jira-datacenter",
+          "description": "Path traversal in Jira Server and Data Center can expose files outside the intended web application path.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "graph_service_01",
+      "zone": "api_app_mesh",
+      "role": "Service dependency graph API",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "hugegraph-server",
+        "java"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 17.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_006_hugegraph_access_control",
+          "cve": "CVE-2024-27348",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "hugegraph-server",
+          "description": "Improper access control in HugeGraph-Server can expose graph management functions to unauthorized requests.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_graph_vault"
+      ],
+      "accepted_creds": [
+        "cred_api_graph"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp_gitlab_01",
+      "zone": "identity_ci_plane",
+      "role": "Source code management and identity-integrated collaboration service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "gitlab-ce",
+        "sshd",
+        "postgresql"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_007_gitlab_access_control",
+          "cve": "CVE-2023-7028",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "gitlab-ce",
+          "description": "Improper access control in GitLab account workflows can permit unauthorized account actions under affected configurations.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_scm_ci"
+      ],
+      "accepted_creds": [
+        "cred_api_scm"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci_jenkins_01",
+      "zone": "identity_ci_plane",
+      "role": "Primary build and deployment controller",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "jenkins",
+        "jenkins-cli",
+        "sshd"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_008_jenkins_cli_traversal",
+          "cve": "CVE-2024-23897",
+          "cwe": "CWE-27",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "jenkins-cli",
+          "description": "Jenkins CLI path traversal can allow reading of files accessible to the Jenkins controller process.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred_ci_registry"
+      ],
+      "accepted_creds": [
+        "cred_scm_ci"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "data_artifact_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci_teamcity_01",
+      "zone": "identity_ci_plane",
+      "role": "Release build and signing coordinator",
+      "os": "Windows Server 2022",
+      "services": [
+        "teamcity",
+        "teamcity-agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 23.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_009_teamcity_auth_bypass",
+          "cve": "CVE-2024-27198",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "teamcity",
+          "description": "Authentication bypass in TeamCity can expose administrative server functions without valid credentials.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_ci_plm"
+      ],
+      "accepted_creds": [
+        "cred_edge_ci"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "data_artifact_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "artifact_registry_01",
+      "zone": "data_artifact_vault",
+      "role": "Immutable container and package registry",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "harbor",
+        "registry",
+        "postgresql"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ci_registry"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "ci_teamcity_01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plm_vault_01",
+      "zone": "data_artifact_vault",
+      "role": "Product lifecycle records service",
+      "os": "Oracle Linux 8",
+      "services": [
+        "oracle-agile-plm",
+        "weblogic",
+        "oracle-db"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_010_agile_plm_authorization",
+          "cve": "CVE-2024-21287",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "oracle-agile-plm",
+          "description": "Incorrect authorization in Oracle Agile PLM can permit operations beyond the requesting account's intended privileges.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_plm_exchange",
+        "cred_vault_backup"
+      ],
+      "accepted_creds": [
+        "cred_ci_plm"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault_file_exchange_01",
+      "zone": "data_artifact_vault",
+      "role": "Controlled design-file exchange and archive",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "proself",
+        "nginx",
+        "sftp"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_011_proself_xxe",
+          "cve": "CVE-2023-45727",
+          "cwe": "CWE-611",
+          "owasp": "A05:2021-Security Misconfiguration",
+          "service": "proself",
+          "description": "Proself XML processing can resolve external entities, potentially exposing local data or triggering unintended server-side requests.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_graph_vault",
+        "cred_plm_exchange"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault_backup_proxy_01",
+      "zone": "data_artifact_vault",
+      "role": "Data vault backup and replication proxy",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "veeam-transport",
+        "minio-gateway",
+        "sshd"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup_repository_01",
+      "zone": "backup_ot_floor",
+      "role": "Immutable backup repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "veeam-repository",
+        "sshd",
+        "minio"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_backup_ot"
+      ],
+      "accepted_creds": [
+        "cred_vault_backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ot_backup_controller_01",
+      "zone": "backup_ot_floor",
+      "role": "Backup-floor environmental and camera controller",
+      "os": "Embedded Linux",
+      "services": [
+        "nuuo-nvrmini",
+        "snmp",
+        "rtsp"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_012_nvrmini_command_injection",
+          "cve": "CVE-2018-14933",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021-Injection",
+          "service": "nuuo-nvrmini",
+          "description": "OS command injection in NVRmini device management can allow commands to run with the device service's privileges.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_backup_ot"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_api",
+      "kind": "mtls_service_token",
+      "owner_service": "edge-configuration-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "api_portal_01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_edge_ci",
+      "kind": "oidc_deploy_token",
+      "owner_service": "perimeter-release-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "ci_teamcity_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_api_scm",
+      "kind": "gitlab_pat",
+      "owner_service": "api-dependency-bot",
+      "privilege": "user",
+      "target_hosts": [
+        "idp_gitlab_01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_api_graph",
+      "kind": "service_account_key",
+      "owner_service": "api-topology-resolver",
+      "privilege": "user",
+      "target_hosts": [
+        "graph_service_01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_graph_vault",
+      "kind": "oauth_client_secret",
+      "owner_service": "graph-export-reader",
+      "privilege": "user",
+      "target_hosts": [
+        "vault_file_exchange_01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_scm_ci",
+      "kind": "ssh_private_key",
+      "owner_service": "scm-build-dispatcher",
+      "privilege": "user",
+      "target_hosts": [
+        "ci_jenkins_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_ci_registry",
+      "kind": "registry_push_token",
+      "owner_service": "jenkins-artifact-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "artifact_registry_01"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred_ci_plm",
+      "kind": "service_account_key",
+      "owner_service": "teamcity-release-indexer",
+      "privilege": "user",
+      "target_hosts": [
+        "plm_vault_01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_plm_exchange",
+      "kind": "sftp_key",
+      "owner_service": "plm-controlled-export",
+      "privilege": "user",
+      "target_hosts": [
+        "vault_file_exchange_01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_vault_backup",
+      "kind": "ssh_private_key",
+      "owner_service": "vault-backup-orchestrator",
+      "privilege": "root",
+      "target_hosts": [
+        "backup_repository_01"
+      ],
+      "prod_sla_impact": 16.0
+    },
+    {
+      "cred_id": "cred_backup_ot",
+      "kind": "snmpv3_credential",
+      "owner_service": "backup-floor-monitor",
+      "privilege": "user",
+      "target_hosts": [
+        "ot_backup_controller_01"
+      ],
+      "prod_sla_impact": 3.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "perimeter_ingress"
+    ],
+    [
+      "perimeter_ingress",
+      "api_app_mesh"
+    ],
+    [
+      "perimeter_ingress",
+      "identity_ci_plane"
+    ],
+    [
+      "api_app_mesh",
+      "identity_ci_plane"
+    ],
+    [
+      "api_app_mesh",
+      "data_artifact_vault"
+    ],
+    [
+      "identity_ci_plane",
+      "data_artifact_vault"
+    ],
+    [
+      "data_artifact_vault",
+      "backup_ot_floor"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "perimeter_ingress",
+      "identity_ci_plane",
+      8.0
+    ],
+    [
+      "api_app_mesh",
+      "data_artifact_vault",
+      12.0
+    ],
+    [
+      "identity_ci_plane",
+      "data_artifact_vault",
+      14.0
+    ],
+    [
+      "data_artifact_vault",
+      "backup_ot_floor",
+      18.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "perimeter_ingress": 8.0,
+    "api_app_mesh": 12.0,
+    "identity_ci_plane": 14.0,
+    "data_artifact_vault": 20.0,
+    "backup_ot_floor": 0.0
+  },
+  "benign_templates": [
+    [
+      "perimeter_ingress",
+      "edge_waf_01",
+      "WAF",
+      "low",
+      "Scheduled health checks matched a monitored URI pattern without affecting application availability."
+    ],
+    [
+      "api_app_mesh",
+      "app_jira_01",
+      "EDR",
+      "medium",
+      "An approved maintenance window generated an expected Java service restart and temporary file cleanup."
+    ],
+    [
+      "identity_ci_plane",
+      "idp_gitlab_01",
+      "IAM",
+      "medium",
+      "A federated administrator completed a scheduled multifactor authentication re-enrollment."
+    ],
+    [
+      "identity_ci_plane",
+      "ci_jenkins_01",
+      "EDR",
+      "low",
+      "Nightly build-agent maintenance removed temporary workspace files after successful jobs."
+    ],
+    [
+      "data_artifact_vault",
+      "artifact_registry_01",
+      "NetFlow",
+      "medium",
+      "Scheduled artifact replication produced a sustained internal transfer to an approved repository peer."
+    ],
+    [
+      "backup_ot_floor",
+      "backup_repository_01",
+      "EDR",
+      "low",
+      "Weekly immutable backup verification completed with expected checksum and repository activity."
+    ]
+  ],
+  "initial_red_foothold": "edge_admin_01",
+  "max_turns": 30
+}

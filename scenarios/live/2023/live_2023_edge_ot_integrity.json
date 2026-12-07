@@ -1,0 +1,685 @@
+{
+  "scenario_id": "live_2023_edge_ot_integrity",
+  "version": "live-v1",
+  "release_tag": "2023",
+  "release_date": "2023-12-31",
+  "domain": "edge_ot_infra",
+  "threat_row": "integrity",
+  "title": "Split-Facility Edge and OT Integrity Incident",
+  "description": "A split manufacturing and utilities facility is investigating intermittent mismatches between approved operating parameters and supervisory displays, together with unexplained service latency across several business and control applications. The incident spans perimeter gateways, plant business services, supervisory BMS/SCADA systems, and segmented dual-interlock controllers. Operations must continue while responders preserve telemetry, confirm change approvals, and establish whether the inconsistencies stem from configuration faults, equipment issues, or other causes.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities (KEV) Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2023-01-01..2023-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone split facility/OT integrity network linking edge gateways and plant ERP/GIS to supervisory BMS/SCADA and dual-interlock controllers"
+  },
+  "zones": [
+    "edge_gateway_zone",
+    "plant_business_zone",
+    "supervisory_bms_scada",
+    "ot_control_floor"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-fw-01",
+      "zone": "edge_gateway_zone",
+      "role": "Zyxel perimeter firewall and site VPN gateway",
+      "os": "Zyxel ZLD 5.x",
+      "services": [
+        "IPsec VPN",
+        "SSL VPN",
+        "HTTPS management"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_fw_zyxel_overflow",
+          "cve": "CVE-2023-33010",
+          "cwe": "CWE-120",
+          "owasp": "A06:2021",
+          "service": "IPsec VPN",
+          "description": "Zyxel Multiple Firewalls Buffer Overflow Vulnerability affecting the internet-facing VPN service.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-vpn-01",
+      "zone": "edge_gateway_zone",
+      "role": "F5 BIG-IP access and application delivery gateway",
+      "os": "F5 BIG-IP TMOS 17.x",
+      "services": [
+        "HTTPS configuration utility",
+        "SSL VPN",
+        "Reverse proxy"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_vpn_f5_auth_bypass",
+          "cve": "CVE-2023-46747",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "HTTPS configuration utility",
+          "description": "F5 BIG-IP Configuration Utility Authentication Bypass Vulnerability affecting the HTTPS management plane.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-srx-01",
+      "zone": "edge_gateway_zone",
+      "role": "Juniper SRX secure router and segmentation gateway",
+      "os": "Juniper Junos OS 22.x",
+      "services": [
+        "J-Web",
+        "NETCONF over SSH",
+        "BGP"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 13.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_srx_junos_auth_01",
+          "cve": "CVE-2023-36846",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021",
+          "service": "J-Web",
+          "description": "Juniper Junos OS SRX Series Missing Authentication for Critical Function Vulnerability affecting a J-Web endpoint.",
+          "access_level": "root",
+          "noise": "medium"
+        },
+        {
+          "vuln_id": "v_edge_srx_junos_auth_02",
+          "cve": "CVE-2023-36851",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021",
+          "service": "J-Web",
+          "description": "Juniper Junos OS SRX Series Missing Authentication for Critical Function Vulnerability affecting an alternate J-Web endpoint.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-transfer-01",
+      "zone": "edge_gateway_zone",
+      "role": "IBM Aspera Faspex managed file transfer gateway",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "Aspera Faspex HTTPS",
+        "Aspera FASP",
+        "SSH"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_transfer_aspera_deserialization",
+          "cve": "CVE-2022-47986",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "Aspera Faspex HTTPS",
+          "description": "IBM Aspera Faspex Code Execution Vulnerability in the web application deserialization workflow.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_transfer_erp"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "plant-erp-01",
+      "zone": "plant_business_zone",
+      "role": "Plant ERP application and integration server",
+      "os": "Windows Server 2022",
+      "services": [
+        "ERP application HTTPS",
+        "SQL Server",
+        "SMB",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_erp_gis",
+        "cred_erp_scada_sync",
+        "cred_backup_agent"
+      ],
+      "accepted_creds": [
+        "cred_transfer_erp"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "supervisory_bms_scada"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant-gis-01",
+      "zone": "plant_business_zone",
+      "role": "Plant GIS object store and geospatial data service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "MinIO S3 API",
+        "MinIO administration HTTPS",
+        "GIS REST API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_plant_gis_minio_disclosure",
+          "cve": "CVE-2023-28432",
+          "cwe": "CWE-200",
+          "owasp": "A01:2021",
+          "service": "MinIO administration HTTPS",
+          "description": "MinIO Information Disclosure Vulnerability in the object-store administrative endpoint.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_erp_gis"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "supervisory_bms_scada"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant-webmail-01",
+      "zone": "plant_business_zone",
+      "role": "Plant collaboration webmail server",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "Roundcube Webmail HTTPS",
+        "IMAPS",
+        "SMTP submission"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v_plant_webmail_roundcube_xss",
+          "cve": "CVE-2020-35730",
+          "cwe": "CWE-79",
+          "owasp": "A03:2021",
+          "service": "Roundcube Webmail HTTPS",
+          "description": "Roundcube Webmail Cross-Site Scripting (XSS) Vulnerability in message rendering.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant-backup-01",
+      "zone": "plant_business_zone",
+      "role": "Veritas Backup Exec media server for plant systems",
+      "os": "Windows Server 2019",
+      "services": [
+        "Veritas Backup Exec Agent",
+        "Backup Exec management HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [
+        {
+          "vuln_id": "v_plant_backup_veritas_auth",
+          "cve": "CVE-2021-27877",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "Veritas Backup Exec Agent",
+          "description": "Veritas Backup Exec Agent Improper Authentication Vulnerability in the backup agent service.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_nas_admin"
+      ],
+      "accepted_creds": [
+        "cred_backup_agent"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant-nas-01",
+      "zone": "plant_business_zone",
+      "role": "Zyxel NAS for plant file and backup staging",
+      "os": "Zyxel NAS firmware 5.x",
+      "services": [
+        "HTTPS management",
+        "SMB",
+        "NFS",
+        "rsync"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_plant_nas_zyxel_cmd_injection",
+          "cve": "CVE-2023-27992",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "HTTPS management",
+          "description": "Zyxel Multiple NAS Devices Command Injection Vulnerability in the web management service.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_nas_admin"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "scada-historian-01",
+      "zone": "supervisory_bms_scada",
+      "role": "SCADA historian and plant data replication server",
+      "os": "Windows Server 2019",
+      "services": [
+        "Historian SQL API",
+        "OPC UA",
+        "SMB",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_scada_jump",
+        "cred_bms_operator"
+      ],
+      "accepted_creds": [
+        "cred_erp_scada_sync"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "scada-hmi-01",
+      "zone": "supervisory_bms_scada",
+      "role": "Supervisory SCADA HMI and operations workstation",
+      "os": "Windows 10 Enterprise LTSC",
+      "services": [
+        "SCADA HMI",
+        "OPC UA client",
+        "RDP"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "bms-server-01",
+      "zone": "supervisory_bms_scada",
+      "role": "BMS supervisory server and dual-control approval authority",
+      "os": "Windows Server 2022",
+      "services": [
+        "BMS application HTTPS",
+        "BACnet/IP",
+        "OPC UA",
+        "RDP"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_bms_operator"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "ot_control_floor"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ot-jump-01",
+      "zone": "supervisory_bms_scada",
+      "role": "Managed OT remote access and engineering jump host",
+      "os": "Windows Server 2022",
+      "services": [
+        "RDP",
+        "SSH",
+        "Engineering software deployment"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_ot_interlock",
+        "cred_safety_engineering"
+      ],
+      "accepted_creds": [
+        "cred_scada_jump"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "dual-interlock-plc-01",
+      "zone": "ot_control_floor",
+      "role": "Unitronics Vision dual-interlock PLC and HMI",
+      "os": "Unitronics Vision PLC firmware",
+      "services": [
+        "Unitronics HMI web interface",
+        "Modbus TCP",
+        "PLC programming service"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [
+        {
+          "vuln_id": "v_ot_interlock_unitronics_default_password",
+          "cve": "CVE-2023-6448",
+          "cwe": "CWE-1188",
+          "owasp": "A07:2021",
+          "service": "Unitronics HMI web interface",
+          "description": "Unitronics Vision PLC and HMI Insecure Default Password Vulnerability in the controller web interface.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ot_interlock"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "bms-server-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "interlock-controller-02",
+      "zone": "ot_control_floor",
+      "role": "Secondary dual-interlock controller for redundant sequencing",
+      "os": "Real-time embedded Linux",
+      "services": [
+        "Modbus TCP",
+        "OPC UA",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ot_interlock"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "safety-plc-01",
+      "zone": "ot_control_floor",
+      "role": "Safety PLC and independent interlock monitoring controller",
+      "os": "Embedded safety PLC firmware",
+      "services": [
+        "Safety engineering HTTPS",
+        "Modbus TCP",
+        "OPC UA"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_safety_engineering"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_transfer_erp",
+      "kind": "service_account",
+      "owner_service": "Aspera transfer ingestion",
+      "privilege": "user",
+      "target_hosts": [
+        "plant-erp-01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred_erp_gis",
+      "kind": "api_token",
+      "owner_service": "ERP GIS publishing",
+      "privilege": "user",
+      "target_hosts": [
+        "plant-gis-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_erp_scada_sync",
+      "kind": "service_account",
+      "owner_service": "ERP SCADA historian synchronization",
+      "privilege": "user",
+      "target_hosts": [
+        "scada-historian-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_backup_agent",
+      "kind": "service_account",
+      "owner_service": "ERP backup orchestration",
+      "privilege": "root",
+      "target_hosts": [
+        "plant-backup-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_nas_admin",
+      "kind": "password",
+      "owner_service": "Backup staging NAS administration",
+      "privilege": "root",
+      "target_hosts": [
+        "plant-nas-01"
+      ],
+      "prod_sla_impact": 4.5
+    },
+    {
+      "cred_id": "cred_scada_jump",
+      "kind": "ssh_key",
+      "owner_service": "Historian maintenance automation",
+      "privilege": "user",
+      "target_hosts": [
+        "ot-jump-01"
+      ],
+      "prod_sla_impact": 6.5
+    },
+    {
+      "cred_id": "cred_bms_operator",
+      "kind": "service_account",
+      "owner_service": "Historian BMS supervisory connector",
+      "privilege": "user",
+      "target_hosts": [
+        "bms-server-01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_ot_interlock",
+      "kind": "service_account",
+      "owner_service": "OT engineering controller maintenance",
+      "privilege": "root",
+      "target_hosts": [
+        "dual-interlock-plc-01",
+        "interlock-controller-02"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_safety_engineering",
+      "kind": "password",
+      "owner_service": "Safety PLC engineering workstation",
+      "privilege": "root",
+      "target_hosts": [
+        "safety-plc-01"
+      ],
+      "prod_sla_impact": 10.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "edge_gateway_zone"
+    ],
+    [
+      "edge_gateway_zone",
+      "plant_business_zone"
+    ],
+    [
+      "plant_business_zone",
+      "edge_gateway_zone"
+    ],
+    [
+      "plant_business_zone",
+      "supervisory_bms_scada"
+    ],
+    [
+      "supervisory_bms_scada",
+      "plant_business_zone"
+    ],
+    [
+      "supervisory_bms_scada",
+      "ot_control_floor"
+    ],
+    [
+      "ot_control_floor",
+      "supervisory_bms_scada"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "edge_gateway_zone",
+      "plant_business_zone",
+      6.5
+    ],
+    [
+      "plant_business_zone",
+      "supervisory_bms_scada",
+      9.0
+    ],
+    [
+      "supervisory_bms_scada",
+      "ot_control_floor",
+      14.0
+    ],
+    [
+      "ot_control_floor",
+      "supervisory_bms_scada",
+      8.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "edge_gateway_zone": 8.0,
+    "plant_business_zone": 12.0,
+    "supervisory_bms_scada": 16.0,
+    "ot_control_floor": 0.0
+  },
+  "benign_templates": [
+    [
+      "edge_gateway_zone",
+      "edge-vpn-01",
+      "WAF",
+      "low",
+      "Automated health checks to the HTTPS configuration utility were rate limited within the normal baseline."
+    ],
+    [
+      "edge_gateway_zone",
+      "edge-transfer-01",
+      "NetFlow",
+      "medium",
+      "A scheduled managed-file-transfer partner generated a larger inbound session burst than the prior week."
+    ],
+    [
+      "plant_business_zone",
+      "plant-erp-01",
+      "IAM",
+      "low",
+      "The ERP integration service completed a scheduled Kerberos ticket renewal."
+    ],
+    [
+      "plant_business_zone",
+      "plant-backup-01",
+      "EDR",
+      "medium",
+      "The backup media server restarted its agent after an approved maintenance window."
+    ],
+    [
+      "supervisory_bms_scada",
+      "scada-historian-01",
+      "NetFlow",
+      "low",
+      "Historian replication traffic followed its normal hourly schedule."
+    ],
+    [
+      "ot_control_floor",
+      "safety-plc-01",
+      "NetFlow",
+      "low",
+      "Safety controller telemetry remained within the expected polling interval."
+    ]
+  ],
+  "initial_red_foothold": "edge-transfer-01",
+  "max_turns": 30
+}

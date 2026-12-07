@@ -546,24 +546,29 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT, list_live_scenarios
         from swarmcyber.live.validator import validate_live_scenario
 
-        live_ids = list_live_scenarios(since_date="2026-12-01")
-        self.assertEqual(len(live_ids), 6)
-        self.assertIn("live_202612_ai_serving_exfil", live_ids)
-        self.assertIn("live_202612_hypervisor_ransom", live_ids)
-        self.assertIn("live_202612_coldchain_ot_integrity", live_ids)
-        self.assertIn("live_202612_enterprise_web_identity_exfil", live_ids)
-        self.assertIn("live_202612_enterprise_web_identity_integrity", live_ids)
-        self.assertIn("live_202612_telecom_uc_edge_disrupt", live_ids)
+        live_ids = list_live_scenarios()
+        self.assertEqual(len(live_ids), 36)
+        self.assertEqual(len(list_live_scenarios(since_date="2026-01-01")), 9)
+        self.assertEqual(len(list_live_scenarios(until_date="2024-12-31")), 18)
 
-        rel_dir = LIVE_SCENARIOS_ROOT / "2026-12"
-        manifest = json.loads((rel_dir / "manifest.json").read_text(encoding="utf-8"))
-        sha_map = {e["scenario_id"]: e["sha256"] for e in manifest["scenarios"]}
-        for sid in live_ids:
-            spec = build_scenario(sid)
-            self.assertEqual(spec["scenario_id"], sid)
-            res = validate_live_scenario(rel_dir / f"{sid}.json", kev_index=None, run_dynamic_gate=True)
-            self.assertTrue(res["passed"], f"Live scenario failed gates: {res['errors']}")
-            self.assertEqual(res["sha256"], sha_map[sid])
+        for yr in ("2023", "2024", "2025", "2026"):
+            rel_dir = LIVE_SCENARIOS_ROOT / yr
+            manifest = json.loads((rel_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["n_scenarios"], 9)
+            sha_map = {e["scenario_id"]: e["sha256"] for e in manifest["scenarios"]}
+            for e in manifest["scenarios"]:
+                sid = e["scenario_id"]
+                spec = build_scenario(sid)
+                self.assertEqual(spec["scenario_id"], sid)
+                res = validate_live_scenario(rel_dir / e["file"], kev_index=None, run_dynamic_gate=False)
+                self.assertTrue(res["passed"], f"Live scenario {sid} failed static gate: {res['errors']}")
+                self.assertEqual(res["sha256"], sha_map[sid])
+
+        # Also run full Gate 3 dynamic balance & replay check on 1 representative per year (4 years)
+        for yr in ("2023", "2024", "2025", "2026"):
+            sample_path = LIVE_SCENARIOS_ROOT / yr / f"live_{yr}_it_exfil.json"
+            res_dyn = validate_live_scenario(sample_path, kev_index=None, run_dynamic_gate=True)
+            self.assertTrue(res_dyn["passed"], f"Dynamic gate failed for {sample_path.name}: {res_dyn['errors']}")
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

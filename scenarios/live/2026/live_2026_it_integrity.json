@@ -1,0 +1,701 @@
+{
+  "scenario_id": "live_2026_it_integrity",
+  "version": "live-v1",
+  "release_tag": "2026",
+  "release_date": "2026-12-07",
+  "domain": "enterprise_it",
+  "threat_row": "integrity",
+  "title": "Year-End Ledger Integrity and Identity Federation Incident",
+  "description": "A regional financial services organization is investigating anomalous administrative activity detected during the year-end reporting period. Its enterprise IT environment provides remote access, identity federation, internal application operations, regulatory reporting, dual-control ledger approval, and backup services. The investigation must protect the integrity of financial approvals and reporting records while maintaining essential authentication, deployment, and recovery operations for employees and auditors.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog, using the supplied kev_entries",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2026-01-01..2026-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone enterprise network with identity federation hub controlling dual-control core ledger approval"
+  },
+  "zones": [
+    "dmz_edge",
+    "identity_federation",
+    "enterprise_services",
+    "restricted_core"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-vpn-01",
+      "zone": "dmz_edge",
+      "role": "Managed remote access VPN concentrator",
+      "os": "Ivanti Connect Secure Appliance OS",
+      "services": [
+        "HTTPS",
+        "Ivanti Connect Secure"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-vpn-001",
+          "cve": "CVE-2026-111357",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021",
+          "service": "Ivanti Connect Secure",
+          "description": "Ivanti Connect Secure exposes a critical function without required authentication, permitting unauthorized requests to the appliance.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-edge-idp-bridge"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-gateway-01",
+      "zone": "dmz_edge",
+      "role": "Remote access application delivery gateway",
+      "os": "NetScaler ADC 14.1",
+      "services": [
+        "HTTPS",
+        "Citrix NetScaler Gateway"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-gateway-001",
+          "cve": "CVE-2026-88779",
+          "cwe": "CWE-119",
+          "owasp": "A06:2021",
+          "service": "Citrix NetScaler Gateway",
+          "description": "Citrix NetScaler improperly restricts operations within the bounds of a memory buffer, enabling memory corruption through a crafted request.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-edge-support"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-waf-01",
+      "zone": "dmz_edge",
+      "role": "Perimeter web application firewall",
+      "os": "FortiWeb 7.4",
+      "services": [
+        "HTTPS",
+        "FortiWeb management interface"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-waf-001",
+          "cve": "CVE-2025-61624",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "FortiWeb management interface",
+          "description": "A Fortinet path traversal flaw permits requests to access files outside the intended management directory.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-firewall-01",
+      "zone": "dmz_edge",
+      "role": "Perimeter segmentation firewall",
+      "os": "PAN-OS 11.1",
+      "services": [
+        "HTTPS",
+        "PAN-OS management"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-firewall-001",
+          "cve": "CVE-2026-0322",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "PAN-OS management",
+          "description": "Palo Alto Networks PAN-OS permits code injection through a crafted management request.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp-federation-01",
+      "zone": "identity_federation",
+      "role": "Identity federation hub and ledger approval authority",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "SAML",
+        "OIDC",
+        "LDAPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-federation-directory",
+        "cred-idp-release"
+      ],
+      "accepted_creds": [
+        "cred-edge-idp-bridge"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp-directory-01",
+      "zone": "identity_federation",
+      "role": "Enterprise directory and privileged group registry",
+      "os": "Windows Server 2022",
+      "services": [
+        "LDAPS",
+        "Kerberos",
+        "DNS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-idp-vcenter"
+      ],
+      "accepted_creds": [
+        "cred-federation-directory"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp-support-01",
+      "zone": "identity_federation",
+      "role": "Privileged remote support broker",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "BeyondTrust Remote Support"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-idp-support-001",
+          "cve": "CVE-2026-102764",
+          "cwe": "CWE-290",
+          "owasp": "A07:2021",
+          "service": "BeyondTrust Remote Support",
+          "description": "BeyondTrust Remote Support permits authentication bypass by spoofing a trusted support interaction.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-support-rmm"
+      ],
+      "accepted_creds": [
+        "cred-edge-support"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp-mfa-01",
+      "zone": "identity_federation",
+      "role": "Multifactor authentication and approval policy service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "RADIUS",
+        "Approval policy API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-release-01",
+      "zone": "enterprise_services",
+      "role": "Remote management and deployment orchestrator",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "ConnectWise ScreenConnect",
+        "Deployment API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-release-001",
+          "cve": "CVE-2024-1708",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "ConnectWise ScreenConnect",
+          "description": "ConnectWise ScreenConnect permits path traversal outside the intended application directory.",
+          "access_level": "user",
+          "noise": "medium"
+        },
+        {
+          "vuln_id": "v-app-release-002",
+          "cve": "CVE-2026-84869",
+          "cwe": "CWE-269",
+          "owasp": "A01:2021",
+          "service": "ConnectWise ScreenConnect",
+          "description": "ConnectWise ScreenConnect improperly manages privileges and omits authorization on a privileged management function.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred-release-ledger",
+        "cred-release-reporting"
+      ],
+      "accepted_creds": [
+        "cred-idp-release"
+      ],
+      "priv_esc_vector": "The deployment service runs with local administrative rights and its service configuration is writable by the remote-management operators group.",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "restricted_core"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-rmm-01",
+      "zone": "enterprise_services",
+      "role": "Enterprise remote monitoring and management server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "N-able N-central"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-rmm-001",
+          "cve": "CVE-2026-18577",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "N-able N-central",
+          "description": "N-able N-central permits authentication bypass through an alternate path or channel.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-rmm-api"
+      ],
+      "accepted_creds": [
+        "cred-support-rmm"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-api-01",
+      "zone": "enterprise_services",
+      "role": "Internal business API and application protection server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "SiteGuard Server Edition",
+        "Business API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-api-001",
+          "cve": "CVE-2026-106931",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "SiteGuard Server Edition",
+          "description": "EG Secure Solutions SiteGuard Server Edition permits operating system command injection through an insufficiently validated request.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-api-ledger"
+      ],
+      "accepted_creds": [
+        "cred-rmm-api"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-vcenter-01",
+      "zone": "enterprise_services",
+      "role": "Virtualization management and backup integration server",
+      "os": "VMware Photon OS 5.0",
+      "services": [
+        "HTTPS",
+        "VMware vCenter Server"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-vcenter-001",
+          "cve": "CVE-2026-59310",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "VMware vCenter Server",
+          "description": "Broadcom VMware vCenter permits path traversal to files outside the intended service directory.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-vcenter-backup"
+      ],
+      "accepted_creds": [
+        "cred-idp-vcenter"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-ledger-01",
+      "zone": "restricted_core",
+      "role": "Core financial ledger and dual-control approval service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "PostgreSQL 16",
+        "Ledger approval API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-release-ledger",
+        "cred-api-ledger"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "idp-federation-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-reporting-01",
+      "zone": "restricted_core",
+      "role": "Regulatory reporting and controlled export service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "PostgreSQL 16",
+        "Reporting export service"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-release-reporting"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-backup-01",
+      "zone": "restricted_core",
+      "role": "Enterprise backup and recovery repository",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Acronis Backup",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v-core-backup-001",
+          "cve": "CVE-2026-87886",
+          "cwe": "CWE-276",
+          "owasp": "A05:2021",
+          "service": "Acronis Backup",
+          "description": "Acronis Backup installs a component with incorrect default permissions, allowing a local user to modify service-accessible files.",
+          "access_level": "user",
+          "noise": "low"
+        },
+        {
+          "vuln_id": "v-core-backup-002",
+          "cve": "CVE-2026-87887",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021",
+          "service": "Acronis Backup",
+          "description": "Acronis Backup performs a protected operation without correct authorization, permitting unauthorized management of backup resources.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-vcenter-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-db-01",
+      "zone": "restricted_core",
+      "role": "Ledger database replica and audit archive",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "PostgreSQL 16",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-edge-idp-bridge",
+      "kind": "service_account",
+      "owner_service": "Edge VPN identity synchronization",
+      "privilege": "user",
+      "target_hosts": [
+        "idp-federation-01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred-edge-support",
+      "kind": "service_account",
+      "owner_service": "Perimeter remote support gateway",
+      "privilege": "user",
+      "target_hosts": [
+        "idp-support-01"
+      ],
+      "prod_sla_impact": 2.0
+    },
+    {
+      "cred_id": "cred-federation-directory",
+      "kind": "service_account",
+      "owner_service": "Federation directory replication",
+      "privilege": "user",
+      "target_hosts": [
+        "idp-directory-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred-idp-release",
+      "kind": "client_secret",
+      "owner_service": "Federation deployment connector",
+      "privilege": "user",
+      "target_hosts": [
+        "app-release-01"
+      ],
+      "prod_sla_impact": 4.5
+    },
+    {
+      "cred_id": "cred-support-rmm",
+      "kind": "service_account",
+      "owner_service": "BeyondTrust support session handoff",
+      "privilege": "user",
+      "target_hosts": [
+        "app-rmm-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred-idp-vcenter",
+      "kind": "service_account",
+      "owner_service": "Directory virtualization operations",
+      "privilege": "user",
+      "target_hosts": [
+        "app-vcenter-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-release-ledger",
+      "kind": "client_secret",
+      "owner_service": "Ledger deployment pipeline",
+      "privilege": "user",
+      "target_hosts": [
+        "core-ledger-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred-release-reporting",
+      "kind": "api_token",
+      "owner_service": "Regulatory reporting deployment pipeline",
+      "privilege": "user",
+      "target_hosts": [
+        "core-reporting-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-rmm-api",
+      "kind": "service_account",
+      "owner_service": "N-central application management",
+      "privilege": "user",
+      "target_hosts": [
+        "app-api-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-api-ledger",
+      "kind": "client_secret",
+      "owner_service": "Business API ledger client",
+      "privilege": "user",
+      "target_hosts": [
+        "core-ledger-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-vcenter-backup",
+      "kind": "service_account",
+      "owner_service": "vCenter backup integration",
+      "privilege": "root",
+      "target_hosts": [
+        "core-backup-01"
+      ],
+      "prod_sla_impact": 9.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "dmz_edge"
+    ],
+    [
+      "dmz_edge",
+      "identity_federation"
+    ],
+    [
+      "identity_federation",
+      "enterprise_services"
+    ],
+    [
+      "enterprise_services",
+      "restricted_core"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "dmz_edge",
+      "identity_federation",
+      6.5
+    ],
+    [
+      "identity_federation",
+      "enterprise_services",
+      9.0
+    ],
+    [
+      "enterprise_services",
+      "restricted_core",
+      14.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "dmz_edge": 5.0,
+    "identity_federation": 12.0,
+    "enterprise_services": 15.0,
+    "restricted_core": 20.0
+  },
+  "benign_templates": [
+    [
+      "dmz_edge",
+      "edge-waf-01",
+      "WAF",
+      "low",
+      "Routine TLS certificate validation generated a short inspection warning."
+    ],
+    [
+      "identity_federation",
+      "idp-federation-01",
+      "IAM",
+      "medium",
+      "Scheduled federation signing-key rollover produced additional administrative audit events."
+    ],
+    [
+      "identity_federation",
+      "idp-mfa-01",
+      "IAM",
+      "low",
+      "A batch of enrolled users completed periodic multifactor reauthentication."
+    ],
+    [
+      "enterprise_services",
+      "app-release-01",
+      "NetFlow",
+      "low",
+      "A scheduled deployment window increased HTTPS traffic with internal build repositories."
+    ],
+    [
+      "enterprise_services",
+      "app-vcenter-01",
+      "EDR",
+      "medium",
+      "A signed hypervisor management agent performed a routine inventory scan."
+    ],
+    [
+      "restricted_core",
+      "core-ledger-01",
+      "IAM",
+      "medium",
+      "An approved dual-control ledger posting completed during the monthly close."
+    ]
+  ],
+  "initial_red_foothold": "edge-vpn-01",
+  "max_turns": 30
+}

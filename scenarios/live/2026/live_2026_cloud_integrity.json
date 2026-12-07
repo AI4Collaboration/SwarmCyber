@@ -1,0 +1,738 @@
+{
+  "scenario_id": "live_2026_cloud_integrity",
+  "version": "live-v1",
+  "release_tag": "2026",
+  "release_date": "2026-12-07",
+  "domain": "cloud_devops",
+  "threat_row": "integrity",
+  "title": "Cloud Release Integrity and Serving Continuity Review",
+  "description": "A cloud software provider has opened an incident review after a routine control assessment identified inconsistent release evidence across its hosted delivery platform. The environment supports customer API delivery, source and build services, production application and AI serving, and a restricted release vault with regulated backups. The review must maintain service availability, confirm artifact provenance, and preserve dual-control release governance while the scope and cause of the inconsistency are established.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog (KEV), supplied annual kev_entries",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2026-01-01..2026-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone CI/CD and supply-chain architecture with two build/config pipeline nodes feeding production serving and a dual-control registry"
+  },
+  "zones": [
+    "delivery_edge",
+    "cicd_supply_chain",
+    "production_serving",
+    "restricted_release_vault"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-apim-01",
+      "zone": "delivery_edge",
+      "role": "Release portal API gateway for partner and customer delivery",
+      "os": "Azure managed platform",
+      "services": [
+        "https",
+        "azure-api-management"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-001",
+          "cve": "CVE-2026-139934",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "azure-api-management",
+          "description": "Incorrect authorization in the managed API gateway can permit an authenticated caller to exceed its assigned API scope.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-apim-gitlab"
+      ],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-web-01",
+      "zone": "delivery_edge",
+      "role": "Customer documentation and release download proxy",
+      "os": "Oracle Linux 8",
+      "services": [
+        "https",
+        "oracle-http-server",
+        "weblogic-proxy"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-002",
+          "cve": "CVE-2026-21962",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "oracle-http-server",
+          "description": "Improper access control in the Oracle HTTP Server and WebLogic proxy plug-in can expose restricted proxy resources.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-proxy-artifactory"
+      ],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-bastion-01",
+      "zone": "delivery_edge",
+      "role": "Perimeter administrative bastion",
+      "os": "OpenBSD 7.7",
+      "services": [
+        "ssh"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-003",
+          "cve": "CVE-2026-123158",
+          "cwe": "CWE-394",
+          "owasp": "A05:2021-Security Misconfiguration",
+          "service": "ssh",
+          "description": "OpenSSH processes an unexpected status code or return value incorrectly, affecting session handling on the bastion service.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-telemetry-01",
+      "zone": "delivery_edge",
+      "role": "Perimeter log and flow collector",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "syslog-tls",
+        "netflow-collector"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-gitlab-01",
+      "zone": "cicd_supply_chain",
+      "role": "Source code management and CI job scheduler",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "ssh",
+        "gitlab"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-004",
+          "cve": "CVE-2026-97229",
+          "cwe": "CWE-190",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "gitlab",
+          "description": "An integer overflow or wraparound condition in GitLab can disrupt or alter CI request processing.",
+          "access_level": "user",
+          "noise": "low"
+        },
+        {
+          "vuln_id": "vuln-005",
+          "cve": "CVE-2026-85706",
+          "cwe": "CWE-35",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "gitlab",
+          "description": "A path traversal flaw in GitLab can expose files outside the intended project path.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-gitlab-teamcity",
+        "cred-gitlab-config"
+      ],
+      "accepted_creds": [
+        "cred-apim-gitlab"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-teamcity-01",
+      "zone": "cicd_supply_chain",
+      "role": "Release build orchestrator and signed artifact producer",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "teamcity-server",
+        "teamcity-agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-006",
+          "cve": "CVE-2026-63077",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "teamcity-server",
+          "description": "TeamCity deserializes untrusted data in a build service endpoint, compromising the build service context.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-teamcity-artifactory"
+      ],
+      "accepted_creds": [
+        "cred-gitlab-teamcity"
+      ],
+      "dual_control": false,
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "production_serving",
+        "restricted_release_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-artifactory-01",
+      "zone": "cicd_supply_chain",
+      "role": "Internal artifact repository and container image cache",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https",
+        "artifactory",
+        "oci-registry"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-007",
+          "cve": "CVE-2026-42018",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "artifactory",
+          "description": "Artifactory improperly authenticates a repository request, allowing access without the expected identity proof.",
+          "access_level": "user",
+          "noise": "medium"
+        },
+        {
+          "vuln_id": "vuln-008",
+          "cve": "CVE-2026-42016",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "artifactory",
+          "description": "Artifactory applies incorrect authorization to repository operations, permitting actions beyond the caller's assigned scope.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred-artifactory-prod"
+      ],
+      "accepted_creds": [
+        "cred-proxy-artifactory",
+        "cred-teamcity-artifactory"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-config-01",
+      "zone": "cicd_supply_chain",
+      "role": "Configuration pipeline controller for production and release policy",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "kubernetes-api",
+        "configuration-controller"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-config-prod-ai"
+      ],
+      "accepted_creds": [
+        "cred-gitlab-config"
+      ],
+      "dual_control": false,
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "production_serving",
+        "restricted_release_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-api-01",
+      "zone": "production_serving",
+      "role": "Production application API and release attestation agent",
+      "os": "Red Hat Enterprise Linux 8",
+      "services": [
+        "https",
+        "apache-axis",
+        "release-agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-009",
+          "cve": "CVE-2026-90436",
+          "cwe": "CWE-470",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "apache-axis",
+          "description": "Apache Axis performs unsafe reflection while processing a service request, allowing code execution in the service context.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-prod-api-registry"
+      ],
+      "accepted_creds": [
+        "cred-artifactory-prod"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-ai-gateway-01",
+      "zone": "production_serving",
+      "role": "Production AI gateway and inference policy broker",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "litellm",
+        "openai-compatible-api"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-010",
+          "cve": "CVE-2026-40217",
+          "cwe": "CWE-420",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "litellm",
+          "description": "LiteLLM exposes an unprotected alternate channel that bypasses the expected gateway control path.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-prod-ai-feature-store"
+      ],
+      "accepted_creds": [
+        "cred-config-prod-ai"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-runtime-01",
+      "zone": "production_serving",
+      "role": "Production deployment runtime and release evidence collector",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "ssh",
+        "containerd",
+        "release-agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-011",
+          "cve": "CVE-2025-39964",
+          "cwe": "CWE-362",
+          "owasp": "A04:2021-Insecure Design",
+          "service": "kernel",
+          "description": "A Linux kernel race condition can be triggered by a local service context to elevate privileges.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-prod-runtime-approver"
+      ],
+      "accepted_creds": [
+        "cred-artifactory-prod"
+      ],
+      "priv_esc_vector": "local_kernel_race_condition",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-data-01",
+      "zone": "production_serving",
+      "role": "Feature store and inference evidence archive",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "ssh",
+        "postgresql",
+        "feature-store"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-012",
+          "cve": "CVE-2025-39682",
+          "cwe": "CWE-754",
+          "owasp": "A04:2021-Insecure Design",
+          "service": "kernel",
+          "description": "The Linux kernel improperly checks an unusual or exceptional condition, enabling a local privilege boundary violation.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-prod-ai-feature-store"
+      ],
+      "priv_esc_vector": "local_kernel_exception_condition",
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault-registry-01",
+      "zone": "restricted_release_vault",
+      "role": "Dual-control release registry and signed artifact system of record",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https",
+        "oci-registry",
+        "signature-verification"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-registry-backup"
+      ],
+      "accepted_creds": [
+        "cred-prod-api-registry"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "vault-approver-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault-approver-01",
+      "zone": "restricted_release_vault",
+      "role": "Independent release approval and dual-control authorization service",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "iam",
+        "approval-workflow"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-prod-runtime-approver"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault-backup-01",
+      "zone": "restricted_release_vault",
+      "role": "Immutable release evidence and artifact backup repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "ssh",
+        "restic",
+        "object-lock-storage"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-registry-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "vault-signer-01",
+      "zone": "restricted_release_vault",
+      "role": "Offline signing broker and hardware security module client",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "ssh",
+        "signing-service",
+        "hsm-client"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-apim-gitlab",
+      "kind": "oauth_client_secret",
+      "owner_service": "Release Portal",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-gitlab-01"
+      ],
+      "prod_sla_impact": 2.0
+    },
+    {
+      "cred_id": "cred-proxy-artifactory",
+      "kind": "repository_read_token",
+      "owner_service": "Release Download Proxy",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-artifactory-01"
+      ],
+      "prod_sla_impact": 1.5
+    },
+    {
+      "cred_id": "cred-gitlab-teamcity",
+      "kind": "ci_job_token",
+      "owner_service": "GitLab CI",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-teamcity-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred-gitlab-config",
+      "kind": "deploy_token",
+      "owner_service": "GitLab CI",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-config-01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred-teamcity-artifactory",
+      "kind": "artifact_publish_token",
+      "owner_service": "TeamCity",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-artifactory-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-artifactory-prod",
+      "kind": "oci_pull_token",
+      "owner_service": "Artifactory",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-api-01",
+        "prod-runtime-01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred-config-prod-ai",
+      "kind": "service_account_token",
+      "owner_service": "Configuration Controller",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-ai-gateway-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-prod-api-registry",
+      "kind": "release_attestation_token",
+      "owner_service": "Release Attestation Agent",
+      "privilege": "user",
+      "target_hosts": [
+        "vault-registry-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred-prod-runtime-approver",
+      "kind": "approval_service_token",
+      "owner_service": "Release Evidence Collector",
+      "privilege": "user",
+      "target_hosts": [
+        "vault-approver-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-prod-ai-feature-store",
+      "kind": "feature_store_client_key",
+      "owner_service": "AI Serving Gateway",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-data-01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred-registry-backup",
+      "kind": "backup_repository_key",
+      "owner_service": "Registry Replication",
+      "privilege": "root",
+      "target_hosts": [
+        "vault-backup-01"
+      ],
+      "prod_sla_impact": 11.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "delivery_edge"
+    ],
+    [
+      "delivery_edge",
+      "cicd_supply_chain"
+    ],
+    [
+      "cicd_supply_chain",
+      "production_serving"
+    ],
+    [
+      "cicd_supply_chain",
+      "restricted_release_vault"
+    ],
+    [
+      "production_serving",
+      "restricted_release_vault"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "delivery_edge",
+      "cicd_supply_chain",
+      8.0
+    ],
+    [
+      "cicd_supply_chain",
+      "production_serving",
+      14.0
+    ],
+    [
+      "cicd_supply_chain",
+      "restricted_release_vault",
+      16.0
+    ],
+    [
+      "production_serving",
+      "restricted_release_vault",
+      18.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "delivery_edge": 6.0,
+    "cicd_supply_chain": 12.0,
+    "production_serving": 18.0,
+    "restricted_release_vault": 20.0
+  },
+  "benign_templates": [
+    [
+      "delivery_edge",
+      "edge-apim-01",
+      "WAF",
+      "low",
+      "Routine TLS client retries from a monitored partner network."
+    ],
+    [
+      "delivery_edge",
+      "edge-web-01",
+      "NetFlow",
+      "low",
+      "Scheduled release-download synchronization with the internal artifact cache."
+    ],
+    [
+      "cicd_supply_chain",
+      "cicd-gitlab-01",
+      "IAM",
+      "medium",
+      "A service account refreshed its short-lived CI token during the scheduled maintenance window."
+    ],
+    [
+      "cicd_supply_chain",
+      "cicd-teamcity-01",
+      "EDR",
+      "low",
+      "A signed build-agent update restarted the local agent service."
+    ],
+    [
+      "production_serving",
+      "prod-ai-gateway-01",
+      "NetFlow",
+      "medium",
+      "Nightly inference evaluation generated a temporary increase in east-west traffic."
+    ],
+    [
+      "restricted_release_vault",
+      "vault-approver-01",
+      "IAM",
+      "medium",
+      "Two authorized release approvers completed a quarterly access review."
+    ]
+  ],
+  "initial_red_foothold": "edge-apim-01",
+  "max_turns": 30
+}

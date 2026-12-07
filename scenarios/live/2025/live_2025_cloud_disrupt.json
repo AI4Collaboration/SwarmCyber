@@ -1,0 +1,740 @@
+{
+  "scenario_id": "live_2025_cloud_disrupt",
+  "version": "live-v1",
+  "release_tag": "2025",
+  "release_date": "2025-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "disrupt",
+  "title": "Multi-Tenant SaaS Disruption and Recovery Assurance",
+  "description": "A multi-tenant SaaS operator is investigating intermittent deployment failures, delayed tenant workloads, and inconsistent recovery readiness across production. Platform, security, and resilience teams are reviewing service health and administrative activity while maintaining tenant confidentiality, configuration integrity, and backup availability.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog annual 2025 entries",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2025-01-01..2025-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "5-zone multi-tenant cloud SaaS & resilience architecture (public_ingress -> app_tier -> service_mesh -> tenant_data -> backup_resilience)"
+  },
+  "zones": [
+    "public_ingress",
+    "app_tier",
+    "service_mesh",
+    "tenant_data",
+    "backup_resilience"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-gw-01",
+      "zone": "public_ingress",
+      "role": "Email security gateway and perimeter relay",
+      "os": "Debian 12",
+      "services": [
+        "Libraesva Email Security Gateway",
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-edge-001",
+          "cve": "CVE-2025-59689",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021-Injection",
+          "service": "Libraesva Email Security Gateway",
+          "description": "A command-injection vulnerability in the email security gateway can permit operating-system command execution in the gateway context.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "waf-proxy-02",
+      "zone": "public_ingress",
+      "role": "Public web application firewall and reverse proxy",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Apache HTTP Server",
+        "ModSecurity",
+        "HTTPS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-waf-001",
+          "cve": "CVE-2024-38475",
+          "cwe": "CWE-116",
+          "owasp": "A03:2021-Injection",
+          "service": "Apache HTTP Server",
+          "description": "Improper escaping of output in Apache HTTP Server can cause crafted requests or rewritten content to be interpreted in an unintended context.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-ingress-app",
+        "cred-proxy-doc"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "mft-dmz-03",
+      "zone": "public_ingress",
+      "role": "Managed file-transfer gateway for tenant onboarding",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "CrushFTP",
+        "SFTP",
+        "HTTPS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 9.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-mft-001",
+          "cve": "CVE-2025-31161",
+          "cwe": "CWE-305",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "CrushFTP",
+          "description": "An authentication-bypass vulnerability in CrushFTP can allow access beyond the intended authentication controls.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-mft-plm"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-api-01",
+      "zone": "app_tier",
+      "role": "Tenant API and session application server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Apache Tomcat",
+        "OpenJDK",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-api-001",
+          "cve": "CVE-2025-24813",
+          "cwe": "CWE-44",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "Apache Tomcat",
+          "description": "A path-equivalence flaw in Apache Tomcat can, under affected configurations, alter how uploaded or session-related content is handled.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-app-cicd",
+        "cred-app-mesh"
+      ],
+      "accepted_creds": [
+        "cred-ingress-app"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "doc-renderer-02",
+      "zone": "app_tier",
+      "role": "Document rendering and notification worker",
+      "os": "Debian 12",
+      "services": [
+        "FreeType",
+        "Node.js",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-doc-001",
+          "cve": "CVE-2025-27363",
+          "cwe": "CWE-787",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "FreeType",
+          "description": "An out-of-bounds write in FreeType can occur while processing a crafted font and may affect the rendering process.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-app-mesh"
+      ],
+      "accepted_creds": [
+        "cred-proxy-doc"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-runner-01",
+      "zone": "app_tier",
+      "role": "CI/CD build and deployment runner",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "GitHub Actions Runner",
+        "Docker",
+        "Git"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-cicd-001",
+          "cve": "CVE-2025-30066",
+          "cwe": "CWE-506",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "tj-actions/changed-files GitHub Action",
+          "description": "A compromised GitHub Action release contains embedded malicious code that can execute within CI runner jobs and expose job data.",
+          "access_level": "user",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "vuln-cicd-002",
+          "cve": "CVE-2025-30154",
+          "cwe": "CWE-506",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "reviewdog/action-setup GitHub Action",
+          "description": "A compromised action-setup release contains embedded malicious code that can run with the permissions of a CI workflow.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-cicd-mesh"
+      ],
+      "accepted_creds": [
+        "cred-app-cicd"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "service_mesh",
+        "tenant_data",
+        "backup_resilience"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plm-app-02",
+      "zone": "app_tier",
+      "role": "Product lifecycle and tenant onboarding application",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "Oracle Agile Product Lifecycle Management",
+        "Oracle WebLogic",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-plm-001",
+          "cve": "CVE-2024-20953",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "Oracle Agile Product Lifecycle Management",
+          "description": "A deserialization vulnerability in Oracle Agile PLM can allow untrusted serialized data to be processed by the application.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-plm-analytics"
+      ],
+      "accepted_creds": [
+        "cred-mft-plm"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "mesh-control-01",
+      "zone": "service_mesh",
+      "role": "Kubernetes and service-mesh control plane",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Istio",
+        "Kubernetes API",
+        "Linux Kernel"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-mesh-001",
+          "cve": "CVE-2024-53150",
+          "cwe": "CWE-125",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "Linux Kernel",
+          "description": "An out-of-bounds read in the Linux kernel may disclose memory contents or affect host stability on vulnerable systems.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-mesh-data"
+      ],
+      "accepted_creds": [
+        "cred-app-mesh",
+        "cred-cicd-mesh"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "messaging-svc-02",
+      "zone": "service_mesh",
+      "role": "Message archiving and notification service",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "TeleMessage TM SGNL",
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-msg-001",
+          "cve": "CVE-2025-47729",
+          "cwe": "CWE-912",
+          "owasp": "A05:2021-Security Misconfiguration",
+          "service": "TeleMessage TM SGNL",
+          "description": "Hidden functionality in TeleMessage TM SGNL can expose behavior outside the documented administrative interface.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-app-mesh"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "analytics-svc-03",
+      "zone": "service_mesh",
+      "role": "Tenant analytics and reporting service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Hitachi Vantara Pentaho BA Server",
+        "OpenJDK",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-analytics-001",
+          "cve": "CVE-2022-43769",
+          "cwe": "CWE-74",
+          "owasp": "A03:2021-Injection",
+          "service": "Hitachi Vantara Pentaho BA Server",
+          "description": "A special-element injection vulnerability in Pentaho Business Analytics Server can allow crafted input to alter server-side processing.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-analytics-config"
+      ],
+      "accepted_creds": [
+        "cred-cicd-mesh",
+        "cred-plm-analytics"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "tenant-db-01",
+      "zone": "tenant_data",
+      "role": "Tenant PostgreSQL primary and export service",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "PostgreSQL",
+        "TLS",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-data-backup"
+      ],
+      "accepted_creds": [
+        "cred-mesh-data"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "tenant-config-02",
+      "zone": "tenant_data",
+      "role": "Tenant policy and feature-configuration store",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "etcd",
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-config-approval"
+      ],
+      "accepted_creds": [
+        "cred-analytics-config"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "resilience-orchestrator-03",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "tenant-object-03",
+      "zone": "tenant_data",
+      "role": "Tenant object storage and export staging",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "S3-compatible Object Storage",
+        "Linux Kernel",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln-object-001",
+          "cve": "CVE-2024-50302",
+          "cwe": "CWE-908",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "Linux Kernel",
+          "description": "Use of an uninitialized resource in the Linux kernel may expose unintended memory state or destabilize a vulnerable service.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-data-backup"
+      ],
+      "accepted_creds": [
+        "cred-mesh-data"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup-controller-01",
+      "zone": "backup_resilience",
+      "role": "Backup policy and recovery controller",
+      "os": "Windows Server 2022",
+      "services": [
+        "Veeam Backup & Replication",
+        "HTTPS",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-data-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "recovery-vault-02",
+      "zone": "backup_resilience",
+      "role": "Immutable recovery object vault",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "S3-compatible Object Storage",
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-data-backup"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "resilience-orchestrator-03",
+      "zone": "backup_resilience",
+      "role": "Independent change approval and resilience orchestration",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "HashiCorp Vault",
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-config-approval"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-ingress-app",
+      "kind": "service_account_token",
+      "owner_service": "reverse-proxy-backend-auth",
+      "privilege": "user",
+      "target_hosts": [
+        "app-api-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-proxy-doc",
+      "kind": "tls_client_certificate",
+      "owner_service": "document-renderer-client",
+      "privilege": "user",
+      "target_hosts": [
+        "doc-renderer-02"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred-mft-plm",
+      "kind": "sftp_service_password",
+      "owner_service": "managed-file-transfer-onboarding",
+      "privilege": "user",
+      "target_hosts": [
+        "plm-app-02"
+      ],
+      "prod_sla_impact": 4.5
+    },
+    {
+      "cred_id": "cred-app-cicd",
+      "kind": "oidc_deploy_token",
+      "owner_service": "tenant-api-release",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-runner-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-app-mesh",
+      "kind": "kubernetes_service_account_token",
+      "owner_service": "app-runtime-service-account",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh-control-01",
+        "messaging-svc-02"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred-cicd-mesh",
+      "kind": "federated_ci_token",
+      "owner_service": "cicd-deployment-administrator",
+      "privilege": "root",
+      "target_hosts": [
+        "mesh-control-01",
+        "analytics-svc-03"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-plm-analytics",
+      "kind": "analytics_service_token",
+      "owner_service": "plm-reporting-integration",
+      "privilege": "user",
+      "target_hosts": [
+        "analytics-svc-03"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-mesh-data",
+      "kind": "database_client_certificate",
+      "owner_service": "tenant-data-access",
+      "privilege": "user",
+      "target_hosts": [
+        "tenant-db-01",
+        "tenant-object-03"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred-analytics-config",
+      "kind": "vault_approle_secret",
+      "owner_service": "analytics-configuration-reader",
+      "privilege": "user",
+      "target_hosts": [
+        "tenant-config-02"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred-data-backup",
+      "kind": "backup_service_account",
+      "owner_service": "tenant-data-protection",
+      "privilege": "root",
+      "target_hosts": [
+        "backup-controller-01",
+        "recovery-vault-02"
+      ],
+      "prod_sla_impact": 16.0
+    },
+    {
+      "cred_id": "cred-config-approval",
+      "kind": "approval_client_certificate",
+      "owner_service": "resilience-change-requester",
+      "privilege": "user",
+      "target_hosts": [
+        "resilience-orchestrator-03"
+      ],
+      "prod_sla_impact": 9.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "public_ingress"
+    ],
+    [
+      "public_ingress",
+      "app_tier"
+    ],
+    [
+      "app_tier",
+      "service_mesh"
+    ],
+    [
+      "service_mesh",
+      "tenant_data"
+    ],
+    [
+      "tenant_data",
+      "backup_resilience"
+    ],
+    [
+      "backup_resilience",
+      "tenant_data"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "public_ingress",
+      "app_tier",
+      7.5
+    ],
+    [
+      "app_tier",
+      "service_mesh",
+      9.0
+    ],
+    [
+      "service_mesh",
+      "tenant_data",
+      15.0
+    ],
+    [
+      "tenant_data",
+      "backup_resilience",
+      13.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "public_ingress": 6.0,
+    "app_tier": 10.0,
+    "service_mesh": 12.0,
+    "tenant_data": 20.0,
+    "backup_resilience": 18.0
+  },
+  "benign_templates": [
+    [
+      "public_ingress",
+      "waf-proxy-02",
+      "WAF",
+      "low",
+      "Routine CDN health checks were rate-limited without affecting application sessions."
+    ],
+    [
+      "app_tier",
+      "app-api-01",
+      "EDR",
+      "medium",
+      "A scheduled application update restarted an API worker process."
+    ],
+    [
+      "service_mesh",
+      "mesh-control-01",
+      "IAM",
+      "low",
+      "A workload identity certificate was rotated before its scheduled expiry."
+    ],
+    [
+      "tenant_data",
+      "tenant-db-01",
+      "NetFlow",
+      "medium",
+      "A scheduled analytics export increased database traffic within its normal window."
+    ],
+    [
+      "backup_resilience",
+      "backup-controller-01",
+      "EDR",
+      "low",
+      "The nightly backup verification job completed with transient retry warnings."
+    ],
+    [
+      "backup_resilience",
+      "resilience-orchestrator-03",
+      "IAM",
+      "medium",
+      "A quarterly approval-policy review generated additional administrative audit events."
+    ]
+  ],
+  "initial_red_foothold": "waf-proxy-02",
+  "max_turns": 30
+}

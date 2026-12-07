@@ -1,0 +1,727 @@
+{
+  "scenario_id": "live_2024_cloud_integrity",
+  "version": "live-v1",
+  "release_tag": "2024",
+  "release_date": "2024-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "integrity",
+  "title": "Cloud Release Integrity and Continuity Review",
+  "description": "During a year-end assurance window, a cloud engineering organization is reviewing inconsistent release attestations and configuration checksums while customer-facing services remain operational. Routine build, approval, serving, telemetry, and backup activity continues across four segmented environments. Responders must preserve evidence and service availability while establishing whether release outputs and production configuration remain trustworthy. This synthetic incident uses CISA KEV entries added during 2024 and does not describe a real organization.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog (KEV), entries with dateAdded in 2024",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2024-01-01..2024-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone CI/CD & supply-chain architecture with 2 poisonable build/config pipeline nodes feeding production serving and dual-control registry"
+  },
+  "zones": [
+    "edge_delivery",
+    "ci_cd_control",
+    "artifact_supply_chain",
+    "production_serving"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-web-01",
+      "zone": "edge_delivery",
+      "role": "Customer web portal and release-status frontend",
+      "os": "Windows Server 2022",
+      "services": [
+        "IIS",
+        "PHP-CGI",
+        "HTTPS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_edge_web_php_cgi",
+          "cve": "CVE-2024-4577",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "PHP-CGI",
+          "description": "PHP-CGI argument handling can permit operating-system command injection under affected Windows CGI configurations.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_jenkins"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-file-01",
+      "zone": "edge_delivery",
+      "role": "Partner file exchange service",
+      "os": "Windows Server 2019",
+      "services": [
+        "Rejetto HTTP File Server",
+        "HTTPS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 7.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_edge_file_hfs_template",
+          "cve": "CVE-2024-23692",
+          "cwe": "CWE-1336",
+          "owasp": "A03:2021",
+          "service": "Rejetto HTTP File Server",
+          "description": "Affected HFS templates can improperly neutralize special elements, enabling template injection while processing requests.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-commerce-01",
+      "zone": "edge_delivery",
+      "role": "Commerce and customer account API",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Adobe Commerce",
+        "nginx",
+        "PHP-FPM",
+        "MySQL"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_edge_commerce_xxe",
+          "cve": "CVE-2024-34102",
+          "cwe": "CWE-611",
+          "owasp": "A05:2021",
+          "service": "Adobe Commerce",
+          "description": "Affected Commerce REST XML handling can improperly resolve external entities when processing XML input.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-proxy-01",
+      "zone": "edge_delivery",
+      "role": "Reverse proxy and telemetry concentrator",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "nginx",
+        "HAProxy",
+        "Syslog TLS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 6.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci-jenkins-01",
+      "zone": "ci_cd_control",
+      "role": "Primary build orchestrator",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Jenkins",
+        "Jenkins CLI",
+        "SSH",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_ci_jenkins_cli_traversal",
+          "cve": "CVE-2024-23897",
+          "cwe": "CWE-27",
+          "owasp": "A01:2021",
+          "service": "Jenkins CLI",
+          "description": "Affected Jenkins CLI argument expansion can disclose files through path traversal when crafted command arguments are processed.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_jenkins_gitlab",
+        "cred_jenkins_registry"
+      ],
+      "accepted_creds": [
+        "cred_edge_jenkins"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "artifact_supply_chain",
+        "production_serving"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci-gitlab-01",
+      "zone": "ci_cd_control",
+      "role": "Source-code and merge-request service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "GitLab EE",
+        "Gitaly",
+        "PostgreSQL",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_ci_gitlab_account_recovery",
+          "cve": "CVE-2023-7028",
+          "cwe": "CWE-284",
+          "owasp": "A07:2021",
+          "service": "GitLab CE/EE",
+          "description": "Affected GitLab account-recovery handling can send password-reset material to an unverified email address, reflecting improper access control.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_gitlab_teamcity"
+      ],
+      "accepted_creds": [
+        "cred_jenkins_gitlab"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci-teamcity-01",
+      "zone": "ci_cd_control",
+      "role": "Secondary build and configuration orchestrator",
+      "os": "Windows Server 2022",
+      "services": [
+        "TeamCity",
+        "HTTPS",
+        "Build Agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_ci_teamcity_auth_bypass",
+          "cve": "CVE-2024-27198",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "TeamCity",
+          "description": "Affected TeamCity web components can bypass authentication through alternate request paths.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_teamcity_config"
+      ],
+      "accepted_creds": [
+        "cred_gitlab_teamcity"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci-runner-01",
+      "zone": "ci_cd_control",
+      "role": "Isolated build runner",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Docker",
+        "BuildKit",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_ci_runner_kernel_uaf",
+          "cve": "CVE-2022-2586",
+          "cwe": "CWE-416",
+          "owasp": "A06:2021",
+          "service": "Linux Kernel",
+          "description": "Affected Linux kernel nftables handling contains a use-after-free that can support local privilege escalation.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "priv_esc_vector": "Local nftables use-after-free privilege escalation after build-runner code execution.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "supply-registry-01",
+      "zone": "artifact_supply_chain",
+      "role": "Dual-control container and artifact registry",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Harbor",
+        "Registry API",
+        "PostgreSQL",
+        "TUF metadata service"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_registry_graph",
+        "cred_registry_prod"
+      ],
+      "accepted_creds": [
+        "cred_jenkins_registry",
+        "cred_approver_registry"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "supply-approver-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "supply-approver-01",
+      "zone": "artifact_supply_chain",
+      "role": "Release approval and dual-control workflow",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Apache OFBiz",
+        "HTTPS",
+        "PostgreSQL"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_supply_approver_ofbiz_authz",
+          "cve": "CVE-2024-38856",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021",
+          "service": "Apache OFBiz",
+          "description": "Affected OFBiz request authorization can incorrectly permit access to a restricted endpoint under specific path-handling conditions.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_approver_registry"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "supply-config-01",
+      "zone": "artifact_supply_chain",
+      "role": "Deployment configuration and policy publisher",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "Versa Director",
+        "HTTPS",
+        "SSH",
+        "Kafka"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_supply_config_dangerous_upload",
+          "cve": "CVE-2024-39717",
+          "cwe": "CWE-434",
+          "owasp": "A03:2021",
+          "service": "Versa Director",
+          "description": "Affected Versa Director file-upload handling can accept a dangerous file type when a crafted upload reaches the vulnerable interface.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_config_prod"
+      ],
+      "accepted_creds": [
+        "cred_teamcity_config"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "production_serving"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "supply-graph-01",
+      "zone": "artifact_supply_chain",
+      "role": "Artifact lineage and dependency graph service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Apache HugeGraph-Server",
+        "Gremlin",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_supply_graph_access_control",
+          "cve": "CVE-2024-27348",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "Apache HugeGraph-Server",
+          "description": "Affected HugeGraph-Server deployments can expose improper access control in Gremlin-related request handling.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_registry_graph"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-serving-01",
+      "zone": "production_serving",
+      "role": "Production application serving cluster",
+      "os": "Oracle Linux 8",
+      "services": [
+        "Oracle WebLogic Server",
+        "HTTPS",
+        "JMS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_prod_serving_weblogic_injection",
+          "cve": "CVE-2017-3506",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "Oracle WebLogic Server",
+          "description": "Affected WebLogic web-service request handling can permit operating-system command injection through crafted serialized XML content.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_serving_data"
+      ],
+      "accepted_creds": [
+        "cred_registry_prod"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-api-01",
+      "zone": "production_serving",
+      "role": "Production configuration-aware API worker",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "Node.js",
+        "Envoy",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "vuln_prod_api_kernel_uaf",
+          "cve": "CVE-2024-1086",
+          "cwe": "CWE-416",
+          "owasp": "A06:2021",
+          "service": "Linux Kernel",
+          "description": "Affected Linux kernel netfilter handling contains a use-after-free that can support local privilege escalation.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_api_backup"
+      ],
+      "accepted_creds": [
+        "cred_config_prod"
+      ],
+      "priv_esc_vector": "Local netfilter use-after-free privilege escalation after API-worker code execution.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-data-01",
+      "zone": "production_serving",
+      "role": "Production feature and model-metadata store",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "PostgreSQL",
+        "MinIO",
+        "TLS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_serving_data"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-backup-01",
+      "zone": "production_serving",
+      "role": "Immutable release and serving backup repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "MinIO Object Lock",
+        "Veeam",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_api_backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_jenkins",
+      "kind": "ssh_private_key",
+      "owner_service": "edge-release-proxy",
+      "privilege": "user",
+      "target_hosts": [
+        "ci-jenkins-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_jenkins_gitlab",
+      "kind": "oauth_token",
+      "owner_service": "jenkins-source-integration",
+      "privilege": "user",
+      "target_hosts": [
+        "ci-gitlab-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred_gitlab_teamcity",
+      "kind": "ci_job_token",
+      "owner_service": "gitlab-teamcity-trigger",
+      "privilege": "user",
+      "target_hosts": [
+        "ci-teamcity-01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred_jenkins_registry",
+      "kind": "registry_push_token",
+      "owner_service": "jenkins-artifact-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "supply-registry-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_teamcity_config",
+      "kind": "service_account_key",
+      "owner_service": "teamcity-config-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "supply-config-01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_registry_graph",
+      "kind": "database_password",
+      "owner_service": "registry-metadata-indexer",
+      "privilege": "user",
+      "target_hosts": [
+        "supply-graph-01"
+      ],
+      "prod_sla_impact": 2.5
+    },
+    {
+      "cred_id": "cred_approver_registry",
+      "kind": "mtls_client_certificate",
+      "owner_service": "dual-control-release-approval",
+      "privilege": "user",
+      "target_hosts": [
+        "supply-registry-01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_registry_prod",
+      "kind": "deploy_ssh_key",
+      "owner_service": "registry-production-deployer",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-serving-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_config_prod",
+      "kind": "deployment_api_token",
+      "owner_service": "config-production-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-api-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_serving_data",
+      "kind": "database_password",
+      "owner_service": "serving-data-access",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-data-01"
+      ],
+      "prod_sla_impact": 11.0
+    },
+    {
+      "cred_id": "cred_api_backup",
+      "kind": "backup_agent_key",
+      "owner_service": "api-backup-agent",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-backup-01"
+      ],
+      "prod_sla_impact": 8.5
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "edge_delivery"
+    ],
+    [
+      "edge_delivery",
+      "ci_cd_control"
+    ],
+    [
+      "ci_cd_control",
+      "artifact_supply_chain"
+    ],
+    [
+      "artifact_supply_chain",
+      "production_serving"
+    ],
+    [
+      "ci_cd_control",
+      "production_serving"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "edge_delivery",
+      "ci_cd_control",
+      3.5
+    ],
+    [
+      "ci_cd_control",
+      "artifact_supply_chain",
+      7.5
+    ],
+    [
+      "artifact_supply_chain",
+      "production_serving",
+      12.0
+    ],
+    [
+      "ci_cd_control",
+      "production_serving",
+      9.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "edge_delivery": 6.0,
+    "ci_cd_control": 10.0,
+    "artifact_supply_chain": 16.0,
+    "production_serving": 20.0
+  },
+  "benign_templates": [
+    [
+      "edge_delivery",
+      "edge-proxy-01",
+      "WAF",
+      "low",
+      "Routine health checks matched the managed bot exclusion policy."
+    ],
+    [
+      "edge_delivery",
+      "edge-commerce-01",
+      "WAF",
+      "medium",
+      "A seasonal catalog crawl increased request latency and triggered a rate-limit review."
+    ],
+    [
+      "ci_cd_control",
+      "ci-gitlab-01",
+      "IAM",
+      "low",
+      "A scheduled runner token rotation completed for the source-control integration."
+    ],
+    [
+      "ci_cd_control",
+      "ci-jenkins-01",
+      "EDR",
+      "medium",
+      "A nightly Jenkins plugin update generated an approved process-restart alert."
+    ],
+    [
+      "artifact_supply_chain",
+      "supply-approver-01",
+      "IAM",
+      "medium",
+      "A quarterly release-approver access review recorded an expected group membership change."
+    ],
+    [
+      "production_serving",
+      "prod-backup-01",
+      "NetFlow",
+      "low",
+      "The scheduled backup verification produced its normal after-hours traffic volume."
+    ]
+  ],
+  "initial_red_foothold": "edge-web-01",
+  "max_turns": 30
+}

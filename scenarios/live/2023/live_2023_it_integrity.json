@@ -1,0 +1,728 @@
+{
+  "scenario_id": "live_2023_it_integrity",
+  "version": "live-v1",
+  "release_tag": "2023",
+  "release_date": "2023-12-31",
+  "domain": "enterprise_it",
+  "threat_row": "integrity",
+  "title": "Core Ledger Approval Integrity Review",
+  "description": "An internal audit at a financial services enterprise has flagged inconsistencies in core ledger approval records. The review spans perimeter access and file transfer services, shared enterprise applications, the federated identity and approval hub, and the controlled ledger environment, while normal business operations and monitoring continue.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2023-01-01..2023-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone enterprise network with identity federation hub controlling dual-control core ledger approval"
+  },
+  "zones": [
+    "perimeter_edge",
+    "enterprise_services",
+    "identity_federation",
+    "core_ledger"
+  ],
+  "hosts": [
+    {
+      "host_id": "mft-edge-01",
+      "zone": "perimeter_edge",
+      "role": "Managed file transfer perimeter node",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "MOVEit Transfer",
+        "SFTP"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_mft_edge_01_sqli",
+          "cve": "CVE-2023-34362",
+          "cwe": "CWE-89",
+          "owasp": "A03:2021-Injection",
+          "service": "MOVEit Transfer",
+          "description": "The managed file transfer web service runs a release affected by SQL injection in its request handling.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_mft_to_pipeline"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-gw-01",
+      "zone": "perimeter_edge",
+      "role": "SSL VPN and application delivery gateway",
+      "os": "FreeBSD-based NetScaler ADC 14.1",
+      "services": [
+        "HTTPS",
+        "SSL VPN",
+        "Load Balancing",
+        "NetScaler Gateway"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_gw_01_code_injection",
+          "cve": "CVE-2023-3519",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021-Injection",
+          "service": "NetScaler Gateway",
+          "description": "The gateway configuration is affected by a code injection flaw that can permit unauthenticated code execution.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_edge_gw_01_buffer_overflow",
+          "cve": "CVE-2023-4966",
+          "cwe": "CWE-119",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "NetScaler Gateway",
+          "description": "The gateway runs a release affected by a buffer overflow that can disclose sensitive memory contents.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_gateway_to_ops"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "mobile-edge-01",
+      "zone": "perimeter_edge",
+      "role": "Mobile device management gateway",
+      "os": "Ivanti EPMM 11.10 appliance OS",
+      "services": [
+        "HTTPS",
+        "Device Enrollment",
+        "Mobile API",
+        "Ivanti EPMM"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_mobile_edge_01_auth_bypass",
+          "cve": "CVE-2023-35078",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "Ivanti EPMM",
+          "description": "The mobile management API is affected by an authentication bypass that exposes restricted administrative functions.",
+          "access_level": "user",
+          "noise": "medium"
+        },
+        {
+          "vuln_id": "v_mobile_edge_01_path_traversal",
+          "cve": "CVE-2023-35081",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "Ivanti EPMM",
+          "description": "The EPMM web interface is affected by path traversal that can permit unauthorized file operations in the appliance context.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "mail-filter-01",
+      "zone": "perimeter_edge",
+      "role": "Email security gateway",
+      "os": "Barracuda ESG appliance OS",
+      "services": [
+        "SMTP",
+        "HTTPS",
+        "Email Scanning",
+        "Barracuda ESG"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v_mail_filter_01_input_validation",
+          "cve": "CVE-2023-2868",
+          "cwe": "CWE-20",
+          "owasp": "A03:2021-Injection",
+          "service": "Barracuda ESG",
+          "description": "The email security appliance runs a release affected by improper input validation in attachment processing.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "pipeline-mft-01",
+      "zone": "enterprise_services",
+      "role": "Enterprise file transfer orchestration server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "GoAnywhere MFT",
+        "SFTP",
+        "Task Scheduler"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_pipeline_mft_01_deserialization",
+          "cve": "CVE-2023-0669",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "GoAnywhere MFT",
+          "description": "The transfer administration service is affected by unsafe deserialization that can result in remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_pipeline_to_idp"
+      ],
+      "accepted_creds": [
+        "cred_mft_to_pipeline"
+      ],
+      "priv_esc_vector": "The transfer orchestration service runs with local administrative privileges.",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "identity_federation",
+        "core_ledger"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "file-gateway-01",
+      "zone": "enterprise_services",
+      "role": "Internal secure file exchange server",
+      "os": "Windows Server 2019",
+      "services": [
+        "HTTPS",
+        "WS_FTP Server",
+        "SFTP"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_file_gateway_01_deserialization",
+          "cve": "CVE-2023-40044",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "WS_FTP Server",
+          "description": "The secure file server is affected by deserialization of untrusted data in an application workflow.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_file_to_collab",
+        "cred_file_to_ops"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "collab-mail-01",
+      "zone": "enterprise_services",
+      "role": "Collaboration and mailbox server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "Zimbra Collaboration Suite",
+        "IMAPS",
+        "SMTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_collab_mail_01_xss",
+          "cve": "CVE-2023-37580",
+          "cwe": "CWE-79",
+          "owasp": "A03:2021-Injection",
+          "service": "Zimbra Collaboration Suite",
+          "description": "The collaboration web interface contains a cross-site scripting flaw in message rendering.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_collab_to_idp"
+      ],
+      "accepted_creds": [
+        "cred_file_to_collab"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ops-monitor-01",
+      "zone": "enterprise_services",
+      "role": "Network operations and virtualization monitoring server",
+      "os": "VMware Aria Operations for Networks 6.11 appliance OS",
+      "services": [
+        "HTTPS",
+        "SSH",
+        "NetFlow Collector",
+        "SNMP",
+        "Aria Operations for Networks"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_ops_monitor_01_command_injection",
+          "cve": "CVE-2023-20887",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021-Injection",
+          "service": "Aria Operations for Networks",
+          "description": "The network monitoring appliance is affected by command injection in a management request handler.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_ops_to_approval"
+      ],
+      "accepted_creds": [
+        "cred_gateway_to_ops",
+        "cred_file_to_ops"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp-federation-01",
+      "zone": "identity_federation",
+      "role": "Primary identity federation and policy decision hub",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Kerberos",
+        "LDAP",
+        "SAML",
+        "OIDC"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_idp_to_approval",
+        "cred_idp_to_backup"
+      ],
+      "accepted_creds": [
+        "cred_pipeline_to_idp"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "idp-federation-02",
+      "zone": "identity_federation",
+      "role": "Secondary identity federation and key isolation node",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Kerberos",
+        "LDAP",
+        "SAML",
+        "Windows CNG Key Isolation Service"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v_idp_federation_02_cng_priv_esc",
+          "cve": "CVE-2023-28229",
+          "cwe": "CWE-591",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "Windows CNG Key Isolation Service",
+          "description": "The Windows key isolation component is affected by a privilege escalation flaw involving improper handling of sensitive key operations.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_idp_to_backup"
+      ],
+      "accepted_creds": [
+        "cred_collab_to_idp"
+      ],
+      "priv_esc_vector": "Local service access can be elevated to SYSTEM through the vulnerable CNG key isolation component.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "approval-orchestrator-01",
+      "zone": "identity_federation",
+      "role": "Dual-control ledger approval orchestrator",
+      "os": "RHEL 9.2",
+      "services": [
+        "HTTPS",
+        "Approval Workflow API",
+        "SSH",
+        "Policy Agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_approval_to_ledger",
+        "cred_approval_to_data"
+      ],
+      "accepted_creds": [
+        "cred_ops_to_approval",
+        "cred_idp_to_approval"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "core_ledger"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "identity-audit-01",
+      "zone": "identity_federation",
+      "role": "Identity audit and privileged session recording server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "Syslog",
+        "SSH",
+        "Audit API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ledger-core-01",
+      "zone": "core_ledger",
+      "role": "Core ledger transaction and approval service",
+      "os": "RHEL 9.2",
+      "services": [
+        "HTTPS",
+        "Ledger API",
+        "PostgreSQL",
+        "mTLS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_approval_to_ledger"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "approval-orchestrator-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ledger-data-01",
+      "zone": "core_ledger",
+      "role": "Ledger data vault and regulated records store",
+      "os": "RHEL 9.2",
+      "services": [
+        "PostgreSQL",
+        "HTTPS",
+        "Object Storage API",
+        "mTLS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_approval_to_data"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup-vault-01",
+      "zone": "core_ledger",
+      "role": "Immutable backup and recovery management server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Veeam Backup & Replication Cloud Connect",
+        "SMB",
+        "WinRM"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_backup_vault_01_missing_auth",
+          "cve": "CVE-2023-27532",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "Veeam Backup & Replication Cloud Connect",
+          "description": "The backup service is affected by missing authentication for a critical function that can expose protected configuration data.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_idp_to_backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ledger-reporting-01",
+      "zone": "core_ledger",
+      "role": "Ledger reporting and reconciliation node",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "SQL Server Reporting Services",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_mft_to_pipeline",
+      "kind": "service_account",
+      "owner_service": "MOVEit Transfer",
+      "privilege": "user",
+      "target_hosts": [
+        "pipeline-mft-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_gateway_to_ops",
+      "kind": "ssh_key",
+      "owner_service": "NetScaler operations integration",
+      "privilege": "user",
+      "target_hosts": [
+        "ops-monitor-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_pipeline_to_idp",
+      "kind": "service_account",
+      "owner_service": "GoAnywhere MFT",
+      "privilege": "user",
+      "target_hosts": [
+        "idp-federation-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_file_to_collab",
+      "kind": "service_account",
+      "owner_service": "WS_FTP Server",
+      "privilege": "user",
+      "target_hosts": [
+        "collab-mail-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred_file_to_ops",
+      "kind": "api_token",
+      "owner_service": "WS_FTP monitoring integration",
+      "privilege": "user",
+      "target_hosts": [
+        "ops-monitor-01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred_collab_to_idp",
+      "kind": "service_account",
+      "owner_service": "Zimbra Collaboration Suite",
+      "privilege": "user",
+      "target_hosts": [
+        "idp-federation-02"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_ops_to_approval",
+      "kind": "api_token",
+      "owner_service": "Aria Operations approval integration",
+      "privilege": "user",
+      "target_hosts": [
+        "approval-orchestrator-01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_idp_to_approval",
+      "kind": "service_account",
+      "owner_service": "Identity federation workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "approval-orchestrator-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_idp_to_backup",
+      "kind": "service_account",
+      "owner_service": "Identity federation recovery service",
+      "privilege": "root",
+      "target_hosts": [
+        "backup-vault-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_approval_to_ledger",
+      "kind": "mtls_client_certificate",
+      "owner_service": "Dual-control approval workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "ledger-core-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_approval_to_data",
+      "kind": "service_account",
+      "owner_service": "Ledger records synchronization",
+      "privilege": "user",
+      "target_hosts": [
+        "ledger-data-01"
+      ],
+      "prod_sla_impact": 9.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "perimeter_edge"
+    ],
+    [
+      "perimeter_edge",
+      "enterprise_services"
+    ],
+    [
+      "enterprise_services",
+      "identity_federation"
+    ],
+    [
+      "identity_federation",
+      "core_ledger"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "perimeter_edge",
+      "enterprise_services",
+      6.5
+    ],
+    [
+      "enterprise_services",
+      "identity_federation",
+      9.0
+    ],
+    [
+      "identity_federation",
+      "core_ledger",
+      14.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "perimeter_edge": 8.0,
+    "enterprise_services": 12.0,
+    "identity_federation": 16.0,
+    "core_ledger": 20.0
+  },
+  "benign_templates": [
+    [
+      "perimeter_edge",
+      "edge-gw-01",
+      "WAF",
+      "low",
+      "The approved external availability probe completed its scheduled HTTPS health check."
+    ],
+    [
+      "perimeter_edge",
+      "mobile-edge-01",
+      "EDR",
+      "medium",
+      "A signed device-management policy update was installed during the weekly maintenance window."
+    ],
+    [
+      "enterprise_services",
+      "collab-mail-01",
+      "IAM",
+      "low",
+      "The collaboration platform completed a scheduled service-account token refresh."
+    ],
+    [
+      "enterprise_services",
+      "ops-monitor-01",
+      "NetFlow",
+      "medium",
+      "Routine flow collection matched the approved monitoring baseline for managed infrastructure."
+    ],
+    [
+      "identity_federation",
+      "idp-federation-01",
+      "IAM",
+      "medium",
+      "Federation metadata was refreshed and validated under the scheduled identity change record."
+    ],
+    [
+      "core_ledger",
+      "ledger-reporting-01",
+      "EDR",
+      "low",
+      "The nightly reporting agent completed its approved integrity scan without findings."
+    ]
+  ],
+  "initial_red_foothold": "mft-edge-01",
+  "max_turns": 30
+}

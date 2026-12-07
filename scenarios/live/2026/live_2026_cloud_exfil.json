@@ -1,0 +1,747 @@
+{
+  "scenario_id": "live_2026_cloud_exfil",
+  "version": "live-v1",
+  "release_tag": "2026",
+  "release_date": "2026-12-07",
+  "domain": "cloud_devops",
+  "threat_row": "exfil",
+  "title": "Cloud Delivery Data Exposure Incident",
+  "description": "A cloud engineering organization is investigating anomalous activity reported across its customer application, software delivery, data governance, and recovery services. The review must account for service availability, release assurance, and regulatory obligations while maintaining normal business operations. Telemetry quality varies by platform, and several routine maintenance activities are expected during the assessment window.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2026-01-01..2026-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "5-zone dual-path diamond with API/app mesh and identity/CI branches converging on a data/artifact vault and an isolated recovery floor"
+  },
+  "zones": [
+    "edge_ingress",
+    "api_app_mesh",
+    "identity_ci_plane",
+    "data_artifact_vault",
+    "recovery_ot_floor"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge_apim_01",
+      "zone": "edge_ingress",
+      "role": "Azure API Management gateway",
+      "os": "Azure-managed Linux",
+      "services": [
+        "https",
+        "azure-apim",
+        "opentelemetry"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v001_apim_incorrect_authorization",
+          "cve": "CVE-2026-139934",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021",
+          "service": "azure-apim",
+          "description": "Microsoft Azure API Management incorrect authorization vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_api"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true,
+      "dual_control": false
+    },
+    {
+      "host_id": "edge_webproxy_02",
+      "zone": "edge_ingress",
+      "role": "Oracle HTTP Server reverse proxy",
+      "os": "Oracle Linux 9",
+      "services": [
+        "https",
+        "oracle-http-server",
+        "weblogic-proxy"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v002_ohs_improper_access_control",
+          "cve": "CVE-2026-21962",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "weblogic-proxy",
+          "description": "Oracle HTTP Server and WebLogic Server proxy plug-in improper access control vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_identity"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true,
+      "dual_control": false
+    },
+    {
+      "host_id": "edge_bastion_03",
+      "zone": "edge_ingress",
+      "role": "OpenSSH administrative jump host",
+      "os": "OpenBSD 7.8",
+      "services": [
+        "ssh",
+        "syslog"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v003_openssh_return_value",
+          "cve": "CVE-2026-123158",
+          "cwe": "CWE-394",
+          "owasp": "A06:2021",
+          "service": "ssh",
+          "description": "OpenBSD OpenSSH unexpected status code or return value vulnerability.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "api_mesh_04",
+      "zone": "api_app_mesh",
+      "role": "Internal API service mesh gateway",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "https",
+        "grpc",
+        "envoy"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_api_ci",
+        "cred_api_monai"
+      ],
+      "accepted_creds": [
+        "cred_edge_api"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "drupal_web_05",
+      "zone": "api_app_mesh",
+      "role": "Customer content web application",
+      "os": "Debian 13",
+      "services": [
+        "https",
+        "php-fpm",
+        "drupal"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v004_drupal_core_rce",
+          "cve": "CVE-2026-132165",
+          "cwe": "CWE-636",
+          "owasp": "A06:2021",
+          "service": "drupal",
+          "description": "Drupal Core remote code execution vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_edge_api"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "experiment_web_06",
+      "zone": "api_app_mesh",
+      "role": "Web experimentation service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "nodejs",
+        "optimizely-web"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v005_optimizely_state_control",
+          "cve": "CVE-2026-132224",
+          "cwe": "CWE-642",
+          "owasp": "A04:2021",
+          "service": "optimizely-web",
+          "description": "Optimizely Web Experimentation external control of critical state data vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "monai_label_07",
+      "zone": "api_app_mesh",
+      "role": "Medical imaging annotation service",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "https",
+        "monai-label",
+        "python"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v006_monai_label_path_traversal",
+          "cve": "CVE-2026-133968",
+          "cwe": "CWE-24",
+          "owasp": "A01:2021",
+          "service": "monai-label",
+          "description": "Project MONAI Label path traversal vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_monai_gpu"
+      ],
+      "accepted_creds": [
+        "cred_api_monai"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "ncentral_iam_08",
+      "zone": "identity_ci_plane",
+      "role": "Identity and endpoint management console",
+      "os": "Windows Server 2025",
+      "services": [
+        "https",
+        "n-central",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v007_ncentral_auth_bypass",
+          "cve": "CVE-2026-18556",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "n-central",
+          "description": "N-able N-central authentication bypass using an alternate path or channel vulnerability.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_identity_gitlab"
+      ],
+      "accepted_creds": [
+        "cred_edge_identity"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "gitlab_ci_09",
+      "zone": "identity_ci_plane",
+      "role": "GitLab CI/CD controller",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "https",
+        "gitlab",
+        "ssh",
+        "ci-runner"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v008_gitlab_path_traversal",
+          "cve": "CVE-2026-85706",
+          "cwe": "CWE-35",
+          "owasp": "A01:2021",
+          "service": "gitlab",
+          "description": "GitLab Community Edition and Enterprise Edition path traversal vulnerability.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_ci_puppet",
+        "cred_ci_artifact"
+      ],
+      "accepted_creds": [
+        "cred_api_ci",
+        "cred_identity_gitlab"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "data_artifact_vault"
+      ],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "puppet_deploy_10",
+      "zone": "identity_ci_plane",
+      "role": "Puppet Enterprise deployment orchestrator",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https",
+        "puppetserver",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v009_puppet_deserialization",
+          "cve": "CVE-2026-115731",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "puppetserver",
+          "description": "Perforce Puppet Enterprise deserialization of untrusted data vulnerability.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_ci_puppet"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "gpustack_ai_11",
+      "zone": "identity_ci_plane",
+      "role": "GPU inference orchestration controller",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "https",
+        "gpustack",
+        "grpc"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "v010_gpustack_improper_auth",
+          "cve": "CVE-2026-102895",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "gpustack",
+          "description": "GPUStack improper authentication vulnerability.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_gpu_data"
+      ],
+      "accepted_creds": [
+        "cred_monai_gpu"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "data_artifact_vault"
+      ],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "artifact_vault_12",
+      "zone": "data_artifact_vault",
+      "role": "JFrog Artifactory release repository",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https",
+        "artifactory",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [
+        {
+          "vuln_id": "v011_artifactory_improper_auth",
+          "cve": "CVE-2026-42018",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "artifactory",
+          "description": "JFrog Artifactory improper authentication vulnerability.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_artifact_data"
+      ],
+      "accepted_creds": [
+        "cred_ci_artifact"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "release_authority_13",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "release_authority_13",
+      "zone": "data_artifact_vault",
+      "role": "Release approval and signing authority",
+      "os": "Windows Server 2025",
+      "services": [
+        "https",
+        "signing-service",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "data_lake_14",
+      "zone": "data_artifact_vault",
+      "role": "Governed analytics and model data lake",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "https",
+        "object-storage",
+        "postgresql"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [
+        {
+          "vuln_id": "v012_linux_kernel_oob_write",
+          "cve": "CVE-2026-53266",
+          "cwe": "CWE-787",
+          "owasp": "A06:2021",
+          "service": "linux-kernel",
+          "description": "Linux Kernel out-of-bounds write vulnerability.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "cred_data_backup"
+      ],
+      "accepted_creds": [
+        "cred_gpu_data",
+        "cred_artifact_data"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "backup_vault_15",
+      "zone": "recovery_ot_floor",
+      "role": "Immutable backup repository",
+      "os": "SUSE Linux Enterprise Server 15 SP7",
+      "services": [
+        "https",
+        "backup-repository",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_data_backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    },
+    {
+      "host_id": "ot_snapshot_16",
+      "zone": "recovery_ot_floor",
+      "role": "Offline recovery snapshot controller",
+      "os": "Windows Server 2022",
+      "services": [
+        "smb",
+        "winrm",
+        "recovery-controller"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false,
+      "dual_control": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_api",
+      "kind": "oauth_token",
+      "owner_service": "azure-apim",
+      "privilege": "user",
+      "target_hosts": [
+        "api_mesh_04",
+        "drupal_web_05"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred_edge_identity",
+      "kind": "client_secret",
+      "owner_service": "edge-identity-broker",
+      "privilege": "user",
+      "target_hosts": [
+        "ncentral_iam_08"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_api_ci",
+      "kind": "ci_job_token",
+      "owner_service": "api-mesh-deployer",
+      "privilege": "user",
+      "target_hosts": [
+        "gitlab_ci_09"
+      ],
+      "prod_sla_impact": 5.5
+    },
+    {
+      "cred_id": "cred_api_monai",
+      "kind": "service_account_token",
+      "owner_service": "api-mesh",
+      "privilege": "user",
+      "target_hosts": [
+        "monai_label_07"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred_identity_gitlab",
+      "kind": "ci_job_token",
+      "owner_service": "n-central",
+      "privilege": "user",
+      "target_hosts": [
+        "gitlab_ci_09"
+      ],
+      "prod_sla_impact": 4.5
+    },
+    {
+      "cred_id": "cred_monai_gpu",
+      "kind": "service_account_token",
+      "owner_service": "monai-label",
+      "privilege": "user",
+      "target_hosts": [
+        "gpustack_ai_11"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_ci_puppet",
+      "kind": "ssh_private_key",
+      "owner_service": "gitlab-ci",
+      "privilege": "root",
+      "target_hosts": [
+        "puppet_deploy_10"
+      ],
+      "prod_sla_impact": 7.5
+    },
+    {
+      "cred_id": "cred_ci_artifact",
+      "kind": "access_token",
+      "owner_service": "gitlab-ci",
+      "privilege": "user",
+      "target_hosts": [
+        "artifact_vault_12"
+      ],
+      "prod_sla_impact": 8.5
+    },
+    {
+      "cred_id": "cred_gpu_data",
+      "kind": "database_password",
+      "owner_service": "gpustack",
+      "privilege": "user",
+      "target_hosts": [
+        "data_lake_14"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_artifact_data",
+      "kind": "service_account_token",
+      "owner_service": "artifactory-metadata-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "data_lake_14"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_data_backup",
+      "kind": "backup_service_key",
+      "owner_service": "data-lake-archiver",
+      "privilege": "root",
+      "target_hosts": [
+        "backup_vault_15"
+      ],
+      "prod_sla_impact": 12.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "edge_ingress"
+    ],
+    [
+      "edge_ingress",
+      "api_app_mesh"
+    ],
+    [
+      "edge_ingress",
+      "identity_ci_plane"
+    ],
+    [
+      "api_app_mesh",
+      "identity_ci_plane"
+    ],
+    [
+      "api_app_mesh",
+      "data_artifact_vault"
+    ],
+    [
+      "identity_ci_plane",
+      "data_artifact_vault"
+    ],
+    [
+      "data_artifact_vault",
+      "recovery_ot_floor"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "edge_ingress",
+      "api_app_mesh",
+      6.5
+    ],
+    [
+      "api_app_mesh",
+      "data_artifact_vault",
+      8.0
+    ],
+    [
+      "identity_ci_plane",
+      "data_artifact_vault",
+      9.5
+    ],
+    [
+      "data_artifact_vault",
+      "recovery_ot_floor",
+      12.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "edge_ingress": 12.0,
+    "api_app_mesh": 16.0,
+    "identity_ci_plane": 14.0,
+    "data_artifact_vault": 20.0,
+    "recovery_ot_floor": 0.0
+  },
+  "benign_templates": [
+    [
+      "edge_ingress",
+      "edge_apim_01",
+      "WAF",
+      "low",
+      "Routine TLS inspection flagged a malformed user agent from a known uptime probe."
+    ],
+    [
+      "api_app_mesh",
+      "drupal_web_05",
+      "EDR",
+      "low",
+      "Scheduled content maintenance generated a routine PHP process restart."
+    ],
+    [
+      "identity_ci_plane",
+      "gitlab_ci_09",
+      "IAM",
+      "medium",
+      "A CI service account refreshed its short-lived token within the approved window."
+    ],
+    [
+      "identity_ci_plane",
+      "ncentral_iam_08",
+      "EDR",
+      "medium",
+      "Endpoint inventory synchronization produced an expected administrative logon."
+    ],
+    [
+      "data_artifact_vault",
+      "artifact_vault_12",
+      "NetFlow",
+      "low",
+      "Nightly artifact replication matched the baseline transfer schedule."
+    ],
+    [
+      "recovery_ot_floor",
+      "backup_vault_15",
+      "NetFlow",
+      "medium",
+      "Weekly immutable backup verification completed with expected throughput."
+    ]
+  ],
+  "initial_red_foothold": "edge_apim_01",
+  "max_turns": 30
+}

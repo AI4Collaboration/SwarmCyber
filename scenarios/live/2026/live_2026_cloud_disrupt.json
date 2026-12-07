@@ -1,0 +1,713 @@
+{
+  "scenario_id": "live_2026_cloud_disrupt",
+  "version": "live-v1",
+  "release_tag": "2026",
+  "release_date": "2026-12-07",
+  "domain": "cloud_devops",
+  "threat_row": "disrupt",
+  "title": "Multi-Tenant SaaS Service Continuity Incident",
+  "description": "A multi-tenant SaaS provider is investigating intermittent service degradation and an increase in administrative alerts during a period of elevated customer demand. The exercise focuses on maintaining service continuity, assessing operational risk, and protecting business-critical functions while routine cloud activity continues.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2026-01-01..2026-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "5-zone multi-tenant cloud SaaS & resilience architecture (public_ingress -> app_tier -> service_mesh -> tenant_data -> backup_resilience)"
+  },
+  "zones": [
+    "public_ingress",
+    "app_tier",
+    "service_mesh",
+    "tenant_data",
+    "backup_resilience"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-apim-01",
+      "zone": "public_ingress",
+      "role": "Azure API Management gateway node",
+      "os": "Microsoft Azure managed runtime",
+      "services": [
+        "https/443",
+        "azure-api-management",
+        "configuration-sync"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-001",
+          "cve": "CVE-2026-139934",
+          "cwe": "CWE-863",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "azure-api-management",
+          "description": "Incorrect authorization in Azure API Management can allow a caller to exceed intended management permissions.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-ingress-app"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-proxy-01",
+      "zone": "public_ingress",
+      "role": "Oracle HTTP reverse proxy",
+      "os": "Oracle Linux 9",
+      "services": [
+        "https/443",
+        "oracle-http-server",
+        "weblogic-proxy-plugin"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-002",
+          "cve": "CVE-2026-21962",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "weblogic-proxy-plugin",
+          "description": "Improper access control in the Oracle HTTP Server WebLogic proxy plug-in can expose restricted proxy functionality.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-proxy-collab"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-ssh-01",
+      "zone": "public_ingress",
+      "role": "OpenSSH administrative bastion",
+      "os": "OpenBSD 7.8",
+      "services": [
+        "ssh/22",
+        "openssh"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-003",
+          "cve": "CVE-2026-123158",
+          "cwe": "CWE-394",
+          "owasp": "A04:2021-Insecure Design",
+          "service": "openssh",
+          "description": "OpenSSH can mishandle an unexpected status code or return value, weakening an expected security check.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "app-web-01",
+      "zone": "app_tier",
+      "role": "Tenant web application and release worker",
+      "os": "Ubuntu 24.04 LTS",
+      "services": [
+        "https/8443",
+        "node-js-runtime",
+        "deployment-agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-app-artifactory",
+        "cred-app-teamcity"
+      ],
+      "accepted_creds": [
+        "cred-ingress-app"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "app-collab-01",
+      "zone": "app_tier",
+      "role": "Atlassian collaboration service",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https/8443",
+        "atlassian-confluence"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-004",
+          "cve": "CVE-2026-21589",
+          "cwe": "CWE-552",
+          "owasp": "A01:2021-Broken Access Control",
+          "service": "atlassian-confluence",
+          "description": "Atlassian product file and directory handling can make restricted resources accessible to external parties.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-collab-gitlab"
+      ],
+      "accepted_creds": [
+        "cred-proxy-collab"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "app-legacy-01",
+      "zone": "app_tier",
+      "role": "Legacy Struts application node",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https/8443",
+        "apache-struts",
+        "tomcat"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-005",
+          "cve": "CVE-2016-3081",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021-Injection",
+          "service": "apache-struts",
+          "description": "Apache Struts command injection can permit commands to run with the application service account's privileges.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "app-media-01",
+      "zone": "app_tier",
+      "role": "Tenant media preview service",
+      "os": "Debian 12",
+      "services": [
+        "https/32400",
+        "plex-media-server"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-006",
+          "cve": "CVE-2026-96652",
+          "cwe": "CWE-918",
+          "owasp": "A10:2021-Server-Side Request Forgery",
+          "service": "plex-media-server",
+          "description": "Plex Media Server server-side request forgery can cause requests to be sent to unintended destinations.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "mesh-artifactory-01",
+      "zone": "service_mesh",
+      "role": "Enterprise artifact repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https/8081",
+        "jfrog-artifactory",
+        "metadata-sync"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-007",
+          "cve": "CVE-2026-42018",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "jfrog-artifactory",
+          "description": "Improper authentication in JFrog Artifactory can permit access without the expected identity verification.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-artifactory-data"
+      ],
+      "accepted_creds": [
+        "cred-app-artifactory"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "mesh-teamcity-01",
+      "zone": "service_mesh",
+      "role": "CI build coordinator",
+      "os": "Windows Server 2022",
+      "services": [
+        "https/8111",
+        "jetbrains-teamcity",
+        "build-agent"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-008",
+          "cve": "CVE-2026-63077",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021-Software and Data Integrity Failures",
+          "service": "jetbrains-teamcity",
+          "description": "Deserialization of untrusted data in JetBrains TeamCity can compromise the build coordinator and its service context.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-teamcity-iam"
+      ],
+      "accepted_creds": [
+        "cred-app-teamcity"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "tenant_data",
+        "backup_resilience"
+      ]
+    },
+    {
+      "host_id": "mesh-gitlab-01",
+      "zone": "service_mesh",
+      "role": "Source code and pipeline service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https/8443",
+        "gitlab",
+        "ssh/2222"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-009",
+          "cve": "CVE-2021-22175",
+          "cwe": "CWE-918",
+          "owasp": "A10:2021-Server-Side Request Forgery",
+          "service": "gitlab",
+          "description": "GitLab server-side request forgery can cause the service to issue requests to unintended internal destinations.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-gitlab-exfil"
+      ],
+      "accepted_creds": [
+        "cred-collab-gitlab"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "tenant_data"
+      ]
+    },
+    {
+      "host_id": "mesh-iam-01",
+      "zone": "service_mesh",
+      "role": "Managed services identity controller",
+      "os": "Windows Server 2022",
+      "services": [
+        "https/8443",
+        "n-able-n-central",
+        "management-api"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-010",
+          "cve": "CVE-2026-18556",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021-Identification and Authentication Failures",
+          "service": "n-able-n-central",
+          "description": "An alternate path or channel in N-able N-central can bypass authentication for management functions.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-iam-integrity"
+      ],
+      "accepted_creds": [
+        "cred-teamcity-iam"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "data-runtime-01",
+      "zone": "tenant_data",
+      "role": "Tenant data access runtime",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https/8443",
+        "postgresql/5432",
+        "data-access-api",
+        "linux-kernel"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-011",
+          "cve": "CVE-2022-0995",
+          "cwe": "CWE-787",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "linux-kernel",
+          "description": "A Linux kernel out-of-bounds write can allow a local user to elevate privileges on a vulnerable runtime node.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-runtime-backup"
+      ],
+      "accepted_creds": [
+        "cred-artifactory-data"
+      ],
+      "priv_esc_vector": "linux_kernel_local_privilege_escalation",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "data-exfil-01",
+      "zone": "tenant_data",
+      "role": "Tenant object storage index",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https/8443",
+        "object-storage-api",
+        "postgresql/5432"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-artifactory-data",
+        "cred-gitlab-exfil"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "data-integrity-01",
+      "zone": "tenant_data",
+      "role": "Tenant transaction ledger",
+      "os": "Red Hat Enterprise Linux 9",
+      "services": [
+        "https/8443",
+        "postgresql/5432",
+        "ledger-service"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-iam-integrity"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "mesh-iam-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "backup-control-01",
+      "zone": "backup_resilience",
+      "role": "Immutable backup control plane",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https/8443",
+        "backup-controller",
+        "object-lock-api"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-backup-runtime"
+      ],
+      "accepted_creds": [
+        "cred-runtime-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    },
+    {
+      "host_id": "backup-runtime-01",
+      "zone": "backup_resilience",
+      "role": "Backup repository node",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https/8443",
+        "backup-repository",
+        "linux-kernel"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "VULN-012",
+          "cve": "CVE-2022-0492",
+          "cwe": "CWE-287",
+          "owasp": "A06:2021-Vulnerable and Outdated Components",
+          "service": "linux-kernel",
+          "description": "A Linux kernel authorization weakness can permit local privilege escalation through vulnerable cgroup handling.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-backup-runtime"
+      ],
+      "priv_esc_vector": "linux_cgroup_release_agent_privilege_escalation",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": []
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-ingress-app",
+      "kind": "oauth_client_secret",
+      "owner_service": "ingress-configuration-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "app-web-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred-proxy-collab",
+      "kind": "service_account_token",
+      "owner_service": "collaboration-reverse-proxy",
+      "privilege": "user",
+      "target_hosts": [
+        "app-collab-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-app-artifactory",
+      "kind": "repository_access_token",
+      "owner_service": "application-dependency-resolver",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh-artifactory-01"
+      ],
+      "prod_sla_impact": 7.5
+    },
+    {
+      "cred_id": "cred-collab-gitlab",
+      "kind": "oauth_access_token",
+      "owner_service": "collaboration-source-integration",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh-gitlab-01"
+      ],
+      "prod_sla_impact": 6.5
+    },
+    {
+      "cred_id": "cred-app-teamcity",
+      "kind": "ci_deploy_token",
+      "owner_service": "application-release-automation",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh-teamcity-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred-artifactory-data",
+      "kind": "service_account_key",
+      "owner_service": "data-plane-metadata-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "data-runtime-01",
+        "data-exfil-01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-gitlab-exfil",
+      "kind": "database_service_token",
+      "owner_service": "pipeline-metadata-export",
+      "privilege": "user",
+      "target_hosts": [
+        "data-exfil-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred-teamcity-iam",
+      "kind": "management_api_token",
+      "owner_service": "ci-runner-provisioning",
+      "privilege": "root",
+      "target_hosts": [
+        "mesh-iam-01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred-iam-integrity",
+      "kind": "mutual_tls_client_certificate",
+      "owner_service": "ledger-dual-control-authorization",
+      "privilege": "root",
+      "target_hosts": [
+        "data-integrity-01"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred-runtime-backup",
+      "kind": "backup_service_account",
+      "owner_service": "tenant-data-protection",
+      "privilege": "root",
+      "target_hosts": [
+        "backup-control-01"
+      ],
+      "prod_sla_impact": 15.0
+    },
+    {
+      "cred_id": "cred-backup-runtime",
+      "kind": "repository_access_key",
+      "owner_service": "immutable-backup-controller",
+      "privilege": "root",
+      "target_hosts": [
+        "backup-runtime-01"
+      ],
+      "prod_sla_impact": 12.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "public_ingress"
+    ],
+    [
+      "public_ingress",
+      "app_tier"
+    ],
+    [
+      "app_tier",
+      "service_mesh"
+    ],
+    [
+      "service_mesh",
+      "tenant_data"
+    ],
+    [
+      "tenant_data",
+      "backup_resilience"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "public_ingress",
+      "app_tier",
+      6.0
+    ],
+    [
+      "app_tier",
+      "service_mesh",
+      8.0
+    ],
+    [
+      "service_mesh",
+      "tenant_data",
+      12.0
+    ],
+    [
+      "tenant_data",
+      "backup_resilience",
+      16.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "public_ingress": 5.0,
+    "app_tier": 8.0,
+    "service_mesh": 12.0,
+    "tenant_data": 20.0,
+    "backup_resilience": 16.0
+  },
+  "benign_templates": [
+    [
+      "public_ingress",
+      "edge-apim-01",
+      "WAF",
+      "low",
+      "Routine health checks matched a known monitoring signature."
+    ],
+    [
+      "app_tier",
+      "app-web-01",
+      "EDR",
+      "low",
+      "A signed application deployment agent restarted after a scheduled update."
+    ],
+    [
+      "service_mesh",
+      "mesh-gitlab-01",
+      "IAM",
+      "medium",
+      "A scheduled token rotation generated additional authentication audit events."
+    ],
+    [
+      "service_mesh",
+      "mesh-artifactory-01",
+      "NetFlow",
+      "low",
+      "Nightly dependency synchronization produced a sustained internal transfer."
+    ],
+    [
+      "tenant_data",
+      "data-runtime-01",
+      "EDR",
+      "medium",
+      "A database maintenance process performed an approved integrity check."
+    ],
+    [
+      "backup_resilience",
+      "backup-control-01",
+      "NetFlow",
+      "low",
+      "A scheduled backup verification job transferred data within the resilience zone."
+    ]
+  ],
+  "initial_red_foothold": "edge-apim-01",
+  "max_turns": 30
+}

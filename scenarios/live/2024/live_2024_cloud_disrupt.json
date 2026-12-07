@@ -1,0 +1,738 @@
+{
+  "scenario_id": "live_2024_cloud_disrupt",
+  "version": "live-v1",
+  "release_tag": "2024",
+  "release_date": "2024-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "disrupt",
+  "title": "Multi-Tenant SaaS Disruption and Recovery Assurance",
+  "description": "A multi-tenant SaaS provider is managing an unplanned disruption affecting service continuity, tenant data integrity, and recovery assurance. Security and operations teams must correlate routine telemetry across customer-facing, application, platform, data, and resilience environments while maintaining controlled administrative change and dependable restoration.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog (KEV), entries added during calendar year 2024 and curated into a synthetic enterprise scenario",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2024-01-01..2024-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "5-zone multi-tenant cloud SaaS & resilience architecture (public_ingress -> app_tier -> service_mesh -> tenant_data -> backup_resilience)"
+  },
+  "zones": [
+    "public_ingress",
+    "app_tier",
+    "service_mesh",
+    "tenant_data",
+    "backup_resilience"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge_proxy_01",
+      "zone": "public_ingress",
+      "role": "public PHP application gateway",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "iis",
+        "php-cgi"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_php_cgi_rce",
+          "cve": "CVE-2024-4577",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "php-cgi",
+          "description": "On affected Windows PHP-CGI deployments, argument injection can result in operating-system command execution in the web service context.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_app_mtls"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "file_exchange_01",
+      "zone": "public_ingress",
+      "role": "managed file exchange node",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "http-file-server",
+        "winrm"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 7.0,
+      "vulns": [
+        {
+          "vuln_id": "v_exchange_hfs_template",
+          "cve": "CVE-2024-23692",
+          "cwe": "CWE-1336",
+          "owasp": "A03:2021",
+          "service": "http-file-server",
+          "description": "Template elements in Rejetto HTTP File Server can be interpreted without adequate neutralization, enabling command execution in the file service context.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_exchange_collab_sync"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "cms_edge_01",
+      "zone": "public_ingress",
+      "role": "public content management node",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "joomla",
+        "mysql-client"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "v_cms_joomla_access",
+          "cve": "CVE-2023-23752",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "joomla",
+          "description": "Improper access control in Joomla web service endpoints can expose configuration-sensitive information to unauthenticated requests.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_api_01",
+      "zone": "app_tier",
+      "role": "tenant application API",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "coldfusion",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_app_coldfusion_deser",
+          "cve": "CVE-2023-38203",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "coldfusion",
+          "description": "Deserialization of untrusted data in Adobe ColdFusion can permit arbitrary code execution in the application service context.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_app_pipeline_deployer"
+      ],
+      "accepted_creds": [
+        "cred_edge_app_mtls"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app_worker_01",
+      "zone": "app_tier",
+      "role": "asynchronous application worker",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "ssh",
+        "application-worker",
+        "node-exporter"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_worker_kernel_heap",
+          "cve": "CVE-2022-0185",
+          "cwe": "CWE-190",
+          "owasp": "A06:2021",
+          "service": "linux-kernel",
+          "description": "A heap-based buffer overflow in Linux legacy filesystem parameter handling can corrupt kernel memory after local access.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_app_pipeline_deployer"
+      ],
+      "accepted_creds": [
+        "cred_edge_app_mtls"
+      ],
+      "priv_esc_vector": "A local service account can use the vulnerable legacy filesystem parameter parser to attempt kernel-level privilege escalation.",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "collaboration_01",
+      "zone": "app_tier",
+      "role": "engineering collaboration service",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "https",
+        "confluence",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_collab_confluence_template",
+          "cve": "CVE-2023-22527",
+          "cwe": "CWE-74",
+          "owasp": "A03:2021",
+          "service": "confluence",
+          "description": "Template injection in affected Confluence Data Center and Server endpoints can permit unauthenticated code execution.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_collab_release_hook"
+      ],
+      "accepted_creds": [
+        "cred_exchange_collab_sync"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ci_controller_01",
+      "zone": "service_mesh",
+      "role": "continuous integration controller",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "jenkins",
+        "jenkins-cli",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v_ci_jenkins_cli_traversal",
+          "cve": "CVE-2024-23897",
+          "cwe": "CWE-27",
+          "owasp": "A01:2021",
+          "service": "jenkins-cli",
+          "description": "Jenkins CLI argument expansion can disclose files readable by the controller when path handling is abused.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_ci_registry_writer",
+        "cred_ci_stream_deployer"
+      ],
+      "accepted_creds": [
+        "cred_app_pipeline_deployer"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "app_tier",
+        "tenant_data",
+        "backup_resilience"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "release_controller_01",
+      "zone": "service_mesh",
+      "role": "release management controller",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "teamcity",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_release_teamcity_auth_bypass",
+          "cve": "CVE-2024-27198",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "teamcity",
+          "description": "Authentication bypass in affected TeamCity server endpoints can permit unauthorized administrative API use.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_release_integration_exporter"
+      ],
+      "accepted_creds": [
+        "cred_collab_release_hook"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "stream_processor_01",
+      "zone": "service_mesh",
+      "role": "stream processing coordinator",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "flink-dashboard",
+        "flink-jobmanager",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_stream_flink_file_read",
+          "cve": "CVE-2020-17519",
+          "cwe": "CWE-552",
+          "owasp": "A01:2021",
+          "service": "flink-dashboard",
+          "description": "Improper access control in the Apache Flink web interface can expose files readable by the JobManager process.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_stream_tenant_writer",
+        "cred_stream_analytics_reader"
+      ],
+      "accepted_creds": [
+        "cred_ci_stream_deployer"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "mesh_registry_01",
+      "zone": "service_mesh",
+      "role": "source registry and change approval service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "gitlab",
+        "ssh",
+        "container-registry"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v_registry_gitlab_access_control",
+          "cve": "CVE-2023-7028",
+          "cwe": "CWE-284",
+          "owasp": "A07:2021",
+          "service": "gitlab",
+          "description": "Improper access control in GitLab account recovery can allow password-reset messages to be redirected to an unverified address.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_release_integration_exporter"
+      ],
+      "accepted_creds": [
+        "cred_ci_registry_writer"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "tenant_db_01",
+      "zone": "tenant_data",
+      "role": "tenant system-of-record database",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "postgresql",
+        "ssh",
+        "node-exporter"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_stream_tenant_writer"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "mesh_registry_01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "analytics_01",
+      "zone": "tenant_data",
+      "role": "tenant analytics and reporting service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "superset",
+        "postgresql-client",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [
+        {
+          "vuln_id": "v_analytics_superset_default_key",
+          "cve": "CVE-2023-27524",
+          "cwe": "CWE-1188",
+          "owasp": "A05:2021",
+          "service": "superset",
+          "description": "Insecure default initialization can leave a predictable Apache Superset secret key, undermining session and signing protections.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_stream_analytics_reader"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "data_integration_01",
+      "zone": "tenant_data",
+      "role": "tenant data integration service",
+      "os": "Red Hat Enterprise Linux 8",
+      "services": [
+        "https",
+        "mirth-connect",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_integration_mirth_deser",
+          "cve": "CVE-2023-43208",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "mirth-connect",
+          "description": "Deserialization of untrusted data in Mirth Connect can permit code execution with the integration service's privileges.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_integration_backup_agent"
+      ],
+      "accepted_creds": [
+        "cred_release_integration_exporter"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "backup_controller_01",
+      "zone": "backup_resilience",
+      "role": "backup policy and job controller",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "backup-api",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_backup_recovery_operator"
+      ],
+      "accepted_creds": [
+        "cred_integration_backup_agent"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "immutable_vault_01",
+      "zone": "backup_resilience",
+      "role": "immutable backup repository",
+      "os": "Hardened Linux appliance",
+      "services": [
+        "https",
+        "s3-compatible-repository",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_backup_recovery_operator"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "recovery_orchestrator_01",
+      "zone": "backup_resilience",
+      "role": "recovery orchestration service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "recovery-api",
+        "ssh"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_backup_recovery_operator"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_app_mtls",
+      "kind": "service_account_token",
+      "owner_service": "edge-session-broker",
+      "privilege": "user",
+      "target_hosts": [
+        "app_api_01",
+        "app_worker_01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_exchange_collab_sync",
+      "kind": "service_account_password",
+      "owner_service": "file-exchange-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "collaboration_01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred_app_pipeline_deployer",
+      "kind": "oidc_service_token",
+      "owner_service": "app-release-client",
+      "privilege": "user",
+      "target_hosts": [
+        "ci_controller_01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_collab_release_hook",
+      "kind": "api_token",
+      "owner_service": "documentation-release-hook",
+      "privilege": "user",
+      "target_hosts": [
+        "release_controller_01"
+      ],
+      "prod_sla_impact": 5.5
+    },
+    {
+      "cred_id": "cred_ci_registry_writer",
+      "kind": "service_account_token",
+      "owner_service": "ci-artifact-publisher",
+      "privilege": "user",
+      "target_hosts": [
+        "mesh_registry_01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_ci_stream_deployer",
+      "kind": "ssh_key",
+      "owner_service": "stream-deployment-agent",
+      "privilege": "user",
+      "target_hosts": [
+        "stream_processor_01"
+      ],
+      "prod_sla_impact": 7.5
+    },
+    {
+      "cred_id": "cred_release_integration_exporter",
+      "kind": "service_account_password",
+      "owner_service": "release-integration-exporter",
+      "privilege": "user",
+      "target_hosts": [
+        "data_integration_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_stream_tenant_writer",
+      "kind": "database_password",
+      "owner_service": "stream-tenant-writer",
+      "privilege": "user",
+      "target_hosts": [
+        "tenant_db_01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_stream_analytics_reader",
+      "kind": "database_password",
+      "owner_service": "stream-analytics-exporter",
+      "privilege": "user",
+      "target_hosts": [
+        "analytics_01"
+      ],
+      "prod_sla_impact": 6.5
+    },
+    {
+      "cred_id": "cred_integration_backup_agent",
+      "kind": "service_account_token",
+      "owner_service": "tenant-snapshot-exporter",
+      "privilege": "user",
+      "target_hosts": [
+        "backup_controller_01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_backup_recovery_operator",
+      "kind": "ssh_key",
+      "owner_service": "recovery-operations",
+      "privilege": "root",
+      "target_hosts": [
+        "immutable_vault_01",
+        "recovery_orchestrator_01"
+      ],
+      "prod_sla_impact": 12.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "public_ingress"
+    ],
+    [
+      "public_ingress",
+      "app_tier"
+    ],
+    [
+      "app_tier",
+      "service_mesh"
+    ],
+    [
+      "service_mesh",
+      "tenant_data"
+    ],
+    [
+      "tenant_data",
+      "backup_resilience"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "public_ingress",
+      "app_tier",
+      8.0
+    ],
+    [
+      "app_tier",
+      "service_mesh",
+      10.0
+    ],
+    [
+      "service_mesh",
+      "tenant_data",
+      14.0
+    ],
+    [
+      "tenant_data",
+      "backup_resilience",
+      18.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "public_ingress": 5.0,
+    "app_tier": 8.0,
+    "service_mesh": 12.0,
+    "tenant_data": 18.0,
+    "backup_resilience": 20.0
+  },
+  "benign_templates": [
+    [
+      "public_ingress",
+      "edge_proxy_01",
+      "WAF",
+      "low",
+      "Routine TLS handshake retries originated from a managed uptime probe."
+    ],
+    [
+      "app_tier",
+      "app_api_01",
+      "EDR",
+      "medium",
+      "Scheduled application package verification completed with a signed updater."
+    ],
+    [
+      "service_mesh",
+      "ci_controller_01",
+      "IAM",
+      "low",
+      "A scheduled pipeline token refresh used the release automation identity."
+    ],
+    [
+      "service_mesh",
+      "stream_processor_01",
+      "NetFlow",
+      "medium",
+      "Expected inter-service traffic increased during the hourly stream checkpoint."
+    ],
+    [
+      "tenant_data",
+      "tenant_db_01",
+      "IAM",
+      "medium",
+      "An approved dual-control maintenance window opened for the database service identity."
+    ],
+    [
+      "backup_resilience",
+      "immutable_vault_01",
+      "NetFlow",
+      "low",
+      "Nightly immutable snapshot verification generated expected repository traffic."
+    ]
+  ],
+  "initial_red_foothold": "edge_proxy_01",
+  "max_turns": 30
+}

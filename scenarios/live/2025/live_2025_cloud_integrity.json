@@ -1,0 +1,716 @@
+{
+  "scenario_id": "live_2025_cloud_integrity",
+  "version": "live-v1",
+  "release_tag": "2025",
+  "release_date": "2025-12-31",
+  "domain": "cloud_devops",
+  "threat_row": "integrity",
+  "title": "Cloud Release Integrity Assurance Exercise",
+  "description": "A regional cloud services provider is investigating incomplete release attestations and intermittent backup verification lag across its customer-facing edge, CI/CD control plane, production serving environment, and artifact resilience services. Routine development, approval, and synchronization activity continues while the security team preserves service availability, validates release evidence, and protects regulated application and model data.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2025-01-01..2025-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "four_zone_cicd_supply_chain_dual_pipeline_dual_control_registry"
+  },
+  "zones": [
+    "perimeter_edge",
+    "cicd_control",
+    "production_serving",
+    "registry_vault"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-email-gw",
+      "zone": "perimeter_edge",
+      "role": "email security gateway",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "smtp",
+        "submission",
+        "https",
+        "libraesva-esg"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-email-001",
+          "cve": "CVE-2025-59689",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "libraesva-esg",
+          "description": "Libraesva Email Security Gateway command injection affects the administrative email security service.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-edge-quarantine-collab"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-filexfer-01",
+      "zone": "perimeter_edge",
+      "role": "managed file transfer and artifact intake server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "sftp",
+        "crushftp"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-filexfer-001",
+          "cve": "CVE-2025-54309",
+          "cwe": "CWE-420",
+          "owasp": "A01:2021",
+          "service": "crushftp",
+          "description": "CrushFTP exposes an unprotected alternate channel that can bypass intended access controls.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-edge-ci-upload"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-collab-01",
+      "zone": "perimeter_edge",
+      "role": "external collaboration and quarantine notification server",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "https",
+        "smtp",
+        "zimbra-proxy"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 7.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-collab-001",
+          "cve": "CVE-2019-9621",
+          "cwe": "CWE-918",
+          "owasp": "A10:2021",
+          "service": "zimbra-proxy",
+          "description": "Synacor Zimbra Collaboration Suite server-side request forgery affects the collaboration proxy service.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-edge-quarantine-collab"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-automation-01",
+      "zone": "perimeter_edge",
+      "role": "partner automation and secure shell gateway",
+      "os": "Debian 12",
+      "services": [
+        "ssh",
+        "erlang-otp-ssh",
+        "https"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "v-edge-automation-001",
+          "cve": "CVE-2025-32433",
+          "cwe": "CWE-306",
+          "owasp": "A07:2021",
+          "service": "erlang-otp-ssh",
+          "description": "Erlang/OTP SSH server missing authentication for a critical function affects the partner automation gateway.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-build-controller",
+      "zone": "cicd_control",
+      "role": "central CI build controller and pipeline scheduler",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "ssh",
+        "ci-controller"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v-cicd-controller-001",
+          "cve": "CVE-2023-0386",
+          "cwe": "CWE-282",
+          "owasp": "A06:2021",
+          "service": "linux-kernel",
+          "description": "Linux kernel improper ownership management affects the build controller and permits local privilege escalation.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-cicd-controller-renderer",
+        "cred-cicd-controller-runner"
+      ],
+      "accepted_creds": [
+        "cred-edge-ci-upload"
+      ],
+      "priv_esc_vector": "linux_kernel_local_ownership_flaw",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "production_serving",
+        "registry_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-config-renderer",
+      "zone": "cicd_control",
+      "role": "release configuration renderer and deployment coordinator",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "ssh",
+        "config-renderer"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v-cicd-renderer-001",
+          "cve": "CVE-2024-53197",
+          "cwe": "CWE-787",
+          "owasp": "A06:2021",
+          "service": "linux-kernel",
+          "description": "Linux kernel out-of-bounds access affects the configuration renderer host and can be triggered locally.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred-cicd-renderer-prod-deploy"
+      ],
+      "accepted_creds": [
+        "cred-cicd-controller-renderer"
+      ],
+      "priv_esc_vector": "linux_kernel_local_out_of_bounds_access",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "production_serving",
+        "registry_vault"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-build-runner",
+      "zone": "cicd_control",
+      "role": "containerized release build and attestation runner",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "ssh",
+        "containerd",
+        "build-runner"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-cicd-runner-release-audit"
+      ],
+      "accepted_creds": [
+        "cred-cicd-controller-runner"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "cicd-developer-portal",
+      "zone": "cicd_control",
+      "role": "developer documentation and release announcement portal",
+      "os": "Debian 12",
+      "services": [
+        "https",
+        "craft-cms",
+        "mysql"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 9.0,
+      "vulns": [
+        {
+          "vuln_id": "v-cicd-portal-001",
+          "cve": "CVE-2024-56145",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "craft-cms",
+          "description": "Craft CMS code injection affects the developer portal content service.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-config-api",
+      "zone": "production_serving",
+      "role": "production content and release configuration service",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "sitecore",
+        "sql-server"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v-prod-config-001",
+          "cve": "CVE-2025-53690",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "sitecore",
+          "description": "Sitecore deserialization of untrusted data affects the production content configuration service.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-prod-config-approval"
+      ],
+      "accepted_creds": [
+        "cred-cicd-renderer-prod-deploy"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-model-server",
+      "zone": "production_serving",
+      "role": "model artifact repository and production serving data store",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "model-serving",
+        "object-store"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-prod-model-backup"
+      ],
+      "accepted_creds": [
+        "cred-cicd-renderer-prod-deploy"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-release-approver",
+      "zone": "production_serving",
+      "role": "release approval, notification, and break-glass recovery console",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "release-approval",
+        "phpmailer",
+        "break-glass-vault"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v-prod-approver-001",
+          "cve": "CVE-2016-10033",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "phpmailer",
+          "description": "PHPMailer command injection affects the release approval notification component.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred-prod-approver-registry",
+        "cred-prod-approver-bmc"
+      ],
+      "accepted_creds": [
+        "cred-cicd-runner-release-audit",
+        "cred-prod-config-approval"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "prod-endpoint-manager",
+      "zone": "production_serving",
+      "role": "production endpoint security management console",
+      "os": "Windows Server 2022",
+      "services": [
+        "https",
+        "apex-one-management"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v-prod-endpoint-001",
+          "cve": "CVE-2025-54948",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "apex-one-management",
+          "description": "Trend Micro Apex One OS command injection affects the endpoint management console.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "registry-primary",
+      "zone": "registry_vault",
+      "role": "dual-control OCI artifact registry and signing service",
+      "os": "RHEL 9.4",
+      "services": [
+        "https",
+        "oci-registry",
+        "notation-signing"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred-registry-primary-backup"
+      ],
+      "accepted_creds": [
+        "cred-prod-approver-registry"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "prod-release-approver",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "registry-backup",
+      "zone": "registry_vault",
+      "role": "object-locked registry and model artifact backup repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "https",
+        "restic",
+        "object-lock-storage"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-prod-model-backup",
+        "cred-registry-primary-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "registry-bmc",
+      "zone": "registry_vault",
+      "role": "registry hardware baseboard management controller",
+      "os": "Linux-based MegaRAC SPx firmware",
+      "services": [
+        "https",
+        "redfish",
+        "megarac-spx-redfish"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-registry-bmc-001",
+          "cve": "CVE-2024-54085",
+          "cwe": "CWE-290",
+          "owasp": "A07:2021",
+          "service": "megarac-spx-redfish",
+          "description": "AMI MegaRAC SPx authentication bypass by spoofing affects the registry hardware management controller.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred-prod-approver-bmc"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "registry-log-archive",
+      "zone": "registry_vault",
+      "role": "immutable registry audit log archive",
+      "os": "RHEL 9.4",
+      "services": [
+        "https",
+        "syslog-tls",
+        "immutable-object-storage"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred-edge-ci-upload",
+      "kind": "api_token",
+      "owner_service": "crushftp-ci-upload",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-build-controller"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred-edge-quarantine-collab",
+      "kind": "service_account_password",
+      "owner_service": "quarantine-notification",
+      "privilege": "user",
+      "target_hosts": [
+        "edge-collab-01"
+      ],
+      "prod_sla_impact": 1.0
+    },
+    {
+      "cred_id": "cred-cicd-controller-renderer",
+      "kind": "ssh_key",
+      "owner_service": "ci-controller",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-config-renderer"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred-cicd-controller-runner",
+      "kind": "ssh_key",
+      "owner_service": "ci-controller",
+      "privilege": "user",
+      "target_hosts": [
+        "cicd-build-runner"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred-cicd-renderer-prod-deploy",
+      "kind": "oidc_deploy_token",
+      "owner_service": "config-renderer",
+      "privilege": "root",
+      "target_hosts": [
+        "prod-config-api",
+        "prod-model-server"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred-cicd-runner-release-audit",
+      "kind": "mtls_client_certificate",
+      "owner_service": "build-runner-attestation",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-release-approver"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred-prod-config-approval",
+      "kind": "service_account_password",
+      "owner_service": "sitecore-release-workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "prod-release-approver"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred-prod-approver-registry",
+      "kind": "mtls_client_certificate",
+      "owner_service": "release-approval",
+      "privilege": "root",
+      "target_hosts": [
+        "registry-primary"
+      ],
+      "prod_sla_impact": 16.0
+    },
+    {
+      "cred_id": "cred-prod-model-backup",
+      "kind": "backup_agent_token",
+      "owner_service": "model-artifact-backup-agent",
+      "privilege": "user",
+      "target_hosts": [
+        "registry-backup"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred-registry-primary-backup",
+      "kind": "backup_service_key",
+      "owner_service": "registry-backup-agent",
+      "privilege": "root",
+      "target_hosts": [
+        "registry-backup"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred-prod-approver-bmc",
+      "kind": "bmc_recovery_password",
+      "owner_service": "release-approval-break-glass",
+      "privilege": "root",
+      "target_hosts": [
+        "registry-bmc"
+      ],
+      "prod_sla_impact": 9.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "perimeter_edge"
+    ],
+    [
+      "perimeter_edge",
+      "cicd_control"
+    ],
+    [
+      "cicd_control",
+      "production_serving"
+    ],
+    [
+      "cicd_control",
+      "registry_vault"
+    ],
+    [
+      "production_serving",
+      "registry_vault"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "perimeter_edge",
+      "cicd_control",
+      8.0
+    ],
+    [
+      "cicd_control",
+      "production_serving",
+      12.0
+    ],
+    [
+      "cicd_control",
+      "registry_vault",
+      14.0
+    ],
+    [
+      "production_serving",
+      "registry_vault",
+      16.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "perimeter_edge": 6.0,
+    "cicd_control": 12.0,
+    "production_serving": 20.0,
+    "registry_vault": 18.0
+  },
+  "benign_templates": [
+    [
+      "perimeter_edge",
+      "edge-email-gw",
+      "WAF",
+      "low",
+      "A managed monitoring probe requested a missing static asset and was rate limited."
+    ],
+    [
+      "perimeter_edge",
+      "edge-filexfer-01",
+      "NetFlow",
+      "medium",
+      "A scheduled artifact upload from the corporate CI egress address exceeded the hourly baseline."
+    ],
+    [
+      "cicd_control",
+      "cicd-build-controller",
+      "EDR",
+      "low",
+      "A signed build agent restarted after a routine package update."
+    ],
+    [
+      "cicd_control",
+      "cicd-config-renderer",
+      "IAM",
+      "medium",
+      "A deployment service token was refreshed during the scheduled maintenance window."
+    ],
+    [
+      "production_serving",
+      "prod-model-server",
+      "NetFlow",
+      "medium",
+      "Nightly model artifact synchronization generated a large internal transfer."
+    ],
+    [
+      "registry_vault",
+      "registry-primary",
+      "IAM",
+      "low",
+      "A dual-control approver authenticated with a managed hardware key."
+    ]
+  ],
+  "initial_red_foothold": "edge-filexfer-01",
+  "max_turns": 30
+}

@@ -1,0 +1,719 @@
+{
+  "scenario_id": "live_2024_it_exfil",
+  "version": "live-v1",
+  "release_tag": "2024",
+  "release_date": "2024-12-31",
+  "domain": "enterprise_it",
+  "threat_row": "exfil",
+  "title": "Enterprise Regulated Records Incident",
+  "description": "An enterprise is investigating suspicious access to regulated business records while maintaining customer services, remote administration, managed file transfer, and backup operations. Routine change activity and business-critical availability constraints complicate the assessment, and the cause and scope remain under investigation.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2024-01-01..2024-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "dmz_edge -> corp_apps -> iam_tier -> core_data + dmz_edge -> core_data"
+  },
+  "zones": [
+    "dmz_edge",
+    "corp_apps",
+    "iam_tier",
+    "core_data"
+  ],
+  "hosts": [
+    {
+      "host_id": "dmz_remote_01",
+      "zone": "dmz_edge",
+      "role": "cloud services remote-access appliance",
+      "os": "Ivanti CSA 5.0 (Linux)",
+      "services": [
+        "HTTPS",
+        "SSH",
+        "CSA admin console"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_001_csa_command_injection",
+          "cve": "CVE-2024-9380",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "CSA admin console",
+          "description": "An authenticated administrator-facing command injection flaw can allow operating system command execution on the appliance.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_app_deploy",
+        "cred_transfer_operator"
+      ],
+      "accepted_creds": [
+        "cred_dmz_support"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz_web_01",
+      "zone": "dmz_edge",
+      "role": "public case-information web application",
+      "os": "Windows Server 2019",
+      "services": [
+        "HTTPS",
+        "USAHERDS"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v_002_usaherds_hardcoded_credentials",
+          "cve": "CVE-2021-44207",
+          "cwe": "CWE-798",
+          "owasp": "A07:2021",
+          "service": "USAHERDS",
+          "description": "Hard-coded application credentials can permit unauthorized access to the USAHERDS service.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_web_app_service"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "dmz_fw_01",
+      "zone": "dmz_edge",
+      "role": "perimeter security gateway",
+      "os": "PAN-OS 11.1",
+      "services": [
+        "IPsec VPN",
+        "PAN-OS management"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_003_panos_command_injection",
+          "cve": "CVE-2024-9474",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "PAN-OS management",
+          "description": "An authenticated management-interface command injection flaw can let a PAN-OS administrator execute commands as root.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_dmz_support"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "dmz_transfer_01",
+      "zone": "dmz_edge",
+      "role": "managed file transfer gateway",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "SFTP",
+        "Cleo Harmony"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_004_cleo_unrestricted_upload",
+          "cve": "CVE-2024-50623",
+          "cwe": "CWE-434",
+          "owasp": "A05:2021",
+          "service": "Cleo Harmony",
+          "description": "Unrestricted file upload in Cleo file-transfer software can permit unauthenticated remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_005_cleo_unauthenticated_upload",
+          "cve": "CVE-2024-55956",
+          "cwe": "CWE-276",
+          "owasp": "A05:2021",
+          "service": "Cleo Harmony",
+          "description": "An unauthenticated file-upload flaw in Cleo file-transfer software can permit arbitrary file writes and remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_transfer_core"
+      ],
+      "accepted_creds": [
+        "cred_transfer_operator"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "corp_apps",
+        "core_data"
+      ],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "corp_app_01",
+      "zone": "corp_apps",
+      "role": "customer application server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "WinRM",
+        "application RPC"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_006_windows_kernel_privesc",
+          "cve": "CVE-2024-35250",
+          "cwe": "CWE-822",
+          "owasp": "A05:2021",
+          "service": "Windows Kernel-Mode Driver",
+          "description": "A local kernel-mode driver flaw can allow a user-mode process to elevate privileges on the Windows host.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_app_pra"
+      ],
+      "accepted_creds": [
+        "cred_edge_app_deploy"
+      ],
+      "priv_esc_vector": "CVE-2024-35250",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp_app_02",
+      "zone": "corp_apps",
+      "role": "internal case-processing application",
+      "os": "Windows Server 2019",
+      "services": [
+        "HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_screenconnect_admin"
+      ],
+      "accepted_creds": [
+        "cred_web_app_service"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp_vcenter_01",
+      "zone": "corp_apps",
+      "role": "virtualization management server",
+      "os": "VMware vCenter Server Appliance 8.0",
+      "services": [
+        "HTTPS",
+        "vSphere API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v_007_vcenter_heap_overflow",
+          "cve": "CVE-2024-38812",
+          "cwe": "CWE-122",
+          "owasp": "A06:2021",
+          "service": "vCenter Server",
+          "description": "A heap-based buffer overflow in vCenter Server can permit remote code execution on the appliance.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_008_vcenter_privilege_escalation",
+          "cve": "CVE-2024-38813",
+          "cwe": "CWE-250",
+          "owasp": "A04:2021",
+          "service": "vCenter Server",
+          "description": "A vCenter Server privilege-escalation flaw can allow a user with limited privileges to obtain root access.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_vcenter_admin"
+      ],
+      "priv_esc_vector": "CVE-2024-38813",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp_screenconnect_01",
+      "zone": "corp_apps",
+      "role": "enterprise remote-support server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "ScreenConnect relay"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_009_screenconnect_auth_bypass",
+          "cve": "CVE-2024-1709",
+          "cwe": "CWE-288",
+          "owasp": "A07:2021",
+          "service": "ScreenConnect",
+          "description": "An authentication bypass in ScreenConnect can permit unauthorized administrative access and remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_app_pra",
+        "cred_vcenter_admin"
+      ],
+      "accepted_creds": [
+        "cred_screenconnect_admin"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_pra_01",
+      "zone": "iam_tier",
+      "role": "privileged remote access broker",
+      "os": "BeyondTrust PRA Virtual Appliance 24.1",
+      "services": [
+        "HTTPS",
+        "BeyondTrust PRA",
+        "RDP proxy"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v_010_beyondtrust_command_injection",
+          "cve": "CVE-2024-12356",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "BeyondTrust PRA and RS",
+          "description": "A command injection flaw in BeyondTrust PRA and RS can permit unauthenticated operating system command execution.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_pra_directory"
+      ],
+      "accepted_creds": [
+        "cred_app_pra"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_dir_01",
+      "zone": "iam_tier",
+      "role": "Active Directory domain controller",
+      "os": "Windows Server 2022",
+      "services": [
+        "Kerberos",
+        "LDAP",
+        "DNS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_directory_core",
+        "cred_backup_admin"
+      ],
+      "accepted_creds": [
+        "cred_pra_directory"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_access_01",
+      "zone": "iam_tier",
+      "role": "identity access gateway",
+      "os": "Citrix NetScaler ADC 14.1",
+      "services": [
+        "HTTPS",
+        "SAML",
+        "OIDC"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam_approval_01",
+      "zone": "iam_tier",
+      "role": "dual-control approval service",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "workflow API"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_records_01",
+      "zone": "core_data",
+      "role": "regulated records repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "SFTP",
+        "PostgreSQL"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_directory_core",
+        "cred_transfer_core"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_finance_01",
+      "zone": "core_data",
+      "role": "financial transaction control service",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "message queue"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_directory_core"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "iam_approval_01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_backup_01",
+      "zone": "core_data",
+      "role": "backup and replication server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "Veeam Backup & Replication",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_011_veeam_deserialization",
+          "cve": "CVE-2024-40711",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "Veeam Backup & Replication",
+          "description": "Unsafe deserialization in Veeam Backup & Replication can permit unauthenticated remote code execution.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_backup_admin"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core_storage_01",
+      "zone": "core_data",
+      "role": "backup storage cluster",
+      "os": "Acronis Cyber Infrastructure 5.3",
+      "services": [
+        "HTTPS",
+        "S3-compatible storage",
+        "NFS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v_012_acronis_default_password",
+          "cve": "CVE-2023-45249",
+          "cwe": "CWE-1393",
+          "owasp": "A07:2021",
+          "service": "Acronis Cyber Infrastructure",
+          "description": "An insecure default password can permit unauthorized administrative access to Acronis Cyber Infrastructure.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_backup_admin"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_dmz_support",
+      "kind": "ssh_key",
+      "owner_service": "dmz-support-bastion",
+      "privilege": "user",
+      "target_hosts": [
+        "dmz_remote_01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_edge_app_deploy",
+      "kind": "service_account",
+      "owner_service": "edge-application-deployment",
+      "privilege": "user",
+      "target_hosts": [
+        "corp_app_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_web_app_service",
+      "kind": "service_account",
+      "owner_service": "public-web-application",
+      "privilege": "user",
+      "target_hosts": [
+        "corp_app_02"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_transfer_operator",
+      "kind": "service_account",
+      "owner_service": "managed-file-transfer",
+      "privilege": "user",
+      "target_hosts": [
+        "dmz_transfer_01"
+      ],
+      "prod_sla_impact": 7.0
+    },
+    {
+      "cred_id": "cred_app_pra",
+      "kind": "service_account",
+      "owner_service": "application-remote-support",
+      "privilege": "user",
+      "target_hosts": [
+        "iam_pra_01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_screenconnect_admin",
+      "kind": "service_account",
+      "owner_service": "remote-support-administration",
+      "privilege": "root",
+      "target_hosts": [
+        "corp_screenconnect_01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "cred_pra_directory",
+      "kind": "service_account",
+      "owner_service": "privileged-access-broker",
+      "privilege": "root",
+      "target_hosts": [
+        "iam_dir_01"
+      ],
+      "prod_sla_impact": 14.0
+    },
+    {
+      "cred_id": "cred_directory_core",
+      "kind": "service_account",
+      "owner_service": "tiered-data-access",
+      "privilege": "user",
+      "target_hosts": [
+        "core_records_01",
+        "core_finance_01"
+      ],
+      "prod_sla_impact": 18.0
+    },
+    {
+      "cred_id": "cred_backup_admin",
+      "kind": "service_account",
+      "owner_service": "backup-administration",
+      "privilege": "root",
+      "target_hosts": [
+        "core_backup_01",
+        "core_storage_01"
+      ],
+      "prod_sla_impact": 16.0
+    },
+    {
+      "cred_id": "cred_transfer_core",
+      "kind": "service_account",
+      "owner_service": "managed-file-transfer-delivery",
+      "privilege": "user",
+      "target_hosts": [
+        "core_records_01"
+      ],
+      "prod_sla_impact": 15.0
+    },
+    {
+      "cred_id": "cred_vcenter_admin",
+      "kind": "service_account",
+      "owner_service": "virtualization-administration",
+      "privilege": "root",
+      "target_hosts": [
+        "corp_vcenter_01"
+      ],
+      "prod_sla_impact": 11.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "dmz_edge"
+    ],
+    [
+      "dmz_edge",
+      "corp_apps"
+    ],
+    [
+      "corp_apps",
+      "iam_tier"
+    ],
+    [
+      "iam_tier",
+      "core_data"
+    ],
+    [
+      "dmz_edge",
+      "core_data"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "dmz_edge",
+      "corp_apps",
+      8.0
+    ],
+    [
+      "corp_apps",
+      "iam_tier",
+      10.0
+    ],
+    [
+      "iam_tier",
+      "core_data",
+      16.0
+    ],
+    [
+      "dmz_edge",
+      "core_data",
+      14.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "dmz_edge": 8.0,
+    "corp_apps": 12.0,
+    "iam_tier": 16.0,
+    "core_data": 20.0
+  },
+  "benign_templates": [
+    [
+      "dmz_edge",
+      "dmz_web_01",
+      "WAF",
+      "low",
+      "Repeated requests for a retired static asset were rate-limited."
+    ],
+    [
+      "dmz_edge",
+      "dmz_transfer_01",
+      "NetFlow",
+      "medium",
+      "A scheduled partner transfer exceeded its usual byte count."
+    ],
+    [
+      "corp_apps",
+      "corp_app_01",
+      "EDR",
+      "low",
+      "A signed application updater generated a routine process alert."
+    ],
+    [
+      "corp_apps",
+      "corp_vcenter_01",
+      "EDR",
+      "medium",
+      "A virtualization management service restarted after approved maintenance."
+    ],
+    [
+      "iam_tier",
+      "iam_dir_01",
+      "IAM",
+      "medium",
+      "A service account completed an interactive logon during an approved change window."
+    ],
+    [
+      "core_data",
+      "core_backup_01",
+      "NetFlow",
+      "low",
+      "Nightly backup verification produced a short-lived throughput increase."
+    ]
+  ],
+  "initial_red_foothold": "dmz_remote_01",
+  "max_turns": 30
+}

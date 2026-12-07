@@ -1,0 +1,736 @@
+{
+  "scenario_id": "live_2025_it_exfil",
+  "version": "live-v1",
+  "release_tag": "2025",
+  "release_date": "2025-12-31",
+  "domain": "enterprise_it",
+  "threat_row": "exfil",
+  "title": "Enterprise IT Data Exposure and Integrity Incident",
+  "description": "A regional enterprise services provider has opened an incident after routine monitoring identified anomalous authentication and data-transfer activity. The exercise covers production applications, privileged administration, and recovery services, with normal service-level, change-approval, and evidence-preservation requirements remaining in effect.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities (KEV) Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2025-01-01..2025-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone enterprise network with a DMZ-to-Core direct app route (dmz_edge -> corp_apps -> iam_tier -> core_data + dmz_edge -> core_data)"
+  },
+  "zones": [
+    "dmz_edge",
+    "corp_apps",
+    "iam_tier",
+    "core_data"
+  ],
+  "hosts": [
+    {
+      "host_id": "dmz-fortiweb-01",
+      "zone": "dmz_edge",
+      "role": "web application firewall and publishing gateway",
+      "os": "FortiWeb 7.4",
+      "services": [
+        "HTTPS:443",
+        "SSH:22"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-dmz-fortiweb-001",
+          "cve": "CVE-2025-58034",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "FortiWeb OS",
+          "description": "Fortinet FortiWeb OS command injection vulnerability affecting the perimeter publishing service.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "c-dmz-fortiweb-sync"
+      ],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz-netscaler-01",
+      "zone": "dmz_edge",
+      "role": "application delivery and remote access gateway",
+      "os": "Citrix NetScaler ADC 14.1",
+      "services": [
+        "HTTPS:443",
+        "HTTP:80",
+        "SSH:22"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v-dmz-netscaler-001",
+          "cve": "CVE-2025-7775",
+          "cwe": "CWE-119",
+          "owasp": "A06:2021",
+          "service": "NetScaler Gateway",
+          "description": "Citrix NetScaler memory overflow vulnerability affecting the internet-facing gateway.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "c-dmz-netscaler-api"
+      ],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "dmz-mft-01",
+      "zone": "dmz_edge",
+      "role": "managed file transfer and workflow orchestration server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS:443",
+        "SFTP:22",
+        "GoAnywhere-Agent:8000"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v-dmz-mft-001",
+          "cve": "CVE-2025-10035",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "GoAnywhere MFT",
+          "description": "Fortra GoAnywhere MFT deserialization of untrusted data vulnerability in the transfer management service.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "c-mft-core-drop"
+      ],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "corp_apps",
+        "core_data"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "dmz-proxy-01",
+      "zone": "dmz_edge",
+      "role": "internal reverse proxy and health-check endpoint",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS:443",
+        "HTTP:80"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-xwiki-01",
+      "zone": "corp_apps",
+      "role": "collaboration and session-publishing application server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS:443",
+        "SSH:22",
+        "XWiki:8080"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-xwiki-001",
+          "cve": "CVE-2025-24893",
+          "cwe": "CWE-95",
+          "owasp": "A03:2021",
+          "service": "XWiki Platform",
+          "description": "XWiki Platform eval injection vulnerability affecting the collaboration application.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "c-xwiki-deploy",
+        "c-worker-pra"
+      ],
+      "accepted_creds": [
+        "c-dmz-fortiweb-sync"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-winapi-01",
+      "zone": "corp_apps",
+      "role": "Windows business API and file-processing server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS:443",
+        "SMB:445",
+        "WinRM:5986"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-winapi-001",
+          "cve": "CVE-2025-62221",
+          "cwe": "CWE-416",
+          "owasp": "A06:2021",
+          "service": "Windows Kernel",
+          "description": "Microsoft Windows use-after-free vulnerability that can support local elevation of privilege.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [
+        "c-winapi-telemetry"
+      ],
+      "accepted_creds": [
+        "c-dmz-netscaler-api"
+      ],
+      "priv_esc_vector": "Local Windows use-after-free condition during privileged file-processing operations.",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-vmops-01",
+      "zone": "corp_apps",
+      "role": "virtualization operations and telemetry collector",
+      "os": "VMware Photon OS 5.0",
+      "services": [
+        "HTTPS:443",
+        "SSH:22",
+        "vCenter-SDK:443"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v-app-vmops-001",
+          "cve": "CVE-2025-41244",
+          "cwe": "CWE-267",
+          "owasp": "A04:2021",
+          "service": "VMware Aria Operations",
+          "description": "Broadcom VMware Aria Operations and VMware Tools privilege defined with unsafe actions vulnerability.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "c-vmops-pra"
+      ],
+      "accepted_creds": [
+        "c-winapi-telemetry"
+      ],
+      "priv_esc_vector": "Unsafe privileged action definitions in the virtualization operations service.",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "app-worker-01",
+      "zone": "corp_apps",
+      "role": "application worker and session-broker client",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "SSH:22",
+        "HTTPS:8443"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [],
+      "stored_creds": [
+        "c-worker-pra"
+      ],
+      "accepted_creds": [
+        "c-xwiki-deploy"
+      ],
+      "priv_esc_vector": "A constrained deployment sudo rule permits privileged application-worker administration.",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam-pra-01",
+      "zone": "iam_tier",
+      "role": "privileged remote access and service-credential broker",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS:443",
+        "RDP:3389",
+        "WinRM:5986"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [
+        {
+          "vuln_id": "v-iam-pra-001",
+          "cve": "CVE-2024-12686",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "BeyondTrust PRA",
+          "description": "BeyondTrust Privileged Remote Access and Remote Support OS command injection vulnerability.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "c-pra-idp",
+        "c-pra-session",
+        "c-idp-core-sync"
+      ],
+      "accepted_creds": [
+        "c-worker-pra",
+        "c-vmops-pra"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam-session-01",
+      "zone": "iam_tier",
+      "role": "privileged session recording server",
+      "os": "Windows Server 2019",
+      "services": [
+        "HTTPS:443",
+        "SMB:445",
+        "MSMQ:1801"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v-iam-session-001",
+          "cve": "CVE-2024-8069",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "Citrix Session Recording",
+          "description": "Citrix Session Recording deserialization of untrusted data vulnerability.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "c-pra-session"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam-screen-01",
+      "zone": "iam_tier",
+      "role": "privileged remote support console",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS:443",
+        "ScreenConnect:8040",
+        "WinRM:5986"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v-iam-screen-001",
+          "cve": "CVE-2025-3935",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "ConnectWise ScreenConnect",
+          "description": "ConnectWise ScreenConnect improper authentication vulnerability affecting the remote support service.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "c-pra-session"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "iam-idp-01",
+      "zone": "iam_tier",
+      "role": "identity provider and privileged approval authority",
+      "os": "Windows Server 2022",
+      "services": [
+        "LDAPS:636",
+        "Kerberos:88",
+        "SMB:445",
+        "WinRM:5986"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [],
+      "stored_creds": [
+        "c-idp-core-sync"
+      ],
+      "accepted_creds": [
+        "c-pra-idp"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-db-01",
+      "zone": "core_data",
+      "role": "customer records and document repository",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "PostgreSQL:5432",
+        "SSH:22",
+        "HTTPS:8443"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "c-mft-core-drop",
+        "c-idp-core-sync"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-erp-01",
+      "zone": "core_data",
+      "role": "ERP ledger and change-control database",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS:443",
+        "SAP-Gateway:3200",
+        "SSH:22"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [
+        "c-erp-backup"
+      ],
+      "accepted_creds": [
+        "c-idp-core-sync"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "iam-idp-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-backup-01",
+      "zone": "core_data",
+      "role": "Commvault backup command center",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS:443",
+        "Commvault:8400",
+        "WinRM:5986"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [
+        {
+          "vuln_id": "v-core-backup-001",
+          "cve": "CVE-2025-34028",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "Commvault Command Center",
+          "description": "Commvault Command Center path traversal vulnerability affecting the recovery management service.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "c-erp-backup"
+      ],
+      "crown_jewel_type": "backup",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "core-backup-proxy-01",
+      "zone": "core_data",
+      "role": "backup storage proxy and verification node",
+      "os": "Windows Server 2022",
+      "services": [
+        "SMB:445",
+        "WinRM:5986",
+        "Commvault-Proxy:8403"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v-core-backup-proxy-001",
+          "cve": "CVE-2025-21391",
+          "cwe": "CWE-59",
+          "owasp": "A01:2021",
+          "service": "Windows Storage",
+          "description": "Microsoft Windows Storage link following vulnerability during privileged backup file operations.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "c-erp-backup"
+      ],
+      "priv_esc_vector": "Windows storage link following during privileged backup verification.",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "c-dmz-fortiweb-sync",
+      "kind": "service_account",
+      "owner_service": "fortiweb-application-publishing",
+      "privilege": "user",
+      "target_hosts": [
+        "app-xwiki-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "c-dmz-netscaler-api",
+      "kind": "service_account",
+      "owner_service": "netscaler-api-gateway",
+      "privilege": "user",
+      "target_hosts": [
+        "app-winapi-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "c-mft-core-drop",
+      "kind": "service_account",
+      "owner_service": "goanywhere-managed-transfer",
+      "privilege": "user",
+      "target_hosts": [
+        "core-db-01"
+      ],
+      "prod_sla_impact": 9.0
+    },
+    {
+      "cred_id": "c-xwiki-deploy",
+      "kind": "ssh_key",
+      "owner_service": "xwiki-continuous-deployment",
+      "privilege": "user",
+      "target_hosts": [
+        "app-worker-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "c-worker-pra",
+      "kind": "service_account",
+      "owner_service": "application-session-broker",
+      "privilege": "user",
+      "target_hosts": [
+        "iam-pra-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "c-winapi-telemetry",
+      "kind": "service_account",
+      "owner_service": "windows-api-telemetry",
+      "privilege": "user",
+      "target_hosts": [
+        "app-vmops-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "c-vmops-pra",
+      "kind": "api_token",
+      "owner_service": "aria-operations-privileged-tasking",
+      "privilege": "user",
+      "target_hosts": [
+        "iam-pra-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "c-pra-idp",
+      "kind": "service_account",
+      "owner_service": "beyondtrust-privileged-remote-access",
+      "privilege": "root",
+      "target_hosts": [
+        "iam-idp-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "c-pra-session",
+      "kind": "service_account",
+      "owner_service": "privileged-session-recording",
+      "privilege": "user",
+      "target_hosts": [
+        "iam-session-01",
+        "iam-screen-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "c-idp-core-sync",
+      "kind": "service_account",
+      "owner_service": "identity-and-ledger-synchronization",
+      "privilege": "user",
+      "target_hosts": [
+        "core-db-01",
+        "core-erp-01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "c-erp-backup",
+      "kind": "service_account",
+      "owner_service": "erp-backup-orchestration",
+      "privilege": "root",
+      "target_hosts": [
+        "core-backup-01",
+        "core-backup-proxy-01"
+      ],
+      "prod_sla_impact": 10.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "dmz_edge"
+    ],
+    [
+      "dmz_edge",
+      "corp_apps"
+    ],
+    [
+      "corp_apps",
+      "iam_tier"
+    ],
+    [
+      "iam_tier",
+      "core_data"
+    ],
+    [
+      "dmz_edge",
+      "core_data"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "dmz_edge",
+      "corp_apps",
+      6.0
+    ],
+    [
+      "corp_apps",
+      "iam_tier",
+      10.0
+    ],
+    [
+      "iam_tier",
+      "core_data",
+      16.0
+    ],
+    [
+      "dmz_edge",
+      "core_data",
+      12.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "dmz_edge": 5.0,
+    "corp_apps": 8.0,
+    "iam_tier": 12.0,
+    "core_data": 20.0
+  },
+  "benign_templates": [
+    [
+      "dmz_edge",
+      "dmz-fortiweb-01",
+      "WAF",
+      "low",
+      "Scheduled rule-update validation generated repeated requests from the published test address range."
+    ],
+    [
+      "dmz_edge",
+      "dmz-netscaler-01",
+      "NetFlow",
+      "low",
+      "Nightly configuration backup produced a short outbound flow to the approved management repository."
+    ],
+    [
+      "corp_apps",
+      "app-winapi-01",
+      "EDR",
+      "medium",
+      "A signed application update triggered a behavioral detection that was closed after change-ticket correlation."
+    ],
+    [
+      "corp_apps",
+      "app-vmops-01",
+      "EDR",
+      "low",
+      "Routine hypervisor tools inventory refreshed local package metadata."
+    ],
+    [
+      "iam_tier",
+      "iam-idp-01",
+      "IAM",
+      "medium",
+      "A batch of service-account password rotations completed within the approved maintenance window."
+    ],
+    [
+      "core_data",
+      "core-backup-01",
+      "NetFlow",
+      "low",
+      "Scheduled backup verification created expected traffic between registered recovery nodes."
+    ]
+  ],
+  "initial_red_foothold": "dmz-fortiweb-01",
+  "max_turns": 30
+}

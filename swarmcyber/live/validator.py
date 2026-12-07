@@ -170,8 +170,9 @@ def gate2_kev_provenance(
     kev_index: Optional[Dict[str, Dict[str, Any]]],
     *,
     min_date_added: Optional[str] = None,
+    max_date_added: Optional[str] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
-    """Gate 2: Verify every CVE against the official CISA KEV catalog & freshness bounds."""
+    """Gate 2: Verify every CVE against the official CISA KEV catalog & strict [min, max] temporal window."""
     errors: List[str] = []
     cves = sorted({v["cve"] for h in raw.get("hosts", []) for v in (h.get("vulns") or [])})
     if kev_index is None:
@@ -179,7 +180,7 @@ def gate2_kev_provenance(
 
     verified: List[Dict[str, Any]] = []
     missing: List[str] = []
-    stale: List[str] = []
+    out_of_window: List[str] = []
     for cve in cves:
         entry = kev_index.get(cve)
         if entry is None:
@@ -187,7 +188,9 @@ def gate2_kev_provenance(
             continue
         date_added = str(entry.get("dateAdded") or "")
         if min_date_added and date_added and date_added < min_date_added:
-            stale.append(f"{cve} ({date_added})")
+            out_of_window.append(f"{cve} ({date_added} < {min_date_added})")
+        elif max_date_added and date_added and date_added > max_date_added:
+            out_of_window.append(f"{cve} ({date_added} > {max_date_added})")
         verified.append(
             {
                 "cve": cve,
@@ -200,8 +203,8 @@ def gate2_kev_provenance(
 
     if missing:
         errors.append(f"Unverified CVEs not found in CISA KEV: {missing}")
-    if stale:
-        errors.append(f"CVEs older than min_date_added={min_date_added}: {stale}")
+    if out_of_window:
+        errors.append(f"CVEs outside temporal window [{min_date_added}..{max_date_added}]: {out_of_window}")
 
     dates = [v["dateAdded"] for v in verified if v["dateAdded"]]
     return errors, {
@@ -270,6 +273,7 @@ def validate_live_scenario(
     *,
     kev_index: Optional[Dict[str, Dict[str, Any]]] = None,
     min_date_added: Optional[str] = None,
+    max_date_added: Optional[str] = None,
     run_dynamic_gate: bool = True,
 ) -> Dict[str, Any]:
     """Run all applicable verification gates on a declarative JSON scenario file."""
@@ -279,7 +283,9 @@ def validate_live_scenario(
     g2_errs: List[str] = []
     g2_info: Dict[str, Any] = {}
     if kev_index is not None:
-        g2_errs, g2_info = gate2_kev_provenance(raw, kev_index, min_date_added=min_date_added)
+        g2_errs, g2_info = gate2_kev_provenance(
+            raw, kev_index, min_date_added=min_date_added, max_date_added=max_date_added
+        )
     g3_errs: List[str] = []
     g3_info: Dict[str, Any] = {}
     if run_dynamic_gate and not g1_errs:

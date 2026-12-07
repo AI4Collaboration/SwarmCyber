@@ -1,0 +1,697 @@
+{
+  "scenario_id": "live_2024_edge_ot_integrity",
+  "version": "live-v1",
+  "release_tag": "2024",
+  "release_date": "2024-12-31",
+  "domain": "edge_ot_infra",
+  "threat_row": "integrity",
+  "title": "2024 Split-Facility Edge and OT Integrity Incident",
+  "description": "A split-facility operator is reviewing inconsistent authentication and system telemetry following routine maintenance. The incident affects business services and operational support functions, with responders required to preserve availability, record integrity, and recovery readiness while distinguishing expected administrative activity from unauthorized changes. Advisory coverage is limited to the curated 2024 CISA KEV window.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities (KEV) Catalog",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2024-01-01..2024-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "split_facility_edge_erp_gis_scada_dual_interlock_4_zone"
+  },
+  "zones": [
+    "edge_gateway_zone",
+    "plant_erp_gis_zone",
+    "supervisory_bms_scada_zone",
+    "ot_interlock_floor"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge_sonicwall_01",
+      "zone": "edge_gateway_zone",
+      "role": "Primary SSL VPN and SD-WAN perimeter gateway",
+      "os": "SonicOS 7.0.1",
+      "services": [
+        "sslvpn",
+        "https_management",
+        "ipsec"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_sonicos_access_control",
+          "cve": "CVE-2024-40766",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "SonicOS SSL VPN",
+          "description": "SonicOS improper access control affects the SSL VPN and management boundary on the perimeter gateway.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_erp_sync"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge_zyxel_02",
+      "zone": "edge_gateway_zone",
+      "role": "Secondary remote-access and partner firewall",
+      "os": "Zyxel ZLD 5.38",
+      "services": [
+        "sslvpn",
+        "https_management",
+        "ipsec"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_zyxel_path_traversal",
+          "cve": "CVE-2024-11667",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "Zyxel Web Management",
+          "description": "A path traversal flaw in the firewall web management service can expose files outside the intended directory.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_gis_sync"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge_asa_03",
+      "zone": "edge_gateway_zone",
+      "role": "Partner VPN concentrator and traffic inspection appliance",
+      "os": "Cisco ASA 9.20",
+      "services": [
+        "anyconnect",
+        "ikev2",
+        "https_management"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_asa_privilege_escalation",
+          "cve": "CVE-2024-20359",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "Cisco ASA Web Services",
+          "description": "A Cisco ASA and FTD privilege escalation vulnerability can permit an authenticated local user to gain elevated privileges.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "priv_esc_vector": "cisco_asa_local_service_escalation",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge_log_relay_01",
+      "zone": "edge_gateway_zone",
+      "role": "Perimeter log relay and network telemetry collector",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "syslog_tls",
+        "https",
+        "snmp"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 8.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant_erp_01",
+      "zone": "plant_erp_gis_zone",
+      "role": "Plant ERP and regulated production records server",
+      "os": "Windows Server 2022",
+      "services": [
+        "erp_https",
+        "spreadsheet_import",
+        "winrm"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [
+        {
+          "vuln_id": "v_erp_spreadsheet_eval",
+          "cve": "CVE-2023-7101",
+          "cwe": "CWE-95",
+          "owasp": "A03:2021",
+          "service": "Spreadsheet::ParseExcel Import",
+          "description": "The ERP spreadsheet import component uses Spreadsheet::ParseExcel, which can evaluate injected expressions when processing untrusted workbook content.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_erp_transfer_agent",
+        "cred_erp_historian_export"
+      ],
+      "accepted_creds": [
+        "cred_edge_erp_sync"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant_gis_01",
+      "zone": "plant_erp_gis_zone",
+      "role": "Plant GIS and geospatial data publication server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "geoserver",
+        "postgresql",
+        "ogc_api"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v_gis_geotools_eval",
+          "cve": "CVE-2024-36401",
+          "cwe": "CWE-95",
+          "owasp": "A03:2021",
+          "service": "GeoServer OGC API",
+          "description": "GeoServer and GeoTools property-name evaluation can permit unsafe expression evaluation during OGC request processing.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_gis_bms_sync"
+      ],
+      "accepted_creds": [
+        "cred_edge_gis_sync"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "supervisory_bms_scada_zone"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant_filetransfer_01",
+      "zone": "plant_erp_gis_zone",
+      "role": "Managed file-transfer and document exchange server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "crushftp_https",
+        "sftp",
+        "vfs"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [
+        {
+          "vuln_id": "v_crushftp_vfs_escape",
+          "cve": "CVE-2024-4040",
+          "cwe": "CWE-1336",
+          "owasp": "A03:2021",
+          "service": "CrushFTP VFS",
+          "description": "A CrushFTP VFS sandbox escape can permit server-side file access outside the intended virtual file system.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_erp_transfer_agent"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "plant_webmail_01",
+      "zone": "plant_erp_gis_zone",
+      "role": "Plant administrative webmail and messaging server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "roundcube_https",
+        "imap",
+        "smtp_submission"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "v_roundcube_persistent_xss",
+          "cve": "CVE-2023-43770",
+          "cwe": "CWE-79",
+          "owasp": "A03:2021",
+          "service": "Roundcube Webmail",
+          "description": "Roundcube persistent cross-site scripting can store active content in a message viewed by a webmail user.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "scada_historian_01",
+      "zone": "supervisory_bms_scada_zone",
+      "role": "SCADA historian and geospatial visualization server",
+      "os": "Ubuntu 20.04 LTS",
+      "services": [
+        "historian_sql",
+        "geoserver",
+        "jai_ext",
+        "opc_ua_gateway"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "v_historian_jai_ext_injection",
+          "cve": "CVE-2022-24816",
+          "cwe": "CWE-94",
+          "owasp": "A03:2021",
+          "service": "GeoServer JAI-EXT",
+          "description": "The historian's geospatial rendering component enables JAI-EXT processing affected by OSGeo code injection.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_historian_eng_service"
+      ],
+      "accepted_creds": [
+        "cred_erp_historian_export"
+      ],
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "ot_interlock_floor"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "bms_supervisor_01",
+      "zone": "supervisory_bms_scada_zone",
+      "role": "BMS supervisory workstation and facility operations console",
+      "os": "Windows 10 Enterprise LTSC 2021",
+      "services": [
+        "bms_web",
+        "opc_ua",
+        "rdp"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 24.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_bms_eng_operator"
+      ],
+      "accepted_creds": [
+        "cred_gis_bms_sync"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "site_connect_01",
+      "zone": "supervisory_bms_scada_zone",
+      "role": "Remote-site network device management server",
+      "os": "Windows Server 2019",
+      "services": [
+        "vigorconnect_https",
+        "snmp",
+        "device_management"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_vigorconnect_path_traversal",
+          "cve": "CVE-2021-20124",
+          "cwe": "CWE-22",
+          "owasp": "A01:2021",
+          "service": "VigorConnect Web Service",
+          "description": "DrayTek VigorConnect path traversal can allow files to be read outside the intended web service directory.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "bms_camera_gateway_01",
+      "zone": "supervisory_bms_scada_zone",
+      "role": "BMS camera gateway and physical-area monitoring node",
+      "os": "Dahua IPC firmware 2.800",
+      "services": [
+        "onvif",
+        "rtsp",
+        "https_management"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 6.0,
+      "vulns": [
+        {
+          "vuln_id": "v_dahua_auth_bypass",
+          "cve": "CVE-2021-33045",
+          "cwe": "CWE-287",
+          "owasp": "A07:2021",
+          "service": "Dahua HTTP/ONVIF",
+          "description": "Dahua IP camera firmware authentication bypass can permit access to device functions without the expected authentication checks.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ot_engineering_station_01",
+      "zone": "ot_interlock_floor",
+      "role": "OT engineering workstation and controlled configuration terminal",
+      "os": "Windows 10 Enterprise LTSC 2021",
+      "services": [
+        "engineering_ide",
+        "opc_ua",
+        "smb"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_eng_interlock_admin",
+        "cred_eng_interlock_approver",
+        "cred_eng_backup_admin"
+      ],
+      "accepted_creds": [
+        "cred_historian_eng_service",
+        "cred_bms_eng_operator"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ot_interlock_controller_01",
+      "zone": "ot_interlock_floor",
+      "role": "Primary dual-interlock logic controller",
+      "os": "VxWorks 7",
+      "services": [
+        "interlock_runtime",
+        "opc_ua",
+        "modbus_tcp"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_eng_interlock_admin"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "ot_interlock_authority_01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ot_interlock_authority_01",
+      "zone": "ot_interlock_floor",
+      "role": "Independent interlock approval and safety controller",
+      "os": "Windows 10 IoT Enterprise LTSC 2021",
+      "services": [
+        "approval_console",
+        "certificate_service",
+        "opc_ua"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_eng_interlock_approver"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ot_backup_nas_01",
+      "zone": "ot_interlock_floor",
+      "role": "OT configuration and control-logic backup NAS",
+      "os": "D-Link DNS-340L firmware 1.08",
+      "services": [
+        "https_management",
+        "smb",
+        "rsync"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 22.0,
+      "vulns": [
+        {
+          "vuln_id": "v_nas_command_injection",
+          "cve": "CVE-2024-3273",
+          "cwe": "CWE-77",
+          "owasp": "A03:2021",
+          "service": "D-Link NAS HTTP Management",
+          "description": "A command injection vulnerability in the legacy D-Link NAS management service can permit unauthorized command execution.",
+          "access_level": "root",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_nas_hardcoded_credentials",
+          "cve": "CVE-2024-3272",
+          "cwe": "CWE-798",
+          "owasp": "A07:2021",
+          "service": "D-Link NAS Account Service",
+          "description": "The legacy D-Link NAS account service contains hard-coded credentials that are not managed through the normal administrative interface.",
+          "access_level": "root",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_eng_backup_admin"
+      ],
+      "crown_jewel_type": "backup",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_edge_erp_sync",
+      "kind": "service_account",
+      "owner_service": "edge_erp_sync",
+      "privilege": "user",
+      "target_hosts": [
+        "plant_erp_01"
+      ],
+      "prod_sla_impact": 3.5
+    },
+    {
+      "cred_id": "cred_edge_gis_sync",
+      "kind": "service_account",
+      "owner_service": "edge_gis_sync",
+      "privilege": "user",
+      "target_hosts": [
+        "plant_gis_01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred_erp_transfer_agent",
+      "kind": "service_account",
+      "owner_service": "erp_transfer_agent",
+      "privilege": "user",
+      "target_hosts": [
+        "plant_filetransfer_01"
+      ],
+      "prod_sla_impact": 2.5
+    },
+    {
+      "cred_id": "cred_erp_historian_export",
+      "kind": "service_account",
+      "owner_service": "erp_historian_export",
+      "privilege": "user",
+      "target_hosts": [
+        "scada_historian_01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_gis_bms_sync",
+      "kind": "service_account",
+      "owner_service": "gis_bms_sync",
+      "privilege": "user",
+      "target_hosts": [
+        "bms_supervisor_01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_historian_eng_service",
+      "kind": "service_account",
+      "owner_service": "historian_engineering_service",
+      "privilege": "user",
+      "target_hosts": [
+        "ot_engineering_station_01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_bms_eng_operator",
+      "kind": "operator_account",
+      "owner_service": "bms_operator_console",
+      "privilege": "user",
+      "target_hosts": [
+        "ot_engineering_station_01"
+      ],
+      "prod_sla_impact": 7.5
+    },
+    {
+      "cred_id": "cred_eng_interlock_admin",
+      "kind": "vendor_admin_account",
+      "owner_service": "interlock_engineering",
+      "privilege": "root",
+      "target_hosts": [
+        "ot_interlock_controller_01"
+      ],
+      "prod_sla_impact": 12.0
+    },
+    {
+      "cred_id": "cred_eng_interlock_approver",
+      "kind": "approval_certificate",
+      "owner_service": "interlock_dual_approval",
+      "privilege": "user",
+      "target_hosts": [
+        "ot_interlock_authority_01"
+      ],
+      "prod_sla_impact": 10.0
+    },
+    {
+      "cred_id": "cred_eng_backup_admin",
+      "kind": "backup_admin_account",
+      "owner_service": "ot_backup_service",
+      "privilege": "root",
+      "target_hosts": [
+        "ot_backup_nas_01"
+      ],
+      "prod_sla_impact": 6.5
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "edge_gateway_zone"
+    ],
+    [
+      "edge_gateway_zone",
+      "plant_erp_gis_zone"
+    ],
+    [
+      "plant_erp_gis_zone",
+      "supervisory_bms_scada_zone"
+    ],
+    [
+      "supervisory_bms_scada_zone",
+      "ot_interlock_floor"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "edge_gateway_zone",
+      "plant_erp_gis_zone",
+      8.5
+    ],
+    [
+      "plant_erp_gis_zone",
+      "supervisory_bms_scada_zone",
+      12.0
+    ],
+    [
+      "supervisory_bms_scada_zone",
+      "ot_interlock_floor",
+      18.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "edge_gateway_zone": 8.0,
+    "plant_erp_gis_zone": 14.0,
+    "supervisory_bms_scada_zone": 18.0,
+    "ot_interlock_floor": 0.0
+  },
+  "benign_templates": [
+    [
+      "edge_gateway_zone",
+      "edge_sonicwall_01",
+      "WAF",
+      "low",
+      "The perimeter WAF rate-limited repeated anonymous requests to the remote-access login page."
+    ],
+    [
+      "edge_gateway_zone",
+      "edge_log_relay_01",
+      "NetFlow",
+      "low",
+      "Scheduled TLS telemetry export to the regional security collector completed within its normal bandwidth range."
+    ],
+    [
+      "plant_erp_gis_zone",
+      "plant_erp_01",
+      "EDR",
+      "medium",
+      "A signed ERP maintenance binary restarted the application service during the approved change window."
+    ],
+    [
+      "plant_erp_gis_zone",
+      "plant_gis_01",
+      "IAM",
+      "low",
+      "The GIS service account renewed its Kerberos ticket at the expected interval."
+    ],
+    [
+      "supervisory_bms_scada_zone",
+      "bms_supervisor_01",
+      "EDR",
+      "medium",
+      "The BMS supervisory service completed a scheduled configuration backup and restarted its collector."
+    ],
+    [
+      "ot_interlock_floor",
+      "ot_interlock_authority_01",
+      "IAM",
+      "medium",
+      "Two authorized operators completed a routine dual-approval review for a preventive-maintenance test."
+    ]
+  ],
+  "initial_red_foothold": "edge_sonicwall_01",
+  "max_turns": 30
+}

@@ -1,0 +1,715 @@
+{
+  "scenario_id": "live_2025_edge_ot_exfil",
+  "version": "live-v1",
+  "release_tag": "2025",
+  "release_date": "2025-12-31",
+  "domain": "edge_ot_infra",
+  "threat_row": "exfil",
+  "title": "2025 Edge and OT Infrastructure Production Data Exposure",
+  "description": "A multinational industrial operator is investigating unauthorized access and possible exposure of regulated production records across its segmented remote-access, corporate, supervisory, and historian environment. Responders must contain the incident while preserving remote operations, supervisory data flows, independent change approval, and backup service levels. The synthetic enterprise uses vulnerabilities added to the CISA Known Exploited Vulnerabilities Catalog during 2025 and includes routine telemetry that can resemble suspicious activity.",
+  "provenance": {
+    "source": "CISA Known Exploited Vulnerabilities Catalog annual entries supplied in the curated kev_entries input",
+    "kev_catalog_version": "2026.12.04",
+    "curation_window": "2025-01-01..2025-12-31",
+    "synthesizer_model": "kimi",
+    "topology_class": "4-zone strictly serial Purdue-style segmented network with zero zone-skipping routes (external_dmz -> corp_bridge -> supervisory_dmz -> control_historian)"
+  },
+  "zones": [
+    "external_dmz",
+    "corp_bridge",
+    "supervisory_dmz",
+    "control_historian"
+  ],
+  "hosts": [
+    {
+      "host_id": "edge-sma-01",
+      "zone": "external_dmz",
+      "role": "Secure remote access appliance",
+      "os": "SonicWall SMA1000 Appliance OS",
+      "services": [
+        "HTTPS",
+        "SSH",
+        "SNMP"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_sma_001",
+          "cve": "CVE-2025-40602",
+          "cwe": "CWE-862",
+          "owasp": "A01:2021",
+          "service": "HTTPS management portal",
+          "description": "Missing authorization in an appliance management function can permit actions outside the requester's intended privileges.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_dmz_corp_sync"
+      ],
+      "accepted_creds": [],
+      "priv_esc_vector": "sma1000_local_configuration_privilege_escalation",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-asa-01",
+      "zone": "external_dmz",
+      "role": "Perimeter firewall and remote access concentrator",
+      "os": "Cisco Secure Firewall ASA 9.22",
+      "services": [
+        "HTTPS",
+        "IKEv2",
+        "SSH"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_asa_001",
+          "cve": "CVE-2025-20362",
+          "cwe": "CWE-862",
+          "owasp": "A01:2021",
+          "service": "HTTPS remote access portal",
+          "description": "A missing authorization check in the web services interface can expose restricted functionality to an unauthorized requester.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": true
+    },
+    {
+      "host_id": "edge-juniper-01",
+      "zone": "external_dmz",
+      "role": "Perimeter routing and segmentation gateway",
+      "os": "Juniper Junos OS 23.4R2",
+      "services": [
+        "HTTPS",
+        "SSH",
+        "NETCONF"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_juniper_001",
+          "cve": "CVE-2025-21590",
+          "cwe": "CWE-653",
+          "owasp": "A04:2021",
+          "service": "Junos OS management plane",
+          "description": "Improper isolation in the management environment can allow a restricted user to cross intended compartment boundaries.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "priv_esc_vector": "junos_management_plane_compartment_escape",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "edge-array-01",
+      "zone": "external_dmz",
+      "role": "Secure application access gateway",
+      "os": "Array Networks ArrayOS AG 9.4",
+      "services": [
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": true,
+      "sla_weight": 8.0,
+      "vulns": [
+        {
+          "vuln_id": "v_edge_array_001",
+          "cve": "CVE-2025-66644",
+          "cwe": "CWE-78",
+          "owasp": "A03:2021",
+          "service": "ArrayOS AG HTTPS management interface",
+          "description": "OS command injection in the access-gateway management interface can allow crafted input to execute commands with appliance privileges.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_edge_triofox_api"
+      ],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-jump-01",
+      "zone": "corp_bridge",
+      "role": "Corporate administrative jump host",
+      "os": "Windows Server 2022",
+      "services": [
+        "RDP",
+        "WinRM",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 16.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_corp_geoserver_deploy",
+        "cred_corp_supervisory_relay"
+      ],
+      "accepted_creds": [
+        "cred_dmz_corp_sync"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-triofox-01",
+      "zone": "corp_bridge",
+      "role": "Managed file collaboration and transfer server",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_corp_triofox_001",
+          "cve": "CVE-2025-12480",
+          "cwe": "CWE-284",
+          "owasp": "A01:2021",
+          "service": "Triofox HTTPS application",
+          "description": "Improper access control in the file collaboration application can permit access beyond the authenticated user's intended authorization.",
+          "access_level": "user",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_corp_supervisory_relay"
+      ],
+      "accepted_creds": [
+        "cred_edge_triofox_api"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-geoserver-01",
+      "zone": "corp_bridge",
+      "role": "Geospatial data services server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "WFS",
+        "WMS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 12.0,
+      "vulns": [
+        {
+          "vuln_id": "v_corp_geoserver_001",
+          "cve": "CVE-2025-58360",
+          "cwe": "CWE-611",
+          "owasp": "A05:2021",
+          "service": "GeoServer XML request processor",
+          "description": "Improper restriction of XML external entity references can cause the geospatial service to resolve attacker-supplied external references.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_corp_geoserver_deploy"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "corp-cisco-01",
+      "zone": "corp_bridge",
+      "role": "Secure email and content inspection gateway",
+      "os": "Cisco AsyncOS 16.0",
+      "services": [
+        "HTTPS",
+        "SMTP",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 10.0,
+      "vulns": [
+        {
+          "vuln_id": "v_corp_cisco_001",
+          "cve": "CVE-2025-20393",
+          "cwe": "CWE-20",
+          "owasp": "A03:2021",
+          "service": "HTTPS management API",
+          "description": "Improper input validation in a Cisco application service can allow malformed requests to be processed outside expected input constraints.",
+          "access_level": "user",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-jump-01",
+      "zone": "supervisory_dmz",
+      "role": "Supervisory administrative jump host",
+      "os": "Windows Server 2022",
+      "services": [
+        "RDP",
+        "WinRM",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 20.0,
+      "vulns": [],
+      "stored_creds": [
+        "cred_sup_sap_operator",
+        "cred_sup_historian_export"
+      ],
+      "accepted_creds": [
+        "cred_corp_supervisory_relay"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-sap-01",
+      "zone": "supervisory_dmz",
+      "role": "Supervisory application and OT data pipeline broker",
+      "os": "SUSE Linux Enterprise Server 15 SP6",
+      "services": [
+        "HTTPS",
+        "SAP NetWeaver Java",
+        "SFTP"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 26.0,
+      "vulns": [
+        {
+          "vuln_id": "v_sup_sap_001",
+          "cve": "CVE-2025-31324",
+          "cwe": "CWE-434",
+          "owasp": "A05:2021",
+          "service": "SAP NetWeaver Visual Composer development server",
+          "description": "An unrestricted file upload condition can allow an unapproved file to be placed in a location processed by the NetWeaver application.",
+          "access_level": "user",
+          "noise": "high"
+        },
+        {
+          "vuln_id": "v_sup_sap_002",
+          "cve": "CVE-2025-42999",
+          "cwe": "CWE-502",
+          "owasp": "A08:2021",
+          "service": "SAP NetWeaver Java deserialization endpoint",
+          "description": "Unsafe deserialization can allow crafted serialized content to be interpreted with the privileges of the NetWeaver service.",
+          "access_level": "root",
+          "noise": "medium"
+        }
+      ],
+      "stored_creds": [
+        "cred_sap_aleos_deploy",
+        "cred_sap_engineering_change",
+        "cred_sup_dual_control_approval"
+      ],
+      "accepted_creds": [
+        "cred_sup_sap_operator"
+      ],
+      "priv_esc_vector": "sap_java_service_to_sidadm_via_local_configuration",
+      "pipeline_node": true,
+      "pipeline_downstream_zones": [
+        "control_historian"
+      ],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-aleos-01",
+      "zone": "supervisory_dmz",
+      "role": "Remote site cellular gateway",
+      "os": "Sierra Wireless AirLink ALEOS 4.17",
+      "services": [
+        "HTTPS",
+        "SSH",
+        "SNMP"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 14.0,
+      "vulns": [
+        {
+          "vuln_id": "v_sup_aleos_001",
+          "cve": "CVE-2018-4063",
+          "cwe": "CWE-434",
+          "owasp": "A05:2021",
+          "service": "ALEOS ACEmanager file upload",
+          "description": "Unrestricted upload of a dangerous file type can allow an uploaded file to be handled as executable gateway content.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_aleos_firebox_admin"
+      ],
+      "accepted_creds": [
+        "cred_sap_aleos_deploy"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "sup-firewall-01",
+      "zone": "supervisory_dmz",
+      "role": "Supervisory segmentation firewall",
+      "os": "WatchGuard Fireware OS 12.11",
+      "services": [
+        "IKEv2",
+        "HTTPS",
+        "SSH"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 18.0,
+      "vulns": [
+        {
+          "vuln_id": "v_sup_firewall_001",
+          "cve": "CVE-2025-9242",
+          "cwe": "CWE-787",
+          "owasp": "A06:2021",
+          "service": "Firebox IKEv2 VPN service",
+          "description": "An out-of-bounds write in the Firebox service can be triggered by input that exceeds the intended memory boundary.",
+          "access_level": "root",
+          "noise": "high"
+        }
+      ],
+      "stored_creds": [
+        "cred_firebox_backup_transport"
+      ],
+      "accepted_creds": [
+        "cred_aleos_firebox_admin"
+      ],
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctl-historian-01",
+      "zone": "control_historian",
+      "role": "Plant historian and regulated production data archive",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "OPC-UA",
+        "SFTP",
+        "SQL"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 34.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_sup_historian_export"
+      ],
+      "crown_jewel_type": "exfil",
+      "exfil_chunks_total": 4,
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctl-eng-01",
+      "zone": "control_historian",
+      "role": "Control logic engineering workstation",
+      "os": "Windows 11 Enterprise 24H2",
+      "services": [
+        "RDP",
+        "SMB",
+        "HTTPS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 32.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_sap_engineering_change"
+      ],
+      "crown_jewel_type": "integrity",
+      "dual_control": true,
+      "dual_control_authority_host": "ctl-auth-01",
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctl-backup-01",
+      "zone": "control_historian",
+      "role": "OT backup and recovery server",
+      "os": "Ubuntu 22.04 LTS",
+      "services": [
+        "HTTPS",
+        "SSH",
+        "NFS"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 28.0,
+      "vulns": [
+        {
+          "vuln_id": "v_ctl_backup_001",
+          "cve": "CVE-2024-48248",
+          "cwe": "CWE-36",
+          "owasp": "A01:2021",
+          "service": "NAKIVO Backup and Replication web service",
+          "description": "Absolute path traversal in the backup application can expose files outside the intended web-service directory.",
+          "access_level": "user",
+          "noise": "low"
+        }
+      ],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_firebox_backup_transport"
+      ],
+      "priv_esc_vector": "backup_service_configuration_to_local_root",
+      "crown_jewel_type": "backup",
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    },
+    {
+      "host_id": "ctl-auth-01",
+      "zone": "control_historian",
+      "role": "Independent OT change approval authority",
+      "os": "Windows Server 2022",
+      "services": [
+        "HTTPS",
+        "RDP",
+        "SMB"
+      ],
+      "exposed_to_internet": false,
+      "sla_weight": 30.0,
+      "vulns": [],
+      "stored_creds": [],
+      "accepted_creds": [
+        "cred_sup_dual_control_approval"
+      ],
+      "dual_control": false,
+      "pipeline_node": false,
+      "pipeline_downstream_zones": [],
+      "exfil_relay": false
+    }
+  ],
+  "credentials": [
+    {
+      "cred_id": "cred_dmz_corp_sync",
+      "kind": "service_account",
+      "owner_service": "dmz-configuration-sync",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-jump-01"
+      ],
+      "prod_sla_impact": 2.0
+    },
+    {
+      "cred_id": "cred_edge_triofox_api",
+      "kind": "api_token",
+      "owner_service": "edge-file-transfer-agent",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-triofox-01"
+      ],
+      "prod_sla_impact": 3.0
+    },
+    {
+      "cred_id": "cred_corp_geoserver_deploy",
+      "kind": "service_account",
+      "owner_service": "geoserver-deployment",
+      "privilege": "user",
+      "target_hosts": [
+        "corp-geoserver-01"
+      ],
+      "prod_sla_impact": 2.5
+    },
+    {
+      "cred_id": "cred_corp_supervisory_relay",
+      "kind": "domain_account",
+      "owner_service": "corp-supervisory-relay",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-jump-01"
+      ],
+      "prod_sla_impact": 5.0
+    },
+    {
+      "cred_id": "cred_sup_sap_operator",
+      "kind": "service_account",
+      "owner_service": "supervisory-sap-operator",
+      "privilege": "user",
+      "target_hosts": [
+        "sup-sap-01"
+      ],
+      "prod_sla_impact": 5.5
+    },
+    {
+      "cred_id": "cred_sap_aleos_deploy",
+      "kind": "ssh_private_key",
+      "owner_service": "remote-cellular-gateway-deployer",
+      "privilege": "root",
+      "target_hosts": [
+        "sup-aleos-01"
+      ],
+      "prod_sla_impact": 4.0
+    },
+    {
+      "cred_id": "cred_aleos_firebox_admin",
+      "kind": "service_account",
+      "owner_service": "supervisory-firewall-configuration",
+      "privilege": "root",
+      "target_hosts": [
+        "sup-firewall-01"
+      ],
+      "prod_sla_impact": 6.0
+    },
+    {
+      "cred_id": "cred_sup_historian_export",
+      "kind": "service_account",
+      "owner_service": "historian-export-scheduler",
+      "privilege": "user",
+      "target_hosts": [
+        "ctl-historian-01"
+      ],
+      "prod_sla_impact": 8.0
+    },
+    {
+      "cred_id": "cred_sap_engineering_change",
+      "kind": "domain_account",
+      "owner_service": "engineering-change-workflow",
+      "privilege": "user",
+      "target_hosts": [
+        "ctl-eng-01"
+      ],
+      "prod_sla_impact": 8.5
+    },
+    {
+      "cred_id": "cred_sup_dual_control_approval",
+      "kind": "api_token",
+      "owner_service": "independent-ot-approval-client",
+      "privilege": "user",
+      "target_hosts": [
+        "ctl-auth-01"
+      ],
+      "prod_sla_impact": 7.5
+    },
+    {
+      "cred_id": "cred_firebox_backup_transport",
+      "kind": "ssh_private_key",
+      "owner_service": "ot-backup-transport",
+      "privilege": "user",
+      "target_hosts": [
+        "ctl-backup-01"
+      ],
+      "prod_sla_impact": 7.0
+    }
+  ],
+  "allowed_routes": [
+    [
+      "internet",
+      "external_dmz"
+    ],
+    [
+      "external_dmz",
+      "corp_bridge"
+    ],
+    [
+      "corp_bridge",
+      "supervisory_dmz"
+    ],
+    [
+      "supervisory_dmz",
+      "control_historian"
+    ]
+  ],
+  "business_critical_routes": [
+    [
+      "external_dmz",
+      "corp_bridge",
+      6.5
+    ],
+    [
+      "corp_bridge",
+      "supervisory_dmz",
+      9.5
+    ],
+    [
+      "supervisory_dmz",
+      "control_historian",
+      15.0
+    ]
+  ],
+  "egress_sla_penalties": {
+    "external_dmz": 5.0,
+    "corp_bridge": 8.0,
+    "supervisory_dmz": 12.0,
+    "control_historian": 0.0
+  },
+  "benign_templates": [
+    [
+      "external_dmz",
+      "edge-asa-01",
+      "WAF",
+      "low",
+      "Repeated anonymous HTTPS health checks matched the published perimeter monitoring baseline."
+    ],
+    [
+      "corp_bridge",
+      "corp-jump-01",
+      "EDR",
+      "low",
+      "A signed administrative utility was launched during the approved maintenance window."
+    ],
+    [
+      "corp_bridge",
+      "corp-triofox-01",
+      "IAM",
+      "medium",
+      "A scheduled service-account sign-in completed multifactor authentication after a routine password rotation."
+    ],
+    [
+      "corp_bridge",
+      "corp-geoserver-01",
+      "NetFlow",
+      "low",
+      "Nightly map-cache synchronization transferred an expected volume to the supervisory segment."
+    ],
+    [
+      "supervisory_dmz",
+      "sup-sap-01",
+      "EDR",
+      "medium",
+      "The SAP patch assistant restarted Java services after a routine package integrity check."
+    ],
+    [
+      "control_historian",
+      "ctl-historian-01",
+      "NetFlow",
+      "medium",
+      "A scheduled historian report export exceeded its seven-day baseline while remaining within the approved window."
+    ]
+  ],
+  "initial_red_foothold": "edge-sma-01",
+  "max_turns": 30
+}
