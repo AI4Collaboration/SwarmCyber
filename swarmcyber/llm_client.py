@@ -417,8 +417,14 @@ class LLMClient:
                     pass
                 err_clean = _sanitize(err_body, self.api_key)
                 err_lower = err_clean.lower()
-                if exc.code in (400, 422) and negotiation_attempts < 5:
-                    if _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
+                if exc.code in (400, 404, 422) and negotiation_attempts < 5:
+                    if exc.code == 404 and "response_format" in payload and any(
+                        t in err_lower for t in ("filter by parameters", "add byok endpoints", "no endpoints found")
+                    ):
+                        _update_caps(self.endpoint, resolved_model, response_format="none")
+                        negotiation_attempts += 1
+                        continue
+                    if exc.code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
                         negotiation_attempts += 1
                         continue
                 if exc.code in RETRIABLE_STATUSES and transient_attempt < self.max_retries:
