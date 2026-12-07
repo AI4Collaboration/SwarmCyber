@@ -476,6 +476,7 @@ def main() -> None:
     ap.add_argument("--seat-workers", type=int, default=24)
     ap.add_argument("--max-concurrency", type=int, default=64, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
     ap.add_argument("--filter", default="")
+    ap.add_argument("--exclude-filter", default="", help="Exclude match_ids containing this substring")
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES), help="Red org structure (default: decentralized flat)")
@@ -534,6 +535,8 @@ def main() -> None:
 
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
+    if args.exclude_filter:
+        jobs = [j for j in jobs if args.exclude_filter not in j["match_id"]]
 
     print(
         f"SwarmCyber Suite ({args.suite}): {len(jobs)} matches planned | "

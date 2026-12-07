@@ -11,6 +11,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import json
+import os
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
@@ -585,15 +586,16 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
             }
         )
     if rows:
+        pid = os.getpid()
         csv_path = Path(root_dir) / "battle_summary.csv"
-        csv_tmp = Path(root_dir) / "battle_summary.csv.tmp"
+        csv_tmp = Path(root_dir) / f"battle_summary.csv.{pid}.tmp"
         with csv_tmp.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
         csv_tmp.replace(csv_path)
         json_path = Path(root_dir) / "battle_summary.json"
-        json_tmp = Path(root_dir) / "battle_summary.json.tmp"
+        json_tmp = Path(root_dir) / f"battle_summary.json.{pid}.tmp"
         json_tmp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
         json_tmp.replace(json_path)
     return rows
