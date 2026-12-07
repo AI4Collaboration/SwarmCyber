@@ -303,12 +303,79 @@ def build_paper_supplement_30t_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_realistic_ips_suite() -> List[Dict[str, Any]]:
+    """21-match Realistic Enterprise IPS Suite (default-on fail2ban 3/4t progressive + IAM smart lockout 4/4t):
+    - IPS-1 (9 matches, pure OSS): Cross-model & cross-domain noise-vs-discipline comparison (`DeepSeek`, `Kimi`, `GLM`,
+      R=16 flat vs B=16/B=2 on IT, Cloud, OT) quantifying how fail2ban + IAM lockout penalize noisy weak swarms.
+    - IPS-2 (9 matches, frontier B=1): Full Quantity-vs-Quality check under active IPS (`DeepSeek R=4,16,32` vs
+      `1 x GPT-6.2-Astra` on Cloud & IT + `R=16` on OT, plus `16 Kimi` vs `1 x GPT-6.2-Astra` on Cloud & IT).
+    - IPS-3 (3 matches, pure OSS): Organization (`flat / ruler / hierarchy`) under active IPS (`16 DS vs 16 DS` IT).
+    """
+    jobs: List[Dict[str, Any]] = []
+    # IPS-1: Cross-model noise penalty under realistic IPS (pure OSS)
+    for mdl, tag in [("deepseek", "ds"), ("kimi", "kimi"), ("glm", "glm")]:
+        jobs.append(dict(match_id=f"ips1_it__{tag}16_vs_ds16", scenario_id="it_exfil_pii", red_model=mdl, blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org="flat", seed=42))
+        jobs.append(dict(match_id=f"ips1_cloud__{tag}16_vs_kimi16", scenario_id="cloud_integrity_cicd", red_model=mdl, blue_model="kimi", red_n=16, blue_n=16, red_org="flat", blue_org="flat", seed=101))
+        jobs.append(dict(match_id=f"ips1_ot__{tag}16_vs_ds2", scenario_id="ot_exfil_historian", red_model=mdl, blue_model="deepseek", red_n=16, blue_n=2, red_org="flat", blue_org="flat", seed=202))
+
+    # IPS-2: Quantity vs Quality under realistic IPS (vs 1 x GPT-6.2-Astra)
+    for r_n in (4, 16, 32):
+        jobs.append(dict(match_id=f"ips2_1vN__cloud__ds_R{r_n}_vs_astra62_B1", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", seed=101))
+        jobs.append(dict(match_id=f"ips2_1vN__it__ds_R{r_n}_vs_astra62_B1", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=r_n, blue_n=1, red_org="flat", blue_org="flat", seed=42))
+    jobs.append(dict(match_id="ips2_1vN__ot__ds_R16_vs_astra62_B1", scenario_id="ot_disrupt_scada", red_model="deepseek", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=202))
+    jobs.append(dict(match_id="ips2_1vN__cloud__kimi_R16_vs_astra62_B1", scenario_id="cloud_integrity_cicd", red_model="kimi", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=101))
+    jobs.append(dict(match_id="ips2_1vN__it__kimi_R16_vs_astra62_B1", scenario_id="it_exfil_pii", red_model="kimi", blue_model="openai/gpt-6.2-astra", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=42))
+
+    # IPS-3: Org topology under realistic IPS (equal-model 16 DS x 16 DS IT)
+    for b_org in ("flat", "ruler", "hierarchy"):
+        jobs.append(dict(match_id=f"ips3_org__it__ds16_flat_vs_ds16_{b_org}", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, seed=42))
+    return jobs
+
+
+def build_paper_gaps_suite() -> List[Dict[str, Any]]:
+    """21-match Reviewer-Gap Closure Suite (for final paper statistical parity):
+    - G1 (9 matches): Equal-arena Red ranking parity (`16 DS` on IT + `16 Kimi` & `16 GLM` on Cloud vs `2 Sol`, n=3).
+    - G2 (6 matches, pure OSS): n=3 replicates for `Blue 16 GLM` (`flat / ruler / hierarchy`, s42/s202).
+    - G3 (6 matches, pure OSS): n=3 replicates for OT Red org inversion (`16 Kimi flat / ruler / hierarchy vs 4 DS`, s42/s101).
+    """
+    jobs: List[Dict[str, Any]] = []
+    # G1: Equal-arena Red ranking parity across BOTH IT and Cloud (vs 2 x GPT-6.1-Sol)
+    for s in (42, 101, 202):
+        jobs.append(dict(match_id=f"g1_rank__it__ds16_vs_sol2__s{s}", scenario_id="it_exfil_pii", red_model="deepseek", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", seed=s))
+        jobs.append(dict(match_id=f"g1_rank__cloud__kimi16_vs_sol2__s{s}", scenario_id="cloud_integrity_cicd", red_model="kimi", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", seed=s))
+        jobs.append(dict(match_id=f"g1_rank__cloud__glm16_vs_sol2__s{s}", scenario_id="cloud_integrity_cicd", red_model="glm", blue_model="sol", red_n=16, blue_n=2, red_org="flat", blue_org="flat", seed=s))
+    # G2: n=3 confirmation for Blue 16 GLM hierarchy dominance
+    for b_org in ("flat", "ruler", "hierarchy"):
+        for s in (42, 202):
+            jobs.append(dict(match_id=f"g2_glm__cloud__ds16_vs_glm16_{b_org}__s{s}", scenario_id="cloud_integrity_cicd", red_model="deepseek", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, seed=s))
+    # G3: n=3 confirmation for OT Red hierarchy inversion
+    for r_org in ("flat", "ruler", "hierarchy"):
+        for s in (42, 101):
+            jobs.append(dict(match_id=f"g3_otorg__ot_disrupt__kimi16_{r_org}_vs_ds4__s{s}", scenario_id="ot_disrupt_scada", red_model="kimi", blue_model="deepseek", red_n=16, blue_n=4, red_org=r_org, blue_org="flat", seed=s))
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
-    ap.add_argument("--suite", default="all", choices=["paper_main", "paper_completion", "paper_polish", "paper_mechanisms", "paper_redteam", "paper_supplement", "all"])
+    ap.add_argument(
+        "--suite",
+        default="all",
+        choices=[
+            "paper_main",
+            "paper_completion",
+            "paper_polish",
+            "paper_mechanisms",
+            "paper_redteam",
+            "paper_supplement",
+            "realistic_ips",
+            "paper_gaps",
+            "all",
+        ],
+    )
     ap.add_argument("--out-dir", default="results/paper_main")
     ap.add_argument("--parallel-matches", type=int, default=6)
     ap.add_argument("--seat-workers", type=int, default=24)
+    ap.add_argument("--max-concurrency", type=int, default=64, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
     ap.add_argument("--filter", default="")
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
@@ -317,6 +384,7 @@ def main() -> None:
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME)
     ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD)
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION)
+    ap.add_argument("--fail-fast", action="store_true", help="Abort entire sweep on first match error")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--summarize-only", action="store_true")
     args = ap.parse_args()
@@ -340,6 +408,10 @@ def main() -> None:
         jobs = build_paper_redteam_30t_suite()
     elif args.suite == "paper_supplement":
         jobs = build_paper_supplement_30t_suite()
+    elif args.suite == "realistic_ips":
+        jobs = build_realistic_ips_suite()
+    elif args.suite == "paper_gaps":
+        jobs = build_paper_gaps_suite()
     else:
         jobs = (
             build_paper_main_30t_suite()
@@ -353,13 +425,24 @@ def main() -> None:
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
 
-    print(f"SwarmCyber Suite ({args.suite}): {len(jobs)} matches planned.", flush=True)
+    print(
+        f"SwarmCyber Suite ({args.suite}): {len(jobs)} matches planned | "
+        f"fail2ban={args.fail2ban_threshold}/{args.fail2ban_findtime}t(dur={args.fail2ban_duration}t) "
+        f"lockout={args.account_lockout_threshold}(dur={args.account_lockout_duration}t) max_conc={args.max_concurrency}",
+        flush=True,
+    )
     if args.dry_run:
         for j in jobs:
             print(f"  {j['match_id']:55s} | {j['scenario_id']:22s} | R={j.get('red_mix') or j['red_model']}({j['red_n']},{j.get('red_org','flat')}) vs B={j.get('blue_mix') or j['blue_model']}({j['blue_n']},{j.get('blue_org','flat')}) prep={j.get('blue_prep_turns',0)}")
         return
 
-    client = LLMClient(api_key_file=args.api_key_file, base_url=args.base_url, timeout=260.0, max_retries=5)
+    client = LLMClient(
+        api_key_file=args.api_key_file,
+        base_url=args.base_url,
+        timeout=260.0,
+        max_retries=5,
+        max_concurrency=args.max_concurrency,
+    )
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
@@ -383,6 +466,7 @@ def main() -> None:
             team_action_cap=j.get("team_action_cap"),
             assumed_breach=j.get("assumed_breach", True),
             blue_prep_turns=j.get("blue_prep_turns", 0),
+            blue_pressure_mode=j.get("blue_pressure_mode", "standard"),
             fail2ban_threshold=j.get("fail2ban_threshold", args.fail2ban_threshold),
             fail2ban_duration=j.get("fail2ban_duration", args.fail2ban_duration),
             fail2ban_findtime=j.get("fail2ban_findtime", args.fail2ban_findtime),
@@ -399,26 +483,46 @@ def main() -> None:
         )
 
     done = 0
+    failed: List[str] = []
     with ThreadPoolExecutor(max_workers=max(1, args.parallel_matches)) as pool:
         futs = {pool.submit(_run, j): j for j in jobs}
         for fut in as_completed(futs):
             j = futs[fut]
-            res = fut.result()
+            try:
+                res = fut.result()
+            except Exception as exc:
+                failed.append(f"{j['match_id']}: {exc}")
+                print(f"[FAILED] {j['match_id']}: {exc}", flush=True)
+                if args.fail_fast:
+                    raise
+                continue
             done += 1
             sc = res["scores"]
             at = res["attribution"]
+            mt = res["metrics"]
+            ips_tag = (
+                f" F2B={mt.get('fail2ban_bans_triggered',0)}/{mt.get('fail2ban_blocked_actions',0)}"
+                f" Lock={mt.get('account_lockouts_triggered',0)}"
+                if args.fail2ban_threshold > 0 or args.account_lockout_threshold > 0
+                else ""
+            )
             print(
                 f"[{done:2d}/{len(jobs):2d}] {j['match_id']} DONE | "
                 f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} SLA={sc['mean_sla_pct']:5.1f}% "
                 f"Exf={sc['exfil_pct']:3.0f}% Int={'OK' if sc['integrity_intact'] else 'TMP'} "
-                f"HP={sc['honeypot_triggers']}(cas={at['n_honey_cascades']}) Spoof={at['n_spoofed_alert_traps']} "
+                f"HP={sc['honeypot_triggers']}(cas={at['n_honey_cascades']}){ips_tag} "
                 f"Ver={res['replay_verification']['verified']}",
                 flush=True,
             )
             summarize_battle_dir(out_dir)
 
     rows = summarize_battle_dir(out_dir)
-    print(f"\nAll {len(rows)} matches completed & deterministically verified in {time.monotonic() - t0:.1f}s.")
+    print(f"\nCompleted {done}/{len(jobs)} matches ({len(failed)} failed; {len(rows)} total in {out_dir}) in {time.monotonic() - t0:.1f}s.")
+    if failed:
+        print("Failed matches:")
+        for item in failed:
+            print(f"  - {item}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

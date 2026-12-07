@@ -922,6 +922,7 @@ class CyberBattleEngine:
                 for c in self.credentials.values()
             ],
             "recent_siem_alerts": scoped[-18:],
+            **({"recent_siem_query_results": self.blue_siem_results[seat.seat_id][-3:]} if self.blue_siem_results[seat.seat_id] else {}),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
             "recent_forensic_reports": self.blue_forensic_reports[seat.seat_id][-4:],
             "recent_iam_reports": self.blue_iam_reports[seat.seat_id][-4:],

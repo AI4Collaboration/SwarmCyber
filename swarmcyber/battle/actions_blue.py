@@ -296,6 +296,8 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         else:
             h["foothold"] = "none"
             h["foothold_cred"] = None
+            if eng.fail2ban_threshold > 0 or eng.account_lockout_threshold > 0:
+                h["maintenance_turns"] = max(h["maintenance_turns"], 1)
             poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
             rec["status"] = "succeeded"
             rec["detail"] = f"Cleanly restored {host_id} online with active EDR and verified integrity."

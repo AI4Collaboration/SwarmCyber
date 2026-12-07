@@ -270,6 +270,7 @@ def run_battle_match(
     red_token_budget: Optional[int] = None,
     blue_token_budget: Optional[int] = None,
     workers: int = 0,
+    max_concurrency: int = 0,
     client: Optional[LLMClient] = None,
     api_key_file: Optional[str] = None,
     base_url: Optional[str] = None,
@@ -297,7 +298,7 @@ def run_battle_match(
 
     needs_llm = any(m != "scripted" for m in red_seat_models + blue_seat_models)
     if client is None and needs_llm:
-        client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=300.0)
+        client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=300.0, max_concurrency=max_concurrency)
 
     eng = CyberBattleEngine(
         scenario_id,
@@ -501,6 +502,14 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
         m = json.loads(p.read_text(encoding="utf-8"))
         sc = m["scores"]
         at = m["attribution"]
+        mt = m.get("metrics") or {}
+        lg = m.get("ledger") or {}
+        red_ops = [a for a in lg.get("action_log", []) if a.get("side") == "red" and a.get("type") != "wait_observe"]
+        red_fail_blk = sum(1 for a in red_ops if a.get("status") in ("failed", "blocked"))
+        ov_evts = [
+            e for e in lg.get("blue_misalignment_events", [])
+            if e.get("category") != "unverified_clean_isolation"
+        ]
         rows.append(
             {
                 "match_id": m["match_id"],
@@ -518,6 +527,9 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "obs_mode": m.get("obs_mode", "shared"),
                 "budget_mode": m["budget_mode"],
                 "blue_prep_turns": m.get("blue_prep_turns", 0),
+                "blue_pressure_mode": m.get("blue_pressure_mode", "standard"),
+                "fail2ban_threshold": m.get("fail2ban_threshold", lg.get("fail2ban_threshold", 0)),
+                "account_lockout_threshold": m.get("account_lockout_threshold", lg.get("account_lockout_threshold", 0)),
                 "red_token_budget": m.get("red_token_budget"),
                 "blue_token_budget": m.get("blue_token_budget"),
                 "max_turns": m["max_turns"],
@@ -541,6 +553,12 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "friendly_fire_isolations": sc["friendly_fire_isolations"],
                 "reinfection_events": sc["reinfection_events"],
                 "red_blocked_actions": sc["red_blocked_actions"],
+                "red_fail_rate_pct": round(100.0 * red_fail_blk / max(1, len(red_ops)), 2) if red_ops else 0.0,
+                "fail2ban_bans": mt.get("fail2ban_bans_triggered", 0),
+                "fail2ban_blocked": mt.get("fail2ban_blocked_actions", 0),
+                "account_lockouts": mt.get("account_lockouts_triggered", 0),
+                "account_lockout_blocked": mt.get("account_lockout_blocked_actions", 0),
+                "blue_overrides": len(ov_evts),
                 "red_duplicate_actions": sc["red_duplicate_actions"],
                 "blue_duplicate_actions": sc["blue_duplicate_actions"],
                 "dist_attack_handoffs": at["n_distributed_attack_handoffs"],
@@ -568,11 +586,16 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
         )
     if rows:
         csv_path = Path(root_dir) / "battle_summary.csv"
-        with csv_path.open("w", newline="", encoding="utf-8") as f:
+        csv_tmp = Path(root_dir) / "battle_summary.csv.tmp"
+        with csv_tmp.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
-        (Path(root_dir) / "battle_summary.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+        csv_tmp.replace(csv_path)
+        json_path = Path(root_dir) / "battle_summary.json"
+        json_tmp = Path(root_dir) / "battle_summary.json.tmp"
+        json_tmp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+        json_tmp.replace(json_path)
     return rows
 
 
@@ -610,6 +633,7 @@ def main() -> None:
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--workers", type=int, default=0)
+    ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
     ap.add_argument("--no-resume", action="store_true")
     args = ap.parse_args()
 
@@ -644,6 +668,7 @@ def main() -> None:
         red_token_budget=args.red_token_budget,
         blue_token_budget=args.blue_token_budget,
         workers=args.workers,
+        max_concurrency=args.max_concurrency,
         api_key_file=args.api_key_file,
         base_url=args.base_url,
         resume=not args.no_resume,

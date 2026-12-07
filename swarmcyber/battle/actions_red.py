@@ -216,6 +216,13 @@ def execute_red_op(
             eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "blocked_scan")
             return rec
 
+        if eng.fail2ban_threshold > 0 and h["isolated"]:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            rec["detail"] = f"Target host {target_id} is network-isolated by Blue Team."
+            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "isolated_scan_probe")
+            return rec
+
         ban_until = eng._fail2ban_until(pivot_id, target_id)
         if ban_until > 0:
             rec["status"] = "blocked"

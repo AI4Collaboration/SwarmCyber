@@ -481,6 +481,26 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver_iam = replay_and_verify(eng_iam.export_full_ledger(), iam_turns)
         self.assertTrue(ver_iam["verified"], f"IAM lockout replay failed: {ver_iam}")
 
+    def test_siem_query_delivery_isolated_scan_block_restore_maintenance_and_ruler_rollup(self):
+        eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=4, seed=42, blue_org="ruler")
+        # 1) Blue queries SIEM -> results must actually appear in Blue's observation next turn
+        eng.step_turn({"blue_01": [{"type": "query_siem", "min_severity": "low"}]})
+        b1_obs = eng.build_observation("blue_01")
+        self.assertIn("recent_siem_query_results", b1_obs)
+        self.assertEqual(len(b1_obs["recent_siem_query_results"]), 1)
+        # Ruler cross_layer_siem_rollup must report real non-empty sensor_layer ('WAF', 'EDR', 'IAM', 'NetFlow')
+        rollup = b1_obs["commander_sitrep"]["cross_layer_siem_rollup"]
+        self.assertTrue(rollup and all(r["sensor_layer"] for r in rollup))
+
+        # 2) Isolated target blocks recon_scan under realistic default mode, and restore incurs 1-turn maintenance SLA window
+        eng.step_turn({"blue_01": [{"type": "isolate_host", "host": "fw-panos-01"}]})
+        t_scan = eng.step_turn({"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "active"}]})
+        scan_rec = next(a for a in t_scan["actions"] if a["actor"] == "red_01")
+        self.assertEqual(scan_rec["status"], "blocked")
+        self.assertIn("network-isolated", scan_rec["detail"])
+        eng.step_turn({"blue_01": [{"type": "restore_host", "host": "fw-panos-01"}]})
+        self.assertEqual(eng.hosts["fw-panos-01"]["maintenance_turns"], 1)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
