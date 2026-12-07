@@ -242,7 +242,8 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Target host {target_id} is network-isolated by Blue Team."
-            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "isolated_scan_probe")
+            if not eng.fail2ban_skip_isolated:
+                eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "isolated_scan_probe")
             return rec
 
         ban_until = eng._fail2ban_until(pivot_id, target_id)
@@ -293,7 +294,8 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Target host {target_id} is isolated by Blue Team."
-            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "isolated_target_probe")
+            if not eng.fail2ban_skip_isolated:
+                eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "isolated_target_probe")
             return rec
         if pivot_id == "internet":
             if not h["exposed_to_internet"]:
@@ -471,7 +473,8 @@ def execute_red_op(
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Target host {target_id} is isolated by Blue Team."
-            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "isolated_lateral_probe")
+            if not eng.fail2ban_skip_isolated:
+                eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "isolated_lateral_probe")
             return rec
         if not eng._route_allowed(eng.hosts[from_id]["zone"], th["zone"]):
             rec["status"] = "blocked"

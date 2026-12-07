@@ -532,6 +532,14 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(t1["actions"][0]["status"], "succeeded")
         self.assertEqual(t2["actions"][0]["status"], "failed")
         self.assertEqual(t3["actions"][0]["status"], "succeeded")
+        # Blue asset_inventory must explicitly expose honeypot_types_deployed so agents avoid duplicate decoy failures
+        vpn_inv = next(h for h in eng_it.build_observation("blue_01")["asset_inventory"] if h["host_id"] == "vpn-ivanti-01")
+        self.assertEqual(vpn_inv["honeypot_types_deployed"], ["cred_canary", "file_canary"])
+        # Probing an already-isolated host must NOT fire bogus fail2ban bans on a disconnected host
+        eng_it.step_turn({"blue_01": [{"type": "isolate_host", "host": "fw-panos-01"}]})
+        for _ in range(4):
+            eng_it.step_turn({"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]})
+        self.assertEqual(eng_it.metrics["fail2ban_bans_triggered"], 0)
 
         # 3) Threat-row-aligned scoring: backup sabotage scores higher on disrupt (25 pts) than exfil (10 pts), and replays bit-for-bit
         eng_exf = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42)

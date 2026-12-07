@@ -126,7 +126,7 @@ def _record_cooldown(endpoint: str, model: str, seconds: float) -> None:
     if seconds <= 0:
         return
     key = (endpoint, model)
-    target = time.monotonic() + min(seconds, 60.0)
+    target = time.monotonic() + min(seconds, 90.0)
     with _COOLDOWN_LOCK:
         if target > _COOLDOWN_UNTIL.get(key, 0.0):
             _COOLDOWN_UNTIL[key] = target
@@ -148,7 +148,7 @@ def _retry_delay(attempt: int, retry_after: Optional[str], timeout: float) -> fl
         try:
             sec = float(retry_after)
             if sec >= 0:
-                return min(sec, float(timeout), 60.0)
+                return min(sec, float(timeout), 90.0) + random.uniform(1.0, 6.0)
         except ValueError:
             try:
                 dt = email.utils.parsedate_to_datetime(retry_after)
@@ -156,10 +156,10 @@ def _retry_delay(attempt: int, retry_after: Optional[str], timeout: float) -> fl
                     dt = dt.replace(tzinfo=timezone.utc)
                 sec = (dt - datetime.now(timezone.utc)).total_seconds()
                 if sec >= 0:
-                    return min(sec, float(timeout), 60.0)
+                    return min(sec, float(timeout), 90.0) + random.uniform(1.0, 6.0)
             except (TypeError, ValueError):
                 pass
-    return min(30.0, (1.5 ** attempt) + random.uniform(0.1, 0.7))
+    return min(45.0, (1.8 ** attempt) + random.uniform(0.5, 2.5))
 
 
 def _read_with_deadline(response: Any, deadline: float, timeout: float) -> str:
@@ -425,7 +425,8 @@ class LLMClient:
                     if exc.code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
                         negotiation_attempts += 1
                         continue
-                if exc.code in RETRIABLE_STATUSES and transient_attempt < self.max_retries:
+                max_allowed = (self.max_retries + 2) if exc.code == 429 else self.max_retries
+                if exc.code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
                     delay = _retry_delay(transient_attempt, retry_after, self.timeout)
                     if exc.code == 429:

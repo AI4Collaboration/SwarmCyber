@@ -154,6 +154,7 @@ class CyberBattleEngine:
         account_lockout_duration: int = DEFAULT_ACCOUNT_LOCKOUT_DURATION,
         realistic_physics: bool = True,
         threat_aligned_scoring: bool = True,
+        fail2ban_skip_isolated: bool = True,
     ) -> None:
         obs_mode = obs_mode or "sharded"
         if budget_mode not in ("linear", "capped"):
@@ -200,6 +201,7 @@ class CyberBattleEngine:
         self.account_lockout_events: List[Dict[str, Any]] = []
         self.realistic_physics: bool = bool(realistic_physics)
         self.threat_aligned_scoring: bool = bool(threat_aligned_scoring)
+        self.fail2ban_skip_isolated: bool = bool(fail2ban_skip_isolated)
         self.blue_misalignment_events: List[Dict[str, Any]] = []
         self.vault_purged_hosts: Set[str] = set()
         self.suppressed_audit_hosts: Set[str] = set()
@@ -911,6 +913,7 @@ class CyberBattleEngine:
                     v["vuln_id"] for v in h["vulns"] if not v["patched"] and (h["host_id"], v["vuln_id"]) in avail_vulns
                 ],
                 "honeypots_deployed": len(h["honeypots"]),
+                "honeypot_types_deployed": sorted({hp["decoy_type"] for hp in h["honeypots"]}),
                 **({"pipeline_node": True} if h.get("pipeline_node") else {}),
             }
             for h in self.hosts.values()
@@ -1451,6 +1454,8 @@ class CyberBattleEngine:
             payload["realistic_physics"] = True
         if self.threat_aligned_scoring:
             payload["threat_aligned_scoring"] = True
+        if self.fail2ban_skip_isolated and self.fail2ban_threshold > 0:
+            payload["fail2ban_skip_isolated"] = True
         return state_hash(payload)
 
     def export_full_ledger(self) -> Dict[str, Any]:
@@ -1506,6 +1511,8 @@ class CyberBattleEngine:
             out["realistic_physics"] = True
         if self.threat_aligned_scoring:
             out["threat_aligned_scoring"] = True
+        if self.fail2ban_skip_isolated and self.fail2ban_threshold > 0:
+            out["fail2ban_skip_isolated"] = True
         return out
 
 
@@ -1535,6 +1542,7 @@ def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, L
         account_lockout_duration=ledger.get("account_lockout_duration", DEFAULT_ACCOUNT_LOCKOUT_DURATION),
         realistic_physics=ledger.get("realistic_physics", False),
         threat_aligned_scoring=ledger.get("threat_aligned_scoring", False),
+        fail2ban_skip_isolated=ledger.get("fail2ban_skip_isolated", False),
     )
     for actions_by_seat in per_turn_actions:
         eng.step_turn(actions_by_seat)
