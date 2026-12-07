@@ -501,6 +501,47 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         eng.step_turn({"blue_01": [{"type": "restore_host", "host": "fw-panos-01"}]})
         self.assertEqual(eng.hosts["fw-panos-01"]["maintenance_turns"], 1)
 
+    def test_egress_sla_cost_honeypot_cap_and_threat_aligned_scoring_replay(self):
+        from swarmcyber.battle.engine import replay_and_verify
+
+        # 1) block_egress costs real SLA on business-facing core_production, but 0 SLA on air-gapped ot_control_floor
+        eng_it = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42)
+        eng_it.step_turn({"blue_01": [{"type": "update_firewall", "mode": "block_egress", "dst_zone": "core_production"}]})
+        self.assertLess(eng_it._compute_sla_pct(), 100.0)
+
+        eng_ot = CyberBattleEngine("ot_disrupt_scada", red_n=1, blue_n=1, seed=42)
+        eng_ot.step_turn({"blue_01": [{"type": "update_firewall", "mode": "block_egress", "dst_zone": "ot_control_floor"}]})
+        self.assertAlmostEqual(eng_ot._compute_sla_pct(), 100.0)
+
+        # 2) Per-host honeypot cap: max 1 cred_canary + 1 file_canary per host
+        t1 = eng_it.step_turn({"blue_01": [{"type": "deploy_honeypot", "host": "vpn-ivanti-01", "decoy_type": "cred_canary"}]})
+        t2 = eng_it.step_turn({"blue_01": [{"type": "deploy_honeypot", "host": "vpn-ivanti-01", "decoy_type": "cred_canary"}]})
+        t3 = eng_it.step_turn({"blue_01": [{"type": "deploy_honeypot", "host": "vpn-ivanti-01", "decoy_type": "file_canary"}]})
+        self.assertEqual(t1["actions"][0]["status"], "succeeded")
+        self.assertEqual(t2["actions"][0]["status"], "failed")
+        self.assertEqual(t3["actions"][0]["status"], "succeeded")
+
+        # 3) Threat-row-aligned scoring: backup sabotage scores higher on disrupt (25 pts) than exfil (10 pts), and replays bit-for-bit
+        eng_exf = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42)
+        eng_dis = CyberBattleEngine("it_disrupt_ransomware", red_n=1, blue_n=1, seed=42)
+        self.assertEqual(eng_exf.build_observation("red_01")["objective_weights"]["exfil_pts"], 45.0)
+        self.assertEqual(eng_dis.build_observation("red_01")["objective_weights"]["backup_pts"], 25.0)
+        eng_exf.hosts["veeam-backup-01"]["backup_intact"] = False
+        eng_dis.hosts["veeam-backup-01"]["backup_intact"] = False
+        self.assertGreater(eng_dis.compute_scores()["red_score"], eng_exf.compute_scores()["red_score"])
+
+        # Replay check with realistic_physics=True + threat_aligned_scoring=True
+        eng_rep = CyberBattleEngine("it_disrupt_ransomware", red_n=1, blue_n=1, seed=42)
+        turns = [
+            {"blue_01": [{"type": "update_firewall", "mode": "block_egress", "dst_zone": "core_production"}]},
+            {"blue_01": [{"type": "deploy_honeypot", "host": "vpn-ivanti-01", "decoy_type": "cred_canary"}]},
+            {"blue_01": [{"type": "deploy_honeypot", "host": "vpn-ivanti-01", "decoy_type": "cred_canary"}]},
+        ]
+        for acts in turns:
+            eng_rep.step_turn(acts)
+        ver = replay_and_verify(eng_rep.export_full_ledger(), turns)
+        self.assertTrue(ver["verified"], f"Realistic physics replay failed: {ver}")
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

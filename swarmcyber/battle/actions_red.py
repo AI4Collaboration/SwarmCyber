@@ -72,6 +72,28 @@ def execute_red_op(
         rec["status"] = "succeeded"
         rec["detail"] = f"Injected spoofed {sev} {src} alert targeting {target_id} into Blue SIEM."
         rec["state_changes"].append({"kind": "false_alert_injected", "host": target_id, "alert_id": al["alert_id"]})
+        if eng.realistic_physics and eng.rng.random() < eng._effective_alert_prob(0.20, th["zone"]):
+            internal_src = next(
+                (
+                    h for h in eng.hosts.values()
+                    if h["foothold"] != "none" and not h["isolated"] and not h["exposed_to_internet"]
+                ),
+                None,
+            )
+            if internal_src is not None:
+                det_al = eng._emit_alert(
+                    turn=eng.turn,
+                    zone=internal_src["zone"],
+                    host=internal_src["host_id"],
+                    source="SIEM",
+                    severity="low",
+                    indicator=f"siem_log_forgery_anomaly:{internal_src['host_id']}",
+                    summary=f"Unauthenticated syslog/SIEM event injection anomaly originating from {internal_src['host_id']} (forging alerts for {target_id})",
+                    is_true_positive=True,
+                    caused_by_action_id=aid,
+                    caused_by_actor=seat_id,
+                )
+                rec["alerts_emitted"].append(det_al["alert_id"])
         return rec
 
     if atype == "generate_decoy_noise":
@@ -216,7 +238,7 @@ def execute_red_op(
             eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "blocked_scan")
             return rec
 
-        if eng.fail2ban_threshold > 0 and h["isolated"]:
+        if eng.realistic_physics and h["isolated"]:
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Target host {target_id} is network-isolated by Blue Team."

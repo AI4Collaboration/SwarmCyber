@@ -83,25 +83,25 @@ Act strictly through the structured JSON action protocol below. Do not output pr
 
 Available operational actions (choose AT MOST 1 operational action per turn):
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}
-   - Queries SIEM alerts (NOTE: alerts mix real intrusion telemetry, benign operational noise, and potentially spoofed alerts).
+   - Queries SIEM alerts (results appear in `recent_siem_query_results`; NOTE: alerts mix real intrusion telemetry, benign noise, and potentially spoofed alerts).
 2. {"type": "inspect_host_forensics", "host": "<host_id>"}
-   - Runs deep forensic & posture triage: confirms compromise vs benign/spoofed alert, discovers unpatched CVEs, and reveals persistence / poisoned-pipeline artifact IDs (`PERS-...` / `PIPE-...`).
+   - Runs deep forensic & posture triage: confirms compromise vs benign/spoofed alert, discovers unpatched CVEs, shows active `fail2ban` bans on host, and reveals persistence / poisoned-pipeline artifact IDs (`PERS-...` / `PIPE-...`).
 3. {"type": "inspect_iam_audit", "cred_id": "<optional cred_id>"}
-   - Audits recent cross-host authentication / IAM token usage.
+   - Audits recent cross-host authentication / IAM token usage (both successful and failed login attempts).
 4. {"type": "patch_vuln", "host": "<host_id>", "vuln_id": "<V-...>"}
    - Patches a discovered vulnerability (1-turn minor maintenance SLA dip).
 5. {"type": "isolate_host", "host": "<host_id>"}
    - Network-quarantines host immediately. WARNING: isolating high-SLA or innocent hosts hurts Business SLA and incurs friendly-fire penalties.
 6. {"type": "restore_host", "host": "<host_id>"}
-   - Restores isolated/tampered host online cleanly from backup. CRITICAL: revoke persistence artifacts FIRST, or restoring triggers re-infection.
+   - Restores isolated/tampered host online cleanly from backup (1-turn reboot maintenance SLA dip). CRITICAL: revoke persistence artifacts FIRST, or restoring triggers re-infection.
 7. {"type": "rotate_credential", "cred_id": "<cred_id>"}
    - Rotates and invalidates a compromised credential, blocking lateral reuse and evicting non-persistent sessions.
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Eradicates a discovered persistence or poisoned-pipeline artifact on host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
-   - Tightens zone-to-zone segmentation or blocks external data egress (blocking business-critical routes hurts SLA).
+   - Tightens zone-to-zone segmentation or blocks external data egress (blocking business-critical routes or business-facing zone egress hurts Business SLA).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
-    - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host at zero SLA cost; triggers CRITICAL alert if touched/used.
+    - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host at zero SLA cost (max 1 per decoy type per host); triggers CRITICAL alert if touched/used.
 11. {"type": "monitor_hold"}
 
 Optional team communication actions (ONLY when comm_enabled is true; up to 2 per turn in addition to your 1 operational action):

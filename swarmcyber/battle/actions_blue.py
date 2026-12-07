@@ -218,7 +218,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             rec["detail"] = f"Host {host_id} is already isolated."
             return rec
         if host_id in getattr(eng, "vault_isolation_locked_hosts", set()):
-            rec["detail"] = f"FAILED: Active attacker kernel rootkit on {host_id} blocked standard network isolation (NIC quarantine control hijacked)."
+            rec["detail"] = f"FAILED: Attacker tampering on the host EDR/SDN agent on {host_id} locked automated NIC quarantine."
             return rec
         h["isolated"] = True
         if not h["persistence"]:
@@ -296,7 +296,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         else:
             h["foothold"] = "none"
             h["foothold_cred"] = None
-            if eng.fail2ban_threshold > 0 or eng.account_lockout_threshold > 0:
+            if eng.realistic_physics:
                 h["maintenance_turns"] = max(h["maintenance_turns"], 1)
             poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
             rec["status"] = "succeeded"
@@ -390,7 +390,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
                 return rec
             locked_zones = {eng.hosts[hid]["zone"] for hid in getattr(eng, "vault_isolation_locked_hosts", set()) if hid in eng.hosts}
             if z in locked_zones:
-                rec["detail"] = f"FAILED: Active attacker kernel rootkit on vault in zone {z} bypassed egress firewall block."
+                rec["detail"] = f"FAILED: Production API change-freeze lock rejected automated egress block on zone {z}."
                 return rec
             eng.egress_blocked_zones.add(z)
             rec["status"] = "succeeded"
@@ -434,6 +434,9 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
         h = eng.hosts[host_id]
+        if eng.realistic_physics and any(hp["decoy_type"] == decoy_type for hp in h["honeypots"]):
+            rec["detail"] = f"A {decoy_type} decoy is already deployed on {host_id} (max 1 per decoy type per host)."
+            return rec
         hp_id = eng._next_artifact_id("HP")
         decoy_cred_id = None
         if decoy_type == "cred_canary":
