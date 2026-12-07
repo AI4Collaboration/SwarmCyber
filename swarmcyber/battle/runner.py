@@ -298,7 +298,7 @@ def run_battle_match(
 
     needs_llm = any(m != "scripted" for m in red_seat_models + blue_seat_models)
     if client is None and needs_llm:
-        client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=300.0, max_concurrency=max_concurrency)
+        client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=360.0, max_concurrency=max_concurrency)
 
     eng = CyberBattleEngine(
         scenario_id,
