@@ -233,8 +233,8 @@ class CyberBattleEngine:
         self.egress_blocked_zones: Set[str] = set(spec["egress_blocked_zones"])
         self.benign_templates: List[Tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
-        self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones)
-        self.blue_roster: List[AgentSeat] = build_roster("blue", self.blue_n, self.zones)
+        self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones, obs_mode=self.obs_mode)
+        self.blue_roster: List[AgentSeat] = build_roster("blue", self.blue_n, self.zones, obs_mode=self.obs_mode)
         self.seats_by_id: Dict[str, AgentSeat] = {s.seat_id: s for s in self.red_roster + self.blue_roster}
         self.org_topology: Dict[str, Dict[str, Any]] = {}
         self.org_topology.update(build_org_topology("red", self.red_n, self.red_org))
@@ -924,12 +924,6 @@ class CyberBattleEngine:
                 if a["source"] == seat.sensor_layer
                 or a["source"] in ("Honeypot", "Quorum")
                 or (a["source"] == "SIEM" and seat.sensor_layer == "EDR")
-            ]
-        elif self.blue_n > 6 and seat.primary_zone != "all":
-            scoped = [
-                self._public_alert_view(a)
-                for a in recent_alerts_raw
-                if a["zone"] == seat.primary_zone or a["severity"] in ("critical", "high")
             ]
         else:
             scoped = [self._public_alert_view(a) for a in recent_alerts_raw]

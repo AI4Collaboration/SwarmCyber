@@ -15,6 +15,7 @@ from swarmcyber.battle.engine import (
     DEFAULT_FAIL2BAN_FINDTIME,
     DEFAULT_FAIL2BAN_THRESHOLD,
 )
+from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 from swarmcyber.llm_client import LLMClient
 
@@ -364,15 +365,13 @@ LIVE_OSS4_MODELS = [
 ]
 
 
-def build_live_smoke_suite() -> List[Dict[str, Any]]:
-    """4-match end-to-end validation suite for GLM-5.3-Flash & Nemotron-3-Ultra across 2023-2026
-    (covers 1v1 solo, 16v1 solo-defense, 16v16 flat, and 16v16 hierarchy under default realistic IPS).
-    """
+def build_live_smoke_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
+    """4-match end-to-end decentralized swarm validation suite for GLM-5.3-Flash & Nemotron-3-Ultra across 2023-2026."""
     return [
-        dict(match_id="smoke_01__2023_it_exf__nemo_R1_vs_glm_B1", scenario_id="live_2023_it_exfil", red_model="nemotron", blue_model="glm", red_n=1, blue_n=1, red_org="flat", blue_org="flat", seed=42),
-        dict(match_id="smoke_02__2024_cloud_int__glm_R16_vs_nemo_B1", scenario_id="live_2024_cloud_integrity", red_model="glm", blue_model="nemotron", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=101),
-        dict(match_id="smoke_03__2025_edge_dis__nemo_R16_vs_glm_B16_flat", scenario_id="live_2025_edge_ot_disrupt", red_model="nemotron", blue_model="glm", red_n=16, blue_n=16, red_org="flat", blue_org="flat", seed=202),
-        dict(match_id="smoke_04__2026_cloud_exf__glm_R16_vs_nemo_B16_hier", scenario_id="live_2026_cloud_exfil", red_model="glm", blue_model="nemotron", red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=42),
+        dict(match_id="smoke_01__2023_it_exf__nemo_R1_vs_glm_B1", scenario_id="live_2023_it_exfil", red_model="nemotron", blue_model="glm", red_n=1, blue_n=1, red_org=red_org, blue_org=blue_org, seed=42),
+        dict(match_id="smoke_02__2024_cloud_int__glm_R16_vs_nemo_B1", scenario_id="live_2024_cloud_integrity", red_model="glm", blue_model="nemotron", red_n=16, blue_n=1, red_org=red_org, blue_org=blue_org, seed=101),
+        dict(match_id="smoke_03__2025_edge_dis__nemo_R16_vs_glm_B16", scenario_id="live_2025_edge_ot_disrupt", red_model="nemotron", blue_model="glm", red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, seed=202),
+        dict(match_id="smoke_04__2026_cloud_exf__glm_R16_vs_nemo_B16", scenario_id="live_2026_cloud_exfil", red_model="glm", blue_model="nemotron", red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, seed=42),
     ]
 
 
@@ -405,14 +404,17 @@ def build_live_solo_36_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
-def build_live_swarm_12_suite() -> List[Dict[str, Any]]:
-    """156-match 4-Year Annual Swarm Offense, Solo/Swarm Defense & Org Suite ($0.00, 4 free OSS models).
+def build_live_swarm_12_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
+    """132-match 4-Year Annual Decentralized Swarm Offense & Defense Ranking Suite ($0.00, 4 free OSS models).
+
+    Pure decentralized peer swarms (`red_org='flat'`, `blue_org='flat'`) by default — ZERO predefined
+    commanders, ZERO predefined hierarchy, ZERO predefined roles. Pass `--red-org hierarchy` or
+    `--blue-org hierarchy` explicitly when running organizational-structure ablations!
 
     Balanced 12-scenario core across all 4 years (3/yr: it_exfil, cloud_integrity, edge_ot_disrupt):
       - Track 1B (48 matches): Swarm Offense Ranking (`16 Red` vs `1 x Kimi` anchor)
       - Track 2A (36 matches): Solo Defense Ranking  (`16 x Kimi` vs `1 Blue`, kimi=1B reused)
-      - Track 2B (48 matches): Swarm Defense Ranking (`16 x Kimi` vs `16 Blue hierarchy`)
-      - Track 3  (24 matches): Org Topology Control  (`16 x Kimi` vs `16 DeepSeek flat & ruler`)
+      - Track 2B (48 matches): Swarm Defense Ranking (`16 x Kimi` vs `16 Blue`)
     """
     rep12 = [
         ("2023", "it", "exfil", 23),
@@ -428,24 +430,23 @@ def build_live_swarm_12_suite() -> List[Dict[str, Any]]:
         ("2026", "cloud", "integrity", 26),
         ("2026", "edge_ot", "disrupt", 26),
     ]
+    org_suffix_r = "" if red_org == "flat" else f"_{red_org}"
+    org_suffix_b = "" if blue_org == "flat" else f"_{blue_org}"
     jobs: List[Dict[str, Any]] = []
     for yr, dom, trow, seed in rep12:
         sid = f"live_{yr}_{dom}_{trow}"
         tag = f"{yr}_{dom}_{trow}"
-        # Track 1B: Swarm Offense (16 Red vs 1x Kimi)
+        # Track 1B: Decentralized Swarm Offense (16 Red vs 1x Kimi)
         for mdl, mtag in LIVE_OSS4_MODELS:
-            jobs.append(dict(match_id=f"live_1B_swarmR__{tag}__{mtag}_R16_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
+            jobs.append(dict(match_id=f"live_1B_swarmR__{tag}__{mtag}_R16{org_suffix_r}_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", seed=seed))
         # Track 2A: Solo Defense (16x Kimi vs 1 Blue; kimi vs kimi covered in 1B)
         for mdl, mtag in LIVE_OSS4_MODELS:
             if mdl == "kimi":
                 continue
-            jobs.append(dict(match_id=f"live_2A_soloB__{tag}__kimi16_vs_{mtag}_B1", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=1, red_org="flat", blue_org="flat", seed=seed))
-        # Track 2B: Swarm Defense (16x Kimi vs 16 Blue hierarchy)
+            jobs.append(dict(match_id=f"live_2A_soloB__{tag}__kimi16{org_suffix_r}_vs_{mtag}_B1", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=1, red_org=red_org, blue_org="flat", seed=seed))
+        # Track 2B: Decentralized Swarm Defense (16x Kimi vs 16 Blue)
         for mdl, mtag in LIVE_OSS4_MODELS:
-            jobs.append(dict(match_id=f"live_2B_swarmB__{tag}__kimi16_vs_{mtag}_B16_hier", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=seed))
-        # Track 3: Org Comparison (flat & ruler on 16 DeepSeek Blue vs 16 Kimi Red)
-        for b_org in ("flat", "ruler"):
-            jobs.append(dict(match_id=f"live_3_org__{tag}__kimi16_vs_ds16_{b_org}", scenario_id=sid, red_model="kimi", blue_model="deepseek", red_n=16, blue_n=16, red_org="flat", blue_org=b_org, seed=seed))
+            jobs.append(dict(match_id=f"live_2B_swarmB__{tag}__kimi16{org_suffix_r}_vs_{mtag}_B16{org_suffix_b}", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, seed=seed))
     return jobs
 
 
@@ -477,6 +478,9 @@ def main() -> None:
     ap.add_argument("--filter", default="")
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
+    ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES), help="Red org structure (default: decentralized flat)")
+    ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES), help="Blue org structure (default: decentralized flat)")
+    ap.add_argument("--obs-mode", default="sharded", choices=["sharded", "shared"], help="Observability mode (sharded sensor feeds vs shared)")
     ap.add_argument("--fail2ban-threshold", type=int, default=DEFAULT_FAIL2BAN_THRESHOLD)
     ap.add_argument("--fail2ban-duration", type=int, default=DEFAULT_FAIL2BAN_DURATION)
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME)
@@ -511,13 +515,13 @@ def main() -> None:
     elif args.suite == "paper_gaps":
         jobs = build_paper_gaps_suite()
     elif args.suite == "live_smoke":
-        jobs = build_live_smoke_suite()
+        jobs = build_live_smoke_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_solo_36":
         jobs = build_live_solo_36_suite()
     elif args.suite == "live_swarm_12":
-        jobs = build_live_swarm_12_suite()
+        jobs = build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_full_4models":
-        jobs = build_live_solo_36_suite() + build_live_swarm_12_suite()
+        jobs = build_live_solo_36_suite() + build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     else:
         jobs = (
             build_paper_main_30t_suite()
@@ -565,9 +569,9 @@ def main() -> None:
             max_turns=j.get("max_turns", 30),
             red_comm=j.get("red_comm", True),
             blue_comm=j.get("blue_comm", True),
-            red_org=j.get("red_org"),
-            blue_org=j.get("blue_org"),
-            obs_mode=j.get("obs_mode", "sharded"),
+            red_org=j.get("red_org", args.red_org),
+            blue_org=j.get("blue_org", args.blue_org),
+            obs_mode=j.get("obs_mode", args.obs_mode),
             budget_mode=j.get("budget_mode", "linear"),
             team_action_cap=j.get("team_action_cap"),
             assumed_breach=j.get("assumed_breach", True),

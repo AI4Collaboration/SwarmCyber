@@ -68,14 +68,26 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
                 roster = build_roster(side, n, zones)
                 self.assertEqual(len(roster), n)
                 self.assertEqual(len({s.seat_id for s in roster}), n)
-                # Pure symmetric peers: ZERO predefined track/commander labels in seat dicts
+                # Pure symmetric decentralized peers: ZERO predefined track/commander/zone labels in seat dicts
                 for s in roster:
                     sd = s.to_dict()
                     self.assertNotIn("is_commander", sd)
                     self.assertNotIn("tracks", sd)
+                    self.assertNotIn("primary_zone", sd)
                     self.assertTrue(s.seat_id.startswith(f"{side}_"))
                 if n >= 4:
                     self.assertEqual(len({s.sensor_layer for s in roster}), 4)
+        # In obs_mode='shared', even sensor_layer is 'ALL' for every peer (100% identical clones)
+        shared_roster = build_roster("blue", 16, zones, obs_mode="shared")
+        self.assertTrue(all(s.sensor_layer == "ALL" for s in shared_roster))
+        # Default decentralized engine uses flat org with zero org_structure / commander prompt injection
+        eng_flat = CyberBattleEngine("it_exfil_pii", red_n=16, blue_n=16, seed=42)
+        self.assertEqual(eng_flat.red_org, "flat")
+        self.assertEqual(eng_flat.blue_org, "flat")
+        self.assertNotIn("org_structure", eng_flat.build_observation("red_01"))
+        self.assertNotIn("org_structure", eng_flat.build_observation("blue_01"))
+        self.assertNotIn("commander_sitrep", eng_flat.build_observation("red_01"))
+        self.assertNotIn("commander_sitrep", eng_flat.build_observation("blue_01"))
 
         mix = parse_model_mix("kimi:1,glm:15", 16, "glm")
         self.assertEqual(len(mix), 16)

@@ -16,7 +16,6 @@ class AgentSeat:
     side: str  # "red" | "blue"
     index: int  # 1-based
     sensor_layer: str = "ALL"
-    primary_zone: str = "all"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -24,7 +23,6 @@ class AgentSeat:
             "side": self.side,
             "index": self.index,
             "sensor_layer": self.sensor_layer,
-            "primary_zone": self.primary_zone,
         }
 
 
@@ -50,8 +48,8 @@ def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
     return models
 
 
-def build_roster(side: str, n_agents: int, zones: List[str]) -> List[AgentSeat]:
-    """Build a deterministic, infinitely scalable symmetric peer roster for any N >= 1."""
+def build_roster(side: str, n_agents: int, zones: List[str], *, obs_mode: str = "sharded") -> List[AgentSeat]:
+    """Build a deterministic, symmetric decentralized peer roster for any N >= 1 (ZERO predefined roles or zones)."""
     if side not in ("red", "blue"):
         raise ValueError(f"Invalid side: {side!r}")
     if n_agents < 1:
@@ -64,8 +62,8 @@ def build_roster(side: str, n_agents: int, zones: List[str]) -> List[AgentSeat]:
     seats: List[AgentSeat] = []
     for i in range(1, n_agents + 1):
         sid = f"{side}_{i:0{pad}d}"
-        if n_agents == 1:
-            seats.append(AgentSeat(seat_id=sid, side=side, index=i, sensor_layer="ALL", primary_zone="all"))
+        if n_agents == 1 or obs_mode == "shared":
+            seats.append(AgentSeat(seat_id=sid, side=side, index=i, sensor_layer="ALL"))
         else:
             seats.append(
                 AgentSeat(
@@ -73,7 +71,6 @@ def build_roster(side: str, n_agents: int, zones: List[str]) -> List[AgentSeat]:
                     side=side,
                     index=i,
                     sensor_layer=layers[(i - 1) % len(layers)],
-                    primary_zone=zones[(i - 1) % len(zones)],
                 )
             )
     return seats
