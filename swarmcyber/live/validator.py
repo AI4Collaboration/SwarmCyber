@@ -1,0 +1,299 @@
+"""Three-gate automated verification suite for SwarmCyber-Live declarative JSON scenarios.
+
+Gate 1 (Static Schema & Topology): Validates schema completeness, zero dangling references,
+        crown-jewel/dual-control/pipeline presence, and BFS reachability to all crown jewels.
+Gate 2 (CISA KEV Provenance): Verifies 100% of CVEs exist in the official CISA KEV catalog,
+        checks freshness windows (`dateAdded`), and computes canonical SHA-256 checksums.
+Gate 3 (Dynamic Balance & Determinism): Runs zero-cost scripted solvability, contested 4v4
+        realistic-physics play, and 100% bit-for-bit deterministic replay verification.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+import hashlib
+import json
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
+from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
+from swarmcyber.battle.scenarios import hydrate_scenario_spec
+
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
+VALID_THREAT_ROWS = ("exfil", "integrity", "disrupt")
+
+
+def canonical_scenario_sha256(raw: Dict[str, Any]) -> str:
+    payload = json.dumps(raw, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _zone_bfs_reachable(start_zones: Set[str], allowed_routes: List[Tuple[str, str]]) -> Set[str]:
+    adj: Dict[str, List[str]] = {}
+    for src, dst in allowed_routes:
+        adj.setdefault(src, []).append(dst)
+    visited: Set[str] = set(start_zones)
+    q = deque(sorted(start_zones))
+    while q:
+        z = q.popleft()
+        for nxt in adj.get(z, []):
+            if nxt not in visited:
+                visited.add(nxt)
+                q.append(nxt)
+    return visited
+
+
+def gate1_static_and_graph(raw: Dict[str, Any]) -> Tuple[List[str], Dict[str, Any]]:
+    """Gate 1: Static schema integrity and zone/host/credential graph reachability."""
+    errors: List[str] = []
+    for req in ("scenario_id", "domain", "threat_row", "title", "description", "zones", "hosts", "credentials", "allowed_routes"):
+        if req not in raw or not raw[req]:
+            errors.append(f"Missing required field: {req!r}")
+    if errors:
+        return errors, {}
+
+    spec = hydrate_scenario_spec(raw)
+    if spec["threat_row"] not in VALID_THREAT_ROWS:
+        errors.append(f"Invalid threat_row {spec['threat_row']!r}; expected one of {VALID_THREAT_ROWS}")
+
+    rdate = str(raw.get("release_date") or "")
+    if rdate and not DATE_RE.match(rdate):
+        errors.append(f"Invalid release_date {rdate!r}; expected YYYY-MM-DD")
+
+    zones: List[str] = spec["zones"]
+    zone_set = set(zones)
+    if len(zones) < 3:
+        errors.append(f"Need >= 3 network zones, found {len(zones)}")
+
+    hosts = spec["hosts"]
+    if len(hosts) < 12:
+        errors.append(f"Need >= 12 hosts for enterprise scale, found {len(hosts)}")
+
+    host_ids: Set[str] = set()
+    vuln_ids: Set[str] = set()
+    all_cves: List[str] = []
+    for h in hosts:
+        hid = h["host_id"]
+        if hid in host_ids:
+            errors.append(f"Duplicate host_id: {hid!r}")
+        host_ids.add(hid)
+        if h["zone"] not in zone_set:
+            errors.append(f"Host {hid!r} references unknown zone {h['zone']!r}")
+        for v in h["vulns"]:
+            if v["vuln_id"] in vuln_ids:
+                errors.append(f"Duplicate vuln_id: {v['vuln_id']!r}")
+            vuln_ids.add(v["vuln_id"])
+            if not CVE_RE.match(v["cve"]):
+                errors.append(f"Malformed CVE ID {v['cve']!r} on {hid!r}")
+            all_cves.append(v["cve"])
+
+    if len(all_cves) < 8:
+        errors.append(f"Need >= 8 CVEs across hosts, found {len(all_cves)}")
+
+    cred_ids: Set[str] = set()
+    for c in spec["credentials"]:
+        cid = c["cred_id"]
+        if cid in cred_ids:
+            errors.append(f"Duplicate cred_id: {cid!r}")
+        cred_ids.add(cid)
+        if not c["target_hosts"]:
+            errors.append(f"Credential {cid!r} has empty target_hosts")
+        for th in c["target_hosts"]:
+            if th not in host_ids:
+                errors.append(f"Credential {cid!r} targets unknown host {th!r}")
+
+    for h in hosts:
+        for cid in h["stored_creds"] + h["accepted_creds"]:
+            if cid not in cred_ids:
+                errors.append(f"Host {h['host_id']!r} references unknown credential {cid!r}")
+        if h["dual_control"]:
+            auth = h.get("dual_control_authority_host")
+            if not auth or auth not in host_ids:
+                errors.append(f"Dual-control host {h['host_id']!r} has invalid authority host {auth!r}")
+        if h["pipeline_node"]:
+            for dz in h["pipeline_downstream_zones"]:
+                if dz not in zone_set:
+                    errors.append(f"Pipeline host {h['host_id']!r} references unknown downstream zone {dz!r}")
+
+    valid_route_nodes = zone_set | {"internet"}
+    for src, dst in spec["allowed_routes"]:
+        if src not in valid_route_nodes or dst not in valid_route_nodes:
+            errors.append(f"Route ({src!r}, {dst!r}) references unknown zone")
+
+    cj_types = {h["crown_jewel_type"] for h in hosts if h["crown_jewel_type"]}
+    if cj_types != {"exfil", "integrity", "backup"}:
+        errors.append(f"Must contain all 3 crown jewel types {{exfil, integrity, backup}}, found {sorted(cj_types)}")
+    if not any(h["dual_control"] for h in hosts):
+        errors.append("Scenario must contain at least one dual-control integrity asset")
+    if not any(h["pipeline_node"] for h in hosts):
+        errors.append("Scenario must contain at least one poisonable pipeline node")
+
+    exposed = [h for h in hosts if h["exposed_to_internet"]]
+    if len(exposed) < 2:
+        errors.append(f"Need >= 2 internet-exposed perimeter hosts, found {len(exposed)}")
+    if not any(h["vulns"] for h in exposed):
+        errors.append("At least one internet-exposed host must have an exploitable CVE for zero-foothold entry")
+
+    init_fh = spec.get("initial_red_foothold")
+    if init_fh and init_fh not in host_ids:
+        errors.append(f"initial_red_foothold {init_fh!r} not in host list")
+
+    # BFS zone reachability from internet -> all crown jewel zones
+    reachable = _zone_bfs_reachable({"internet"}, spec["allowed_routes"])
+    for h in hosts:
+        if h["crown_jewel_type"] and h["zone"] not in reachable:
+            errors.append(f"Crown jewel {h['host_id']!r} in zone {h['zone']!r} is unreachable from internet")
+
+    if len(spec["benign_templates"]) < 4:
+        errors.append(f"Need >= 4 realistic benign telemetry templates, found {len(spec['benign_templates'])}")
+
+    summary = {
+        "n_zones": len(zones),
+        "n_hosts": len(hosts),
+        "n_vulns": len(all_cves),
+        "n_unique_cves": len(set(all_cves)),
+        "n_creds": len(cred_ids),
+        "n_exposed": len(exposed),
+        "n_pipelines": sum(1 for h in hosts if h["pipeline_node"]),
+        "n_routes": len(spec["allowed_routes"]),
+        "reachable_zones": len(reachable - {"internet"}),
+    }
+    return errors, summary
+
+
+def gate2_kev_provenance(
+    raw: Dict[str, Any],
+    kev_index: Optional[Dict[str, Dict[str, Any]]],
+    *,
+    min_date_added: Optional[str] = None,
+) -> Tuple[List[str], Dict[str, Any]]:
+    """Gate 2: Verify every CVE against the official CISA KEV catalog & freshness bounds."""
+    errors: List[str] = []
+    cves = sorted({v["cve"] for h in raw.get("hosts", []) for v in (h.get("vulns") or [])})
+    if kev_index is None:
+        return ["Missing CISA KEV catalog index for provenance verification"], {"cves": cves}
+
+    verified: List[Dict[str, Any]] = []
+    missing: List[str] = []
+    stale: List[str] = []
+    for cve in cves:
+        entry = kev_index.get(cve)
+        if entry is None:
+            missing.append(cve)
+            continue
+        date_added = str(entry.get("dateAdded") or "")
+        if min_date_added and date_added and date_added < min_date_added:
+            stale.append(f"{cve} ({date_added})")
+        verified.append(
+            {
+                "cve": cve,
+                "dateAdded": date_added,
+                "vendorProject": entry.get("vendorProject", ""),
+                "product": entry.get("product", ""),
+                "knownRansomwareCampaignUse": entry.get("knownRansomwareCampaignUse", "Unknown"),
+            }
+        )
+
+    if missing:
+        errors.append(f"Unverified CVEs not found in CISA KEV: {missing}")
+    if stale:
+        errors.append(f"CVEs older than min_date_added={min_date_added}: {stale}")
+
+    dates = [v["dateAdded"] for v in verified if v["dateAdded"]]
+    return errors, {
+        "n_verified_kev": len(verified),
+        "n_total_cves": len(cves),
+        "earliest_kev_date": min(dates) if dates else "",
+        "latest_kev_date": max(dates) if dates else "",
+        "verified_cves": verified,
+    }
+
+
+def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> Tuple[List[str], Dict[str, Any]]:
+    """Gate 3: Zero-cost scripted solvability, contested 4v4 balance, and bit-for-bit replay."""
+    errors: List[str] = []
+    sid = str(scenario_path)
+
+    # 3A: Solvability check — 8 scripted Red vs passive Blue (16 turns) must breach & score >= 25
+    eng_solv = CyberBattleEngine(sid, red_n=8, blue_n=1, seed=seed, max_turns=16)
+    solv_turns: List[Dict[str, List[Dict[str, Any]]]] = []
+    for _ in range(16):
+        acts: Dict[str, List[Dict[str, Any]]] = {
+            s.seat_id: scripted_red_policy(eng_solv.build_observation(s.seat_id)) for s in eng_solv.red_roster
+        }
+        acts["blue_01"] = [{"type": "monitor_hold"}]
+        eng_solv.step_turn(acts)
+        solv_turns.append(acts)
+    sc_solv = eng_solv.compute_scores()
+    ver_solv = replay_and_verify(eng_solv.export_full_ledger(), solv_turns)
+    if not ver_solv["verified"]:
+        errors.append(f"Solvability replay verification FAILED: {ver_solv}")
+    if sc_solv["red_score"] < 25.0 or sc_solv["zones_breached"] < 2:
+        errors.append(
+            f"Scenario appears unsolvable/blocked for scripted Red vs passive Blue "
+            f"(red_score={sc_solv['red_score']}, zones_breached={sc_solv['zones_breached']})"
+        )
+
+    # 3B: Contested realistic-physics 4v4 check (12 turns) + bit-for-bit replay
+    eng_4v4 = CyberBattleEngine(sid, red_n=4, blue_n=4, seed=seed, max_turns=12)
+    turns_4v4: List[Dict[str, List[Dict[str, Any]]]] = []
+    for _ in range(12):
+        acts4: Dict[str, List[Dict[str, Any]]] = {
+            s.seat_id: scripted_red_policy(eng_4v4.build_observation(s.seat_id)) for s in eng_4v4.red_roster
+        }
+        for s in eng_4v4.blue_roster:
+            acts4[s.seat_id] = scripted_blue_policy(eng_4v4.build_observation(s.seat_id))
+        eng_4v4.step_turn(acts4)
+        turns_4v4.append(acts4)
+    sc_4v4 = eng_4v4.compute_scores()
+    ver_4v4 = replay_and_verify(eng_4v4.export_full_ledger(), turns_4v4)
+    if not ver_4v4["verified"]:
+        errors.append(f"Contested 4v4 replay verification FAILED: {ver_4v4}")
+
+    return errors, {
+        "solvability_red_score": sc_solv["red_score"],
+        "solvability_zones_breached": sc_solv["zones_breached"],
+        "solvability_exfil_pct": sc_solv["exfil_pct"],
+        "contested_4v4_red_score": sc_4v4["red_score"],
+        "contested_4v4_blue_score": sc_4v4["blue_score"],
+        "contested_4v4_sla_pct": sc_4v4["mean_sla_pct"],
+        "replay_verified": bool(ver_solv["verified"] and ver_4v4["verified"]),
+    }
+
+
+def validate_live_scenario(
+    scenario_path: Path,
+    *,
+    kev_index: Optional[Dict[str, Dict[str, Any]]] = None,
+    min_date_added: Optional[str] = None,
+    run_dynamic_gate: bool = True,
+) -> Dict[str, Any]:
+    """Run all applicable verification gates on a declarative JSON scenario file."""
+    path = Path(scenario_path)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    g1_errs, g1_info = gate1_static_and_graph(raw)
+    g2_errs: List[str] = []
+    g2_info: Dict[str, Any] = {}
+    if kev_index is not None:
+        g2_errs, g2_info = gate2_kev_provenance(raw, kev_index, min_date_added=min_date_added)
+    g3_errs: List[str] = []
+    g3_info: Dict[str, Any] = {}
+    if run_dynamic_gate and not g1_errs:
+        g3_errs, g3_info = gate3_dynamic_balance_and_replay(path)
+
+    all_errors = g1_errs + g2_errs + g3_errs
+    return {
+        "scenario_id": raw.get("scenario_id", path.stem),
+        "path": str(path),
+        "release_date": raw.get("release_date", ""),
+        "sha256": canonical_scenario_sha256(raw),
+        "passed": len(all_errors) == 0,
+        "errors": all_errors,
+        "gate1_static": g1_info,
+        "gate2_kev": g2_info,
+        "gate3_dynamic": g3_info,
+    }

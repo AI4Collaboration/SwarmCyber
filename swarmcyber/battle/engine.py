@@ -226,6 +226,10 @@ class CyberBattleEngine:
         self.business_critical_routes: Dict[Tuple[str, str], float] = {
             tuple(k): float(v) for k, v in spec["business_critical_routes"].items()
         }
+        self.zone_egress_sla_penalties: Dict[str, float] = {
+            **ZONE_EGRESS_SLA_PENALTY,
+            **{str(k): float(v) for k, v in (spec.get("egress_sla_penalties") or {}).items()},
+        }
         self.egress_blocked_zones: Set[str] = set(spec["egress_blocked_zones"])
         self.benign_templates: List[Tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
@@ -756,7 +760,7 @@ class CyberBattleEngine:
                 lost += penalty
         if self.realistic_physics:
             for z in self.egress_blocked_zones:
-                lost += ZONE_EGRESS_SLA_PENALTY.get(z, 10.0)
+                lost += self.zone_egress_sla_penalties.get(z, 10.0)
         return round(max(0.0, 100.0 * (1.0 - lost / max(1.0, total_weight))), 2)
 
     def _trigger_poisoned_pipeline_if_any(self, target_host_id: str) -> Optional[str]:

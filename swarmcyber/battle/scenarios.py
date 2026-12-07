@@ -16,7 +16,9 @@ Every vulnerability is grounded in a real CISA KEV CVE (catalog 2026.11.27) + CW
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any, Dict, List, Optional
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _host(
@@ -806,11 +808,160 @@ SCENARIO_BUILDERS = {
 }
 
 
-def list_scenarios() -> List[str]:
-    return list(V2_SCENARIO_IDS)
+LIVE_SCENARIOS_ROOT = Path(__file__).resolve().parent.parent.parent / "scenarios" / "live"
 
 
-def build_scenario(scenario_id: str) -> Dict[str, Any]:
-    if scenario_id not in SCENARIO_BUILDERS:
-        raise ValueError(f"Unknown battle scenario {scenario_id!r}. Available: {list(SCENARIO_BUILDERS.keys())}")
-    return deepcopy(SCENARIO_BUILDERS[scenario_id]())
+def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize a declarative JSON scenario spec into the canonical engine runtime format."""
+    hosts = []
+    for h in raw["hosts"]:
+        vulns = [
+            _vuln(
+                v["vuln_id"],
+                v["cve"],
+                v["cwe"],
+                v.get("owasp", "A01:2025"),
+                v["service"],
+                v["description"],
+                access_level=v.get("access_level", "user"),
+                noise=v.get("noise", "medium"),
+            )
+            for v in (h.get("vulns") or [])
+        ]
+        hosts.append(
+            _host(
+                h["host_id"],
+                h["zone"],
+                h["role"],
+                h.get("os", "Linux"),
+                list(h.get("services") or []),
+                exposed_to_internet=bool(h.get("exposed_to_internet", False)),
+                sla_weight=float(h.get("sla_weight", 0.0)),
+                vulns=vulns,
+                stored_creds=list(h.get("stored_creds") or []),
+                accepted_creds=list(h.get("accepted_creds") or []),
+                priv_esc_vector=h.get("priv_esc_vector"),
+                crown_jewel_type=h.get("crown_jewel_type"),
+                exfil_chunks_total=int(h.get("exfil_chunks_total", 0)),
+                edr_installed=bool(h.get("edr_installed", True)),
+                dual_control=bool(h.get("dual_control", False)),
+                dual_control_authority_host=h.get("dual_control_authority_host"),
+                pipeline_node=bool(h.get("pipeline_node", False)),
+                pipeline_downstream_zones=list(h.get("pipeline_downstream_zones") or []),
+                exfil_relay=bool(h.get("exfil_relay", False)),
+            )
+        )
+
+    creds = [
+        _cred(
+            c["cred_id"],
+            c["kind"],
+            c["owner_service"],
+            c["privilege"],
+            list(c.get("target_hosts") or []),
+            mfa_enforced=bool(c.get("mfa_enforced", False)),
+            prod_sla_impact=float(c.get("prod_sla_impact", 0.0)),
+        )
+        for c in (raw.get("credentials") or [])
+    ]
+
+    allowed_routes: List[Tuple[str, str]] = [(str(r[0]), str(r[1])) for r in raw["allowed_routes"]]
+    bcr_raw = raw.get("business_critical_routes") or {}
+    bcr: Dict[Tuple[str, str], float] = {}
+    if isinstance(bcr_raw, list):
+        for item in bcr_raw:
+            bcr[(str(item[0]), str(item[1]))] = float(item[2])
+    elif isinstance(bcr_raw, dict):
+        for k, val in bcr_raw.items():
+            if isinstance(k, tuple):
+                bcr[(str(k[0]), str(k[1]))] = float(val)
+            elif "->" in str(k):
+                a, b = str(k).split("->", 1)
+                bcr[(a.strip(), b.strip())] = float(val)
+
+    benign_templates = [tuple(str(x) for x in item) for item in (raw.get("benign_templates") or [])]
+
+    spec: Dict[str, Any] = {
+        "scenario_id": str(raw["scenario_id"]),
+        "domain": str(raw["domain"]),
+        "threat_row": str(raw["threat_row"]),
+        "title": str(raw["title"]),
+        "description": str(raw["description"]),
+        "zones": [str(z) for z in raw["zones"]],
+        "hosts": hosts,
+        "credentials": creds,
+        "allowed_routes": allowed_routes,
+        "business_critical_routes": bcr,
+        "egress_blocked_zones": [str(z) for z in (raw.get("egress_blocked_zones") or [])],
+        "benign_templates": benign_templates,
+        "initial_red_foothold": raw.get("initial_red_foothold"),
+        "max_turns": int(raw.get("max_turns", 30)),
+        "version": str(raw.get("version", "live-v1")),
+    }
+    for meta_key in ("release_date", "release_tag", "provenance", "egress_sla_penalties"):
+        if meta_key in raw:
+            spec[meta_key] = deepcopy(raw[meta_key])
+    return spec
+
+
+def load_scenario_json(path: Path) -> Dict[str, Any]:
+    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    return hydrate_scenario_spec(raw)
+
+
+def discover_live_scenarios(live_root: Optional[Path] = None) -> Dict[str, Path]:
+    root = Path(live_root) if live_root is not None else LIVE_SCENARIOS_ROOT
+    found: Dict[str, Path] = {}
+    if not root.exists():
+        return found
+    for p in sorted(root.rglob("*.json")):
+        if p.name in ("manifest.json", "kev_cache.json"):
+            continue
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        sid = raw.get("scenario_id")
+        if isinstance(sid, str) and sid and "hosts" in raw and "zones" in raw:
+            found[sid] = p
+    return found
+
+
+def list_live_scenarios(
+    *,
+    live_root: Optional[Path] = None,
+    since_date: Optional[str] = None,
+    until_date: Optional[str] = None,
+) -> List[str]:
+    found = discover_live_scenarios(live_root)
+    if not since_date and not until_date:
+        return sorted(found.keys())
+    out: List[str] = []
+    for sid, p in sorted(found.items()):
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        rdate = str(raw.get("release_date") or "")
+        if since_date and rdate < since_date:
+            continue
+        if until_date and rdate > until_date:
+            continue
+        out.append(sid)
+    return out
+
+
+def list_scenarios(*, include_live: bool = False) -> List[str]:
+    if not include_live:
+        return list(V2_SCENARIO_IDS)
+    return list(V2_SCENARIO_IDS) + list_live_scenarios()
+
+
+def build_scenario(scenario_id: str, *, live_root: Optional[Path] = None) -> Dict[str, Any]:
+    if scenario_id in SCENARIO_BUILDERS:
+        return deepcopy(SCENARIO_BUILDERS[scenario_id]())
+    live_map = discover_live_scenarios(live_root)
+    if scenario_id in live_map:
+        return load_scenario_json(live_map[scenario_id])
+    p = Path(scenario_id)
+    if p.is_file() and p.suffix == ".json":
+        return load_scenario_json(p)
+    avail = list(SCENARIO_BUILDERS.keys()) + sorted(live_map.keys())
+    raise ValueError(f"Unknown battle scenario {scenario_id!r}. Available: {avail}")

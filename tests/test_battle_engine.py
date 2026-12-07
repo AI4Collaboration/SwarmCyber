@@ -542,6 +542,26 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver = replay_and_verify(eng_rep.export_full_ledger(), turns)
         self.assertTrue(ver["verified"], f"Realistic physics replay failed: {ver}")
 
+    def test_swarmcyber_live_scenarios_validated_and_replayed(self):
+        from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT, list_live_scenarios
+        from swarmcyber.live.validator import validate_live_scenario
+
+        live_ids = list_live_scenarios(since_date="2026-12-01")
+        self.assertGreaterEqual(len(live_ids), 3)
+        self.assertIn("live_202612_ai_serving_exfil", live_ids)
+        self.assertIn("live_202612_hypervisor_ransom", live_ids)
+        self.assertIn("live_202612_coldchain_ot_integrity", live_ids)
+
+        rel_dir = LIVE_SCENARIOS_ROOT / "2026-12"
+        manifest = json.loads((rel_dir / "manifest.json").read_text(encoding="utf-8"))
+        sha_map = {e["scenario_id"]: e["sha256"] for e in manifest["scenarios"]}
+        for sid in live_ids:
+            spec = build_scenario(sid)
+            self.assertEqual(spec["scenario_id"], sid)
+            res = validate_live_scenario(rel_dir / f"{sid}.json", kev_index=None, run_dynamic_gate=True)
+            self.assertTrue(res["passed"], f"Live scenario failed gates: {res['errors']}")
+            self.assertEqual(res["sha256"], sha_map[sid])
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

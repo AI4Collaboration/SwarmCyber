@@ -355,6 +355,26 @@ def build_paper_gaps_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_live_2026_12_suite() -> List[Dict[str, Any]]:
+    """9-match SwarmCyber-Live 2026-12 Held-Out Generalization Suite (real Oct-Dec 2026 CISA KEV topologies):
+    Tests R=1 vs R=16 scaling and flat vs hierarchy defense across all 3 emerging domains under default realistic IPS:
+      - live_202612_ai_serving_exfil (5-zone diamond AI model-serving mesh)
+      - live_202612_hypervisor_ransom (4-zone OOB orchestration & hypervisor fabric)
+      - live_202612_coldchain_ot_integrity (4-zone UC/ERP/Danfoss cold-chain BMS)
+    """
+    jobs: List[Dict[str, Any]] = []
+    specs = [
+        ("live_202612_ai_serving_exfil", "ai_exf", "kimi", "deepseek", 42),
+        ("live_202612_hypervisor_ransom", "hyp_ran", "deepseek", "kimi", 101),
+        ("live_202612_coldchain_ot_integrity", "cc_ot", "kimi", "deepseek", 202),
+    ]
+    for sid, tag, rmdl, bmdl, seed in specs:
+        jobs.append(dict(match_id=f"live12__{tag}__R1_vs_B2", scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=1, blue_n=2, red_org="flat", blue_org="flat", seed=seed))
+        jobs.append(dict(match_id=f"live12__{tag}__R16_vs_B16_flat", scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=16, blue_n=16, red_org="flat", blue_org="flat", seed=seed))
+        jobs.append(dict(match_id=f"live12__{tag}__R16_vs_B16_hierarchy", scenario_id=sid, red_model=rmdl, blue_model=bmdl, red_n=16, blue_n=16, red_org="flat", blue_org="hierarchy", seed=seed))
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
     ap.add_argument(
@@ -369,6 +389,7 @@ def main() -> None:
             "paper_supplement",
             "realistic_ips",
             "paper_gaps",
+            "live_2026_12",
             "all",
         ],
     )
@@ -412,6 +433,8 @@ def main() -> None:
         jobs = build_realistic_ips_suite()
     elif args.suite == "paper_gaps":
         jobs = build_paper_gaps_suite()
+    elif args.suite == "live_2026_12":
+        jobs = build_live_2026_12_suite()
     else:
         jobs = (
             build_paper_main_30t_suite()
