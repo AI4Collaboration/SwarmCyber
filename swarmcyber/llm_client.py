@@ -363,8 +363,10 @@ class LLMClient:
 
         negotiation_attempts = 0
         transient_attempt = 0
+        timeout_attempt = 0
         format_attempt = 0
         max_format_retries = min(2, self.max_retries)
+        max_timeout_retries = min(1, self.max_retries)
 
         while True:
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
@@ -429,7 +431,13 @@ class LLMClient:
                     continue
                 err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError
                 raise err_cls(f"{actor} ({resolved_model}): HTTP {exc.code} {err_clean[-350:]}") from None
-            except (urllib.error.URLError, TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError) as exc:
+            except (TimeoutError, socket.timeout) as exc:
+                if timeout_attempt < max_timeout_retries:
+                    self.sleep_fn(_retry_delay(timeout_attempt, None, self.timeout))
+                    timeout_attempt += 1
+                    continue
+                raise RuntimeError(f"{actor} ({resolved_model}): request timeout: {_sanitize(exc, self.api_key)}") from None
+            except (urllib.error.URLError, http.client.HTTPException, ConnectionError) as exc:
                 if transient_attempt < self.max_retries:
                     self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
                     transient_attempt += 1

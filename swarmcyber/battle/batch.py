@@ -545,7 +545,7 @@ def main() -> None:
     client = LLMClient(
         api_key_file=args.api_key_file,
         base_url=args.base_url,
-        timeout=360.0,
+        timeout=420.0,
         max_retries=5,
         max_concurrency=args.max_concurrency,
     )
