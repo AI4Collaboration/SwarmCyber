@@ -18,7 +18,7 @@ from swarmcyber.llm_client import (
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
         self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
-        self.assertEqual(resolve_model_id("glm-5.3"), "z-ai/glm-5.3")
+        self.assertEqual(resolve_model_id("glm-5.3-flash"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
         self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("nemotron"), "nvidia/nemotron-3-ultra-550b-a55b")

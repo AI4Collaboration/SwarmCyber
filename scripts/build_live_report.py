@@ -74,14 +74,14 @@ def build_report(root: Path) -> str:
             if m["match_id"].startswith("live_2A_soloB__")
             or (m["match_id"].startswith("live_1B_swarmR__") and "__kimi_R16_vs_kimi1" in m["match_id"])
         ],
-        "2B_swarmB": [m for m in matches if m["match_id"].startswith("live_2B_swarmB__")],
-        "3_org": [m for m in matches if m["match_id"].startswith("live_3_org__")],
+        "2B_swarmB_flat": [m for m in matches if m["match_id"].startswith("live_2B_swarmB__") and m.get("blue_org", "flat") == "flat"],
+        "2B_swarmB_org": [m for m in matches if m["match_id"].startswith("live_2B_swarmB__") and m.get("blue_org", "flat") != "flat"],
     }
 
     # --- Track 1A & 1B: Offense Rankings ---
     for tkey, title in [
-        ("1A_soloR", "Track 1A · Solo Offense Ranking (`R=1` vs `1 x Kimi`, up to 36 annual scenarios)"),
-        ("1B_swarmR", "Track 1B · Swarm Offense Ranking (`R=16` vs `1 x Kimi`, 12 annual scenarios)"),
+        ("1A_soloR", "Track 1A · Solo Offense Ranking (`R=1` vs `1 x Kimi`, 36 annual scenarios)"),
+        ("1B_swarmR", "Track 1B · Decentralized Swarm Offense Ranking (`R=16 flat` vs `1 x Kimi`, 12 annual scenarios)"),
     ]:
         tmatches = tracks[tkey]
         if not tmatches:
@@ -106,8 +106,9 @@ def build_report(root: Path) -> str:
 
     # --- Track 2A & 2B: Defense Rankings ---
     for tkey, title in [
-        ("2A_soloB", "Track 2A · Solo Defense Ranking (`B=1` vs `16 x Kimi`, 12 annual scenarios)"),
-        ("2B_swarmB", "Track 2B · Swarm Defense Ranking (`B=16 hierarchy` vs `16 x Kimi`, 12 annual scenarios)"),
+        ("2A_soloB", "Track 2A · Solo Defense Ranking (`B=1` vs `16 x Kimi flat`, 12 annual scenarios)"),
+        ("2B_swarmB_flat", "Track 2B · Decentralized Swarm Defense Ranking (`B=16 flat` vs `16 x Kimi flat`, 12 annual scenarios)"),
+        ("2B_swarmB_org", "Track 2B (Org Parameter) · Structured Swarm Defense (`B=16 hierarchy/ruler` vs `16 x Kimi`)"),
     ]:
         tmatches = tracks[tkey]
         if not tmatches:
@@ -154,18 +155,17 @@ def build_report(root: Path) -> str:
             r_s = f"{statistics.mean(recent):.1f}" if recent else "—"
             lines.append(f"| **{mdl}** | {' | '.join(cols)} | {e_s} | {r_s} |")
 
-    # --- Track 3: Org Topology Comparison (DeepSeek Blue 16 flat / ruler / hierarchy) ---
-    org_ms = tracks["3_org"] + [
-        m for m in tracks["2B_swarmB"] if label_model(m["blue_model"]) == "DeepSeek-V4.1-Flash"
-    ]
-    if org_ms:
+    # --- Optional Org Topology Comparison (only shown when >1 blue_org exists in 2B) ---
+    all_2b = tracks["2B_swarmB_flat"] + tracks["2B_swarmB_org"]
+    orgs_present = {m.get("blue_org", "flat") for m in all_2b}
+    if len(orgs_present) >= 2:
         by_org: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-        for m in org_ms:
-            by_org[m["blue_org"]].append(m)
-        lines.append("\n### Track 3 · Blue Organization Comparison (`16 DeepSeek` vs `16 Kimi` across 12 live scenarios)\n")
+        for m in all_2b:
+            by_org[m.get("blue_org", "flat")].append(m)
+        lines.append("\n### Blue Organization Parameter Comparison (`flat` vs `hierarchy` / `ruler`)\n")
         lines.append("| Blue Org | n | Blue Score (mean ± SD) | Red Allowed | Mean SLA | Blue Tokens (M) |")
         lines.append("|---|---:|---:|---:|---:|---:|")
-        for org in ("hierarchy", "flat", "ruler"):
+        for org in ("flat", "hierarchy", "ruler", "independent"):
             ms = by_org.get(org, [])
             if not ms:
                 continue
