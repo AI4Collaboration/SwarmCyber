@@ -171,7 +171,7 @@ def _query_seat(
     obs: Dict[str, Any],
     *,
     temperature: Optional[float] = 0.2,
-    max_tokens: Optional[int] = None,
+    max_tokens: Optional[int] = 16384,
     reasoning_effort: str = "default",
     blue_pressure_mode: str = "standard",
 ) -> Dict[str, Any]:
