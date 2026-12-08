@@ -448,7 +448,7 @@ class LLMClient:
         self._gates_lock = threading.Lock()
         # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
         if urllib3 is not None:
-            pool_size = max(96, max_concurrency * 2 if max_concurrency else 160)
+            pool_size = max(128, max_concurrency + 64 if max_concurrency else 384)
             self._http_pool = urllib3.PoolManager(
                 num_pools=16,
                 maxsize=pool_size,

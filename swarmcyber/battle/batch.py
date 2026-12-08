@@ -750,7 +750,7 @@ def main() -> None:
         per_model_concurrency=args.per_model_concurrency,
     )
     # Single shared seat worker pool eliminates spawning & destroying thousands of per-turn thread pools
-    shared_seat_pool = ThreadPoolExecutor(max_workers=max(128, args.max_concurrency * 2 if args.max_concurrency else 160))
+    shared_seat_pool = ThreadPoolExecutor(max_workers=max(256, args.max_concurrency * 2 if args.max_concurrency else 512))
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
