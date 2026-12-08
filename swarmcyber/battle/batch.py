@@ -529,6 +529,34 @@ def build_live_hetero_12_suite(*, red_org: str = "flat", blue_org: str = "flat")
     return jobs
 
 
+def build_live_obs_shared_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
+    """20-match Paired 100%-Symmetric `obs_mode=shared` 2x2 Factorial Suite ($0.00).
+
+    Paired 1-to-1 against `live_swarm_12` + `live_hetero_12` (`obs_mode=sharded`) across 4 representative
+    scenarios spanning all 4 years (2023–2026), all 3 domains, and all 3 threat rows:
+      - Homogeneous Red (`kimi`, `deepseek`) vs Hetero-4 Red (`4x4` Latin square) under `obs_mode=shared`
+      - Homogeneous Blue (`nemotron`) vs Hetero-4 Blue (`4x4` Latin square) under `obs_mode=shared`
+    Tests the Symmetry-Breaking & Cross-Model Diversity Law with 100% lossless messaging.
+    """
+    rep4 = [
+        ("2023", "it", "exfil", 23),
+        ("2024", "cloud", "integrity", 24),
+        ("2025", "edge_ot", "disrupt", 25),
+        ("2026", "it", "exfil", 26),
+    ]
+    jobs: List[Dict[str, Any]] = []
+    for idx, (yr, dom, trow, seed) in enumerate(rep4):
+        sid = f"live_{yr}_{dom}_{trow}"
+        tag = f"{yr}_{dom}_{trow}"
+        mix_str = make_hetero4_latin_mix(shift=idx)
+        jobs.append(dict(match_id=f"live_obsS_1B__{tag}__kimi_R16_vs_kimi1", scenario_id=sid, red_model="kimi", blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_1B__{tag}__ds_R16_vs_kimi1", scenario_id=sid, red_model="deepseek", blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_1B__{tag}__hetero4_R16_vs_kimi1", scenario_id=sid, red_model="kimi", red_mix=mix_str, blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_2B__{tag}__kimi16_vs_nemo_B16", scenario_id=sid, red_model="kimi", blue_model="nemotron", red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_2B__{tag}__kimi16_vs_hetero4_B16", scenario_id=sid, red_model="kimi", blue_model="kimi", blue_mix=mix_str, red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, obs_mode="shared", seed=seed))
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
     ap.add_argument(
@@ -547,6 +575,7 @@ def main() -> None:
             "live_solo_36",
             "live_swarm_12",
             "live_hetero_12",
+            "live_obs_shared",
             "live_full_4models",
             "all",
         ],
@@ -603,6 +632,8 @@ def main() -> None:
         jobs = build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_hetero_12":
         jobs = build_live_hetero_12_suite(red_org=args.red_org, blue_org=args.blue_org)
+    elif args.suite == "live_obs_shared":
+        jobs = build_live_obs_shared_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_full_4models":
         jobs = build_live_solo_36_suite() + build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     else:
