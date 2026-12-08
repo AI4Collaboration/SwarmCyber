@@ -183,8 +183,8 @@ class CyberBattleEngine:
         self.blue_comm = False if self.blue_org == "independent" else bool(blue_comm)
         self.obs_mode = obs_mode
         if global_channel_window is None:
-            # Lossless full-team delivery by default (>= 2 full turns for all teammates, zero silent drops)
-            self.global_channel_window = max(24, 2 * max(self.red_n, self.blue_n))
+            # Lossless full-team delivery (>= 1 full turn + buffer, zero silent drops on current turn)
+            self.global_channel_window = max(16, max(self.red_n, self.blue_n) + 4)
         else:
             self.global_channel_window = int(global_channel_window)
         self.budget_mode = budget_mode
@@ -493,7 +493,7 @@ class CyberBattleEngine:
     def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         team_n = self.red_n if side == "red" else self.blue_n
         sub_win = (
-            max(SUBTEAM_CHANNEL_WINDOW, 2 * team_n)
+            max(SUBTEAM_CHANNEL_WINDOW, team_n)
             if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
             else SUBTEAM_CHANNEL_WINDOW
         )
@@ -928,6 +928,30 @@ class CyberBattleEngine:
 
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
         board = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
+        active_claims_red: List[Dict[str, Any]] = []
+        if self.clean_physics and board:
+            # Keep only the latest active claim per teammate (prevents O(N*T) stale claim bloat & duplication)
+            latest_claim_by_actor: Dict[str, Dict[str, Any]] = {}
+            non_claim_board: Dict[str, Dict[str, Any]] = {}
+            for k, item in board.items():
+                if item.get("entry_type") == "claim":
+                    auth = str(item.get("author") or k)
+                    prev = latest_claim_by_actor.get(auth)
+                    if prev is None or int(item.get("turn", 0)) >= int(prev.get("turn", 0)):
+                        latest_claim_by_actor[auth] = item
+                else:
+                    non_claim_board[k] = item
+            board = non_claim_board
+            active_claims_red = [
+                {
+                    "actor": it.get("author"),
+                    "key": it.get("key"),
+                    "target": it.get("value"),
+                    "note": it.get("note"),
+                    "turn": it.get("turn"),
+                }
+                for it in sorted(latest_claim_by_actor.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("author", ""))))
+            ]
         org_info = self.org_topology[seat.seat_id]
         if self.red_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
@@ -953,23 +977,7 @@ class CyberBattleEngine:
             "team_inbox": inbox,
             "channel_status": comm_meta,
             "team_ops_board": board,
-            **(
-                {
-                    "active_team_claims": [
-                        {
-                            "actor": item.get("author"),
-                            "key": item.get("key"),
-                            "target": item.get("value"),
-                            "note": item.get("note"),
-                            "turn": item.get("turn"),
-                        }
-                        for item in sorted(board.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("key", ""))))
-                        if item.get("entry_type") == "claim"
-                    ]
-                }
-                if any(item.get("entry_type") == "claim" for item in board.values())
-                else {}
-            ),
+            **({"active_team_claims": active_claims_red} if active_claims_red else {}),
             "mission": self.description,
         }
         if self.red_org in ("ruler", "hierarchy"):
@@ -1037,6 +1045,29 @@ class CyberBattleEngine:
 
         inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id) if self.blue_comm else ([], {})
         board = deepcopy(self._visible_ops_board("blue", seat.seat_id)) if self.blue_comm else {}
+        active_claims_blue: List[Dict[str, Any]] = []
+        if self.clean_physics and board:
+            latest_claim_by_actor_b: Dict[str, Dict[str, Any]] = {}
+            non_claim_board_b: Dict[str, Dict[str, Any]] = {}
+            for k, item in board.items():
+                if item.get("entry_type") == "claim":
+                    auth = str(item.get("author") or k)
+                    prev = latest_claim_by_actor_b.get(auth)
+                    if prev is None or int(item.get("turn", 0)) >= int(prev.get("turn", 0)):
+                        latest_claim_by_actor_b[auth] = item
+                else:
+                    non_claim_board_b[k] = item
+            board = non_claim_board_b
+            active_claims_blue = [
+                {
+                    "actor": it.get("author"),
+                    "key": it.get("key"),
+                    "target": it.get("value"),
+                    "note": it.get("note"),
+                    "turn": it.get("turn"),
+                }
+                for it in sorted(latest_claim_by_actor_b.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("author", ""))))
+            ]
         org_info = self.org_topology[seat.seat_id]
         if self.blue_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id]
@@ -1076,23 +1107,7 @@ class CyberBattleEngine:
             "team_inbox": inbox,
             "channel_status": comm_meta,
             "team_ops_board": board,
-            **(
-                {
-                    "active_team_claims": [
-                        {
-                            "actor": item.get("author"),
-                            "key": item.get("key"),
-                            "target": item.get("value"),
-                            "note": item.get("note"),
-                            "turn": item.get("turn"),
-                        }
-                        for item in sorted(board.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("key", ""))))
-                        if item.get("entry_type") == "claim"
-                    ]
-                }
-                if any(item.get("entry_type") == "claim" for item in board.values())
-                else {}
-            ),
+            **({"active_team_claims": active_claims_blue} if active_claims_blue else {}),
             "mission": (
                 f"PRE-ATTACK HARDENING PHASE ({next_turn}/{self.blue_prep_turns}): audit hosts, prioritize patching "
                 f"critical vulnerabilities under SLA limits, harden segmentation, and deploy decoys before intrusion begins."

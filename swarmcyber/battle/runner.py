@@ -276,6 +276,7 @@ def run_battle_match(
     blue_token_budget: Optional[int] = None,
     workers: int = 0,
     max_concurrency: int = 0,
+    seat_pool: Optional[ThreadPoolExecutor] = None,
     client: Optional[LLMClient] = None,
     api_key_file: Optional[str] = None,
     base_url: Optional[str] = None,
@@ -389,7 +390,9 @@ def run_battle_match(
                     to_query.append(seat)
 
             if to_query:
-                with ThreadPoolExecutor(max_workers=pool_workers) as pool:
+                own_pool = seat_pool is None
+                pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
+                try:
                     futs = {}
                     for seat in to_query:
                         mdl = seat_model_map[seat.seat_id]
@@ -422,6 +425,9 @@ def run_battle_match(
                                 "latency_s": 0.0,
                                 "error": str(exc)[:300],
                             }
+                finally:
+                    if own_pool:
+                        pool.shutdown(wait=True)
 
             tmp = out_dir / f"turn-{t:02d}.json.tmp"
             tmp.write_text(json.dumps({"turn": t, "in_prep": in_prep, "seat_outputs": seat_outputs}, indent=2, ensure_ascii=False), encoding="utf-8")

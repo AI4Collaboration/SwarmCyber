@@ -448,12 +448,12 @@ class LLMClient:
         self._gates_lock = threading.Lock()
         # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
         if urllib3 is not None:
-            pool_size = max(64, max_concurrency * 2 if max_concurrency else 128)
+            pool_size = max(96, max_concurrency * 2 if max_concurrency else 160)
             self._http_pool = urllib3.PoolManager(
                 num_pools=16,
                 maxsize=pool_size,
                 retries=False,
-                headers={"Connection": "keep-alive"},
+                headers={"Connection": "keep-alive", "Accept-Encoding": "gzip, deflate"},
             )
         else:
             self._http_pool = None
@@ -480,10 +480,18 @@ class LLMClient:
                 for m, g in sorted(self._model_gates.items())
             }
 
-    def _post_raw(self, body_bytes: bytes, headers: Dict[str, str]) -> Tuple[int, Dict[str, str], str]:
+    def _effective_timeout(self, resolved_model: str) -> float:
+        """Use tight read timeouts on fast models so hung TCP sockets retry in ~2.5m instead of stalling 7m."""
+        ml = resolved_model.lower()
+        if any(k in ml for k in ("kimi", "deepseek", "nemotron")):
+            return min(self.timeout, 160.0)
+        return min(self.timeout, 360.0)
+
+    def _post_raw(self, body_bytes: bytes, headers: Dict[str, str], *, read_timeout: Optional[float] = None) -> Tuple[int, Dict[str, str], str]:
         """Execute HTTP POST via persistent urllib3 keep-alive pool (or stdlib urllib fallback)."""
+        eff_timeout = float(read_timeout if read_timeout is not None else self.timeout)
         if self._http_pool is not None:
-            t_cfg = urllib3.Timeout(connect=25.0, read=self.timeout)
+            t_cfg = urllib3.Timeout(connect=20.0, read=eff_timeout)
             try:
                 resp = self._http_pool.request(
                     "POST",
@@ -502,10 +510,10 @@ class LLMClient:
             return int(resp.status), resp_headers, text
 
         req = urllib.request.Request(self.endpoint, data=body_bytes, headers=headers, method="POST")
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + eff_timeout
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw_response = _read_with_deadline(resp, deadline, self.timeout)
+            with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
+                raw_response = _read_with_deadline(resp, deadline, eff_timeout)
                 resp_headers = dict(resp.headers.items()) if resp.headers else {}
                 return int(getattr(resp, "status", 200)), resp_headers, raw_response
         except urllib.error.HTTPError as exc:
@@ -546,7 +554,8 @@ class LLMClient:
         timeout_attempt = 0
         format_attempt = 0
         max_format_retries = min(2, self.max_retries)
-        max_timeout_retries = min(1, self.max_retries)
+        max_timeout_retries = min(2, self.max_retries)
+        req_timeout = self._effective_timeout(resolved_model)
 
         while True:
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
@@ -592,7 +601,7 @@ class LLMClient:
                 # Acquire per-model gate BEFORE global gate so threads queued on a single
                 # busy model never hold global slots and starve other models!
                 with m_ctx, global_gate:
-                    status_code, resp_headers, raw_response = self._post_raw(body_bytes, headers)
+                    status_code, resp_headers, raw_response = self._post_raw(body_bytes, headers, read_timeout=req_timeout)
             except (TimeoutError, socket.timeout) as exc:
                 if timeout_attempt < max_timeout_retries:
                     self.sleep_fn(_retry_delay(timeout_attempt, None, self.timeout))

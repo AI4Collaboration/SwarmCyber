@@ -669,9 +669,9 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
     def test_lossless_messaging_dms_rooms_and_ops_board_claims_delete(self):
         from swarmcyber.battle.engine import replay_and_verify
 
-        # 16-agent flat swarm gets lossless full-team delivery (default window = 32 >= 2*16, ZERO dropped!)
+        # 16-agent flat swarm gets lossless full-team delivery (default window = 20 = 16 + 4, ZERO dropped on T1!)
         eng = CyberBattleEngine("live_2023_it_exfil", red_n=16, blue_n=4, seed=23, obs_mode="shared")
-        self.assertEqual(eng.global_channel_window, 32)
+        self.assertEqual(eng.global_channel_window, 20)
         t1 = {}
         for i, s in enumerate(eng.red_roster, 1):
             acts = [

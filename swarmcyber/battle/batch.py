@@ -707,11 +707,13 @@ def main() -> None:
     client = LLMClient(
         api_key_file=args.api_key_file,
         base_url=args.base_url,
-        timeout=420.0,
+        timeout=360.0,
         max_retries=5,
         max_concurrency=args.max_concurrency,
         per_model_concurrency=args.per_model_concurrency,
     )
+    # Single shared seat worker pool eliminates spawning & destroying thousands of per-turn thread pools
+    shared_seat_pool = ThreadPoolExecutor(max_workers=max(128, args.max_concurrency * 2 if args.max_concurrency else 160))
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
@@ -746,6 +748,7 @@ def main() -> None:
             red_token_budget=j.get("red_token_budget"),
             blue_token_budget=j.get("blue_token_budget"),
             workers=args.seat_workers,
+            seat_pool=shared_seat_pool,
             client=client,
             resume=True,
             verbose=True,
@@ -789,6 +792,7 @@ def main() -> None:
             )
             summarize_battle_dir(out_dir)
 
+    shared_seat_pool.shutdown(wait=True)
     rows = summarize_battle_dir(out_dir)
     print(f"\nCompleted {done}/{len(jobs)} matches ({len(failed)} failed; {len(rows)} total in {out_dir}) in {time.monotonic() - t0:.1f}s.")
     if failed:
