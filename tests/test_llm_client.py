@@ -86,9 +86,9 @@ class TestLLMClientHelpers(unittest.TestCase):
         gate._last_decrease_ts -= 20.0
         gate.on_rate_limit()
         self.assertEqual(gate.cur_limit, 7)
-        for _ in range(12):
+        for _ in range(6):
             gate.on_success()
-        self.assertEqual(gate.cur_limit, 8)
+        self.assertEqual(gate.cur_limit, 9)
 
 
 if __name__ == "__main__":

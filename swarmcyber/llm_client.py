@@ -369,9 +369,10 @@ class _AdaptiveModelGate:
     other models while keeping steady high throughput.
     """
 
-    def __init__(self, max_limit: int, *, min_limit: int = 1) -> None:
+    def __init__(self, max_limit: int, *, min_limit: Optional[int] = None) -> None:
         self.max_limit = max(1, int(max_limit))
-        self.min_limit = min(self.max_limit, max(1, int(min_limit)))
+        default_min = min(self.max_limit, max(6, self.max_limit // 8))
+        self.min_limit = min(self.max_limit, max(1, int(min_limit))) if min_limit is not None else default_min
         self.cur_limit = self.max_limit
         self._in_flight = 0
         self._ok_streak = 0
@@ -398,8 +399,8 @@ class _AdaptiveModelGate:
         with self._cond:
             self.ok += 1
             self._ok_streak += 1
-            if self._ok_streak >= 12 and self.cur_limit < self.max_limit:
-                step = max(1, min(8, self.max_limit // 32))
+            if self._ok_streak >= 6 and self.cur_limit < self.max_limit:
+                step = max(2, min(8, self.max_limit // 16))
                 self.cur_limit = min(self.max_limit, self.cur_limit + step)
                 self._ok_streak = 0
                 self._cond.notify_all()
@@ -408,23 +409,12 @@ class _AdaptiveModelGate:
         with self._cond:
             self.retries_429 += 1
             self._ok_streak = 0
-            # Debounce multiplicative decrease to at most once per 15s so a single burst
-            # of concurrent 429s never collapses cur_limit from 256 -> 1 in 50ms!
+            # Debounce multiplicative decrease to at most once per 15s and floor at min_limit (>=6)
+            # so a shared-org TPM spike never pins a model to 1 serial thread!
             now = time.monotonic()
             if now - self._last_decrease_ts >= 15.0:
                 self._last_decrease_ts = now
                 new_lim = max(self.min_limit, int(self.cur_limit * 0.7))
-                if new_lim < self.cur_limit:
-                    self.cur_limit = new_lim
-
-    def on_low_remaining(self) -> None:
-        """Proactively trim concurrency slightly before hitting HTTP 429 when TPM bucket is >95% full."""
-        with self._cond:
-            now = time.monotonic()
-            if now - self._last_decrease_ts >= 10.0:
-                self._last_decrease_ts = now
-                self._ok_streak = 0
-                new_lim = max(self.min_limit, int(self.cur_limit * 0.85))
                 if new_lim < self.cur_limit:
                     self.cur_limit = new_lim
 
@@ -708,21 +698,7 @@ class LLMClient:
                 raise err_cls(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
 
             if model_gate is not None:
-                # Proactively smooth concurrency using OpenRouter's live X-Ratelimit-Remaining-Tokens header
-                hdr_ci = {k.lower(): v for k, v in resp_headers.items()}
-                rem_toks = hdr_ci.get("x-ratelimit-remaining-tokens")
-                lim_toks = hdr_ci.get("x-ratelimit-limit-tokens")
-                low_bucket = False
-                if rem_toks and lim_toks:
-                    try:
-                        if float(lim_toks) > 0 and (float(rem_toks) / float(lim_toks)) < 0.08:
-                            low_bucket = True
-                    except ValueError:
-                        pass
-                if low_bucket:
-                    model_gate.on_low_remaining()
-                else:
-                    model_gate.on_success()
+                model_gate.on_success()
 
             choices = data.get("choices") if isinstance(data, dict) else None
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
