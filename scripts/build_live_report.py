@@ -163,12 +163,12 @@ def build_report(root: Path) -> str:
         ("2B_swarmB_flat", "blue", "blue_score", "Heterogeneous vs Homogeneous Swarm Defense (`B=16 flat` paired scenarios)"),
     ]:
         tmatches = tracks[tkey]
-        hetero_ms = [m for m in tmatches if "__hetero4_" in m["match_id"]]
+        hetero_ms = [m for m in tmatches if "hetero4" in m["match_id"]]
         if not hetero_ms:
             continue
         homo_by_sc: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for m in tmatches:
-            if "__hetero4_" not in m["match_id"]:
+            if "hetero4" not in m["match_id"]:
                 homo_by_sc[m["scenario_id"]].append(m)
         paired_h, paired_mean, paired_best = [], [], []
         dup_h, dup_homo = [], []

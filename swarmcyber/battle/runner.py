@@ -353,8 +353,16 @@ def run_battle_match(
             try:
                 saved_turn = json.loads(turn_ckpt.read_text(encoding="utf-8"))
                 cand_outputs = saved_turn["seat_outputs"]
-                # Auto-heal any prior turn that suffered a transient HTTP 429 / API error fallback
-                if any(isinstance(so, dict) and so.get("error") for so in cand_outputs.values()):
+                # Auto-heal only transient HTTP/network API errors (not intrinsic model JSON/length failures)
+                def _is_transient_api_err(so: Any) -> bool:
+                    if not isinstance(so, dict) or not so.get("error"):
+                        return False
+                    err_s = str(so.get("error", ""))
+                    if "Response did not contain a valid JSON object" in err_s:
+                        return False
+                    return True
+
+                if any(_is_transient_api_err(so) for so in cand_outputs.values()):
                     seat_outputs = None
                     repaired_from_turn = True
                 else:
