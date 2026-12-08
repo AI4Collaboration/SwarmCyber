@@ -470,7 +470,7 @@ class LLMClient:
                     if exc.code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
                         negotiation_attempts += 1
                         continue
-                max_allowed = (self.max_retries + 2) if exc.code == 429 else self.max_retries
+                max_allowed = (self.max_retries + 5) if exc.code == 429 else self.max_retries
                 if exc.code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
                     reset_hdr = (
