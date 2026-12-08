@@ -272,7 +272,7 @@ def build_fig7_live_rankings(matches: Dict[str, Dict[str, Any]], out_dir: Path) 
 def build_fig8_symmetry_diversity(matches: Dict[str, Dict[str, Any]], out_dir: Path) -> None:
     setup_style()
     fig = plt.figure(figsize=(15.4, 5.9))
-    gs = fig.add_gridspec(1, 3, width_ratios=[1.05, 1.32, 1.15], left=0.048, right=0.982, top=0.80, bottom=0.175, wspace=0.42)
+    gs = fig.add_gridspec(1, 3, width_ratios=[1.05, 1.32, 1.15], left=0.048, right=0.982, top=0.80, bottom=0.175, wspace=0.48)
     axA = fig.add_subplot(gs[0, 0])
     axB = fig.add_subplot(gs[0, 1])
     axC = fig.add_subplot(gs[0, 2])
@@ -297,12 +297,12 @@ def build_fig8_symmetry_diversity(matches: Dict[str, Dict[str, Any]], out_dir: P
     t2b_all = [m for m in m_list if m["match_id"].startswith("live_2B_swarmB__")]
 
     cells = [
-        ("Red Homo · sharded", [m for m in t1b_all if m["scenario_id"] in sc_1B and ("__kimi_R16" in m["match_id"] or "__ds_R16" in m["match_id"])], "red", RED, 0.50),
-        ("Red Homo · shared", [m for m in obsS_1B if "hetero4" not in m["match_id"]], "red", RED, 0.95),
+        ("Red Homo (Kimi+DS) · sharded", [m for m in t1b_all if m["scenario_id"] in sc_1B and ("__kimi_R16" in m["match_id"] or "__ds_R16" in m["match_id"])], "red", RED, 0.50),
+        ("Red Homo (Kimi+DS) · shared", [m for m in obsS_1B if "hetero4" not in m["match_id"]], "red", RED, 0.95),
         ("Red Hetero-4 · sharded", [m for m in t1b_all if m["scenario_id"] in sc_1B and "hetero4" in m["match_id"]], "red", TEAL, 0.55),
         ("Red Hetero-4 · shared", [m for m in obsS_1B if "hetero4" in m["match_id"]], "red", TEAL, 0.96),
-        ("Blue Homo · sharded", [m for m in t2b_all if m["scenario_id"] in sc_2B and "_vs_kimi_B16" in m["match_id"]], "blue", BLUE, 0.50),
-        ("Blue Homo · shared", [m for m in obsS_2B if "hetero4" not in m["match_id"]], "blue", BLUE, 0.95),
+        ("Blue Homo (Nemo) · sharded", [m for m in t2b_all if m["scenario_id"] in sc_2B and "_vs_nemo_B16" in m["match_id"]], "blue", BLUE, 0.50),
+        ("Blue Homo (Nemo) · shared", [m for m in obsS_2B if "hetero4" not in m["match_id"]], "blue", BLUE, 0.95),
         ("Blue Hetero-4 · sharded", [m for m in t2b_all if m["scenario_id"] in sc_2B and "hetero4" in m["match_id"]], "blue", AMBER, 0.58),
         ("Blue Hetero-4 · shared", [m for m in obsS_2B if "hetero4" in m["match_id"]], "blue", AMBER, 0.96),
     ]
@@ -326,7 +326,7 @@ def build_fig8_symmetry_diversity(matches: Dict[str, Dict[str, Any]], out_dir: P
 
     # --- Panel A: Red & Blue 2x2 Score (Paired sharded vs shared) ---
     axA.set_title("A · Performance Under Symmetry (2023–2026)", fontsize=10.0, fontweight="bold", color=INK, loc="left", pad=10)
-    groups = ["Red\nHomo", "Red\nHetero-4", "Blue\nHomo", "Blue\nHetero-4"]
+    groups = ["Red Homo\n(Kimi+DS)", "Red\nHetero-4", "Blue Homo\n(Nemo)", "Blue\nHetero-4"]
     sharded_s = [stats_cells[0]["score"], stats_cells[2]["score"], stats_cells[4]["score"], stats_cells[6]["score"]]
     shared_s = [stats_cells[1]["score"], stats_cells[3]["score"], stats_cells[5]["score"], stats_cells[7]["score"]]
     x = np.arange(len(groups))
@@ -421,8 +421,8 @@ def build_fig8_symmetry_diversity(matches: Dict[str, Dict[str, Any]], out_dir: P
 
     fig.text(
         0.035, 0.016,
-        "Even with 100% lossless messaging, Homogeneous swarms collapse under identical (shared) inputs (0/12 significant specialization; Red −8.9, Blue −6.2).\n"
-        "Balanced Hetero-4 swarms break symmetry via model diversity alone (Red shared 61.9, +27.3 over Homo shared; Cross-Model MI z=+14.4).",
+        "Under identical (shared) inputs, Homogeneous specialization collapses completely (0/12 significant; Red −8.9, Blue Nemo z: +23.7→−2.6, dups +85%).\n"
+        "Balanced Hetero-4 breaks symmetry via model diversity alone (Red shared 61.9, +27.3 over Homo shared; non-wait stratified Model→Act p<0.01 in 4/4).",
         fontsize=8.2, color=INK_MUTED, ha="left", va="bottom", linespacing=1.35,
     )
     save_fig(fig, out_dir / "fig8_symmetry_diversity")
