@@ -368,12 +368,19 @@ LIVE_OSS4_MODELS = [
 #   - Every model holds exactly 4 seats (4 x 4 = 16)
 #   - Every model covers all 4 sharded sensor/vantage layers (WAF, EDR, IAM, NetFlow) exactly once
 #   - Every model has identical mean seat execution rank (8.5) — zero turn-order bias!
-LIVE_HETERO4_MIX = (
-    "kimi,deepseek,glm,nemotron,"
-    "deepseek,glm,nemotron,kimi,"
-    "glm,nemotron,kimi,deepseek,"
-    "nemotron,kimi,deepseek,glm"
-)
+LIVE_HETERO4_BASE = ("kimi", "deepseek", "glm", "nemotron")
+
+
+def make_hetero4_latin_mix(shift: int = 0) -> str:
+    """Return a 4x4 Latin-square 16-seat model mix rotated by `shift` so `red_01` rotates across all 4 models."""
+    order = LIVE_HETERO4_BASE[shift % 4 :] + LIVE_HETERO4_BASE[: shift % 4]
+    seats: List[str] = []
+    for block in range(4):
+        seats.extend(order[block:] + order[:block])
+    return ",".join(seats)
+
+
+LIVE_HETERO4_MIX = make_hetero4_latin_mix(0)
 
 
 def build_live_smoke_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
@@ -487,15 +494,16 @@ def build_live_hetero_12_suite(*, red_org: str = "flat", blue_org: str = "flat")
     org_suffix_r = "" if red_org == "flat" else f"_{red_org}"
     org_suffix_b = "" if blue_org == "flat" else f"_{blue_org}"
     jobs: List[Dict[str, Any]] = []
-    for yr, dom, trow, seed in rep12:
+    for idx, (yr, dom, trow, seed) in enumerate(rep12):
         sid = f"live_{yr}_{dom}_{trow}"
         tag = f"{yr}_{dom}_{trow}"
+        mix_str = make_hetero4_latin_mix(shift=idx)
         jobs.append(
             dict(
                 match_id=f"live_1B_swarmR__{tag}__hetero4_R16{org_suffix_r}_vs_kimi1",
                 scenario_id=sid,
                 red_model="kimi",
-                red_mix=LIVE_HETERO4_MIX,
+                red_mix=mix_str,
                 blue_model="kimi",
                 red_n=16,
                 blue_n=1,
@@ -510,7 +518,7 @@ def build_live_hetero_12_suite(*, red_org: str = "flat", blue_org: str = "flat")
                 scenario_id=sid,
                 red_model="kimi",
                 blue_model="kimi",
-                blue_mix=LIVE_HETERO4_MIX,
+                blue_mix=mix_str,
                 red_n=16,
                 blue_n=16,
                 red_org=red_org,
