@@ -143,22 +143,61 @@ def _update_caps(endpoint: str, model: str, **updates: Any) -> None:
         entry.update(updates)
 
 
-def _retry_delay(attempt: int, retry_after: Optional[str], timeout: float) -> float:
+def _parse_reset_duration(raw: Optional[str]) -> Optional[float]:
+    if not raw:
+        return None
+    s = str(raw).strip().lower()
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    total = 0.0
+    matched = False
+    for val_s, unit in re.findall(r"(\d+(?:\.\d+)?)(ms|s|m|h)", s):
+        matched = True
+        val = float(val_s)
+        if unit == "ms":
+            total += val / 1000.0
+        elif unit == "s":
+            total += val
+        elif unit == "m":
+            total += val * 60.0
+        elif unit == "h":
+            total += val * 3600.0
+    return total if matched else None
+
+
+def _retry_delay(
+    attempt: int,
+    retry_after: Optional[str],
+    timeout: float,
+    reset_header: Optional[str] = None,
+) -> float:
+    sec: Optional[float] = None
     if retry_after:
         try:
-            sec = float(retry_after)
-            if sec >= 0:
-                return min(sec, float(timeout), 90.0) + random.uniform(1.0, 6.0)
+            v = float(retry_after)
+            if v >= 0:
+                sec = v
         except ValueError:
             try:
                 dt = email.utils.parsedate_to_datetime(retry_after)
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
-                sec = (dt - datetime.now(timezone.utc)).total_seconds()
-                if sec >= 0:
-                    return min(sec, float(timeout), 90.0) + random.uniform(1.0, 6.0)
+                v = (dt - datetime.now(timezone.utc)).total_seconds()
+                if v >= 0:
+                    sec = v
             except (TypeError, ValueError):
                 pass
+    reset_sec = _parse_reset_duration(reset_header)
+    # When OpenRouter sends Retry-After: 1 on a 10M TPM exhaustion while X-Ratelimit-Reset-Tokens is 60s,
+    # honor a smoothed fraction/bound of the token-bucket reset instead of hammering every second.
+    if reset_sec is not None and reset_sec > (sec or 0.0):
+        sec = min(reset_sec, 65.0)
+    if sec is not None and sec >= 0:
+        return min(sec, float(timeout), 90.0) + random.uniform(1.0, 6.0)
     return min(45.0, (1.8 ** attempt) + random.uniform(0.5, 2.5))
 
 
@@ -347,6 +386,7 @@ class LLMClient:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = 4096,
         reasoning_effort: Optional[str] = None,
+        reasoning_max_tokens: Optional[int] = None,
         require_json_key: Optional[str] = None,
         actor: str = "agent",
     ) -> Dict[str, Any]:
@@ -392,6 +432,9 @@ class LLMClient:
                     payload["reasoning"] = {"effort": reasoning_effort}
                 else:
                     payload["reasoning_effort"] = reasoning_effort
+            elif reasoning_max_tokens and int(reasoning_max_tokens) > 0 and not caps.get("no_reasoning_effort"):
+                if "openrouter.ai" in self.endpoint:
+                    payload["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
             if max_tokens is not None:
                 eff_max = int(max_tokens)
                 key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
@@ -428,7 +471,12 @@ class LLMClient:
                 max_allowed = (self.max_retries + 2) if exc.code == 429 else self.max_retries
                 if exc.code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
-                    delay = _retry_delay(transient_attempt, retry_after, self.timeout)
+                    reset_hdr = (
+                        exc.headers.get("X-Ratelimit-Reset-Tokens") or exc.headers.get("X-Ratelimit-Reset-Requests")
+                        if exc.headers
+                        else None
+                    )
+                    delay = _retry_delay(transient_attempt, retry_after, self.timeout, reset_header=reset_hdr)
                     if exc.code == 429:
                         _record_cooldown(self.endpoint, resolved_model, delay)
                     self.sleep_fn(delay)

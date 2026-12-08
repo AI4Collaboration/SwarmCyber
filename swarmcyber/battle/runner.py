@@ -219,6 +219,7 @@ def _query_seat(
         temperature=temperature,
         max_tokens=max_tokens,
         reasoning_effort=reasoning_effort,
+        reasoning_max_tokens=6144 if reasoning_effort == "default" else None,
         require_json_key="actions",
         actor=seat_id,
     )

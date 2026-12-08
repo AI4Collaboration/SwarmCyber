@@ -6,6 +6,8 @@ import unittest
 
 from swarmcyber.llm_client import (
     _is_fatal_err,
+    _parse_reset_duration,
+    _retry_delay,
     _sanitize,
     add_usage,
     chat_completions_url,
@@ -62,6 +64,14 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(_is_fatal_err("Error: model_not_found"))
         self.assertTrue(_is_fatal_err("insufficient_credits on account"))
         self.assertFalse(_is_fatal_err("unsupported parameter: reasoning_effort"))
+
+    def test_ratelimit_reset_parsing(self):
+        self.assertAlmostEqual(_parse_reset_duration("1m1s"), 61.0)
+        self.assertAlmostEqual(_parse_reset_duration("500ms"), 0.5)
+        self.assertIsNone(_parse_reset_duration("invalid"))
+        delay = _retry_delay(0, retry_after="1", timeout=420.0, reset_header="1m1s")
+        self.assertGreaterEqual(delay, 61.0)
+        self.assertLessEqual(delay, 72.0)
 
 
 if __name__ == "__main__":

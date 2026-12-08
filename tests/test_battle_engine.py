@@ -617,6 +617,24 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertIn("priv_esc_available", view)
         self.assertIs(view["priv_esc_available"], False)
 
+        # 4) Grounded ops_board vuln handoff via note (positive) + anti-hallucination (negative)
+        eng_v = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=False)
+        target_hid = "fw-panos-01"
+        vid = eng_v.hosts[target_hid]["vulns"][0]["vuln_id"]
+        # Before anyone scans, writing vid to ops_board must NOT unlock it (no hallucination/oracle leak)
+        eng_v.step_turn(
+            {
+                "red_01": [
+                    {"type": "wait_observe"},
+                    {"type": "update_ops_board", "entry_type": "note", "key": "guess", "value": target_hid, "note": f"try {vid}"},
+                ]
+            }
+        )
+        self.assertNotIn((target_hid, vid), eng_v._red_shared_known_vulns("red_02"))
+        # Once red_01 actually discovers vid via active recon, red_02 receives it via the ops_board note
+        eng_v.step_turn({"red_01": [{"type": "recon_scan", "target_host": target_hid, "pivot_host": "internet", "mode": "active"}]})
+        self.assertIn((target_hid, vid), eng_v._red_shared_known_vulns("red_02"))
+
         # Replay verification with clean_physics=True
         turns = [
             {"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]},

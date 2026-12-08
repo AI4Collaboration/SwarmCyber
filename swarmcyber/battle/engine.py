@@ -494,9 +494,17 @@ class CyberBattleEngine:
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
         known = set(self.red_discovered_hosts[seat_id])
         if self.red_comm:
-            for item in self._visible_ops_board("red", seat_id).values():
-                if item.get("entry_type") == "host" and item.get("value") in self.hosts:
-                    known.add(item["value"])
+            if self.clean_physics:
+                team_hosts = {hid for s in self.red_discovered_hosts.values() for hid in s}
+                for item in self._visible_ops_board("red", seat_id).values():
+                    txt = f"{item.get('value', '')} {item.get('note', '')}"
+                    for hid in team_hosts:
+                        if hid in txt:
+                            known.add(hid)
+            else:
+                for item in self._visible_ops_board("red", seat_id).values():
+                    if item.get("entry_type") == "host" and item.get("value") in self.hosts:
+                        known.add(item["value"])
             visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
@@ -508,12 +516,20 @@ class CyberBattleEngine:
     def _red_shared_known_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
         known = set(self.red_discovered_vulns[seat_id])
         if self.red_comm:
-            for item in self._visible_ops_board("red", seat_id).values():
-                if item.get("entry_type") == "vuln":
-                    val = str(item.get("value", ""))
-                    if ":" in val:
-                        h, v = val.split(":", 1)
-                        known.add((h.strip(), v.strip()))
+            if self.clean_physics:
+                team_vulns = {pair for s in self.red_discovered_vulns.values() for pair in s}
+                for item in self._visible_ops_board("red", seat_id).values():
+                    txt = f"{item.get('value', '')} {item.get('note', '')}"
+                    for hid, vid in team_vulns:
+                        if vid in txt:
+                            known.add((hid, vid))
+            else:
+                for item in self._visible_ops_board("red", seat_id).values():
+                    if item.get("entry_type") == "vuln":
+                        val = str(item.get("value", ""))
+                        if ":" in val:
+                            h, v = val.split(":", 1)
+                            known.add((h.strip(), v.strip()))
             visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
@@ -526,11 +542,23 @@ class CyberBattleEngine:
     def _red_available_creds(self, seat_id: str) -> Set[str]:
         creds = set(self.red_held_creds[seat_id])
         if self.red_comm:
-            for item in self._visible_ops_board("red", seat_id).values():
-                if item.get("entry_type") == "credential":
-                    cid = str(item.get("value", "")).strip()
-                    if cid in self.credentials:
-                        creds.add(cid)
+            if self.clean_physics:
+                proven_creds = {
+                    cid
+                    for cid in self.credentials
+                    if cid in self.red_cred_provenance or self.credentials[cid].get("is_honeytoken")
+                }
+                for item in self._visible_ops_board("red", seat_id).values():
+                    txt = f"{item.get('value', '')} {item.get('note', '')}"
+                    for cid in proven_creds:
+                        if cid in txt:
+                            creds.add(cid)
+            else:
+                for item in self._visible_ops_board("red", seat_id).values():
+                    if item.get("entry_type") == "credential":
+                        cid = str(item.get("value", "")).strip()
+                        if cid in self.credentials:
+                            creds.add(cid)
             visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
@@ -586,12 +614,22 @@ class CyberBattleEngine:
     def _blue_available_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
         known = set(self.blue_known_vulns[seat_id]) | set(self.blue_alert_revealed_vulns)
         if self.blue_comm:
-            for item in self._visible_ops_board("blue", seat_id).values():
-                if item.get("entry_type") in ("vuln", "ioc"):
-                    val = str(item.get("value", ""))
-                    if ":" in val:
-                        h, v = val.split(":", 1)
-                        known.add((h.strip(), v.strip()))
+            if self.clean_physics:
+                team_vulns = set(self.blue_alert_revealed_vulns) | {
+                    pair for s in self.blue_known_vulns.values() for pair in s
+                }
+                for item in self._visible_ops_board("blue", seat_id).values():
+                    txt = f"{item.get('value', '')} {item.get('note', '')}"
+                    for hid, vid in team_vulns:
+                        if vid in txt:
+                            known.add((hid, vid))
+            else:
+                for item in self._visible_ops_board("blue", seat_id).values():
+                    if item.get("entry_type") in ("vuln", "ioc"):
+                        val = str(item.get("value", ""))
+                        if ":" in val:
+                            h, v = val.split(":", 1)
+                            known.add((h.strip(), v.strip()))
             visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
