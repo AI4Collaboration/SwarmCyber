@@ -78,14 +78,17 @@ class TestLLMClientHelpers(unittest.TestCase):
         gate = _AdaptiveModelGate(16, min_limit=3)
         self.assertEqual(gate.cur_limit, 16)
         gate.on_rate_limit()
-        self.assertEqual(gate.cur_limit, 8)
+        self.assertEqual(gate.cur_limit, 11)
+        # Immediate second 429 in the same 15s burst is debounced (prevents collapse to 1)
         gate.on_rate_limit()
-        self.assertEqual(gate.cur_limit, 4)
+        self.assertEqual(gate.cur_limit, 11)
+        # After 15s epoch passes, another 429 decreases again
+        gate._last_decrease_ts -= 20.0
         gate.on_rate_limit()
-        self.assertEqual(gate.cur_limit, 3)
+        self.assertEqual(gate.cur_limit, 7)
         for _ in range(12):
             gate.on_success()
-        self.assertEqual(gate.cur_limit, 4)
+        self.assertEqual(gate.cur_limit, 8)
 
 
 if __name__ == "__main__":

@@ -375,6 +375,7 @@ class _AdaptiveModelGate:
         self.cur_limit = self.max_limit
         self._in_flight = 0
         self._ok_streak = 0
+        self._last_decrease_ts = 0.0
         self._cond = threading.Condition()
         self.calls = 0
         self.ok = 0
@@ -398,7 +399,8 @@ class _AdaptiveModelGate:
             self.ok += 1
             self._ok_streak += 1
             if self._ok_streak >= 12 and self.cur_limit < self.max_limit:
-                self.cur_limit += 1
+                step = max(1, min(8, self.max_limit // 32))
+                self.cur_limit = min(self.max_limit, self.cur_limit + step)
                 self._ok_streak = 0
                 self._cond.notify_all()
 
@@ -406,9 +408,14 @@ class _AdaptiveModelGate:
         with self._cond:
             self.retries_429 += 1
             self._ok_streak = 0
-            new_lim = max(self.min_limit, self.cur_limit // 2)
-            if new_lim < self.cur_limit:
-                self.cur_limit = new_lim
+            # Debounce multiplicative decrease to at most once per 15s so a single burst
+            # of concurrent 429s never collapses cur_limit from 256 -> 1 in 50ms!
+            now = time.monotonic()
+            if now - self._last_decrease_ts >= 15.0:
+                self._last_decrease_ts = now
+                new_lim = max(self.min_limit, int(self.cur_limit * 0.7))
+                if new_lim < self.cur_limit:
+                    self.cur_limit = new_lim
 
     def on_error(self) -> None:
         with self._cond:
@@ -448,7 +455,7 @@ class LLMClient:
         self._gates_lock = threading.Lock()
         # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
         if urllib3 is not None:
-            pool_size = max(128, max_concurrency + 64 if max_concurrency else 384)
+            pool_size = max(256, max_concurrency + 64 if max_concurrency else max(512, self._per_model_max * 4))
             self._http_pool = urllib3.PoolManager(
                 num_pools=16,
                 maxsize=pool_size,

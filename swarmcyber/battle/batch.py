@@ -750,7 +750,11 @@ def main() -> None:
         per_model_concurrency=args.per_model_concurrency,
     )
     # Single shared seat worker pool eliminates spawning & destroying thousands of per-turn thread pools
-    shared_seat_pool = ThreadPoolExecutor(max_workers=max(256, args.max_concurrency * 2 if args.max_concurrency else 512))
+    seat_pool_workers = max(
+        512,
+        args.max_concurrency * 2 if args.max_concurrency else max(1024, args.per_model_concurrency * 4),
+    )
+    shared_seat_pool = ThreadPoolExecutor(max_workers=seat_pool_workers)
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
@@ -827,7 +831,8 @@ def main() -> None:
                 f"Ver={res['replay_verification']['verified']} | ETA~{eta_min:.0f}m | {gate_str}",
                 flush=True,
             )
-            summarize_battle_dir(out_dir)
+            if done % 10 == 0 or done == len(jobs):
+                summarize_battle_dir(out_dir)
 
     shared_seat_pool.shutdown(wait=True)
     rows = summarize_battle_dir(out_dir)
