@@ -344,17 +344,24 @@ def run_battle_match(
     turn_logs: List[Dict[str, Any]] = []
     t_match0 = time.monotonic()
 
+    repaired_from_turn = False
     for t in range(1, max_turns + 1):
         turn_ckpt = out_dir / f"turn-{t:02d}.json"
         in_prep = t <= blue_prep_turns
 
-        if resume and turn_ckpt.exists():
+        if resume and not repaired_from_turn and turn_ckpt.exists():
             try:
                 saved_turn = json.loads(turn_ckpt.read_text(encoding="utf-8"))
-                seat_outputs = saved_turn["seat_outputs"]
+                cand_outputs = saved_turn["seat_outputs"]
+                # Auto-heal any prior turn that suffered a transient HTTP 429 / API error fallback
+                if any(isinstance(so, dict) and so.get("error") for so in cand_outputs.values()):
+                    seat_outputs = None
+                    repaired_from_turn = True
+                else:
+                    seat_outputs = cand_outputs
             except (ValueError, KeyError):
-                saved_turn = None
                 seat_outputs = None
+                repaired_from_turn = True
         else:
             seat_outputs = None
 

@@ -369,7 +369,7 @@ class _AdaptiveModelGate:
     other models while keeping steady high throughput.
     """
 
-    def __init__(self, max_limit: int, *, min_limit: int = 3) -> None:
+    def __init__(self, max_limit: int, *, min_limit: int = 1) -> None:
         self.max_limit = max(1, int(max_limit))
         self.min_limit = min(self.max_limit, max(1, int(min_limit)))
         self.cur_limit = self.max_limit
@@ -634,7 +634,7 @@ class LLMClient:
                         continue
                 if status_code == 429 and model_gate is not None:
                     model_gate.on_rate_limit()
-                max_allowed = (self.max_retries + 8) if status_code == 429 else self.max_retries
+                max_allowed = max(36, self.max_retries + 30) if status_code == 429 else self.max_retries
                 if status_code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
                     hdr_ci = {k.lower(): v for k, v in resp_headers.items()}
                     retry_after = hdr_ci.get("retry-after")
@@ -676,7 +676,7 @@ class LLMClient:
                 )
                 if is_429 and model_gate is not None:
                     model_gate.on_rate_limit()
-                max_allowed_body = (self.max_retries + 8) if is_429 else self.max_retries
+                max_allowed_body = max(36, self.max_retries + 30) if is_429 else self.max_retries
                 if retriable and transient_attempt < max_allowed_body:
                     delay = _retry_delay(transient_attempt, None, self.timeout)
                     if is_429:
