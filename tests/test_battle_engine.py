@@ -635,6 +635,24 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         eng_v.step_turn({"red_01": [{"type": "recon_scan", "target_host": target_hid, "pivot_host": "internet", "mode": "active"}]})
         self.assertIn((target_hid, vid), eng_v._red_shared_known_vulns("red_02"))
 
+        # 5) 4x4 Latin-square heterogeneous mix guarantees exact balance across counts, sensor layers, and execution rank
+        from swarmcyber.battle.batch import LIVE_HETERO4_MIX, build_live_hetero_12_suite
+        from swarmcyber.battle.roles import build_roster, parse_model_mix
+
+        mix_models = parse_model_mix(LIVE_HETERO4_MIX, 16, "kimi")
+        roster = build_roster("blue", 16, ["z1", "z2"], obs_mode="sharded")
+        by_mdl_layers = {}
+        by_mdl_ranks = {}
+        for seat, mdl in zip(roster, mix_models):
+            by_mdl_layers.setdefault(mdl, set()).add(seat.sensor_layer)
+            by_mdl_ranks.setdefault(mdl, []).append(seat.index)
+        self.assertEqual(set(by_mdl_layers.keys()), {"kimi", "deepseek", "glm", "nemotron"})
+        for mdl in ("kimi", "deepseek", "glm", "nemotron"):
+            self.assertEqual(len(by_mdl_ranks[mdl]), 4)
+            self.assertEqual(by_mdl_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
+            self.assertAlmostEqual(sum(by_mdl_ranks[mdl]) / 4.0, 8.5)
+        self.assertEqual(len(build_live_hetero_12_suite()), 24)
+
         # Replay verification with clean_physics=True
         turns = [
             {"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]},

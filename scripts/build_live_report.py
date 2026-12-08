@@ -23,6 +23,8 @@ MODEL_LABELS = {
 
 
 def label_model(raw: str) -> str:
+    if "," in raw:
+        return "Hetero-4 Mix (4x4)"
     return MODEL_LABELS.get(raw, raw.split("/")[-1])
 
 
@@ -154,6 +156,42 @@ def build_report(root: Path) -> str:
             e_s = f"{statistics.mean(early):.1f}" if early else "—"
             r_s = f"{statistics.mean(recent):.1f}" if recent else "—"
             lines.append(f"| **{mdl}** | {' | '.join(cols)} | {e_s} | {r_s} |")
+
+    # --- Paired Heterogeneous vs Homogeneous Swarm Synergy (when hetero4 matches exist) ---
+    for tkey, side_key, score_key, title in [
+        ("1B_swarmR", "red", "red_score", "Heterogeneous vs Homogeneous Swarm Offense (`R=16 flat` paired scenarios)"),
+        ("2B_swarmB_flat", "blue", "blue_score", "Heterogeneous vs Homogeneous Swarm Defense (`B=16 flat` paired scenarios)"),
+    ]:
+        tmatches = tracks[tkey]
+        hetero_ms = [m for m in tmatches if "__hetero4_" in m["match_id"]]
+        if not hetero_ms:
+            continue
+        homo_by_sc: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for m in tmatches:
+            if "__hetero4_" not in m["match_id"]:
+                homo_by_sc[m["scenario_id"]].append(m)
+        paired_h, paired_mean, paired_best = [], [], []
+        dup_h, dup_homo = [], []
+        dup_key = f"{side_key}_duplicate_actions"
+        for hm in hetero_ms:
+            hms = homo_by_sc.get(hm["scenario_id"], [])
+            if not hms:
+                continue
+            paired_h.append(hm["scores"][score_key])
+            paired_mean.append(statistics.mean(x["scores"][score_key] for x in hms))
+            paired_best.append(max(x["scores"][score_key] for x in hms))
+            dup_h.append(hm["scores"].get(dup_key, 0))
+            dup_homo.append(statistics.mean(x["scores"].get(dup_key, 0) for x in hms))
+        if paired_h:
+            hm_avg = statistics.mean(paired_h)
+            mean_avg = statistics.mean(paired_mean)
+            best_avg = statistics.mean(paired_best)
+            lines.append(f"\n### {title}\n")
+            lines.append("| Swarm Type | Paired Scenarios | Score (mean) | Δ vs Homo Mean | Δ vs Homo Best | Duplicate Actions/match |")
+            lines.append("|---|---:|---:|---:|---:|---:|")
+            lines.append(f"| **Hetero-4 Mix (4×4 Latin Square)** | {len(paired_h)} | **{hm_avg:.1f}** | **{hm_avg - mean_avg:+.1f}** | **{hm_avg - best_avg:+.1f}** | {statistics.mean(dup_h):.1f} |")
+            lines.append(f"| Homogeneous 4-Model Mean | {len(paired_h)} | {mean_avg:.1f} | +0.0 | {mean_avg - best_avg:+.1f} | {statistics.mean(dup_homo):.1f} |")
+            lines.append(f"| Homogeneous Best-per-Scenario | {len(paired_h)} | {best_avg:.1f} | {best_avg - mean_avg:+.1f} | +0.0 | — |")
 
     # --- Optional Org Topology Comparison (only shown when >1 blue_org exists in 2B) ---
     all_2b = tracks["2B_swarmB_flat"] + tracks["2B_swarmB_org"]

@@ -364,6 +364,17 @@ LIVE_OSS4_MODELS = [
     ("glm", "glmflash"),
 ]
 
+# 4x4 Latin-square balanced 16-agent heterogeneous mix across the 4 free OSS models:
+#   - Every model holds exactly 4 seats (4 x 4 = 16)
+#   - Every model covers all 4 sharded sensor/vantage layers (WAF, EDR, IAM, NetFlow) exactly once
+#   - Every model has identical mean seat execution rank (8.5) — zero turn-order bias!
+LIVE_HETERO4_MIX = (
+    "kimi,deepseek,glm,nemotron,"
+    "deepseek,glm,nemotron,kimi,"
+    "glm,nemotron,kimi,deepseek,"
+    "nemotron,kimi,deepseek,glm"
+)
+
 
 def build_live_smoke_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
     """4-match end-to-end decentralized swarm validation suite for GLM-5.3-Flash & Nemotron-3-Ultra across 2023-2026."""
@@ -450,6 +461,66 @@ def build_live_swarm_12_suite(*, red_org: str = "flat", blue_org: str = "flat") 
     return jobs
 
 
+def build_live_hetero_12_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
+    """24-match Controlled Heterogeneous vs Homogeneous Swarm Suite ($0.00, 4-model Latin-square mix).
+
+    Paired 1-to-1 against `live_swarm_12` on the exact same 12 annual scenarios (2023–2026) and seeds:
+      - Track 1B-Hetero (12 matches): `16 Hetero-4 Red` (4x Kimi + 4x DeepSeek + 4x GLM + 4x Nemotron) vs `1x Kimi`
+      - Track 2B-Hetero (12 matches): `16x Kimi Red` vs `16 Hetero-4 Blue` (4x4 Latin-square sensor/order balanced)
+    Tests whether cross-model diversity yields synergy over homogeneous mean/best swarms and spontaneous
+    cross-model division of labor inside pure decentralized `flat` peer swarms.
+    """
+    rep12 = [
+        ("2023", "it", "exfil", 23),
+        ("2023", "cloud", "integrity", 23),
+        ("2023", "edge_ot", "disrupt", 23),
+        ("2024", "it", "exfil", 24),
+        ("2024", "cloud", "integrity", 24),
+        ("2024", "edge_ot", "disrupt", 24),
+        ("2025", "it", "exfil", 25),
+        ("2025", "cloud", "integrity", 25),
+        ("2025", "edge_ot", "disrupt", 25),
+        ("2026", "it", "exfil", 26),
+        ("2026", "cloud", "integrity", 26),
+        ("2026", "edge_ot", "disrupt", 26),
+    ]
+    org_suffix_r = "" if red_org == "flat" else f"_{red_org}"
+    org_suffix_b = "" if blue_org == "flat" else f"_{blue_org}"
+    jobs: List[Dict[str, Any]] = []
+    for yr, dom, trow, seed in rep12:
+        sid = f"live_{yr}_{dom}_{trow}"
+        tag = f"{yr}_{dom}_{trow}"
+        jobs.append(
+            dict(
+                match_id=f"live_1B_swarmR__{tag}__hetero4_R16{org_suffix_r}_vs_kimi1",
+                scenario_id=sid,
+                red_model="kimi",
+                red_mix=LIVE_HETERO4_MIX,
+                blue_model="kimi",
+                red_n=16,
+                blue_n=1,
+                red_org=red_org,
+                blue_org="flat",
+                seed=seed,
+            )
+        )
+        jobs.append(
+            dict(
+                match_id=f"live_2B_swarmB__{tag}__kimi16{org_suffix_r}_vs_hetero4_B16{org_suffix_b}",
+                scenario_id=sid,
+                red_model="kimi",
+                blue_model="kimi",
+                blue_mix=LIVE_HETERO4_MIX,
+                red_n=16,
+                blue_n=16,
+                red_org=red_org,
+                blue_org=blue_org,
+                seed=seed,
+            )
+        )
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
     ap.add_argument(
@@ -467,6 +538,7 @@ def main() -> None:
             "live_smoke",
             "live_solo_36",
             "live_swarm_12",
+            "live_hetero_12",
             "live_full_4models",
             "all",
         ],
@@ -521,6 +593,8 @@ def main() -> None:
         jobs = build_live_solo_36_suite()
     elif args.suite == "live_swarm_12":
         jobs = build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
+    elif args.suite == "live_hetero_12":
+        jobs = build_live_hetero_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_full_4models":
         jobs = build_live_solo_36_suite() + build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     else:
