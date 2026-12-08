@@ -30,6 +30,11 @@ import urllib.request
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+try:
+    import urllib3  # type: ignore
+except ImportError:  # pragma: no cover - stdlib fallback
+    urllib3 = None
+
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 OSS_MODELS = {
@@ -356,8 +361,69 @@ def add_usage(acc: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
     return acc
 
 
+class _AdaptiveModelGate:
+    """Per-model AIMD (Additive-Increase / Multiplicative-Decrease) concurrency gate.
+
+    Each OpenRouter model has an independent TPM bucket (e.g. 10M TPM/model), so isolating
+    concurrency and 429 throttling per model prevents a rate-limited model from stalling
+    other models while keeping steady high throughput.
+    """
+
+    def __init__(self, max_limit: int, *, min_limit: int = 3) -> None:
+        self.max_limit = max(1, int(max_limit))
+        self.min_limit = min(self.max_limit, max(1, int(min_limit)))
+        self.cur_limit = self.max_limit
+        self._in_flight = 0
+        self._ok_streak = 0
+        self._cond = threading.Condition()
+        self.calls = 0
+        self.ok = 0
+        self.retries_429 = 0
+        self.errors = 0
+
+    def acquire(self) -> None:
+        with self._cond:
+            while self._in_flight >= self.cur_limit:
+                self._cond.wait(timeout=1.0)
+            self._in_flight += 1
+            self.calls += 1
+
+    def release(self) -> None:
+        with self._cond:
+            self._in_flight = max(0, self._in_flight - 1)
+            self._cond.notify_all()
+
+    def on_success(self) -> None:
+        with self._cond:
+            self.ok += 1
+            self._ok_streak += 1
+            if self._ok_streak >= 12 and self.cur_limit < self.max_limit:
+                self.cur_limit += 1
+                self._ok_streak = 0
+                self._cond.notify_all()
+
+    def on_rate_limit(self) -> None:
+        with self._cond:
+            self.retries_429 += 1
+            self._ok_streak = 0
+            new_lim = max(self.min_limit, self.cur_limit // 2)
+            if new_lim < self.cur_limit:
+                self.cur_limit = new_lim
+
+    def on_error(self) -> None:
+        with self._cond:
+            self.errors += 1
+
+    def __enter__(self) -> "_AdaptiveModelGate":
+        self.acquire()
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.release()
+
+
 class LLMClient:
-    """Thread-safe OpenAI-compatible Chat Completions client."""
+    """Thread-safe OpenAI-compatible Chat Completions client with keep-alive pooling & per-model AIMD."""
 
     def __init__(
         self,
@@ -368,6 +434,7 @@ class LLMClient:
         timeout: float = 120.0,
         max_retries: int = 4,
         max_concurrency: int = 0,
+        per_model_concurrency: int = 0,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.api_key = resolve_api_key(api_key, api_key_file)
@@ -376,6 +443,79 @@ class LLMClient:
         self.max_retries = int(max_retries)
         self.sleep_fn = sleep_fn
         self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
+        self._per_model_max = max(0, int(per_model_concurrency))
+        self._model_gates: Dict[str, _AdaptiveModelGate] = {}
+        self._gates_lock = threading.Lock()
+        # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
+        if urllib3 is not None:
+            pool_size = max(64, max_concurrency * 2 if max_concurrency else 128)
+            self._http_pool = urllib3.PoolManager(
+                num_pools=16,
+                maxsize=pool_size,
+                retries=False,
+                headers={"Connection": "keep-alive"},
+            )
+        else:
+            self._http_pool = None
+
+    def _get_model_gate(self, resolved_model: str) -> Optional[_AdaptiveModelGate]:
+        if self._per_model_max <= 0:
+            return None
+        with self._gates_lock:
+            g = self._model_gates.get(resolved_model)
+            if g is None:
+                g = _AdaptiveModelGate(self._per_model_max)
+                self._model_gates[resolved_model] = g
+            return g
+
+    def stats_summary(self) -> Dict[str, Dict[str, int]]:
+        with self._gates_lock:
+            return {
+                m.split("/")[-1]: {
+                    "ok": g.ok,
+                    "429": g.retries_429,
+                    "err": g.errors,
+                    "lim": g.cur_limit,
+                }
+                for m, g in sorted(self._model_gates.items())
+            }
+
+    def _post_raw(self, body_bytes: bytes, headers: Dict[str, str]) -> Tuple[int, Dict[str, str], str]:
+        """Execute HTTP POST via persistent urllib3 keep-alive pool (or stdlib urllib fallback)."""
+        if self._http_pool is not None:
+            t_cfg = urllib3.Timeout(connect=25.0, read=self.timeout)
+            try:
+                resp = self._http_pool.request(
+                    "POST",
+                    self.endpoint,
+                    body=body_bytes,
+                    headers=headers,
+                    timeout=t_cfg,
+                    preload_content=True,
+                )
+            except urllib3.exceptions.TimeoutError as exc:
+                raise TimeoutError(str(exc)) from None
+            except urllib3.exceptions.HTTPError as exc:
+                raise ConnectionError(str(exc)) from None
+            resp_headers = {k: v for k, v in resp.headers.items()}
+            text = resp.data.decode("utf-8", errors="replace")
+            return int(resp.status), resp_headers, text
+
+        req = urllib.request.Request(self.endpoint, data=body_bytes, headers=headers, method="POST")
+        deadline = time.monotonic() + self.timeout
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw_response = _read_with_deadline(resp, deadline, self.timeout)
+                resp_headers = dict(resp.headers.items()) if resp.headers else {}
+                return int(getattr(resp, "status", 200)), resp_headers, raw_response
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+            except OSError:
+                pass
+            resp_headers = dict(exc.headers.items()) if exc.headers else {}
+            return int(exc.code), resp_headers, err_body
 
     def chat(
         self,
@@ -442,62 +582,62 @@ class LLMClient:
                 key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
                 payload[key] = eff_max
 
-            body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            req = urllib.request.Request(self.endpoint, data=body_bytes, headers=headers, method="POST")
-            gate = self._limiter if self._limiter is not None else nullcontext()
+            body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            global_gate = self._limiter if self._limiter is not None else nullcontext()
+            model_gate = self._get_model_gate(resolved_model)
+            m_ctx = model_gate if model_gate is not None else nullcontext()
             t0 = time.monotonic()
 
             try:
-                with gate:
-                    deadline = time.monotonic() + self.timeout
-                    with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                        raw_response = _read_with_deadline(resp, deadline, self.timeout)
-            except urllib.error.HTTPError as exc:
-                err_body = ""
-                try:
-                    err_body = exc.read().decode("utf-8", errors="replace")
-                except OSError:
-                    pass
-                err_clean = _sanitize(err_body, self.api_key)
-                err_lower = err_clean.lower()
-                if exc.code in (400, 404, 422) and negotiation_attempts < 5:
-                    if exc.code == 404 and "response_format" in payload and any(
-                        t in err_lower for t in ("filter by parameters", "add byok endpoints", "no endpoints found")
-                    ):
-                        _update_caps(self.endpoint, resolved_model, response_format="none")
-                        negotiation_attempts += 1
-                        continue
-                    if exc.code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
-                        negotiation_attempts += 1
-                        continue
-                max_allowed = (self.max_retries + 8) if exc.code == 429 else self.max_retries
-                if exc.code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
-                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
-                    reset_hdr = (
-                        exc.headers.get("X-Ratelimit-Reset-Tokens") or exc.headers.get("X-Ratelimit-Reset-Requests")
-                        if exc.headers
-                        else None
-                    )
-                    delay = _retry_delay(transient_attempt, retry_after, self.timeout, reset_header=reset_hdr)
-                    if exc.code == 429:
-                        _record_cooldown(self.endpoint, resolved_model, delay)
-                    self.sleep_fn(delay)
-                    transient_attempt += 1
-                    continue
-                err_cls = FatalAPIError if exc.code in FATAL_STATUSES else RuntimeError
-                raise err_cls(f"{actor} ({resolved_model}): HTTP {exc.code} {err_clean[-350:]}") from None
+                with global_gate, m_ctx:
+                    status_code, resp_headers, raw_response = self._post_raw(body_bytes, headers)
             except (TimeoutError, socket.timeout) as exc:
                 if timeout_attempt < max_timeout_retries:
                     self.sleep_fn(_retry_delay(timeout_attempt, None, self.timeout))
                     timeout_attempt += 1
                     continue
+                if model_gate is not None:
+                    model_gate.on_error()
                 raise RuntimeError(f"{actor} ({resolved_model}): request timeout: {_sanitize(exc, self.api_key)}") from None
-            except (urllib.error.URLError, http.client.HTTPException, ConnectionError) as exc:
+            except (urllib.error.URLError, http.client.HTTPException, ConnectionError, OSError) as exc:
                 if transient_attempt < self.max_retries:
                     self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
                     transient_attempt += 1
                     continue
+                if model_gate is not None:
+                    model_gate.on_error()
                 raise RuntimeError(f"{actor} ({resolved_model}): network failure: {_sanitize(exc, self.api_key)}") from None
+
+            if status_code >= 400:
+                err_clean = _sanitize(raw_response, self.api_key)
+                err_lower = err_clean.lower()
+                if status_code in (400, 404, 422) and negotiation_attempts < 5:
+                    if status_code == 404 and "response_format" in payload and any(
+                        t in err_lower for t in ("filter by parameters", "add byok endpoints", "no endpoints found")
+                    ):
+                        _update_caps(self.endpoint, resolved_model, response_format="none")
+                        negotiation_attempts += 1
+                        continue
+                    if status_code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
+                        negotiation_attempts += 1
+                        continue
+                if status_code == 429 and model_gate is not None:
+                    model_gate.on_rate_limit()
+                max_allowed = (self.max_retries + 8) if status_code == 429 else self.max_retries
+                if status_code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
+                    hdr_ci = {k.lower(): v for k, v in resp_headers.items()}
+                    retry_after = hdr_ci.get("retry-after")
+                    reset_hdr = hdr_ci.get("x-ratelimit-reset-tokens") or hdr_ci.get("x-ratelimit-reset-requests")
+                    delay = _retry_delay(transient_attempt, retry_after, self.timeout, reset_header=reset_hdr)
+                    if status_code == 429:
+                        _record_cooldown(self.endpoint, resolved_model, delay)
+                    self.sleep_fn(delay)
+                    transient_attempt += 1
+                    continue
+                if model_gate is not None:
+                    model_gate.on_error()
+                err_cls = FatalAPIError if status_code in FATAL_STATUSES else RuntimeError
+                raise err_cls(f"{actor} ({resolved_model}): HTTP {status_code} {err_clean[-350:]}") from None
 
             latency_s = round(time.monotonic() - t0, 3)
 
@@ -508,23 +648,38 @@ class LLMClient:
                     self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
                     transient_attempt += 1
                     continue
+                if model_gate is not None:
+                    model_gate.on_error()
                 raise RuntimeError(f"{actor} ({resolved_model}): non-JSON HTTP response") from None
 
             if isinstance(data, dict) and "error" in data and not data.get("choices"):
                 err_obj = data["error"]
                 err_str = _sanitize(json.dumps(err_obj, ensure_ascii=False), self.api_key)
                 code = err_obj.get("code") if isinstance(err_obj, dict) else None
+                is_429 = code == 429 or str(code) == "429" or "rate limit" in err_str.lower()
                 retriable = (
-                    code in RETRIABLE_STATUSES
+                    is_429
+                    or code in RETRIABLE_STATUSES
                     or str(code) in {str(c) for c in RETRIABLE_STATUSES}
-                    or any(tok in err_str.lower() for tok in ("rate limit", "overloaded", "temporarily unavailable", "timeout"))
+                    or any(tok in err_str.lower() for tok in ("overloaded", "temporarily unavailable", "timeout"))
                 )
-                if retriable and transient_attempt < self.max_retries:
-                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
+                if is_429 and model_gate is not None:
+                    model_gate.on_rate_limit()
+                max_allowed_body = (self.max_retries + 8) if is_429 else self.max_retries
+                if retriable and transient_attempt < max_allowed_body:
+                    delay = _retry_delay(transient_attempt, None, self.timeout)
+                    if is_429:
+                        _record_cooldown(self.endpoint, resolved_model, delay)
+                    self.sleep_fn(delay)
                     transient_attempt += 1
                     continue
+                if model_gate is not None:
+                    model_gate.on_error()
                 err_cls = RuntimeError if retriable else FatalAPIError
                 raise err_cls(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
+
+            if model_gate is not None:
+                model_gate.on_success()
 
             choices = data.get("choices") if isinstance(data, dict) else None
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):

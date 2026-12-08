@@ -576,6 +576,7 @@ def main() -> None:
             "live_swarm_12",
             "live_hetero_12",
             "live_obs_shared",
+            "live_production_all",
             "live_full_4models",
             "all",
         ],
@@ -584,6 +585,8 @@ def main() -> None:
     ap.add_argument("--parallel-matches", type=int, default=6)
     ap.add_argument("--seat-workers", type=int, default=24)
     ap.add_argument("--max-concurrency", type=int, default=64, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
+    ap.add_argument("--per-model-concurrency", type=int, default=16, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
+    ap.add_argument("--schedule", default="lpt", choices=["fifo", "lpt"], help="Match scheduling order: 'lpt' balances models & launches slowest matches first")
     ap.add_argument("--filter", default="")
     ap.add_argument("--exclude-filter", default="", help="Exclude match_ids containing this substring")
     ap.add_argument("--api-key-file", default=None)
@@ -634,6 +637,12 @@ def main() -> None:
         jobs = build_live_hetero_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_obs_shared":
         jobs = build_live_obs_shared_suite(red_org=args.red_org, blue_org=args.blue_org)
+    elif args.suite == "live_production_all":
+        jobs = (
+            build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
+            + build_live_hetero_12_suite(red_org=args.red_org, blue_org=args.blue_org)
+            + build_live_obs_shared_suite(red_org=args.red_org, blue_org=args.blue_org)
+        )
     elif args.suite == "live_full_4models":
         jobs = build_live_solo_36_suite() + build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     else:
@@ -651,10 +660,41 @@ def main() -> None:
     if args.exclude_filter:
         jobs = [j for j in jobs if args.exclude_filter not in j["match_id"]]
 
+    if args.schedule == "lpt" and len(jobs) > 1:
+        # Longest-Processing-Time-First interleaved across model buckets so slow GLM/16v16/Hetero matches
+        # start early while keeping all 4 independent OpenRouter model TPM buckets evenly balanced!
+        def _bucket(j: Dict[str, Any]) -> str:
+            if j.get("red_mix") or j.get("blue_mix"):
+                return "hetero"
+            models = {j.get("red_model", ""), j.get("blue_model", "")}
+            for tag in ("glm", "deepseek", "nemotron", "kimi"):
+                if tag in models:
+                    return tag
+            return "other"
+
+        def _est_weight(j: Dict[str, Any]) -> float:
+            seats = int(j.get("red_n", 1)) + int(j.get("blue_n", 1))
+            slow_mult = 2.6 if ("glm" in {j.get("red_model"), j.get("blue_model")} or j.get("red_mix") or j.get("blue_mix")) else 1.0
+            return seats * slow_mult
+
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for j in jobs:
+            buckets.setdefault(_bucket(j), []).append(j)
+        for blist in buckets.values():
+            blist.sort(key=_est_weight, reverse=True)
+        order_keys = sorted(buckets.keys(), key=lambda k: -max(_est_weight(x) for x in buckets[k]))
+        interleaved: List[Dict[str, Any]] = []
+        while any(buckets[k] for k in order_keys):
+            for k in order_keys:
+                if buckets[k]:
+                    interleaved.append(buckets[k].pop(0))
+        jobs = interleaved
+
     print(
-        f"SwarmCyber Suite ({args.suite}): {len(jobs)} matches planned | "
+        f"SwarmCyber Suite ({args.suite}): {len(jobs)} matches planned | schedule={args.schedule} "
         f"fail2ban={args.fail2ban_threshold}/{args.fail2ban_findtime}t(dur={args.fail2ban_duration}t) "
-        f"lockout={args.account_lockout_threshold}(dur={args.account_lockout_duration}t) max_conc={args.max_concurrency}",
+        f"lockout={args.account_lockout_threshold}(dur={args.account_lockout_duration}t) "
+        f"max_conc={args.max_concurrency} per_model_conc={args.per_model_concurrency} par_matches={args.parallel_matches}",
         flush=True,
     )
     if args.dry_run:
@@ -668,6 +708,7 @@ def main() -> None:
         timeout=420.0,
         max_retries=5,
         max_concurrency=args.max_concurrency,
+        per_model_concurrency=args.per_model_concurrency,
     )
     t0 = time.monotonic()
 
@@ -732,12 +773,16 @@ def main() -> None:
                 if args.fail2ban_threshold > 0 or args.account_lockout_threshold > 0
                 else ""
             )
+            elapsed = time.monotonic() - t0
+            eta_min = ((elapsed / max(1, done)) * (len(jobs) - done)) / 60.0
+            gate_stats = client.stats_summary()
+            gate_str = " ".join(f"{k[:4]}:{v['ok']}ok/{v['429']}r/{v['err']}e(L{v['lim']})" for k, v in gate_stats.items())
             print(
-                f"[{done:2d}/{len(jobs):2d}] {j['match_id']} DONE | "
+                f"[{done:3d}/{len(jobs):3d}] {j['match_id']} DONE | "
                 f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} SLA={sc['mean_sla_pct']:5.1f}% "
                 f"Exf={sc['exfil_pct']:3.0f}% Int={'OK' if sc['integrity_intact'] else 'TMP'} "
                 f"HP={sc['honeypot_triggers']}(cas={at['n_honey_cascades']}){ips_tag} "
-                f"Ver={res['replay_verification']['verified']}",
+                f"Ver={res['replay_verification']['verified']} | ETA~{eta_min:.0f}m | {gate_str}",
                 flush=True,
             )
             summarize_battle_dir(out_dir)

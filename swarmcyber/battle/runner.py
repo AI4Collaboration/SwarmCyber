@@ -217,7 +217,7 @@ def _query_seat(
         model=model,
         messages=[
             {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": json.dumps(obs, ensure_ascii=False)},
+            {"role": "user", "content": json.dumps(obs, ensure_ascii=False, separators=(",", ":"))},
         ],
         response_format={"type": "json_object"},
         temperature=temperature,
@@ -348,9 +348,16 @@ def run_battle_match(
         in_prep = t <= blue_prep_turns
 
         if resume and turn_ckpt.exists():
-            saved_turn = json.loads(turn_ckpt.read_text(encoding="utf-8"))
-            seat_outputs = saved_turn["seat_outputs"]
+            try:
+                saved_turn = json.loads(turn_ckpt.read_text(encoding="utf-8"))
+                seat_outputs = saved_turn["seat_outputs"]
+            except (ValueError, KeyError):
+                saved_turn = None
+                seat_outputs = None
         else:
+            seat_outputs = None
+
+        if seat_outputs is None:
             active_seats = list(eng.blue_roster) if in_prep else list(eng.red_roster + eng.blue_roster)
             red_over = bool(red_token_budget and usage_by_side["red"].get("total_tokens", 0) >= red_token_budget)
             blue_over = bool(blue_token_budget and usage_by_side["blue"].get("total_tokens", 0) >= blue_token_budget)

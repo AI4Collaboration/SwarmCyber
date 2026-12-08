@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from swarmcyber.llm_client import (
+    _AdaptiveModelGate,
     _is_fatal_err,
     _parse_reset_duration,
     _retry_delay,
@@ -72,6 +73,19 @@ class TestLLMClientHelpers(unittest.TestCase):
         delay = _retry_delay(0, retry_after="1", timeout=420.0, reset_header="1m1s")
         self.assertGreaterEqual(delay, 2.0)
         self.assertLessEqual(delay, 15.0)
+
+    def test_adaptive_model_gate_aimd(self):
+        gate = _AdaptiveModelGate(16, min_limit=3)
+        self.assertEqual(gate.cur_limit, 16)
+        gate.on_rate_limit()
+        self.assertEqual(gate.cur_limit, 8)
+        gate.on_rate_limit()
+        self.assertEqual(gate.cur_limit, 4)
+        gate.on_rate_limit()
+        self.assertEqual(gate.cur_limit, 3)
+        for _ in range(12):
+            gate.on_success()
+        self.assertEqual(gate.cur_limit, 4)
 
 
 if __name__ == "__main__":
