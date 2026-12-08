@@ -712,7 +712,10 @@ def main() -> None:
         def _est_weight(j: Dict[str, Any]) -> float:
             seats = int(j.get("red_n", 1)) + int(j.get("blue_n", 1))
             slow_mult = 2.5 if ("glm" in {j.get("red_model"), j.get("blue_model")} or j.get("red_mix") or j.get("blue_mix")) else 1.0
-            return seats * slow_mult
+            # Prioritize matches already close to completion (more cached turns on disk) so partial matches drain cleanly!
+            mdir = out_dir / j["match_id"]
+            cached_t = len(list(mdir.glob("turn-*.json"))) if (mdir.exists() and not (mdir / "match.json").exists()) else 0
+            return cached_t * 100.0 + seats * slow_mult
 
         buckets: Dict[str, List[Dict[str, Any]]] = {}
         for j in jobs:
@@ -749,10 +752,11 @@ def main() -> None:
         max_concurrency=args.max_concurrency,
         per_model_concurrency=args.per_model_concurrency,
     )
-    # Single shared seat worker pool eliminates spawning & destroying thousands of per-turn thread pools
+    # Guarantee seat_pool NEVER starves active matches: must exceed parallel_matches * 32 seats!
     seat_pool_workers = max(
-        512,
-        args.max_concurrency * 2 if args.max_concurrency else max(1024, args.per_model_concurrency * 4),
+        1024,
+        args.parallel_matches * 34,
+        args.max_concurrency * 2 if args.max_concurrency else args.per_model_concurrency * 4,
     )
     shared_seat_pool = ThreadPoolExecutor(max_workers=seat_pool_workers)
     t0 = time.monotonic()

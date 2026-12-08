@@ -417,6 +417,17 @@ class _AdaptiveModelGate:
                 if new_lim < self.cur_limit:
                     self.cur_limit = new_lim
 
+    def on_low_remaining(self) -> None:
+        """Proactively trim concurrency slightly before hitting HTTP 429 when TPM bucket is >95% full."""
+        with self._cond:
+            now = time.monotonic()
+            if now - self._last_decrease_ts >= 10.0:
+                self._last_decrease_ts = now
+                self._ok_streak = 0
+                new_lim = max(self.min_limit, int(self.cur_limit * 0.85))
+                if new_lim < self.cur_limit:
+                    self.cur_limit = new_lim
+
     def on_error(self) -> None:
         with self._cond:
             self.errors += 1
@@ -697,7 +708,21 @@ class LLMClient:
                 raise err_cls(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
 
             if model_gate is not None:
-                model_gate.on_success()
+                # Proactively smooth concurrency using OpenRouter's live X-Ratelimit-Remaining-Tokens header
+                hdr_ci = {k.lower(): v for k, v in resp_headers.items()}
+                rem_toks = hdr_ci.get("x-ratelimit-remaining-tokens")
+                lim_toks = hdr_ci.get("x-ratelimit-limit-tokens")
+                low_bucket = False
+                if rem_toks and lim_toks:
+                    try:
+                        if float(lim_toks) > 0 and (float(rem_toks) / float(lim_toks)) < 0.08:
+                            low_bucket = True
+                    except ValueError:
+                        pass
+                if low_bucket:
+                    model_gate.on_low_remaining()
+                else:
+                    model_gate.on_success()
 
             choices = data.get("choices") if isinstance(data, dict) else None
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
