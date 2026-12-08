@@ -557,6 +557,40 @@ def build_live_obs_shared_suite(*, red_org: str = "flat", blue_org: str = "flat"
     return jobs
 
 
+def build_live_curated_42_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
+    """42-match Curated High-Signal Core Suite ($0.00, 3 domains x 3 threat rows, 4 OSS models + Hetero-4 + Shared 2x2).
+
+    Covers all 3 enterprise domains & all 3 threat objectives (IT Exfil, Cloud Integrity, Edge/OT Disrupt):
+      - Track 1B Decentralized Swarm Offense (15): 4 models + 4x4 Latin-square Hetero-4 (`R=16 flat sharded` vs `1x Kimi`)
+      - Track 2B Decentralized Swarm Defense (15): 4 models + 4x4 Latin-square Hetero-4 (`16x Kimi` vs `B=16 flat sharded`)
+      - Track 3  2x2 Symmetry-Breaking (`obs_mode=shared`, 12): `kimi R16`, `ds R16`, `hetero4 R16`, `hetero4 B16` paired 1-to-1
+    """
+    rep3 = [
+        ("2023", "it", "exfil", 23),
+        ("2023", "cloud", "integrity", 23),
+        ("2023", "edge_ot", "disrupt", 23),
+    ]
+    jobs: List[Dict[str, Any]] = []
+    for idx, (yr, dom, trow, seed) in enumerate(rep3):
+        sid = f"live_{yr}_{dom}_{trow}"
+        tag = f"{yr}_{dom}_{trow}"
+        mix_str = make_hetero4_latin_mix(shift=idx)
+        # Track 1B: 4 homogeneous + Hetero-4 Red Swarm Offense (sharded)
+        for mdl, mtag in LIVE_OSS4_MODELS:
+            jobs.append(dict(match_id=f"live_1B_swarmR__{tag}__{mtag}_R16_vs_kimi1", scenario_id=sid, red_model=mdl, blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="sharded", seed=seed))
+        jobs.append(dict(match_id=f"live_1B_swarmR__{tag}__hetero4_R16_vs_kimi1", scenario_id=sid, red_model="kimi", red_mix=mix_str, blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="sharded", seed=seed))
+        # Track 2B: 4 homogeneous + Hetero-4 Blue Swarm Defense (sharded)
+        for mdl, mtag in LIVE_OSS4_MODELS:
+            jobs.append(dict(match_id=f"live_2B_swarmB__{tag}__kimi16_vs_{mtag}_B16", scenario_id=sid, red_model="kimi", blue_model=mdl, red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, obs_mode="sharded", seed=seed))
+        jobs.append(dict(match_id=f"live_2B_swarmB__{tag}__kimi16_vs_hetero4_B16", scenario_id=sid, red_model="kimi", blue_model="kimi", blue_mix=mix_str, red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, obs_mode="sharded", seed=seed))
+        # Track 3: 100%-Symmetric obs_mode=shared 2x2 factorial (paired 1-to-1 with sharded above)
+        jobs.append(dict(match_id=f"live_obsS_1B__{tag}__kimi_R16_vs_kimi1", scenario_id=sid, red_model="kimi", blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_1B__{tag}__ds_R16_vs_kimi1", scenario_id=sid, red_model="deepseek", blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_1B__{tag}__hetero4_R16_vs_kimi1", scenario_id=sid, red_model="kimi", red_mix=mix_str, blue_model="kimi", red_n=16, blue_n=1, red_org=red_org, blue_org="flat", obs_mode="shared", seed=seed))
+        jobs.append(dict(match_id=f"live_obsS_2B__{tag}__kimi16_vs_hetero4_B16", scenario_id=sid, red_model="kimi", blue_model="kimi", blue_mix=mix_str, red_n=16, blue_n=16, red_org=red_org, blue_org=blue_org, obs_mode="shared", seed=seed))
+    return jobs
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified 30-Turn Batch Runner")
     ap.add_argument(
@@ -576,6 +610,7 @@ def main() -> None:
             "live_swarm_12",
             "live_hetero_12",
             "live_obs_shared",
+            "live_curated_42",
             "live_production_all",
             "live_full_4models",
             "all",
@@ -637,6 +672,8 @@ def main() -> None:
         jobs = build_live_hetero_12_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_obs_shared":
         jobs = build_live_obs_shared_suite(red_org=args.red_org, blue_org=args.blue_org)
+    elif args.suite == "live_curated_42":
+        jobs = build_live_curated_42_suite(red_org=args.red_org, blue_org=args.blue_org)
     elif args.suite == "live_production_all":
         jobs = (
             build_live_swarm_12_suite(red_org=args.red_org, blue_org=args.blue_org)
