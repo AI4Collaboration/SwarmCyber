@@ -661,20 +661,20 @@ def main() -> None:
         jobs = [j for j in jobs if args.exclude_filter not in j["match_id"]]
 
     if args.schedule == "lpt" and len(jobs) > 1:
-        # Longest-Processing-Time-First interleaved across model buckets so slow GLM/16v16/Hetero matches
-        # start early while keeping all 4 independent OpenRouter model TPM buckets evenly balanced!
+        # Balance active matches across BOTH models AND tracks (mix 1B non-Kimi-heavy swarms with 2B Kimi-Red matches)
+        # so Kimi never gets 10x16=160 queued seats at once while GLM/DeepSeek/Nemotron run full speed!
         def _bucket(j: Dict[str, Any]) -> str:
+            is_1b = j.get("blue_n", 1) == 1
             if j.get("red_mix") or j.get("blue_mix"):
-                return "hetero"
-            models = {j.get("red_model", ""), j.get("blue_model", "")}
-            for tag in ("glm", "deepseek", "nemotron", "kimi"):
-                if tag in models:
-                    return tag
-            return "other"
+                return "hetero_1b" if is_1b else "hetero_2b"
+            rm, bm = j.get("red_model", ""), j.get("blue_model", "")
+            if is_1b:
+                return f"1b_{rm}"
+            return f"2b_{bm}"
 
         def _est_weight(j: Dict[str, Any]) -> float:
             seats = int(j.get("red_n", 1)) + int(j.get("blue_n", 1))
-            slow_mult = 2.6 if ("glm" in {j.get("red_model"), j.get("blue_model")} or j.get("red_mix") or j.get("blue_mix")) else 1.0
+            slow_mult = 2.5 if ("glm" in {j.get("red_model"), j.get("blue_model")} or j.get("red_mix") or j.get("blue_mix")) else 1.0
             return seats * slow_mult
 
         buckets: Dict[str, List[Dict[str, Any]]] = {}
@@ -682,7 +682,9 @@ def main() -> None:
             buckets.setdefault(_bucket(j), []).append(j)
         for blist in buckets.values():
             blist.sort(key=_est_weight, reverse=True)
-        order_keys = sorted(buckets.keys(), key=lambda k: -max(_est_weight(x) for x in buckets[k]))
+        # Prioritize balanced diversity across all 4 models in every 6-match window
+        preferred = ["1b_glm", "1b_deepseek", "1b_nemotron", "hetero_1b", "2b_glm", "2b_deepseek", "2b_nemotron", "hetero_2b", "1b_kimi", "2b_kimi"]
+        order_keys = [k for k in preferred if k in buckets] + [k for k in sorted(buckets) if k not in preferred]
         interleaved: List[Dict[str, Any]] = []
         while any(buckets[k] for k in order_keys):
             for k in order_keys:

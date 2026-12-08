@@ -589,7 +589,9 @@ class LLMClient:
             t0 = time.monotonic()
 
             try:
-                with global_gate, m_ctx:
+                # Acquire per-model gate BEFORE global gate so threads queued on a single
+                # busy model never hold global slots and starve other models!
+                with m_ctx, global_gate:
                     status_code, resp_headers, raw_response = self._post_raw(body_bytes, headers)
             except (TimeoutError, socket.timeout) as exc:
                 if timeout_attempt < max_timeout_retries:
