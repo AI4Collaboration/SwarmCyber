@@ -666,6 +666,71 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             if k not in ("seat", "teammates"):
                 self.assertEqual(b1[k], b8[k], f"Blue obs_mode=shared Turn-0 asymmetry on key {k}")
 
+    def test_lossless_messaging_dms_rooms_and_ops_board_claims_delete(self):
+        from swarmcyber.battle.engine import replay_and_verify
+
+        # 16-agent flat swarm gets lossless full-team delivery (default window = 32 >= 2*16, ZERO dropped!)
+        eng = CyberBattleEngine("live_2023_it_exfil", red_n=16, blue_n=4, seed=23, obs_mode="shared")
+        self.assertEqual(eng.global_channel_window, 32)
+        t1 = {}
+        for i, s in enumerate(eng.red_roster, 1):
+            acts = [
+                {"type": "wait_observe"},
+                {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"hello from {s.seat_id}"},
+            ]
+            if s.seat_id == "red_01":
+                # Test 3 comm actions in 1 turn: broadcast + DM (channel='dm') + ops_board claim
+                acts.append({"type": "team_communicate", "channel": "dm", "recipients": ["red_02"], "content": "private sync", "priority": "urgent"})
+                acts.append({"type": "update_ops_board", "entry_type": "claim", "key": "lane_r1", "value": "dmz-gw-01", "note": "owning dmz-gw-01"})
+            elif s.seat_id == "red_05":
+                acts.append({"type": "team_communicate", "channel": "#exfil-ops", "recipients": ["all"], "content": "opening exfil room"})
+            t1[s.seat_id] = acts
+        eng.step_turn(t1)
+
+        obs_r2 = eng.build_observation("red_02")
+        obs_r3 = eng.build_observation("red_03")
+        # Zero messages dropped on 16-agent Turn 1! Both red_01 and red_16 heard by everyone!
+        self.assertEqual(obs_r2["channel_status"]["global_team_msgs_truncated"], 0)
+        senders_r3 = {m["sender"] for m in obs_r3["team_inbox"] if m["channel"] == "team"}
+        self.assertEqual(len(senders_r3), 16)
+        self.assertIn("red_01", senders_r3)
+        self.assertIn("red_16", senders_r3)
+
+        # Private DM on channel='dm' delivered to red_02 (with urgent priority), NOT leaked to red_03
+        dms_r2 = [m for m in obs_r2["team_inbox"] if m["channel"] == "dm"]
+        dms_r3 = [m for m in obs_r3["team_inbox"] if m["channel"] == "dm"]
+        self.assertEqual(len(dms_r2), 1)
+        self.assertEqual(dms_r2[0]["priority"], "urgent")
+        self.assertEqual(len(dms_r3), 0)
+
+        # Active rooms directory & active_team_claims surfaced cleanly
+        self.assertIn("#exfil-ops", obs_r3["channel_status"]["active_rooms"])
+        self.assertEqual(obs_r3["channel_status"]["active_rooms"]["#exfil-ops"]["members"], ["red_05"])
+        self.assertEqual(len(obs_r3["active_team_claims"]), 1)
+        self.assertEqual(obs_r3["active_team_claims"][0]["target"], "dmz-gw-01")
+
+        # Turn 2: reply_to threading + ops_board delete
+        dm_id = dms_r2[0]["msg_id"]
+        t2 = {
+            "red_02": [
+                {"type": "wait_observe"},
+                {"type": "team_communicate", "channel": "dm", "recipients": ["red_01"], "content": "ack", "reply_to": dm_id},
+            ],
+            "red_01": [
+                {"type": "wait_observe"},
+                {"type": "update_ops_board", "key": "lane_r1", "delete": True},
+            ],
+        }
+        eng.step_turn(t2)
+        obs_r1 = eng.build_observation("red_01")
+        self.assertNotIn("lane_r1", obs_r1["team_ops_board"])
+        self.assertNotIn("active_team_claims", obs_r1)
+        self.assertTrue(any(m.get("reply_to") == dm_id for m in obs_r1["team_inbox"]))
+
+        # Deterministic bit-for-bit replay
+        ver = replay_and_verify(eng.export_full_ledger(), [t1, t2])
+        self.assertTrue(ver["verified"], f"Lossless comms replay failed: {ver}")
+
         # Replay verification with clean_physics=True
         turns = [
             {"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]},

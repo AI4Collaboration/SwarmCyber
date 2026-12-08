@@ -275,6 +275,7 @@ def filter_inbox_for_org(
     global_window: int,
     subteam_window: int,
     org_topology: Optional[Dict[str, Dict[str, Any]]] = None,
+    lossless_comms: bool = True,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Filter team messages according to org_mode with strict O(1) fan-in for `ruler` and `hierarchy`."""
     mode = org_info["org_mode"]
@@ -282,32 +283,73 @@ def filter_inbox_for_org(
         return [], {"org_mode": mode}
 
     if mode == "flat":
-        global_msgs = [m for m in all_side_msgs if m.get("channel", "team") == "team" and ("all" in (m.get("recipients") or ["all"]))]
-        dm_msgs = [
-            m
-            for m in all_side_msgs
-            if m.get("channel", "team") == "team"
-            and "all" not in (m.get("recipients") or ["all"])
-            and (m["sender"] == seat_id or seat_id in (m.get("recipients") or []))
-        ]
-        rooms: Dict[str, List[Dict[str, Any]]] = {}
-        for m in all_side_msgs:
-            ch = str(m.get("channel") or "team")
-            if ch.startswith("#"):
-                rooms.setdefault(ch, []).append(m)
+        if not lossless_comms:
+            global_msgs = [m for m in all_side_msgs if m.get("channel", "team") == "team" and ("all" in (m.get("recipients") or ["all"]))]
+            dm_msgs = [
+                m
+                for m in all_side_msgs
+                if m.get("channel", "team") == "team"
+                and "all" not in (m.get("recipients") or ["all"])
+                and (m["sender"] == seat_id or seat_id in (m.get("recipients") or []))
+            ]
+            rooms: Dict[str, List[Dict[str, Any]]] = {}
+            for m in all_side_msgs:
+                ch = str(m.get("channel") or "team")
+                if ch.startswith("#"):
+                    rooms.setdefault(ch, []).append(m)
+            kept_global = global_msgs[-global_window:]
+            dropped_global = max(0, len(global_msgs) - len(kept_global))
+            kept_dm = dm_msgs[-subteam_window:]
+            kept_rooms: List[Dict[str, Any]] = []
+            for _, rlist in sorted(rooms.items()):
+                kept_rooms.extend(rlist[-subteam_window:])
+            combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
+            return combined, {
+                "global_team_channel_window": global_window,
+                "global_team_msgs_truncated": dropped_global,
+                "active_subteam_channels": sorted(rooms.keys()),
+            }
 
-        kept_global = global_msgs[-global_window:]
+        global_msgs = []
+        dm_msgs = []
+        rooms = {}
+        for m in all_side_msgs:
+            ch = str(m.get("channel") or "team").strip()
+            rcpts = m.get("recipients") or ["all"]
+            is_broadcast = "all" in rcpts
+            if ch.startswith("#"):
+                if is_broadcast or m["sender"] == seat_id or seat_id in rcpts:
+                    rooms.setdefault(ch, []).append(m)
+            elif not is_broadcast:
+                if m["sender"] == seat_id or seat_id in rcpts:
+                    dm_msgs.append(m)
+            elif ch in ("team", "general", "all", ""):
+                global_msgs.append(m)
+            else:
+                # Fallback: any custom non-# channel broadcast is treated as a named room rather than dropped
+                rooms.setdefault(f"#{ch.lstrip('#')}", []).append(m)
+
+        kept_global = global_msgs[-global_window:] if global_window > 0 else []
         dropped_global = max(0, len(global_msgs) - len(kept_global))
-        kept_dm = dm_msgs[-subteam_window:]
+        kept_dm = dm_msgs[-subteam_window:] if subteam_window > 0 else []
         kept_rooms: List[Dict[str, Any]] = []
-        for _, rlist in sorted(rooms.items()):
-            kept_rooms.extend(rlist[-subteam_window:])
+        active_rooms: Dict[str, Dict[str, Any]] = {}
+        for rname, rlist in sorted(rooms.items()):
+            kept_rooms.extend(rlist[-subteam_window:] if subteam_window > 0 else [])
+            members = sorted({str(x.get("sender", "")) for x in rlist if x.get("sender")})
+            active_rooms[rname] = {
+                "members": members,
+                "total_msgs": len(rlist),
+                "last_turn": max(int(x.get("turn", 0)) for x in rlist),
+            }
 
         combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
         meta = {
             "global_team_channel_window": global_window,
             "global_team_msgs_truncated": dropped_global,
             "active_subteam_channels": sorted(rooms.keys()),
+            "active_rooms": active_rooms,
+            "dm_msgs_visible": len(kept_dm),
         }
         return combined, meta
 

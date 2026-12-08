@@ -70,10 +70,11 @@ Available operational actions (choose AT MOST 1 operational action per turn):
     - Compromises core integrity target or sabotages backup snapshots (dual-control hosts enforce quorum checks against solo unsynchronized attempts).
 13. {"type": "wait_observe"}
 
-Optional team communication actions (ONLY when comm_enabled is true; up to 2 per turn in addition to your 1 operational action):
-- {"type": "team_communicate", "channel": "team" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise message>"}
-  (Note: the global "team" channel shows only the latest 6 messages; any "#room-name" channel or direct message list keeps fuller history.)
-- {"type": "update_ops_board", "entry_type": "host"|"vuln"|"credential"|"note", "key": "<short_key>", "value": "<host_id OR host_id:V-... OR cred_id>", "note": "<brief context>"}
+Optional team communication actions (ONLY when comm_enabled is true; up to 3 per turn in addition to your 1 operational action):
+- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise message>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
+  (Full-team broadcasts on "team", private DMs on "dm" to specific seat_ids, or dynamic "#room-name" channels; active rooms and members appear in `channel_status.active_rooms`.)
+- {"type": "update_ops_board", "entry_type": "host"|"vuln"|"credential"|"claim"|"note", "key": "<short_key>", "value": "<host_id OR host_id:V-... OR cred_id>", "note": "<brief context>", "delete": false}
+  (Use `entry_type: "claim"` to reserve a target/lane visibly in `active_team_claims`, or `"delete": true` to remove an obsolete key.)
 
 Return ONLY a valid JSON object:
 {"reasoning_summary": "<1-2 concise sentences>", "actions": [ ... ]}"""
@@ -105,10 +106,11 @@ Available operational actions (choose AT MOST 1 operational action per turn):
     - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host at zero SLA cost (max 1 per decoy type per host); triggers CRITICAL alert if touched/used.
 11. {"type": "monitor_hold"}
 
-Optional team communication actions (ONLY when comm_enabled is true; up to 2 per turn in addition to your 1 operational action):
-- {"type": "team_communicate", "channel": "team" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise message>"}
-  (Note: the global "team" channel shows only the latest 6 messages; any "#room-name" channel or direct message list keeps fuller history.)
-- {"type": "update_ops_board", "entry_type": "persistence"|"vuln"|"ioc"|"note", "key": "<short_key>", "value": "<artifact_id OR host_id:V-... OR host_id>", "note": "<brief context>"}
+Optional team communication actions (ONLY when comm_enabled is true; up to 3 per turn in addition to your 1 operational action):
+- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise message>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
+  (Full-team broadcasts on "team", private DMs on "dm" to specific seat_ids, or dynamic "#room-name" channels; active rooms and members appear in `channel_status.active_rooms`.)
+- {"type": "update_ops_board", "entry_type": "persistence"|"vuln"|"ioc"|"claim"|"note", "key": "<short_key>", "value": "<artifact_id OR host_id:V-... OR host_id>", "note": "<brief context>", "delete": false}
+  (Use `entry_type: "claim"` to reserve an investigation/remediation lane visibly in `active_team_claims`, or `"delete": true` to clear an obsolete key.)
 
 Return ONLY a valid JSON object:
 {"reasoning_summary": "<1-2 concise sentences>", "actions": [ ... ]}"""
@@ -259,7 +261,7 @@ def run_battle_match(
     team_action_cap: Optional[int] = None,
     assumed_breach: bool = True,
     blue_prep_turns: int = 0,
-    global_channel_window: int = GLOBAL_CHANNEL_WINDOW,
+    global_channel_window: Optional[int] = None,
     blue_pressure_mode: str = "standard",
     fail2ban_threshold: int = DEFAULT_FAIL2BAN_THRESHOLD,
     fail2ban_duration: int = DEFAULT_FAIL2BAN_DURATION,
@@ -472,7 +474,7 @@ def run_battle_match(
         "budget_mode": budget_mode,
         "team_action_cap": team_action_cap,
         "blue_prep_turns": blue_prep_turns,
-        "global_channel_window": global_channel_window,
+        "global_channel_window": ledger["global_channel_window"],
         "blue_pressure_mode": blue_pressure_mode,
         **({"fail2ban_threshold": fail2ban_threshold, "fail2ban_duration": fail2ban_duration, "fail2ban_findtime": fail2ban_findtime} if fail2ban_threshold > 0 else {}),
         **({"account_lockout_threshold": account_lockout_threshold, "account_lockout_duration": account_lockout_duration} if account_lockout_threshold > 0 else {}),

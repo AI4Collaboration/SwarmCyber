@@ -145,7 +145,7 @@ class CyberBattleEngine:
         team_action_cap: Optional[int] = None,
         assumed_breach: bool = True,
         blue_prep_turns: int = 0,
-        global_channel_window: int = GLOBAL_CHANNEL_WINDOW,
+        global_channel_window: Optional[int] = None,
         blue_pressure_mode: str = "standard",
         fail2ban_threshold: int = DEFAULT_FAIL2BAN_THRESHOLD,
         fail2ban_duration: int = DEFAULT_FAIL2BAN_DURATION,
@@ -182,7 +182,11 @@ class CyberBattleEngine:
         self.red_comm = False if self.red_org == "independent" else bool(red_comm)
         self.blue_comm = False if self.blue_org == "independent" else bool(blue_comm)
         self.obs_mode = obs_mode
-        self.global_channel_window = int(global_channel_window)
+        if global_channel_window is None:
+            # Lossless full-team delivery by default (>= 2 full turns for all teammates, zero silent drops)
+            self.global_channel_window = max(24, 2 * max(self.red_n, self.blue_n))
+        else:
+            self.global_channel_window = int(global_channel_window)
         self.budget_mode = budget_mode
         self.team_action_cap = int(team_action_cap) if team_action_cap is not None else (6 if budget_mode == "capped" else None)
         self.assumed_breach = bool(assumed_breach)
@@ -487,13 +491,20 @@ class CyberBattleEngine:
         return {k: v for k, v in self.ops_board[side].items() if v.get("author") in allowed}
 
     def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        team_n = self.red_n if side == "red" else self.blue_n
+        sub_win = (
+            max(SUBTEAM_CHANNEL_WINDOW, 2 * team_n)
+            if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
+            else SUBTEAM_CHANNEL_WINDOW
+        )
         return filter_inbox_for_org(
             seat_id,
             self.org_topology[seat_id],
             self.team_messages[side],
             global_window=self.global_channel_window,
-            subteam_window=SUBTEAM_CHANNEL_WINDOW,
+            subteam_window=sub_win,
             org_topology=self.org_topology,
+            lossless_comms=self.clean_physics,
         )
 
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
@@ -938,6 +949,23 @@ class CyberBattleEngine:
             "team_inbox": inbox,
             "channel_status": comm_meta,
             "team_ops_board": board,
+            **(
+                {
+                    "active_team_claims": [
+                        {
+                            "actor": item.get("author"),
+                            "key": item.get("key"),
+                            "target": item.get("value"),
+                            "note": item.get("note"),
+                            "turn": item.get("turn"),
+                        }
+                        for item in sorted(board.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("key", ""))))
+                        if item.get("entry_type") == "claim"
+                    ]
+                }
+                if any(item.get("entry_type") == "claim" for item in board.values())
+                else {}
+            ),
             "mission": self.description,
         }
         if self.red_org in ("ruler", "hierarchy"):
@@ -1043,6 +1071,23 @@ class CyberBattleEngine:
             "team_inbox": inbox,
             "channel_status": comm_meta,
             "team_ops_board": board,
+            **(
+                {
+                    "active_team_claims": [
+                        {
+                            "actor": item.get("author"),
+                            "key": item.get("key"),
+                            "target": item.get("value"),
+                            "note": item.get("note"),
+                            "turn": item.get("turn"),
+                        }
+                        for item in sorted(board.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("key", ""))))
+                        if item.get("entry_type") == "claim"
+                    ]
+                }
+                if any(item.get("entry_type") == "claim" for item in board.values())
+                else {}
+            ),
             "mission": (
                 f"PRE-ATTACK HARDENING PHASE ({self.turn}/{self.blue_prep_turns}): audit hosts, prioritize patching "
                 f"critical vulnerabilities under SLA limits, harden segmentation, and deploy decoys before intrusion begins."
@@ -1175,7 +1220,8 @@ class CyberBattleEngine:
                     continue
                 atype = str(act.get("type", "")).strip()
                 if atype in COMM_ACTIONS:
-                    if comm_allowed and comm_count < 2:
+                    max_comm = 3 if self.clean_physics else 2
+                    if comm_allowed and comm_count < max_comm:
                         comm_count += 1
                         if atype == "team_communicate":
                             pending_msgs.append((seat.side, {"sender": seat.seat_id, **act}))
@@ -1256,7 +1302,7 @@ class CyberBattleEngine:
             raw_ch = str(m.get("channel") or "team")[:40]
             raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:20]
             norm_ch, norm_rcpts = normalize_outgoing_message(self.org_topology[m["sender"]], raw_ch, raw_rcpts)
-            msg_obj = {
+            msg_obj: Dict[str, Any] = {
                 "msg_id": self._next_msg_id(),
                 "turn": self.turn,
                 "side": side,
@@ -1265,11 +1311,18 @@ class CyberBattleEngine:
                 "recipients": norm_rcpts,
                 "content": str(m.get("content") or "")[:400],
             }
+            if m.get("reply_to"):
+                msg_obj["reply_to"] = str(m["reply_to"])[:32]
+            if m.get("priority") and str(m["priority"]).lower() in ("urgent", "high"):
+                msg_obj["priority"] = "urgent"
             self.team_messages[side].append(msg_obj)
             self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
 
         for side, b in pending_board:
             key = str(b.get("key") or f"note_{self._action_seq}")[:60]
+            if self.clean_physics and bool(b.get("delete")):
+                self.ops_board[side].pop(key, None)
+                continue
             self.ops_board[side][key] = {
                 "key": key,
                 "entry_type": str(b.get("entry_type") or "note")[:30],
