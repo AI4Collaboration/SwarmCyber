@@ -340,15 +340,20 @@ class CyberBattleEngine:
         fh["foothold"] = "user"
         lead_red = self.red_roster[0].seat_id
         fh["foothold_by"] = lead_red
-        self.red_discovered_hosts[lead_red].add(fh_id)
         if self.metrics["first_red_compromise_turn"] is None:
             self.metrics["first_red_compromise_turn"] = turn
+        # Under obs_mode="shared" (clean_physics), broadcast Turn-0 assumed-breach intel symmetrically
+        # to ALL Red peers so every agent starts with bit-for-bit identical world observations.
+        init_recipients = self.red_roster if (self.obs_mode == "shared" and self.clean_physics) else [self.red_roster[0]]
+        for s in init_recipients:
+            self.red_discovered_hosts[s.seat_id].add(fh_id)
         for cid in fh["stored_creds"]:
             if not self.credentials[cid]["rotated"]:
-                self.red_held_creds[lead_red].add(cid)
                 self.red_cred_provenance[cid] = {"harvested_by": lead_red, "host": fh_id, "turn": turn}
-                for th in self.credentials[cid]["target_hosts"]:
-                    self.red_discovered_hosts[lead_red].add(th)
+                for s in init_recipients:
+                    self.red_held_creds[s.seat_id].add(cid)
+                    for th in self.credentials[cid]["target_hosts"]:
+                        self.red_discovered_hosts[s.seat_id].add(th)
 
     # ------------------------------------------------------------------
     # Internal helpers

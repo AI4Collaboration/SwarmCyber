@@ -653,6 +653,19 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             self.assertAlmostEqual(sum(by_mdl_ranks[mdl]) / 4.0, 8.5)
         self.assertEqual(len(build_live_hetero_12_suite()), 24)
 
+        # 6) True Turn-0 observation symmetry under obs_mode="shared" across ALL Red & Blue peers
+        eng_sym = CyberBattleEngine("live_2023_it_exfil", red_n=8, blue_n=8, seed=23, obs_mode="shared")
+        r1 = eng_sym.build_observation("red_01")
+        r8 = eng_sym.build_observation("red_08")
+        b1 = eng_sym.build_observation("blue_01")
+        b8 = eng_sym.build_observation("blue_08")
+        for k in set(r1) | set(r8):
+            if k not in ("seat", "teammates"):
+                self.assertEqual(r1[k], r8[k], f"Red obs_mode=shared Turn-0 asymmetry on key {k}")
+        for k in set(b1) | set(b8):
+            if k not in ("seat", "teammates"):
+                self.assertEqual(b1[k], b8[k], f"Blue obs_mode=shared Turn-0 asymmetry on key {k}")
+
         # Replay verification with clean_physics=True
         turns = [
             {"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]},
