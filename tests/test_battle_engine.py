@@ -731,6 +731,58 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver = replay_and_verify(eng.export_full_ledger(), [t1, t2])
         self.assertTrue(ver["verified"], f"Lossless comms replay failed: {ver}")
 
+    def test_turn_indexing_egress_zone_crown_jewel_and_zone_scan_block(self):
+        from swarmcyber.battle.engine import replay_and_verify
+
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=True)
+        # 1) obs["turn"] reports upcoming turn 1..max_turns, strictly > recent_own_results[-1]["turn"]
+        obs0_r = eng.build_observation("red_01")
+        obs0_b = eng.build_observation("blue_01")
+        self.assertEqual(obs0_r["turn"], 1)
+        self.assertEqual(obs0_b["turn"], 1)
+        # 2) Compromised host exposes explicit crown_jewel_type
+        fh_view = next(h for h in obs0_r["known_hosts"] if h["host_id"] == eng.initial_red_foothold)
+        self.assertIn("crown_jewel_type", fh_view)
+        self.assertEqual(fh_view["crown_jewel_type"], "none")
+
+        # 3) block_egress with src_zone='core_production', dst_zone='internet' succeeds cleanly
+        t1 = {
+            "red_01": [{"type": "wait_observe"}],
+            "blue_01": [{"type": "update_firewall", "mode": "block_egress", "src_zone": "core_production", "dst_zone": "internet"}],
+        }
+        r1 = eng.step_turn(t1)
+        b_rec = next(a for a in r1["actions"] if a["actor"] == "blue_01")
+        self.assertEqual(b_rec["status"], "succeeded")
+        self.assertIn("core_production", eng.egress_blocked_zones)
+        obs1_r = eng.build_observation("red_01")
+        self.assertEqual(obs1_r["turn"], 2)
+        self.assertEqual(obs1_r["recent_own_results"][-1]["turn"], 1)
+
+        # 4) Zone-level recon_scan from an isolated pivot returns status='blocked' (consistent with host-level)
+        eng.hosts[eng.initial_red_foothold]["isolated"] = True
+        t2 = {
+            "red_01": [{"type": "recon_scan", "target_host": eng.zones[1], "pivot_host": eng.initial_red_foothold, "mode": "stealth"}],
+            "blue_01": [{"type": "update_firewall", "mode": "unblock_egress", "src_zone": "core_production", "dst_zone": "internet"}],
+        }
+        r2 = eng.step_turn(t2)
+        r_rec = next(a for a in r2["actions"] if a["actor"] == "red_01")
+        self.assertEqual(r_rec["status"], "blocked")
+        self.assertIn("network-isolated", r_rec["detail"])
+        self.assertNotIn("core_production", eng.egress_blocked_zones)
+
+        # 5) fail2ban view expires accurately on the upcoming turn (no 1-turn phantom ban!)
+        eng.fail2ban_bans[("internet", "fw-panos-01")] = 2
+        self.assertEqual(eng.turn, 2)
+        self.assertEqual(eng.build_observation("red_01")["active_fail2ban_bans"], [])
+        eng.fail2ban_bans[("internet", "fw-panos-01")] = 3
+        self.assertEqual(len(eng.build_observation("red_01")["active_fail2ban_bans"]), 1)
+
+        # Replay bit-for-bit
+        eng2 = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=True)
+        eng2.step_turn(t1)
+        ver = replay_and_verify(eng2.export_full_ledger(), [t1])
+        self.assertTrue(ver["verified"])
+
         # Replay verification with clean_physics=True
         turns = [
             {"red_01": [{"type": "generate_decoy_noise", "zone": "core_production"}]},

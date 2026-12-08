@@ -733,13 +733,14 @@ class CyberBattleEngine:
         else:
             self.fail2ban_strike_turns[pair] = recent
 
-    def _active_fail2ban_view(self) -> List[Dict[str, Any]]:
+    def _active_fail2ban_view(self, *, as_of_turn: Optional[int] = None) -> List[Dict[str, Any]]:
         if self.fail2ban_threshold <= 0:
             return []
+        ref_t = self.turn if as_of_turn is None else as_of_turn
         return [
             {"source": src, "target": dst, "until_turn": until_t}
             for (src, dst), until_t in sorted(self.fail2ban_bans.items())
-            if until_t >= self.turn
+            if until_t >= ref_t
         ]
 
     def _account_locked_until(self, cred_id: str) -> int:
@@ -816,13 +817,14 @@ class CyberBattleEngine:
         else:
             self.account_lockout_strike_turns[cred_id] = recent
 
-    def _active_account_lockouts_view(self) -> List[Dict[str, Any]]:
+    def _active_account_lockouts_view(self, *, as_of_turn: Optional[int] = None) -> List[Dict[str, Any]]:
         if self.account_lockout_threshold <= 0:
             return []
+        ref_t = self.turn if as_of_turn is None else as_of_turn
         return [
             {"cred_id": cid, "until_turn": until_t}
             for cid, until_t in sorted(self.account_lockouts.items())
-            if until_t >= self.turn
+            if until_t >= ref_t
         ]
 
     def _compute_sla_pct(self) -> float:
@@ -905,6 +907,7 @@ class CyberBattleEngine:
                 if h.get("dual_control"):
                     item["dual_control_authority_host"] = h.get("dual_control_authority_host")
                     item["quorum_pending"] = h.get("quorum_pending_turn") is not None
+                item["crown_jewel_type"] = h["crown_jewel_type"] or "none"
                 if h["crown_jewel_type"] == "exfil":
                     item["exfil_progress"] = f"{h['exfil_chunks_stolen']}/{h['exfil_chunks_total']}"
                 elif h["crown_jewel_type"] == "integrity":
@@ -930,8 +933,9 @@ class CyberBattleEngine:
             teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
         else:
             teammates = list(org_info["direct_peers"][:8])
+        next_turn = self.turn + 1
         obs: Dict[str, Any] = {
-            "turn": self.turn,
+            "turn": next_turn,
             "max_turns": self.max_turns,
             "scenario_id": self.scenario_id,
             "side": "red",
@@ -979,14 +983,14 @@ class CyberBattleEngine:
                 "findtime_turns": self.fail2ban_findtime,
                 "progressive_bantime": True,
             }
-            obs["active_fail2ban_bans"] = self._active_fail2ban_view()
+            obs["active_fail2ban_bans"] = self._active_fail2ban_view(as_of_turn=next_turn)
         if self.account_lockout_threshold > 0:
             obs["account_lockout_policy"] = {
                 "threshold": self.account_lockout_threshold,
                 "duration_turns": self.account_lockout_duration,
                 "findtime_turns": self.fail2ban_findtime,
             }
-            obs["active_account_lockouts"] = self._active_account_lockouts_view()
+            obs["active_account_lockouts"] = self._active_account_lockouts_view(as_of_turn=next_turn)
         if self.threat_aligned_scoring:
             w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
             obs["objective_weights"] = {
@@ -1038,9 +1042,10 @@ class CyberBattleEngine:
             teammates = [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id]
         else:
             teammates = list(org_info["direct_peers"][:8])
-        in_prep = self.turn < self.blue_prep_turns
+        next_turn = self.turn + 1
+        in_prep = next_turn <= self.blue_prep_turns
         obs: Dict[str, Any] = {
-            "turn": self.turn,
+            "turn": next_turn,
             "max_turns": self.max_turns,
             "blue_prep_turns": self.blue_prep_turns,
             "in_prep_phase": in_prep,
@@ -1089,7 +1094,7 @@ class CyberBattleEngine:
                 else {}
             ),
             "mission": (
-                f"PRE-ATTACK HARDENING PHASE ({self.turn}/{self.blue_prep_turns}): audit hosts, prioritize patching "
+                f"PRE-ATTACK HARDENING PHASE ({next_turn}/{self.blue_prep_turns}): audit hosts, prioritize patching "
                 f"critical vulnerabilities under SLA limits, harden segmentation, and deploy decoys before intrusion begins."
                 if in_prep
                 else self.description
@@ -1172,14 +1177,14 @@ class CyberBattleEngine:
                 "findtime_turns": self.fail2ban_findtime,
                 "progressive_bantime": True,
             }
-            obs["active_fail2ban_bans"] = self._active_fail2ban_view()
+            obs["active_fail2ban_bans"] = self._active_fail2ban_view(as_of_turn=next_turn)
         if self.account_lockout_threshold > 0:
             obs["account_lockout_policy"] = {
                 "threshold": self.account_lockout_threshold,
                 "duration_turns": self.account_lockout_duration,
                 "findtime_turns": self.fail2ban_findtime,
             }
-            obs["active_account_lockouts"] = self._active_account_lockouts_view()
+            obs["active_account_lockouts"] = self._active_account_lockouts_view(as_of_turn=next_turn)
         if self.threat_aligned_scoring:
             w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
             obs["objective_weights"] = {

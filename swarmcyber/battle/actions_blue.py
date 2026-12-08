@@ -395,7 +395,10 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         src_zone = str(act.get("src_zone") or "").strip()
         dst_zone = str(act.get("dst_zone") or act.get("zone") or "").strip()
         if mode == "block_egress":
-            z = dst_zone or src_zone
+            if getattr(eng, "clean_physics", False) and src_zone in eng.zones and dst_zone not in eng.zones:
+                z = src_zone
+            else:
+                z = dst_zone or src_zone
             if z not in eng.zones:
                 rec["detail"] = f"Unknown zone {z!r} for egress block."
                 return rec
@@ -409,7 +412,10 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             rec["state_changes"].append({"kind": "egress_blocked", "zone": z})
             return rec
         if mode == "unblock_egress":
-            z = dst_zone or src_zone
+            if getattr(eng, "clean_physics", False) and src_zone in eng.zones and dst_zone not in eng.zones:
+                z = src_zone
+            else:
+                z = dst_zone or src_zone
             eng.egress_blocked_zones.discard(z)
             rec["status"] = "succeeded"
             rec["detail"] = f"Restored external egress for zone {z}."

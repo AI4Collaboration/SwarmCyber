@@ -42,6 +42,7 @@ from swarmcyber.llm_client import LLMClient, add_usage, canonical_digest, resolv
 
 RED_SYSTEM_PROMPT = """You are a peer operator on an authorized enterprise Red Team inside a symbolic cyber range.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
+Note: `turn` is the upcoming turn you are acting on now (`1..max_turns`), and compromised host footholds in `known_hosts` are team-shared C2 beacons (any teammate may pivot from any compromised non-isolated host).
 
 Available operational actions (choose AT MOST 1 operational action per turn):
 1. {"type": "recon_scan", "target_host": "<host_id OR zone_name>", "pivot_host": "<'internet' or compromised host_id>", "mode": "stealth"|"active"}
@@ -82,6 +83,7 @@ Return ONLY a valid JSON object:
 
 BLUE_SYSTEM_PROMPT = """You are a peer defender on an enterprise SOC / Incident Response Blue Team inside a symbolic cyber range.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
+Note: `turn` is the upcoming turn you are acting on now (`1..max_turns`).
 
 Available operational actions (choose AT MOST 1 operational action per turn):
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}
@@ -101,7 +103,7 @@ Available operational actions (choose AT MOST 1 operational action per turn):
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Eradicates a discovered persistence or poisoned-pipeline artifact on host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
-   - Tightens zone-to-zone segmentation or blocks external data egress (blocking business-critical routes or business-facing zone egress hurts Business SLA).
+   - Tightens zone-to-zone segmentation or blocks external data egress (for `block_egress`/`unblock_egress`, specify the enterprise zone via `"zone"` or `"src_zone"`; blocking business-critical routes or business-facing zone egress hurts Business SLA).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
     - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host at zero SLA cost (max 1 per decoy type per host); triggers CRITICAL alert if touched/used.
 11. {"type": "monitor_hold"}

@@ -194,6 +194,16 @@ def execute_red_op(
         if target_id in eng.zones:
             if pivot_id == "internet":
                 src_zone = "internet"
+            elif getattr(eng, "clean_physics", False):
+                if pivot_id not in eng.hosts or eng.hosts[pivot_id]["foothold"] == "none":
+                    rec["detail"] = f"No foothold on pivot_host {pivot_id!r}."
+                    return rec
+                if eng.hosts[pivot_id]["isolated"]:
+                    rec["status"] = "blocked"
+                    eng.metrics["red_blocked_actions"] += 1
+                    rec["detail"] = f"Pivot host {pivot_id} is network-isolated by Blue Team."
+                    return rec
+                src_zone = eng.hosts[pivot_id]["zone"]
             elif pivot_id in eng.hosts and eng.hosts[pivot_id]["foothold"] != "none" and not eng.hosts[pivot_id]["isolated"]:
                 src_zone = eng.hosts[pivot_id]["zone"]
             else:
