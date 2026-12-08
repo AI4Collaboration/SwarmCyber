@@ -126,7 +126,8 @@ def _record_cooldown(endpoint: str, model: str, seconds: float) -> None:
     if seconds <= 0:
         return
     key = (endpoint, model)
-    target = time.monotonic() + min(seconds, 90.0)
+    # Short shared cooldown avoids thundering-herd retries without freezing all threads for 60s+
+    target = time.monotonic() + min(seconds, 12.0)
     with _COOLDOWN_LOCK:
         if target > _COOLDOWN_UNTIL.get(key, 0.0):
             _COOLDOWN_UNTIL[key] = target
@@ -192,13 +193,14 @@ def _retry_delay(
             except (TypeError, ValueError):
                 pass
     reset_sec = _parse_reset_duration(reset_header)
-    # When OpenRouter sends Retry-After: 1 on a 10M TPM exhaustion while X-Ratelimit-Reset-Tokens is 60s,
-    # honor a smoothed fraction/bound of the token-bucket reset instead of hammering every second.
-    if reset_sec is not None and reset_sec > (sec or 0.0):
-        sec = min(reset_sec, 65.0)
-    if sec is not None and sec >= 0:
-        return min(sec, float(timeout), 90.0) + random.uniform(1.0, 6.0)
-    return min(45.0, (1.8 ** attempt) + random.uniform(0.5, 2.5))
+    # Note: OpenRouter's X-Ratelimit-Reset-Tokens reports the full rolling 60s window expiry, NOT time until
+    # next capacity frees up! Use bounded jittered backoff (capped at ~15-30s on retry) instead of sleeping 65s.
+    exp_delay = min(35.0, (2.0 ** attempt) * 1.5 + random.uniform(1.0, 4.0))
+    if sec is not None and sec > 2.0:
+        return min(sec, float(timeout), 45.0) + random.uniform(0.5, 3.0)
+    if reset_sec is not None and reset_sec > 0:
+        return min(max(exp_delay, min(reset_sec * 0.15, 10.0)), 35.0)
+    return exp_delay
 
 
 def _read_with_deadline(response: Any, deadline: float, timeout: float) -> str:

@@ -70,8 +70,8 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertAlmostEqual(_parse_reset_duration("500ms"), 0.5)
         self.assertIsNone(_parse_reset_duration("invalid"))
         delay = _retry_delay(0, retry_after="1", timeout=420.0, reset_header="1m1s")
-        self.assertGreaterEqual(delay, 61.0)
-        self.assertLessEqual(delay, 72.0)
+        self.assertGreaterEqual(delay, 2.0)
+        self.assertLessEqual(delay, 15.0)
 
 
 if __name__ == "__main__":
