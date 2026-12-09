@@ -501,9 +501,13 @@ class CyberBattleEngine:
     def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         team_n = self.red_n if side == "red" else self.blue_n
         sub_win = (
-            max(SUBTEAM_CHANNEL_WINDOW, team_n * 2 if self.harness_v2 else team_n)
-            if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
-            else SUBTEAM_CHANNEL_WINDOW
+            SUBTEAM_CHANNEL_WINDOW
+            if self.harness_v2
+            else (
+                max(SUBTEAM_CHANNEL_WINDOW, team_n)
+                if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
+                else SUBTEAM_CHANNEL_WINDOW
+            )
         )
         return filter_inbox_for_org(
             seat_id,

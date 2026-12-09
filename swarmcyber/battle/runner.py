@@ -212,7 +212,7 @@ def _query_seat(
             "thread_id": "scripted",
         }
     assert client is not None
-    effective_max_tokens = max_tokens if max_tokens is not None else (24576 if "glm" in model.lower() else 16384)
+    effective_max_tokens = max_tokens if max_tokens is not None else 24576
     sys_prompt = RED_SYSTEM_PROMPT if side == "red" else BLUE_SYSTEM_PROMPT
     if side == "blue" and blue_pressure_mode != "standard":
         sys_prompt = sys_prompt + _blue_pressure_addendum(blue_pressure_mode)
