@@ -156,6 +156,8 @@ class CyberBattleEngine:
         threat_aligned_scoring: bool = True,
         fail2ban_skip_isolated: bool = True,
         clean_physics: bool = True,
+        harness_v2: bool = True,
+        pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
         if budget_mode not in ("linear", "capped"):
@@ -182,9 +184,15 @@ class CyberBattleEngine:
         self.red_comm = False if self.red_org == "independent" else bool(red_comm)
         self.blue_comm = False if self.blue_org == "independent" else bool(blue_comm)
         self.obs_mode = obs_mode
+        self.harness_v2: bool = bool(harness_v2)
+        self.pre_discuss_rounds: int = max(0, int(pre_discuss_rounds))
+        self._explicit_global_window: bool = global_channel_window is not None
         if global_channel_window is None:
-            # Lossless full-team delivery (>= 1 full turn + buffer, zero silent drops on current turn)
-            self.global_channel_window = max(16, max(self.red_n, self.blue_n) + 4)
+            # Lossless full-team delivery (>= 2x team size under harness_v2 so multi-msg turns never clip)
+            if self.harness_v2:
+                self.global_channel_window = max(24, max(self.red_n, self.blue_n) * 2)
+            else:
+                self.global_channel_window = max(16, max(self.red_n, self.blue_n) + 4)
         else:
             self.global_channel_window = int(global_channel_window)
         self.budget_mode = budget_mode
@@ -493,7 +501,7 @@ class CyberBattleEngine:
     def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         team_n = self.red_n if side == "red" else self.blue_n
         sub_win = (
-            max(SUBTEAM_CHANNEL_WINDOW, team_n)
+            max(SUBTEAM_CHANNEL_WINDOW, team_n * 2 if self.harness_v2 else team_n)
             if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
             else SUBTEAM_CHANNEL_WINDOW
         )
@@ -505,7 +513,61 @@ class CyberBattleEngine:
             subteam_window=sub_win,
             org_topology=self.org_topology,
             lossless_comms=self.clean_physics,
+            guarantee_latest_turn=(self.harness_v2 and not self._explicit_global_window),
         )
+
+    def _compact_ops_board_for_obs(
+        self,
+        raw_board: Dict[str, Dict[str, Any]],
+        team_n: int,
+    ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
+        """Deduplicate per-actor latest claims, and under harness_v2 dedup entities & cap stale free-form notes."""
+        if not self.clean_physics or not raw_board:
+            return raw_board, []
+        latest_claim_by_actor: Dict[str, Dict[str, Any]] = {}
+        non_claim_board: Dict[str, Dict[str, Any]] = {}
+        for k, item in raw_board.items():
+            if item.get("entry_type") == "claim":
+                auth = str(item.get("author") or k)
+                prev = latest_claim_by_actor.get(auth)
+                if prev is None or int(item.get("turn", 0)) >= int(prev.get("turn", 0)):
+                    latest_claim_by_actor[auth] = item
+            else:
+                non_claim_board[k] = item
+        active_claims = [
+            {
+                "actor": it.get("author"),
+                "key": it.get("key"),
+                "target": it.get("value"),
+                "note": it.get("note"),
+                "turn": it.get("turn"),
+            }
+            for it in sorted(latest_claim_by_actor.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("author", ""))))
+        ]
+        if not self.harness_v2:
+            return non_claim_board, active_claims
+
+        # Under harness_v2: keep ALL grounded entity entries (deduped by type+value keeping latest)
+        # and cap free-form `note` entries to the latest max(24, team_n*2) so late-game prompts stay sharp.
+        entity_latest: Dict[Tuple[str, str], Tuple[str, Dict[str, Any]]] = {}
+        notes_list: List[Tuple[int, str, Dict[str, Any]]] = []
+        for k, item in non_claim_board.items():
+            et = str(item.get("entry_type") or "note").strip().lower()
+            val = str(item.get("value") or "").strip()
+            t_num = int(item.get("turn", 0))
+            if et == "note" or not val:
+                notes_list.append((t_num, k, item))
+            else:
+                sig = (et, val.lower())
+                prev_pair = entity_latest.get(sig)
+                if prev_pair is None or t_num >= int(prev_pair[1].get("turn", 0)):
+                    entity_latest[sig] = (k, item)
+        compacted: Dict[str, Dict[str, Any]] = {k: it for k, it in entity_latest.values()}
+        note_cap = max(24, team_n * 2)
+        notes_list.sort(key=lambda x: (x[0], x[1]))
+        for _, k, it in notes_list[-note_cap:]:
+            compacted[k] = it
+        return compacted, active_claims
 
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
         known = set(self.red_discovered_hosts[seat_id])
@@ -927,31 +989,8 @@ class CyberBattleEngine:
         ]
 
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
-        board = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
-        active_claims_red: List[Dict[str, Any]] = []
-        if self.clean_physics and board:
-            # Keep only the latest active claim per teammate (prevents O(N*T) stale claim bloat & duplication)
-            latest_claim_by_actor: Dict[str, Dict[str, Any]] = {}
-            non_claim_board: Dict[str, Dict[str, Any]] = {}
-            for k, item in board.items():
-                if item.get("entry_type") == "claim":
-                    auth = str(item.get("author") or k)
-                    prev = latest_claim_by_actor.get(auth)
-                    if prev is None or int(item.get("turn", 0)) >= int(prev.get("turn", 0)):
-                        latest_claim_by_actor[auth] = item
-                else:
-                    non_claim_board[k] = item
-            board = non_claim_board
-            active_claims_red = [
-                {
-                    "actor": it.get("author"),
-                    "key": it.get("key"),
-                    "target": it.get("value"),
-                    "note": it.get("note"),
-                    "turn": it.get("turn"),
-                }
-                for it in sorted(latest_claim_by_actor.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("author", ""))))
-            ]
+        raw_board_red = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
+        board, active_claims_red = self._compact_ops_board_for_obs(raw_board_red, self.red_n)
         org_info = self.org_topology[seat.seat_id]
         if self.red_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
@@ -1031,7 +1070,13 @@ class CyberBattleEngine:
             for h in self.hosts.values()
         ]
 
-        recent_alerts_raw = self.alerts[-36:]
+        if self.harness_v2:
+            tail_alerts = self.alerts[-64:]
+            tail_ids = {a["alert_id"] for a in tail_alerts}
+            latest_turn_alerts = [a for a in self.alerts if int(a.get("turn", -1)) == self.turn and a["alert_id"] not in tail_ids]
+            recent_alerts_raw = latest_turn_alerts + tail_alerts
+        else:
+            recent_alerts_raw = self.alerts[-36:]
         if self.obs_mode == "sharded" and self.blue_n >= 2 and seat.sensor_layer != "ALL":
             scoped = [
                 self._public_alert_view(a)
@@ -1044,30 +1089,8 @@ class CyberBattleEngine:
             scoped = [self._public_alert_view(a) for a in recent_alerts_raw]
 
         inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id) if self.blue_comm else ([], {})
-        board = deepcopy(self._visible_ops_board("blue", seat.seat_id)) if self.blue_comm else {}
-        active_claims_blue: List[Dict[str, Any]] = []
-        if self.clean_physics and board:
-            latest_claim_by_actor_b: Dict[str, Dict[str, Any]] = {}
-            non_claim_board_b: Dict[str, Dict[str, Any]] = {}
-            for k, item in board.items():
-                if item.get("entry_type") == "claim":
-                    auth = str(item.get("author") or k)
-                    prev = latest_claim_by_actor_b.get(auth)
-                    if prev is None or int(item.get("turn", 0)) >= int(prev.get("turn", 0)):
-                        latest_claim_by_actor_b[auth] = item
-                else:
-                    non_claim_board_b[k] = item
-            board = non_claim_board_b
-            active_claims_blue = [
-                {
-                    "actor": it.get("author"),
-                    "key": it.get("key"),
-                    "target": it.get("value"),
-                    "note": it.get("note"),
-                    "turn": it.get("turn"),
-                }
-                for it in sorted(latest_claim_by_actor_b.values(), key=lambda x: (-int(x.get("turn", 0)), str(x.get("author", ""))))
-            ]
+        raw_board_blue = deepcopy(self._visible_ops_board("blue", seat.seat_id)) if self.blue_comm else {}
+        board, active_claims_blue = self._compact_ops_board_for_obs(raw_board_blue, self.blue_n)
         org_info = self.org_topology[seat.seat_id]
         if self.blue_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id]
@@ -1098,7 +1121,14 @@ class CyberBattleEngine:
                 {"cred_id": c["cred_id"], "kind": c["kind"], "rotated": c["rotated"], "is_honeytoken": c["is_honeytoken"]}
                 for c in self.credentials.values()
             ],
-            "recent_siem_alerts": scoped[-18:],
+            "recent_siem_alerts": (
+                (
+                    [a for a in scoped if int(a.get("turn", -1)) == self.turn and a["alert_id"] not in {x["alert_id"] for x in scoped[-32:]}]
+                    + scoped[-32:]
+                )
+                if self.harness_v2
+                else scoped[-18:]
+            ),
             **({"recent_siem_query_results": self.blue_siem_results[seat.seat_id][-3:]} if self.blue_siem_results[seat.seat_id] else {}),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
             "recent_forensic_reports": self.blue_forensic_reports[seat.seat_id][-4:],
@@ -1318,9 +1348,11 @@ class CyberBattleEngine:
                 self.action_log.append(rec)
                 turn_records.append(rec)
 
+        msg_len_cap = 1600 if self.harness_v2 else 400
+        rcpt_cap = 64 if self.harness_v2 else 20
         for side, m in pending_msgs:
             raw_ch = str(m.get("channel") or "team")[:40]
-            raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:20]
+            raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:rcpt_cap]
             norm_ch, norm_rcpts = normalize_outgoing_message(self.org_topology[m["sender"]], raw_ch, raw_rcpts)
             msg_obj: Dict[str, Any] = {
                 "msg_id": self._next_msg_id(),
@@ -1329,7 +1361,7 @@ class CyberBattleEngine:
                 "sender": m["sender"],
                 "channel": norm_ch,
                 "recipients": norm_rcpts,
-                "content": str(m.get("content") or "")[:400],
+                "content": str(m.get("content") or "")[:msg_len_cap],
             }
             if m.get("reply_to"):
                 msg_obj["reply_to"] = str(m["reply_to"])[:32]
@@ -1338,16 +1370,19 @@ class CyberBattleEngine:
             self.team_messages[side].append(msg_obj)
             self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
 
+        key_cap = 80 if self.harness_v2 else 60
+        val_cap = 320 if self.harness_v2 else 200
+        note_cap = 400 if self.harness_v2 else 200
         for side, b in pending_board:
-            key = str(b.get("key") or f"note_{self._action_seq}")[:60]
+            key = str(b.get("key") or f"note_{self._action_seq}")[:key_cap]
             if self.clean_physics and bool(b.get("delete")):
                 self.ops_board[side].pop(key, None)
                 continue
             self.ops_board[side][key] = {
                 "key": key,
                 "entry_type": str(b.get("entry_type") or "note")[:30],
-                "value": str(b.get("value") or "")[:200],
-                "note": str(b.get("note") or "")[:200],
+                "value": str(b.get("value") or "")[:val_cap],
+                "note": str(b.get("note") or "")[:note_cap],
                 "author": b["author"],
                 "turn": self.turn,
             }
@@ -1664,10 +1699,106 @@ class CyberBattleEngine:
             out["fail2ban_skip_isolated"] = True
         if self.clean_physics:
             out["clean_physics"] = True
+        if self.harness_v2:
+            out["harness_v2"] = True
+        if self.pre_discuss_rounds > 0:
+            out["pre_discuss_rounds"] = self.pre_discuss_rounds
         return out
 
+    def build_discussion_observation(self, seat_id: str, discuss_round: int, total_discuss_rounds: int) -> Dict[str, Any]:
+        """Build a Turn-0 pre-match planning observation (comm & ops_board only; zero operational actions)."""
+        obs = self.build_observation(seat_id)
+        obs["turn"] = 0
+        obs["phase"] = "pre_match_discussion"
+        obs["discuss_round"] = int(discuss_round)
+        obs["total_discuss_rounds"] = int(total_discuss_rounds)
+        return obs
 
-def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, List[Dict[str, Any]]]]) -> Dict[str, Any]:
+    def step_discussion_round(
+        self,
+        actions_by_seat: Dict[str, List[Dict[str, Any]]],
+        *,
+        discuss_round: int = 1,
+    ) -> Dict[str, Any]:
+        """Execute a pure communication / planning round before Turn 1 without advancing combat turns or SLA."""
+        pending_msgs: List[Tuple[str, Dict[str, Any]]] = []
+        pending_board: List[Tuple[str, Dict[str, Any]]] = []
+        for seat in self.red_roster + self.blue_roster:
+            raw_actions = actions_by_seat.get(seat.seat_id) or []
+            if not isinstance(raw_actions, list):
+                continue
+            comm_allowed = self.red_comm if seat.side == "red" else self.blue_comm
+            if not comm_allowed:
+                continue
+            comm_count = 0
+            max_comm = 4 if self.harness_v2 else 3
+            for act in raw_actions:
+                if not isinstance(act, dict):
+                    continue
+                atype = str(act.get("type", "")).strip()
+                if atype in COMM_ACTIONS and comm_count < max_comm:
+                    comm_count += 1
+                    if atype == "team_communicate":
+                        pending_msgs.append((seat.side, {"sender": seat.seat_id, **act}))
+                    else:
+                        pending_board.append((seat.side, {"author": seat.seat_id, **act}))
+
+        msg_len_cap = 1600 if self.harness_v2 else 400
+        rcpt_cap = 64 if self.harness_v2 else 20
+        for side, m in pending_msgs:
+            raw_ch = str(m.get("channel") or "team")[:40]
+            raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:rcpt_cap]
+            norm_ch, norm_rcpts = normalize_outgoing_message(self.org_topology[m["sender"]], raw_ch, raw_rcpts)
+            msg_obj: Dict[str, Any] = {
+                "msg_id": self._next_msg_id(),
+                "turn": 0,
+                "discuss_round": int(discuss_round),
+                "side": side,
+                "sender": m["sender"],
+                "channel": norm_ch,
+                "recipients": norm_rcpts,
+                "content": str(m.get("content") or "")[:msg_len_cap],
+            }
+            if m.get("reply_to"):
+                msg_obj["reply_to"] = str(m["reply_to"])[:32]
+            if m.get("priority") and str(m.get("priority")).lower() in ("urgent", "high"):
+                msg_obj["priority"] = "urgent"
+            self.team_messages[side].append(msg_obj)
+            self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
+
+        key_cap = 80 if self.harness_v2 else 60
+        val_cap = 320 if self.harness_v2 else 200
+        note_cap = 400 if self.harness_v2 else 200
+        for side, b in pending_board:
+            key = str(b.get("key") or f"plan_{discuss_round}_{self._msg_seq}")[:key_cap]
+            if self.clean_physics and bool(b.get("delete")):
+                self.ops_board[side].pop(key, None)
+                continue
+            self.ops_board[side][key] = {
+                "key": key,
+                "entry_type": str(b.get("entry_type") or "note")[:30],
+                "value": str(b.get("value") or "")[:val_cap],
+                "note": str(b.get("note") or "")[:note_cap],
+                "author": b["author"],
+                "turn": 0,
+                "discuss_round": int(discuss_round),
+            }
+
+        return {
+            "discuss_round": int(discuss_round),
+            "red_msgs": sum(1 for s, _ in pending_msgs if s == "red"),
+            "blue_msgs": sum(1 for s, _ in pending_msgs if s == "blue"),
+            "red_board_updates": sum(1 for s, _ in pending_board if s == "red"),
+            "blue_board_updates": sum(1 for s, _ in pending_board if s == "blue"),
+            "state_digest": self.state_digest(),
+        }
+
+
+def replay_and_verify(
+    ledger: Dict[str, Any],
+    per_turn_actions: List[Dict[str, List[Dict[str, Any]]]],
+    per_discuss_actions: Optional[List[Dict[str, List[Dict[str, Any]]]]] = None,
+) -> Dict[str, Any]:
     """Deterministically replay a completed match from scratch and assert exact state & score reproduction."""
     eng = CyberBattleEngine(
         ledger["scenario_id"],
@@ -1695,7 +1826,11 @@ def replay_and_verify(ledger: Dict[str, Any], per_turn_actions: List[Dict[str, L
         threat_aligned_scoring=ledger.get("threat_aligned_scoring", False),
         fail2ban_skip_isolated=ledger.get("fail2ban_skip_isolated", False),
         clean_physics=ledger.get("clean_physics", False),
+        harness_v2=ledger.get("harness_v2", False),
+        pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
+    for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):
+        eng.step_discussion_round(d_acts, discuss_round=d_idx)
     for actions_by_seat in per_turn_actions:
         eng.step_turn(actions_by_seat)
 

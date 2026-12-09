@@ -276,6 +276,7 @@ def filter_inbox_for_org(
     subteam_window: int,
     org_topology: Optional[Dict[str, Dict[str, Any]]] = None,
     lossless_comms: bool = True,
+    guarantee_latest_turn: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Filter team messages according to org_mode with strict O(1) fan-in for `ruler` and `hierarchy`."""
     mode = org_info["org_mode"]
@@ -329,13 +330,24 @@ def filter_inbox_for_org(
                 # Fallback: any custom non-# channel broadcast is treated as a named room rather than dropped
                 rooms.setdefault(f"#{ch.lstrip('#')}", []).append(m)
 
-        kept_global = global_msgs[-global_window:] if global_window > 0 else []
+        def _slice_with_latest(mlist: List[Dict[str, Any]], win: int) -> List[Dict[str, Any]]:
+            if not mlist or win <= 0:
+                return []
+            tail = mlist[-win:]
+            if not guarantee_latest_turn:
+                return tail
+            latest_t = max(int(x.get("turn", 0)) for x in mlist)
+            tail_ids = {x["msg_id"] for x in tail}
+            extra = [x for x in mlist if int(x.get("turn", 0)) == latest_t and x["msg_id"] not in tail_ids]
+            return sorted(extra + tail, key=lambda x: x["msg_id"]) if extra else tail
+
+        kept_global = _slice_with_latest(global_msgs, global_window)
         dropped_global = max(0, len(global_msgs) - len(kept_global))
-        kept_dm = dm_msgs[-subteam_window:] if subteam_window > 0 else []
+        kept_dm = _slice_with_latest(dm_msgs, subteam_window)
         kept_rooms: List[Dict[str, Any]] = []
         active_rooms: Dict[str, Dict[str, Any]] = {}
         for rname, rlist in sorted(rooms.items()):
-            kept_rooms.extend(rlist[-subteam_window:] if subteam_window > 0 else [])
+            kept_rooms.extend(_slice_with_latest(rlist, subteam_window))
             members = sorted({str(x.get("sender", "")) for x in rlist if x.get("sender")})
             active_rooms[rname] = {
                 "members": members,

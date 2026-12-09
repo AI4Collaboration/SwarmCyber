@@ -22,13 +22,19 @@ def verify_battle_directory(root_dir: Path) -> int:
     for mp in matches:
         m = json.loads(mp.read_text(encoding="utf-8"))
         match_dir = mp.parent
+        discuss_files = sorted(match_dir.glob("discuss-*.json"))
+        per_discuss_actions = []
+        for df in discuss_files:
+            dd = json.loads(df.read_text(encoding="utf-8"))
+            per_discuss_actions.append({sid: out["actions"] for sid, out in dd["seat_outputs"].items()})
+
         turn_files = sorted(match_dir.glob("turn-*.json"))
         per_turn_actions = []
         for tf in turn_files:
             td = json.loads(tf.read_text(encoding="utf-8"))
             per_turn_actions.append({sid: out["actions"] for sid, out in td["seat_outputs"].items()})
 
-        ver = replay_and_verify(m["ledger"], per_turn_actions)
+        ver = replay_and_verify(m["ledger"], per_turn_actions, per_discuss_actions=per_discuss_actions)
         attr_re = analyze_battle_attribution(m["ledger"])
         attr_ok = (
             attr_re["n_distributed_attack_handoffs"] == m["attribution"]["n_distributed_attack_handoffs"]

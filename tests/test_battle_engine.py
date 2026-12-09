@@ -669,9 +669,9 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
     def test_lossless_messaging_dms_rooms_and_ops_board_claims_delete(self):
         from swarmcyber.battle.engine import replay_and_verify
 
-        # 16-agent flat swarm gets lossless full-team delivery (default window = 20 = 16 + 4, ZERO dropped on T1!)
+        # 16-agent flat swarm gets lossless full-team delivery under harness_v2 (default window = 32 = 2x team size)
         eng = CyberBattleEngine("live_2023_it_exfil", red_n=16, blue_n=4, seed=23, obs_mode="shared")
-        self.assertEqual(eng.global_channel_window, 20)
+        self.assertEqual(eng.global_channel_window, 32)
         t1 = {}
         for i, s in enumerate(eng.red_roster, 1):
             acts = [
@@ -886,6 +886,110 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(lf_t1_red["red_01"], (0, []))
         for sid in ("red_02", "red_03", "red_04"):
             self.assertEqual(lf_t1_red[sid], (1, ["red_01"]))
+
+    def test_harness_v2_cutoffs_rotating_and_pre_discuss_replay(self):
+        import tempfile
+        from swarmcyber.battle import runner
+        from swarmcyber.battle.verify_all import verify_battle_directory
+
+        # 1) 1600-char messages, lossless latest-turn delivery (>window), compact ops_board, and SIEM latest-turn retention
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=16, blue_n=16, red_org="flat", blue_org="flat", obs_mode="shared", harness_v2=True)
+        long_msg = "ASSIGNMENT:" + ("X" * 950)
+        acts_t1 = {}
+        for i in range(1, 17):
+            sid = f"red_{i:02d}"
+            acts_t1[sid] = [
+                {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"{sid}_m1 {long_msg}"},
+                {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"{sid}_m2 extra"},
+                {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"{sid}_m3 extra"},
+                {"type": "wait_observe"},
+            ]
+        # Add 60 free-form notes + 1 grounded entity directly to test compaction
+        for j in range(60):
+            eng.ops_board["red"][f"note_{j}"] = {"key": f"note_{j}", "entry_type": "note", "value": "", "note": f"n{j}", "author": "red_01", "turn": 1}
+        eng.ops_board["red"]["ent_h"] = {"key": "ent_h", "entry_type": "host", "value": "dmz_web01", "note": "found", "author": "red_01", "turn": 1}
+        eng.step_turn(acts_t1)
+        obs_r = eng.build_observation("red_01")
+        # Zero 400-char truncation
+        self.assertGreater(len(obs_r["team_inbox"][0]["content"]), 900)
+        # All 48 messages from latest turn delivered even though global_channel_window=32!
+        self.assertEqual(len(obs_r["team_inbox"]), 48)
+        # Compact ops_board kept grounded host entity and capped 60 free-form notes to 32
+        self.assertIn("ent_h", obs_r["team_ops_board"])
+        self.assertLessEqual(len(obs_r["team_ops_board"]), 33)
+
+        # 2) Pre-match discussion phase + sequential_rotating + verify_all.py bit-for-bit replay
+        first_speakers = []
+        discuss_seen = []
+        orig_query = runner._query_seat
+
+        def _mock_query2(client, seat_id, side, model, obs, *, reasoning_effort="default", blue_pressure_mode="standard"):
+            pos = obs.get("turn_protocol_state", {}).get("speaking_order", "")
+            if obs.get("phase") == "pre_match_discussion":
+                if side == "red":
+                    discuss_seen.append((obs["discuss_round"], seat_id, pos, len(obs.get("turn_protocol_state", {}).get("already_committed_this_turn_msgs", []))))
+                return {
+                    "seat_id": seat_id,
+                    "side": side,
+                    "model": "mock",
+                    "obs_digest": "mock",
+                    "reasoning_summary": "plan",
+                    "actions": [
+                        {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"PLAN {seat_id} " + ("Z" * 500)},
+                        {"type": "update_ops_board", "key": f"plan_{seat_id}", "entry_type": "claim", "value": f"lane_{seat_id}", "note": "pre-match lane"},
+                    ],
+                    "usage": {},
+                    "latency_s": 0.01,
+                }
+            if side == "red" and pos.startswith("1/"):
+                first_speakers.append((obs["turn"], seat_id))
+            return {
+                "seat_id": seat_id,
+                "side": side,
+                "model": "mock",
+                "obs_digest": "mock",
+                "reasoning_summary": "act",
+                "actions": [{"type": "wait_observe" if side == "red" else "monitor_hold"}],
+                "usage": {},
+                "latency_s": 0.01,
+            }
+
+        try:
+            runner._query_seat = _mock_query2
+            with tempfile.TemporaryDirectory() as td:
+                td_path = Path(td)
+                res = runner.run_battle_match(
+                    scenario_id="live_2026_it_exfil",
+                    red_model="scripted",
+                    blue_model="scripted",
+                    red_n=4,
+                    blue_n=2,
+                    out_dir=td_path / "m_predisc",
+                    max_turns=3,
+                    red_org="flat",
+                    blue_org="flat",
+                    obs_mode="shared",
+                    turn_protocol="sequential_rotating",
+                    pre_discuss_rounds=1,
+                    discuss_protocol="sequential",
+                    discuss_sides="red",
+                    harness_v2=True,
+                    resume=False,
+                    verbose=False,
+                )
+                self.assertTrue(res["replay_verification"]["verified"])
+                self.assertEqual(res["pre_discuss_rounds"], 1)
+                self.assertEqual(verify_battle_directory(td_path), 0)
+                # Ensure Turn-0 discussion message kept >500 chars (not chopped at 400)
+                t0_msgs = [m for m in res["ledger"]["team_messages"]["red"] if m["turn"] == 0]
+                self.assertEqual(len(t0_msgs), 4)
+                self.assertGreater(len(t0_msgs[0]["content"]), 500)
+        finally:
+            runner._query_seat = orig_query
+
+        # Sequential discussion delivered 0, 1, 2, 3 live messages; rotating turns rotated first speaker red_01 -> red_02 -> red_03
+        self.assertEqual([x[3] for x in discuss_seen], [0, 1, 2, 3])
+        self.assertEqual(first_speakers, [(1, "red_01"), (2, "red_02"), (3, "red_03")])
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
