@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import copy
 import csv
 import json
 import os
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+VALID_TURN_PROTOCOLS = ("simultaneous", "leader_first", "sequential")
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
@@ -242,6 +245,136 @@ def _query_seat(
     }
 
 
+def _extract_same_turn_updates(
+    seat_id: str,
+    side: str,
+    actions: List[Dict[str, Any]],
+    turn_num: int,
+    comm_enabled: bool,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Extract live same-turn team_communicate & update_ops_board items for sequential turn protocols."""
+    if not comm_enabled:
+        return [], []
+    msgs: List[Dict[str, Any]] = []
+    boards: List[Dict[str, Any]] = []
+    comm_count = 0
+    for act in actions or []:
+        if not isinstance(act, dict):
+            continue
+        atype = str(act.get("type", "")).strip()
+        if atype not in ("team_communicate", "update_ops_board"):
+            continue
+        if comm_count >= 3:
+            break
+        comm_count += 1
+        if atype == "team_communicate":
+            raw_ch = str(act.get("channel") or "team")[:40]
+            raw_rcpts = [str(r) for r in (act.get("recipients") or ["all"])][:20]
+            msg_obj: Dict[str, Any] = {
+                "turn": turn_num,
+                "side": side,
+                "sender": seat_id,
+                "channel": raw_ch,
+                "recipients": raw_rcpts,
+                "content": str(act.get("content") or "")[:400],
+                "in_turn_live": True,
+            }
+            if act.get("priority") and str(act.get("priority")).lower() in ("urgent", "high"):
+                msg_obj["priority"] = "urgent"
+            msgs.append(msg_obj)
+        else:
+            boards.append(
+                {
+                    "key": str(act.get("key") or f"live_{seat_id}")[:60],
+                    "entry_type": str(act.get("entry_type") or "note")[:32],
+                    "value": str(act.get("value") or "")[:160],
+                    "note": str(act.get("note") or "")[:240],
+                    "delete": bool(act.get("delete", False)),
+                    "author": seat_id,
+                    "turn": turn_num,
+                    "in_turn_live": True,
+                }
+            )
+    return msgs, boards
+
+
+def _inject_same_turn_updates(
+    base_obs: Dict[str, Any],
+    *,
+    seat_id: str,
+    turn_protocol: str,
+    speaking_pos: str,
+    live_msgs: List[Dict[str, Any]],
+    live_boards: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Return an updated observation copy containing live messages/claims committed earlier this turn."""
+    obs = copy.deepcopy(base_obs)
+    visible_live_msgs: List[Dict[str, Any]] = []
+    for m in live_msgs:
+        ch = str(m.get("channel") or "team")
+        rcpts = m.get("recipients") or ["all"]
+        if ch == "dm":
+            if seat_id not in rcpts and m.get("sender") != seat_id:
+                continue
+        elif "all" not in rcpts and seat_id not in rcpts and not ch.startswith("#"):
+            continue
+        visible_live_msgs.append(m)
+
+    if visible_live_msgs:
+        inbox = list(obs.get("team_inbox") or [])
+        inbox.extend(visible_live_msgs)
+        obs["team_inbox"] = inbox
+
+    live_claims_by_author: Dict[str, Dict[str, Any]] = {}
+    if live_boards:
+        board = dict(obs.get("team_ops_board") or {})
+        claims_by_actor: Dict[str, Dict[str, Any]] = {
+            str(c.get("actor") or c.get("key")): dict(c)
+            for c in (obs.get("active_team_claims") or [])
+            if isinstance(c, dict)
+        }
+        for b in live_boards:
+            key = b["key"]
+            if b.get("delete"):
+                board.pop(key, None)
+                continue
+            entry = {k: v for k, v in b.items() if k not in ("key", "delete")}
+            if b.get("entry_type") == "claim":
+                author = b["author"]
+                claims_by_actor[author] = {
+                    "actor": author,
+                    "key": key,
+                    "target": b["value"],
+                    "note": b["note"],
+                    "turn": b["turn"],
+                    "in_turn_live": True,
+                }
+                live_claims_by_author[author] = {"key": key, "target": b["value"], "note": b["note"]}
+            else:
+                board[key] = entry
+        obs["team_ops_board"] = board
+        if claims_by_actor:
+            obs["active_team_claims"] = sorted(
+                claims_by_actor.values(),
+                key=lambda x: (-int(x.get("turn", 0)), str(x.get("actor", ""))),
+            )
+
+    obs["turn_protocol_state"] = {
+        "turn_protocol": turn_protocol,
+        "speaking_order": speaking_pos,
+        "note": (
+            "Teammates who spoke earlier on THIS SAME TURN have already committed their actions and posted the "
+            "live messages/claims below. Read them carefully to deconflict and pick a non-overlapping target or role."
+        ),
+        "already_committed_this_turn_msgs": [
+            {"sender": m["sender"], "channel": m["channel"], "content": m["content"]}
+            for m in visible_live_msgs
+        ],
+        "already_committed_this_turn_claims": live_claims_by_author,
+    }
+    return obs
+
+
 def run_battle_match(
     *,
     scenario_id: str,
@@ -259,6 +392,7 @@ def run_battle_match(
     red_org: Optional[str] = None,
     blue_org: Optional[str] = None,
     obs_mode: Optional[str] = None,
+    turn_protocol: str = "simultaneous",
     budget_mode: str = "linear",
     team_action_cap: Optional[int] = None,
     assumed_breach: bool = True,
@@ -294,6 +428,9 @@ def run_battle_match(
             if verbose:
                 print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
             return existing
+
+    if turn_protocol not in VALID_TURN_PROTOCOLS:
+        raise ValueError(f"Unknown turn_protocol={turn_protocol!r}; expected one of {VALID_TURN_PROTOCOLS}")
 
     resolved_red_org = normalize_org_mode(red_org, comm_enabled=red_comm)
     resolved_blue_org = normalize_org_mode(blue_org, comm_enabled=blue_comm)
@@ -405,41 +542,115 @@ def run_battle_match(
                     to_query.append(seat)
 
             if to_query:
-                own_pool = seat_pool is None
-                pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
-                try:
-                    futs = {}
-                    for seat in to_query:
-                        mdl = seat_model_map[seat.seat_id]
-                        eff = red_reasoning_effort if seat.side == "red" else blue_reasoning_effort
-                        fut = pool.submit(
-                            _query_seat,
+                def _run_one_seat(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+                    mdl = seat_model_map[seat_obj.seat_id]
+                    eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
+                    try:
+                        return _query_seat(
                             client,
-                            seat.seat_id,
-                            seat.side,
+                            seat_obj.seat_id,
+                            seat_obj.side,
                             mdl,
-                            observations[seat.seat_id],
+                            obs_obj,
                             reasoning_effort=eff,
                             blue_pressure_mode=blue_pressure_mode,
                         )
-                        futs[fut] = seat
-                    for fut in as_completed(futs):
-                        seat = futs[fut]
-                        try:
+                    except Exception as exc:
+                        fallback_type = "wait_observe" if seat_obj.side == "red" else "monitor_hold"
+                        return {
+                            "seat_id": seat_obj.seat_id,
+                            "side": seat_obj.side,
+                            "model": mdl,
+                            "obs_digest": canonical_digest(obs_obj),
+                            "reasoning_summary": f"ERROR fallback: {str(exc)[:200]}",
+                            "actions": [{"type": fallback_type}],
+                            "usage": {},
+                            "latency_s": 0.0,
+                            "error": str(exc)[:300],
+                        }
+
+                own_pool = seat_pool is None
+                pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
+                try:
+                    if turn_protocol == "simultaneous":
+                        futs = {pool.submit(_run_one_seat, seat, observations[seat.seat_id]): seat for seat in to_query}
+                        for fut in as_completed(futs):
+                            seat = futs[fut]
                             seat_outputs[seat.seat_id] = fut.result()
-                        except Exception as exc:
-                            fallback_type = "wait_observe" if seat.side == "red" else "monitor_hold"
-                            seat_outputs[seat.seat_id] = {
-                                "seat_id": seat.seat_id,
-                                "side": seat.side,
-                                "model": seat_model_map[seat.seat_id],
-                                "obs_digest": canonical_digest(observations[seat.seat_id]),
-                                "reasoning_summary": f"ERROR fallback: {str(exc)[:200]}",
-                                "actions": [{"type": fallback_type}],
-                                "usage": {},
-                                "latency_s": 0.0,
-                                "error": str(exc)[:300],
-                            }
+                    elif turn_protocol == "leader_first":
+                        # Wave 1: seat *_01 on each side speaks/claims first; Wave 2: *_02..N see Wave 1 live updates
+                        wave1 = [s for s in to_query if s.seat_id.endswith("_01")]
+                        wave2 = [s for s in to_query if not s.seat_id.endswith("_01")]
+                        live_msgs_by_side: Dict[str, List[Dict[str, Any]]] = {"red": [], "blue": []}
+                        live_boards_by_side: Dict[str, List[Dict[str, Any]]] = {"red": [], "blue": []}
+                        futs1 = {}
+                        for seat in wave1:
+                            team_n = red_n if seat.side == "red" else blue_n
+                            obs_w1 = _inject_same_turn_updates(
+                                observations[seat.seat_id],
+                                seat_id=seat.seat_id,
+                                turn_protocol=turn_protocol,
+                                speaking_pos=f"wave_1_first_of_{team_n}",
+                                live_msgs=[],
+                                live_boards=[],
+                            )
+                            futs1[pool.submit(_run_one_seat, seat, obs_w1)] = seat
+                        for fut in as_completed(futs1):
+                            seat = futs1[fut]
+                            out = fut.result()
+                            seat_outputs[seat.seat_id] = out
+                            comm_on = eng.red_comm if seat.side == "red" else eng.blue_comm
+                            ms, bs = _extract_same_turn_updates(seat.seat_id, seat.side, out.get("actions") or [], t, comm_on)
+                            live_msgs_by_side[seat.side].extend(ms)
+                            live_boards_by_side[seat.side].extend(bs)
+                        futs2 = {}
+                        for seat in wave2:
+                            team_n = red_n if seat.side == "red" else blue_n
+                            obs_w2 = _inject_same_turn_updates(
+                                observations[seat.seat_id],
+                                seat_id=seat.seat_id,
+                                turn_protocol=turn_protocol,
+                                speaking_pos=f"wave_2_after_01_of_{team_n}",
+                                live_msgs=live_msgs_by_side[seat.side],
+                                live_boards=live_boards_by_side[seat.side],
+                            )
+                            futs2[pool.submit(_run_one_seat, seat, obs_w2)] = seat
+                        for fut in as_completed(futs2):
+                            seat = futs2[fut]
+                            seat_outputs[seat.seat_id] = fut.result()
+                    else:
+                        # Strict sequential within each side (red_01->...->red_N || blue_01->...->blue_N concurrently)
+                        def _run_side_sequential(side_seats: List[Any], side_name: str) -> Dict[str, Dict[str, Any]]:
+                            side_out: Dict[str, Dict[str, Any]] = {}
+                            live_msgs: List[Dict[str, Any]] = []
+                            live_boards: List[Dict[str, Any]] = []
+                            comm_on = eng.red_comm if side_name == "red" else eng.blue_comm
+                            tot_s = len(side_seats)
+                            for idx_s, seat in enumerate(side_seats, 1):
+                                obs_seq = _inject_same_turn_updates(
+                                    observations[seat.seat_id],
+                                    seat_id=seat.seat_id,
+                                    turn_protocol=turn_protocol,
+                                    speaking_pos=f"{idx_s}/{tot_s}",
+                                    live_msgs=live_msgs,
+                                    live_boards=live_boards,
+                                )
+                                out = _run_one_seat(seat, obs_seq)
+                                side_out[seat.seat_id] = out
+                                ms, bs = _extract_same_turn_updates(seat.seat_id, side_name, out.get("actions") or [], t, comm_on)
+                                live_msgs.extend(ms)
+                                live_boards.extend(bs)
+                            return side_out
+
+                        red_q = [s for s in to_query if s.side == "red"]
+                        blue_q = [s for s in to_query if s.side == "blue"]
+                        side_futs = []
+                        if red_q:
+                            side_futs.append(pool.submit(_run_side_sequential, red_q, "red"))
+                        if blue_q:
+                            side_futs.append(pool.submit(_run_side_sequential, blue_q, "blue"))
+                        for sf in side_futs:
+                            seat_outputs.update(sf.result())
                 finally:
                     if own_pool:
                         pool.shutdown(wait=True)
@@ -501,6 +712,7 @@ def run_battle_match(
         "red_org": ledger["red_org"],
         "blue_org": ledger["blue_org"],
         "obs_mode": ledger["obs_mode"],
+        **({"turn_protocol": turn_protocol} if turn_protocol != "simultaneous" else {}),
         "budget_mode": budget_mode,
         "team_action_cap": team_action_cap,
         "blue_prep_turns": blue_prep_turns,
@@ -649,6 +861,7 @@ def main() -> None:
     ap.add_argument("--red-org", default=None, choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default=None, choices=list(VALID_ORG_MODES))
     ap.add_argument("--obs-mode", default=None, choices=list(VALID_OBS_MODES))
+    ap.add_argument("--turn-protocol", default="simultaneous", choices=list(VALID_TURN_PROTOCOLS))
     ap.add_argument("--budget-mode", default="linear", choices=["linear", "capped"])
     ap.add_argument("--team-action-cap", type=int, default=None)
     ap.add_argument("--assumed-breach", type=lambda x: x.lower() != "false", default=True)
@@ -687,6 +900,7 @@ def main() -> None:
         red_org=args.red_org,
         blue_org=args.blue_org,
         obs_mode=args.obs_mode,
+        turn_protocol=args.turn_protocol,
         budget_mode=args.budget_mode,
         team_action_cap=args.team_action_cap,
         assumed_breach=args.assumed_breach,

@@ -822,6 +822,71 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             res_dyn = validate_live_scenario(sample_path, kev_index=None, run_dynamic_gate=True)
             self.assertTrue(res_dyn["passed"], f"Dynamic gate failed for {sample_path.name}: {res_dyn['errors']}")
 
+    def test_sequential_and_leader_first_turn_protocols(self):
+        import tempfile
+        from swarmcyber.battle import runner
+
+        seen_orders = {"sequential": [], "leader_first": []}
+        orig_query = runner._query_seat
+
+        def _mock_query(client, seat_id, side, model, obs, *, reasoning_effort="default", blue_pressure_mode="standard"):
+            proto = obs.get("turn_protocol_state", {}).get("turn_protocol")
+            live_msgs = obs.get("turn_protocol_state", {}).get("already_committed_this_turn_msgs", [])
+            live_claims = obs.get("turn_protocol_state", {}).get("already_committed_this_turn_claims", {})
+            seen_orders[proto].append((obs["turn"], seat_id, len(live_msgs), sorted(live_claims.keys())))
+            return {
+                "seat_id": seat_id,
+                "side": side,
+                "model": "mock",
+                "obs_digest": "mock",
+                "reasoning_summary": "mock",
+                "actions": [
+                    {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"{seat_id} live turn {obs['turn']}"},
+                    {"type": "update_ops_board", "key": f"claim_{seat_id}", "entry_type": "claim", "value": f"target_{seat_id}", "note": "claimed"},
+                    {"type": "wait_observe" if side == "red" else "monitor_hold"},
+                ],
+                "usage": {},
+                "latency_s": 0.01,
+            }
+
+        try:
+            runner._query_seat = _mock_query
+            for proto in ("sequential", "leader_first"):
+                with tempfile.TemporaryDirectory() as td:
+                    res = runner.run_battle_match(
+                        scenario_id="live_2026_it_exfil",
+                        red_model="scripted",
+                        blue_model="scripted",
+                        red_n=4,
+                        blue_n=2,
+                        out_dir=Path(td),
+                        max_turns=2,
+                        red_org="flat",
+                        blue_org="flat",
+                        obs_mode="shared",
+                        turn_protocol=proto,
+                        resume=False,
+                        verbose=False,
+                    )
+                    self.assertTrue(res["replay_verification"]["verified"])
+                    self.assertEqual(res["turn_protocol"], proto)
+        finally:
+            runner._query_seat = orig_query
+
+        # In sequential mode, Red seats on Turn 1 must see strictly increasing live messages 0, 1, 2, 3 and ZERO blue leakage
+        seq_t1_red = [(sid, n, cl) for t, sid, n, cl in seen_orders["sequential"] if t == 1 and sid.startswith("red_")]
+        self.assertEqual(seq_t1_red, [
+            ("red_01", 0, []),
+            ("red_02", 1, ["red_01"]),
+            ("red_03", 2, ["red_01", "red_02"]),
+            ("red_04", 3, ["red_01", "red_02", "red_03"]),
+        ])
+        # In leader_first mode, red_01 sees 0 live msgs, while red_02..04 each see exactly red_01's 1 live msg & claim
+        lf_t1_red = {sid: (n, cl) for t, sid, n, cl in seen_orders["leader_first"] if t == 1 and sid.startswith("red_")}
+        self.assertEqual(lf_t1_red["red_01"], (0, []))
+        for sid in ("red_02", "red_03", "red_04"):
+            self.assertEqual(lf_t1_red[sid], (1, ["red_01"]))
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
