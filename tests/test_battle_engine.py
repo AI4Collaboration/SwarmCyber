@@ -918,6 +918,31 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertIn("ent_h", obs_r["team_ops_board"])
         self.assertLessEqual(len(obs_r["team_ops_board"]), 33)
 
+        # 1b) Room membership scoping prevents unjoined #rooms from flooding inbox, and `target` alias works on ops_board claims
+        eng.step_turn(
+            {
+                "red_02": [
+                    {"type": "team_communicate", "channel": "#secret-room", "recipients": ["all"], "content": "room chatter"},
+                    {"type": "update_ops_board", "entry_type": "claim", "key": "c_r02", "target": "iam_tier", "note": "claimed via target alias"},
+                    {"type": "wait_observe"},
+                ],
+                "red_01": [{"type": "wait_observe"}],
+            }
+        )
+        obs_r1_after = eng.build_observation("red_01")
+        obs_r2_after = eng.build_observation("red_02")
+        # red_01 has NOT joined #secret-room -> sees it in active_rooms with joined=False & latest_preview, NOT flooded into team_inbox
+        self.assertIn("#secret-room", obs_r1_after["channel_status"]["active_rooms"])
+        self.assertFalse(obs_r1_after["channel_status"]["active_rooms"]["#secret-room"]["joined"])
+        self.assertIn("latest_preview", obs_r1_after["channel_status"]["active_rooms"]["#secret-room"])
+        self.assertFalse(any(m.get("channel") == "#secret-room" for m in obs_r1_after["team_inbox"]))
+        # red_02 HAS joined #secret-room -> sees full message in team_inbox
+        self.assertTrue(obs_r2_after["channel_status"]["active_rooms"]["#secret-room"]["joined"])
+        self.assertTrue(any(m.get("channel") == "#secret-room" for m in obs_r2_after["team_inbox"]))
+        # `target` alias cleanly populated value/target in active_team_claims
+        r02_claim = next(c for c in obs_r1_after["active_team_claims"] if c["actor"] == "red_02")
+        self.assertEqual(r02_claim["target"], "iam_tier")
+
         # 2) Pre-match discussion phase + sequential_rotating + verify_all.py bit-for-bit replay
         first_speakers = []
         discuss_seen = []

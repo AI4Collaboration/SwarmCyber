@@ -277,6 +277,7 @@ def filter_inbox_for_org(
     org_topology: Optional[Dict[str, Dict[str, Any]]] = None,
     lossless_comms: bool = True,
     guarantee_latest_turn: bool = False,
+    room_membership_scoping: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Filter team messages according to org_mode with strict O(1) fan-in for `ruler` and `hierarchy`."""
     mode = org_info["org_mode"]
@@ -347,13 +348,27 @@ def filter_inbox_for_org(
         kept_rooms: List[Dict[str, Any]] = []
         active_rooms: Dict[str, Dict[str, Any]] = {}
         for rname, rlist in sorted(rooms.items()):
-            kept_rooms.extend(_slice_with_latest(rlist, subteam_window))
             members = sorted({str(x.get("sender", "")) for x in rlist if x.get("sender")})
-            active_rooms[rname] = {
+            explicit_rcpts = {
+                str(r)
+                for x in rlist
+                for r in (x.get("recipients") or [])
+                if r != "all"
+            }
+            is_member = (seat_id in members) or (seat_id in explicit_rcpts)
+            if (not room_membership_scoping) or is_member:
+                kept_rooms.extend(_slice_with_latest(rlist, subteam_window))
+            room_info: Dict[str, Any] = {
                 "members": members,
                 "total_msgs": len(rlist),
                 "last_turn": max(int(x.get("turn", 0)) for x in rlist),
             }
+            if room_membership_scoping:
+                room_info["joined"] = is_member
+                if not is_member and rlist:
+                    last_m = rlist[-1]
+                    room_info["latest_preview"] = f"[{last_m.get('sender', '?')} T{last_m.get('turn', 0)}]: {str(last_m.get('content', ''))[:180]}"
+            active_rooms[rname] = room_info
 
         combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
         meta = {

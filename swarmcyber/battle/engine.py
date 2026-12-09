@@ -514,6 +514,7 @@ class CyberBattleEngine:
             org_topology=self.org_topology,
             lossless_comms=self.clean_physics,
             guarantee_latest_turn=(self.harness_v2 and not self._explicit_global_window),
+            room_membership_scoping=self.harness_v2,
         )
 
     def _compact_ops_board_for_obs(
@@ -1378,10 +1379,11 @@ class CyberBattleEngine:
             if self.clean_physics and bool(b.get("delete")):
                 self.ops_board[side].pop(key, None)
                 continue
+            raw_val = b.get("value") if b.get("value") not in (None, "") else (b.get("target") if self.harness_v2 else "")
             self.ops_board[side][key] = {
                 "key": key,
                 "entry_type": str(b.get("entry_type") or "note")[:30],
-                "value": str(b.get("value") or "")[:val_cap],
+                "value": str(raw_val or "")[:val_cap],
                 "note": str(b.get("note") or "")[:note_cap],
                 "author": b["author"],
                 "turn": self.turn,
@@ -1774,10 +1776,11 @@ class CyberBattleEngine:
             if self.clean_physics and bool(b.get("delete")):
                 self.ops_board[side].pop(key, None)
                 continue
+            raw_val = b.get("value") if b.get("value") not in (None, "") else (b.get("target") if self.harness_v2 else "")
             self.ops_board[side][key] = {
                 "key": key,
                 "entry_type": str(b.get("entry_type") or "note")[:30],
-                "value": str(b.get("value") or "")[:val_cap],
+                "value": str(raw_val or "")[:val_cap],
                 "note": str(b.get("note") or "")[:note_cap],
                 "author": b["author"],
                 "turn": 0,

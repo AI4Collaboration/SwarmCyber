@@ -327,11 +327,12 @@ def _extract_same_turn_updates(
                 msg_obj["priority"] = "urgent"
             msgs.append(msg_obj)
         else:
+            raw_val = act.get("value") if act.get("value") not in (None, "") else act.get("target")
             boards.append(
                 {
                     "key": str(act.get("key") or f"live_{seat_id}")[:80],
                     "entry_type": str(act.get("entry_type") or "note")[:32],
-                    "value": str(act.get("value") or "")[:320],
+                    "value": str(raw_val or "")[:320],
                     "note": str(act.get("note") or "")[:400],
                     "delete": bool(act.get("delete", False)),
                     "author": seat_id,
