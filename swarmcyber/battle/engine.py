@@ -159,6 +159,7 @@ class CyberBattleEngine:
         harness_v2: bool = True,
         compact_obs: bool = True,
         balanced_physics: bool = True,
+        board_note_cap: Optional[int] = None,
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
@@ -189,6 +190,11 @@ class CyberBattleEngine:
         self.harness_v2: bool = bool(harness_v2)
         self.compact_obs: bool = bool(compact_obs) and self.harness_v2
         self.balanced_physics: bool = bool(balanced_physics)
+        self.board_note_cap: int = (
+            int(board_note_cap)
+            if board_note_cap is not None
+            else (800 if self.compact_obs else (400 if self.harness_v2 else 200))
+        )
         self.pre_discuss_rounds: int = max(0, int(pre_discuss_rounds))
         self._explicit_global_window: bool = global_channel_window is not None
         if global_channel_window is None:
@@ -1444,7 +1450,7 @@ class CyberBattleEngine:
 
         key_cap = 80 if self.harness_v2 else 60
         val_cap = 320 if self.harness_v2 else 200
-        note_cap = 400 if self.harness_v2 else 200
+        note_cap = self.board_note_cap
         for side, b in pending_board:
             key = str(b.get("key") or f"note_{self._action_seq}")[:key_cap]
             if self.clean_physics and bool(b.get("delete")):
@@ -1787,6 +1793,8 @@ class CyberBattleEngine:
             out["compact_obs"] = True
         if self.balanced_physics:
             out["balanced_physics"] = True
+        if self.board_note_cap not in (200, 400):
+            out["board_note_cap"] = self.board_note_cap
         if self.pre_discuss_rounds > 0:
             out["pre_discuss_rounds"] = self.pre_discuss_rounds
         return out
@@ -1854,7 +1862,7 @@ class CyberBattleEngine:
 
         key_cap = 80 if self.harness_v2 else 60
         val_cap = 320 if self.harness_v2 else 200
-        note_cap = 400 if self.harness_v2 else 200
+        note_cap = self.board_note_cap
         for side, b in pending_board:
             key = str(b.get("key") or f"plan_{discuss_round}_{self._msg_seq}")[:key_cap]
             if self.clean_physics and bool(b.get("delete")):
@@ -1916,6 +1924,7 @@ def replay_and_verify(
         harness_v2=ledger.get("harness_v2", False),
         compact_obs=ledger.get("compact_obs", False),
         balanced_physics=ledger.get("balanced_physics", False),
+        board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
     for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):

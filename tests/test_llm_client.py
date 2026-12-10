@@ -90,6 +90,31 @@ class TestLLMClientHelpers(unittest.TestCase):
             gate.on_success()
         self.assertEqual(gate.cur_limit, 9)
 
+    def test_hedged_straggler_racing(self):
+        import time
+        from swarmcyber.llm_client import LLMClient
+
+        client = LLMClient(api_key="sk-test-fake", hedge_after_s=0.05)
+        call_n = {"n": 0}
+
+        def _fake_post(body, headers, *, read_timeout=None):
+            call_n["n"] += 1
+            idx = call_n["n"]
+            if idx == 1:
+                time.sleep(0.4)  # Simulated tail straggler
+                return 200, {}, "slow_primary"
+            time.sleep(0.01)  # Fast hedged backup wins!
+            return 200, {}, "fast_backup"
+
+        client._post_raw = _fake_post
+        t0 = time.monotonic()
+        status, _, text = client._post_raw_hedged(b"{}", {}, read_timeout=5.0, hedge_delay=0.05)
+        dt = time.monotonic() - t0
+        self.assertEqual(status, 200)
+        self.assertEqual(text, "fast_backup")
+        self.assertLess(dt, 0.25)
+        self.assertEqual(call_n["n"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

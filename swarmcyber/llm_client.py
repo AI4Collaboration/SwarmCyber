@@ -19,6 +19,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import queue
 import random
 import re
 import socket
@@ -445,12 +446,14 @@ class LLMClient:
         max_retries: int = 4,
         max_concurrency: int = 0,
         per_model_concurrency: int = 0,
+        hedge_after_s: float = 0.0,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.api_key = resolve_api_key(api_key, api_key_file)
         self.endpoint = chat_completions_url(base_url)
         self.timeout = float(timeout)
         self.max_retries = int(max_retries)
+        self.hedge_after_s = max(0.0, float(hedge_after_s))
         self.sleep_fn = sleep_fn
         self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
         self._per_model_max = max(0, int(per_model_concurrency))
@@ -496,6 +499,65 @@ class LLMClient:
         if any(k in ml for k in ("kimi", "deepseek", "nemotron")):
             return min(self.timeout, 160.0)
         return min(self.timeout, 360.0)
+
+    def _effective_hedge_delay(self, resolved_model: str) -> float:
+        """Return speculative backup-request delay for tail-straggler mitigation (0 = disabled)."""
+        if self.hedge_after_s <= 0.0:
+            return 0.0
+        ml = resolved_model.lower()
+        if "glm" in ml:
+            return max(self.hedge_after_s * 2.5, 90.0)
+        return self.hedge_after_s
+
+    def _post_raw_hedged(
+        self,
+        body_bytes: bytes,
+        headers: Dict[str, str],
+        *,
+        read_timeout: float,
+        hedge_delay: float,
+    ) -> Tuple[int, Dict[str, str], str]:
+        """Fire a single hedged backup POST if the primary request exceeds hedge_delay; return first winner."""
+        if hedge_delay <= 0.0 or hedge_delay >= read_timeout:
+            return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
+        out_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue()
+
+        def _worker() -> None:
+            try:
+                out_q.put((True, self._post_raw(body_bytes, headers, read_timeout=read_timeout)))
+            except Exception as exc:
+                out_q.put((False, exc))
+
+        t1 = threading.Thread(target=_worker, daemon=True)
+        t1.start()
+        try:
+            ok, val = out_q.get(timeout=hedge_delay)
+            if ok:
+                return val
+            raise val
+        except queue.Empty:
+            pass
+
+        # Primary is a tail straggler: race 1 backup request and return the first successful 2xx response
+        t2 = threading.Thread(target=_worker, daemon=True)
+        t2.start()
+        first_err: Optional[Exception] = None
+        first_bad_http: Optional[Tuple[int, Dict[str, str], str]] = None
+        for _ in range(2):
+            ok, val = out_q.get()
+            if ok:
+                status_c = val[0]
+                if status_c < 400:
+                    return val
+                if first_bad_http is None:
+                    first_bad_http = val
+            else:
+                if first_err is None:
+                    first_err = val
+        if first_bad_http is not None:
+            return first_bad_http
+        assert first_err is not None
+        raise first_err
 
     def _post_raw(self, body_bytes: bytes, headers: Dict[str, str], *, read_timeout: Optional[float] = None) -> Tuple[int, Dict[str, str], str]:
         """Execute HTTP POST via persistent urllib3 keep-alive pool (or stdlib urllib fallback)."""
@@ -625,7 +687,10 @@ class LLMClient:
                 # Acquire per-model gate BEFORE global gate so threads queued on a single
                 # busy model never hold global slots and starve other models!
                 with m_ctx, global_gate:
-                    status_code, resp_headers, raw_response = self._post_raw(body_bytes, headers, read_timeout=req_timeout)
+                    hedge_d = self._effective_hedge_delay(resolved_model)
+                    status_code, resp_headers, raw_response = self._post_raw_hedged(
+                        body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d
+                    )
             except (TimeoutError, socket.timeout) as exc:
                 if timeout_attempt < max_timeout_retries:
                     self.sleep_fn(_retry_delay(timeout_attempt, None, self.timeout))
