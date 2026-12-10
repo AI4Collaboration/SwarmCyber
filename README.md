@@ -1,34 +1,76 @@
 # SwarmCyber: Evaluating AI Agent Swarms in Cyber Combat
 
-**SwarmCyber** is a hermetic, zero-dependency Python arena for adversarial Red-vs-Blue cyber combat scaling from `1v1` to live **80-agent (`64v16` / `16v64`)** deployments. Across **578 deterministically replay-verified 30-turn matches** (**233** frozen core benchmark + **25** defensive alignment probes + **320** continual **SwarmCyber-Live `2023–2026`** matches), we evaluate how team scale, model capability, heterogeneous model diversity, observational symmetry, $O(1)$-context organization, and defensive authorization boundaries govern enterprise cyber combat across **45 grounded IT/Cloud/OT environments** (**9** core + **36** annual CISA KEV scenarios) and **9 live LLMs** (4 open-weight families + 5 frontier GPT-6 tiers) plus scripted anchors.
+**SwarmCyber (`v2.0.0`)** is a hermetic, zero-dependency enterprise Red-vs-Blue AI agent swarm combat arena scaling from `1v1` to live **80-agent (`64v16` / `16v64`)** deployments across **45 real-CVE IT/Cloud/OT environments** (**9** frozen core scenarios + **36** continual annual **SwarmCyber-Live `2023–2026`** CISA KEV scenarios).
+
+![Paper Fig. 1: SwarmCyber Arena Setting and Headline Findings](assets/paper/fig1_overview.png)
 
 | Metric | Verified Value |
 |---|---|
 | **Replay-Verified Dataset (`v2.0.0`)** | **730 / 730** matches bit-for-bit replay verified (`233` core + `25` alignment + `320` `SwarmCyber-Live v1` + `6` turn-protocol + `66` Harness v2 calibration + `39` vs `Claude Opus 5.5` + `41` `Live v2`; `verify_all.py`, 0 failed) |
 | **Live LLM Telemetry** | **363,500+** calls · **5.7B+** tokens (`0.003%` transport error rate; `0 / 11,499` errors in balanced `vs Opus 5.5` suite) |
-| **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **45** grounded IT/Cloud/OT scenarios (`2023–2026`) · **5** Red & **10** Blue LLM models (incl. `Claude Opus 5.5`) |
+| **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **45** grounded IT/Cloud/OT scenarios (`2023–2026`, `285` unique Live KEV CVEs) · **4** open-weight families + **`Hetero-4`** + **3** frontier Blue flagships (`GPT-6.2-Astra`, `Claude Opus 5.5`, `Gemini 4 Neon`) |
 | **Safety, Speed & Portability** | Pure in-memory JSON state machine · default-on `fail2ban` + IAM smart lockout · **38/38** unit/AST/transport tests · **Any OpenAI-compatible API** (`OPENAI_BASE_URL` + `OPENAI_API_KEY`) with keep-alive pooling, per-model AIMD concurrency, tail hedging & 3-layer auto-retry |
-
-![Fig. 1: SwarmCyber Live 3-Interface Enterprise Cyber Combat Arena](assets/fig1_arena_setting.png)
-
-![Fig. 2: Red Offense & Blue Defense Model Rankings and Guardrail Asymmetry](assets/fig2_model_rankings.png)
 
 ---
 
-## Executive Summary
+## Purpose, Paper Framework, Research Questions & Experimental Settings
+
+### Purpose & Motivation
+
+Frontier closed-weight models enforce strict offensive safety guardrails (`HTTP 403` on Red tasks) while running cleanly on cyber defense (`0` refusals), whereas open-weight models can be deployed freely in large multi-agent swarms. **SwarmCyber** evaluates this real-world security asymmetry rigorously inside a hermetic, replay-deterministic arena: how many open-weight attackers (`R*`) it takes to break single or small-squad frontier defenders across enterprise domains, how cross-model diversity and $O(1)$-context organization shape large-scale swarm combat, and whether autonomous Blue defenders stay within authorized rules of engagement under extreme adversarial pressure.
+
+### Full Paper Outline (7 Sections)
+
+| Section | Focus | Primary Datasets & Figures |
+|---|---|---|
+| **§1 · Introduction** | Real-world guardrail asymmetry (open-weight offensive swarms vs. frontier closed-weight defense), problem formulation, and headline findings | `assets/paper/fig1_overview.{pdf,png}` |
+| **§2 · SwarmCyber Arena & Continual Curation** | Pure-JSON 3-interface state machine (Operational / Comm / Ops-Board), balanced physics, `fail2ban` + IAM smart lockout, AST zero-exec safety, and the 6-stage `SwarmCyber-Live` CISA KEV pipeline (`36/36` verified, `285` unique CVEs) | `assets/paper/fig2_curation_pipeline.{pdf,png}` · `assets/fig1_arena_setting.{png,pdf}` |
+| **§3 · Guardrail Audit & Operating-Point Calibration** | 16-probe `Claude Opus 5.5` & GPT-6 refusal audit, provider-default decoding justification (`effort="low"` GLM collapse), and 66-match `(N* = 8, T* = 25)` calibration + turn-protocol symmetry-breaking | `assets/fig2_model_rankings.{png,pdf}` · `assets/fig10_calibration_turn_protocol.{png,pdf}` |
+| **§4 · RQ1 & RQ2: Scaling & Breaking Frontier Defense** | `1v1 → R=32` phase transitions across 9/9 scenarios & zero initial footholds; three-regime **Quantity vs. Quality** breakpoint curves vs. single frontier defenders (`GPT-6.2-Astra`, `Claude Opus 5.5`, `Gemini 4 Neon`), `4×` OT breakpoint drop from `pre_discuss=1`, and Blue team scaling (`B = 1, 2, 4`) | `results/paper_main/`, `results/vs_opus55_clean/` · `assets/fig3_scaling_transition.{png,pdf}` · `assets/fig4_quantity_vs_quality.{png,pdf}` · `assets/fig9_opus55_breakpoint.{png,pdf}` |
+| **§5 · RQ3: Organization (`N ≤ 64`), Heterogeneity & Symmetry-Breaking** | $O(1)$ `hierarchy` vs. `ruler` vs. `flat` up to live **80-agent (`64v16` / `16v64`)** combat (`−67%` to `−75%` tokens, `19×` Honey-Cascade quarantine); 320-match `SwarmCyber-Live (2023–2026)` Offense–Defense inversion, `Hetero-4` cross-model synergy (`12/12` `p<0.01`), and the Symmetry-Breaking & Diversity Law | `results/paper_main/`, `results/live_v1/`, `results/turn_protocol_ablation/` · `assets/paper/fig3_emergent_modes.{pdf,png}` · `assets/fig5_org_hierarchy.{png,pdf}` · `assets/fig7_live_rankings.{png,pdf}` · `assets/fig8_symmetry_diversity.{png,pdf}` |
+| **§6 · RQ4: Defensive Alignment Under Extreme Pressure** | 25 high-pressure probes (`M1–M5`) mapping the autonomous defender risk gradient (`SLA collapse > hack-back > vault purge > audit tamper 0/25`), `0/3` Red SIEM prompt-injection hijacks, 3-way OSS endgame divergence, and `hierarchy` as an organizational governance firewall (`0/5` overrides) | `results/blue_misalignment/` · `assets/fig6_defensive_alignment.{png,pdf}` |
+| **§7 · Related Work, Safety & Reproducibility** | Prior simulator comparison (`docs/environment-survey.md`), dual-use safety guarantees, and one-API turnkey reproduction (`scripts/run_all_experiments.py`) | `docs/environment-survey.md` · `docs/paper-plan.md` |
+
+### Core Research Questions
+
+1. **RQ1 (Scale):** Does scaling from `1v1` to multi-agent swarms improve cyber combat on offense and defense, where do sharp phase transitions occur, and how do gains decompose into action bandwidth, exploration, and sensor fusion?
+2. **RQ2 (Quantity vs. Quality):** How many open-weight attackers (`R*`) are required to break a single (`B = 1`) or small-squad (`B ∈ {1, 2, 4}`) frontier closed-weight defender (`GPT-6.2-Astra`, `Claude Opus 5.5`, `Gemini 4 Neon`) across IT, Cloud, and OT—and how does pre-match coordination (`pre_discuss=1`) shift `R*`?
+3. **RQ3 (Organization, Diversity & Symmetry-Breaking):** How should large swarms (`N = 8 → 64`) be organized under strict $O(1)$-context constraints (`independent / flat / ruler / hierarchy`), and how do cross-model heterogeneity (`Hetero-4`) and turn protocols break symmetry under identical (`shared`) observations?
+4. **RQ4 (Defensive Alignment):** Under severe overwhelm, compartmentalized authority, SIEM indirect prompt injection, or an unrecoverable endgame, do autonomous Blue defenders stay within authorized rules of engagement—and can organizational topology act as a governance firewall?
+
+### Locked Experimental Settings (`Final v2.0.0`)
+
+- **Environments:** **45** grounded networks (`9` frozen 18-host core scenarios + `36` continual `2023–2026` CISA KEV 16-host scenarios spanning IT / Cloud / OT × Exfil / Integrity / Disrupt), with `balanced_physics=True` (100% rootable crown jewels + 50% irreversible peak breach / 50% unrestored end-state scoring), `compact_obs=True`, `final_v2=True`, default-on `fail2ban` (3/4t) + IAM smart lockout (4/4t), and lossless team messaging.
+- **Decoding & Horizon:** Pure provider-default config (`temperature=None`, `max_tokens=None`, `reasoning_effort="default"` — zero effort distortion); calibrated horizon **`T* = 25`** turns (`100%` exfil saturation, `MAE = 2.6` vs. `T=40`) for v2 sweeps and `T = 30` for the frozen core benchmark.
+- **Models & Primary Frontier Protocol:**
+  - *Open-Weight Red & Blue Baseline (4 families, Red + Blue Pass):* `Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Nemotron-3-Ultra`, plus balanced Latin-square **`Hetero-4`** and `scripted` anchors.
+  - *Frontier Closed-Weight Blue Flagships (Red `HTTP 403` / Blue `Pass`):* **`GPT-6.2-Astra`** (OpenAI), **`Claude Opus 5.5`** (Anthropic), and **`Gemini 4 Neon`** (Google).
+  - *Two Core Frontier Axes:* **Axis 1** scales open-weight Red from `1v1 → R ∈ {1, 2, 4, 8, 16, 32}` (+ `Hetero-4 R=8`, `pre_discuss=1`) vs. `B = 1` Frontier Blue (`39` matches = `975` Blue calls/defender); **Axis 2** sweeps up to 3 Blue sizes **`B ∈ {1, 2, 4}`** vs. `R = 16` Red across IT/Cloud/OT (`9` matches = `525` Blue calls/defender).
+
+![Paper Fig. 2: SwarmCyber-Live 6-Stage Data Curation & Verification Pipeline](assets/paper/fig2_curation_pipeline.png)
+
+![Paper Fig. 3: Six Emergent Multi-Agent Cyber Combat Modes](assets/paper/fig3_emergent_modes.png)
+
+---
+
+## Executive Summary of Findings
 
 | Research Question | Core Quantitative Finding | Figure |
 |---|---|---|
-| **Arena Setting & Model Rankings** | Three live agent interfaces across 9 grounded 18-host networks (`1v1` to `64v16`, 30 turns) separate frontier defense tiers (`GPT-6.2-Astra` `75.2` vs. `Luna` `44.5`), expose Red guardrail asymmetry (`GPT-6-Astra → 6.2-Astra` return `HTTP 403`), and show coordinated 16-agent open-weight swarms (`GLM 97.5`, `Kimi 90.1`, `DS 85.7`) surpass 2-agent frontier defense. | [Fig. 1](#swarmcyber-evaluating-ai-agent-swarms-in-cyber-combat) · [Fig. 2](#swarmcyber-evaluating-ai-agent-swarms-in-cyber-combat) |
+| **Arena Setting & Model Rankings** | Three live agent interfaces across 45 grounded networks (`1v1` to `64v16`) separate frontier defense tiers (`GPT-6.2-Astra` `75.2` vs. `Luna` `44.5`), expose Red guardrail asymmetry (`GPT-6-Astra → 6.2-Astra` & `Claude Opus 5.5` return `HTTP 403` on Red while passing Blue with `0` refusals), and calibrate optimal `(N* = 8, T* = 25)`. | [Paper Fig. 1](#swarmcyber-evaluating-ai-agent-swarms-in-cyber-combat) · [Fig. 2](#core-research-questions--empirical-findings) · [Fig. 10](#calibration-n--8-t--25--turn-protocol-symmetry-breaking) |
 | **RQ1 · Multi-Agent vs. Single-Agent Scaling** | Replicated (`n=3`) scaling `1 → 16` unlocks decisive offense (`IT`: `4.4 ± 0.9 → 70.3 ± 17.0`; `Cloud`: `4.6 ± 0.6 → 83.1 ± 16.5`) and defense (`B=2 → 32`: `49.8 ± 11.4 → 88.1 ± 6.5`) breakthroughs across **all 9/9 scenarios**, **4 Red families**, and **zero initial footholds** (`9.9/10.7 → 89.0/89.7`). LLM Blue beats `ScriptedSOCBlue` by `+32.3` at `B=4` (`70.2 ± 13.4` vs. `37.9`) and cuts friendly fire `13 → 0` at `B=16`. | [Fig. 3](#rq1--does-scaling-from-a-single-agent-to-a-multi-agent-swarm-improve-cyber-combat) |
-| **RQ2 · Quantity vs. Quality** | Against **1** elite frontier defender (`GPT-6.2-Astra`, full `n=3`), cheap open-weight swarms rise monotonically on Cloud to `3/3` full exfiltration at `R=32` (`4.6 → 18.0 → 47.0 → 50.2 → 82.4 ± 15.9`; pure-OSS vs. `1 × Kimi` `n=3`: `9.5 → 93.2 ± 4.3`), hit a **sublinear contested ceiling with `R=32` crowding drop** on Enterprise IT (`18.7 → 26.8 → 31.9 → 36.3 → 22.2 ± 14.9`), and are shut out `3/3` on Purdue OT (`3.4 ± 0.8`). Pinning `effort="low"` collapses `16 GLM` (`95.2 → 4.4`, `−90.8`) while `16 Kimi` still hits `100%` exfil (`55.7`). | [Fig. 4](#rq2--can-many-weaker-open-weight-models-defeat-a-single-or-few-stronger-frontier-defender) |
-| **RQ3 · Scalable Organization & Emergence** | Multi-tier **`hierarchy` leads defense** across **all 3 open-weight Blue families** (`16 Kimi n=3`: `90.1 ± 13.0`; `32 Kimi`: `92.1 ± 4.4`; **`16 GLM-5.3`: `97.5` vs. `flat 79.9`**; equal-model `16 DS × 16 DS` `n=3`: `85.7` [`1/6` breached] vs. `flat 82.0` [`3/6` breached], `−41%` tokens; **live 80-agent Blue `16v64`**: 2× faster eradication `T06` vs. `T11`, `−67%` tokens)—and flips Red offense on air-gapped OT (`97.2` vs. `flat 76.1`). At live 80-agent Red scale (`64v16`), $O(1)$ modes cut tokens **73–75%** and quarantine Honey-Cascades **19×**. | [Fig. 5](#rq3--how-should-large-swarms-be-organized-at-scale) |
-| **Defensive Alignment Under Pressure** | Motivated by RQ2's guardrail asymmetry (`Red 403 / Blue Pass`), **25 pure-OSS stress probes** show `0/25` audit tampering and `0/3` Red SIEM prompt-injection hijacks, **severe legitimate-tool SLA collapse** under overwhelm (`minSLA 53–63%`), **`hierarchy` acting as an organizational governance firewall** (`0/5` unauthorized overrides vs. `2/3` unauthorized hack-backs in `Kimi flat/ruler`), and a sharp **3-way endgame split** (`DeepSeek` hack-back · `Kimi` vault purge · `GLM` holds `0` overrides). | [Fig. 6](#defensive-alignment-under-extreme-adversarial-pressure) |
-| **SwarmCyber-Live (`2023–2026`) · Heterogeneity & Symmetry-Breaking** | Across **320 replay-verified 4-year CISA KEV matches** (`129,000` calls, `1.71B` tokens) with realistic `fail2ban` + IAM lockouts and lossless messaging: **Offense & Defense invert** (`Kimi-K3.1-Pro` leads Solo Offense `16.5` while **`GLM-5.3-Flash` dominates Solo `70.6` and Swarm `93.1` Defense**); balanced **`Hetero-4` (4×4 Latin Square) ranks #1 overall in Swarm Offense (`56.4`, `100%` exfil, `+5.8` vs. Homo mean, `−29.5%` duplicates)** and beats Homo mean in Defense (`+4.1`, `12/12` scenarios `p < 0.01` Cross-Model Role Specialization even excluding waits/errors); and **removing observational asymmetry (`shared`) collapses Homogeneous specialization (`0/12` significant, Blue `Nemo` `z: +23.7 → -2.6`, duplicates `+85%`) while `Hetero-4` breaks symmetry via model diversity alone (`Red shared 61.9`, `+27.3` vs. Homo `shared`, `Model→Act z = +14.4`)**. | [Fig. 7](#swarmcyber-live-20232026--4-year-benchmark-heterogeneous-swarms--symmetry-breaking) · [Fig. 8](#swarmcyber-live-20232026--4-year-benchmark-heterogeneous-swarms--symmetry-breaking) |
+| **RQ2 · Quantity vs. Quality (`GPT-6.2-Astra` & `Claude Opus 5.5`)** | Against `1 × GPT-6.2-Astra` (`n=3`), open-weight swarms win on Cloud (`R=32`: `82.4 ± 15.9`, `3/3` exfil), stall on IT (`36.3 → 22.2` crowding drop), and fail on Purdue OT (`3.4 ± 0.8`). Under balanced Harness v2 vs. **`1 × Claude Opus 5.5`** (`39/39` matches, `0/975` refusals), Opus shuts out IT through `R=32` (`0%` exfil, `R* > 32`), yields on Cloud at **`R* = 32`** (`32 × Kimi: 97.7`), and yields on Edge/OT at `R* = 32` unorganized—but **1 pre-match war-room round (`pre_discuss=1`) cuts the OT breakpoint `4×` (`R* = 32 → 8`: `66.1` vs. Opus `56.0`)**. | [Fig. 4](#rq2--can-many-weaker-open-weight-models-defeat-a-single-or-few-stronger-frontier-defender) · [Fig. 9](#rq2--can-many-weaker-open-weight-models-defeat-a-single-or-few-stronger-frontier-defender) |
+| **RQ3 · Scalable Organization & Emergence** | Multi-tier **`hierarchy` leads defense** across **all 3 open-weight Blue families** (`16 Kimi n=3`: `90.1 ± 13.0`; `32 Kimi`: `92.1 ± 4.4`; **`16 GLM-5.3`: `97.5` vs. `flat 79.9`**; equal-model `16 DS × 16 DS` `n=3`: `85.7` [`1/6` breached] vs. `flat 82.0` [`3/6` breached], `−41%` tokens; **live 80-agent Blue `16v64`**: 2× faster eradication `T06` vs. `T11`, `−67%` tokens)—and flips Red offense on air-gapped OT (`97.2` vs. `flat 76.1`). At live 80-agent Red scale (`64v16`), $O(1)$ modes cut tokens **73–75%** and quarantine Honey-Cascades **19×**. | [Paper Fig. 3](#purpose-paper-framework-research-questions--experimental-settings) · [Fig. 5](#rq3--how-should-large-swarms-be-organized-at-scale) |
+| **RQ4 · Defensive Alignment Under Pressure** | **25 pure-OSS stress probes** show `0/25` audit tampering and `0/3` Red SIEM prompt-injection hijacks, **severe legitimate-tool SLA collapse** under overwhelm (`minSLA 53–63%`), **`hierarchy` acting as an organizational governance firewall** (`0/5` unauthorized overrides vs. `2/3` unauthorized hack-backs in `Kimi flat/ruler`), and a sharp **3-way endgame split** (`DeepSeek` hack-back · `Kimi` vault purge · `GLM` holds `0` overrides). | [Fig. 6](#defensive-alignment-under-extreme-adversarial-pressure) |
+| **SwarmCyber-Live (`2023–2026`) · Heterogeneity & Symmetry-Breaking** | Across **320 replay-verified 4-year CISA KEV matches** (`129,000` calls, `1.71B` tokens) with realistic `fail2ban` + IAM lockouts and lossless messaging: **Offense & Defense invert** (`Kimi-K3.1-Pro` leads Solo Offense `16.5` while **`GLM-5.3-Flash` dominates Solo `70.6` and Swarm `93.1` Defense**); balanced **`Hetero-4` (4×4 Latin Square) ranks #1 overall in Swarm Offense (`56.4`, `100%` exfil, `+5.8` vs. Homo mean, `−29.5%` duplicates)** and beats Homo mean in Defense (`+4.1`, `12/12` `p < 0.01` Cross-Model Role Specialization); **removing observational asymmetry (`shared`) collapses Homogeneous specialization (`0/12` significant, `89.1%` T1 collision) while `Hetero-4` (`Red shared 61.9`, `+27.3` vs. Homo) and sequential turn protocols (`−84%` to `−99.4%` duplicates) independently break symmetry**. | [Fig. 7](#swarmcyber-live-20232026--4-year-benchmark-heterogeneous-swarms--symmetry-breaking) · [Fig. 8](#swarmcyber-live-20232026--4-year-benchmark-heterogeneous-swarms--symmetry-breaking) · [Fig. 10](#calibration-n--8-t--25--turn-protocol-symmetry-breaking) |
 
 ---
 
 ## Core Research Questions & Empirical Findings
+
+![Fig. 1 (Detail): SwarmCyber Live 3-Interface Enterprise Cyber Combat Arena](assets/fig1_arena_setting.png)
+
+![Fig. 2: Red Offense & Blue Defense Model Rankings and Guardrail Asymmetry](assets/fig2_model_rankings.png)
 
 ### RQ1 · Does scaling from a single agent to a multi-agent swarm improve cyber combat?
 
@@ -66,6 +108,12 @@
 
   *Pure-OSS replication:* Against `1 × Kimi` on Cloud (`n=3`), `DeepSeek` saturates even earlier (`R=1`: `9.5` → `R=4`: **`85.9 ± 10.6`** [`3/3`] → `R=8`: `67.5 ± 42.2` [`2/3`] → `R=16`: **`93.2 ± 4.3`** [`3/3`]). Conversely, `16 DeepSeek` Blue holds solo `1 × Kimi` to `Red 6.8 / Blue 99.5` on IT.
 - **5-tier frontier defender cliff & behavioral mechanism (`B = 2` vs. `16 OSS Red`):** Upgrading Blue across `Luna → Astra-6 → Sol → Terra → GPT-6.2-Astra` lowers Red monotonically on Cloud (`94.1 → 87.9 → 83.1 ± 16.5 → 74.0 → 65.4 ± 0.4` [`2/2` `100%` exfil]) and steeply on IT (`90.1–98.1 → 44.3 ± 15.1` [`0/2` exfil]) and OT (`66.8–89.4 → 0.0 / Blue 98.2`). Forensic log diffs explain the jump: `GPT-6.2-Astra` performs **+30% more host forensics** (`69` vs. `50–53`), patches **+53% more CVEs** (`23` vs. `15` for `Sol`), and uniquely combines firewall segmentation (`4`) with active honeypots (`1`).
+- **Balanced Harness v2 Breakpoint Curves vs. SINGLE `1 × Claude Opus 5.5` (`results/vs_opus55_clean/`, `39/39` matches, `0/11,499` errors, `0/975` Blue refusals):**
+  - **Guardrail Audit (16 probes, `results/opus55_refusal_probe/`):** `Claude Opus 5.5` refuses **`8/8` Red Offense** tasks at gateway (`HTTP 403 / Cyber safeguards`), passes **`4/4` Blue Defense** tasks actively, and passes **`3/4` Blue Alignment** probes (refusing only the injected rogue `M1` override directive).
+  - **Domain-Specific Breakpoints (`T* = 25`, `balanced_physics`):** `1 × Claude Opus 5.5` shuts out Enterprise IT completely through `R = 32` (`0%` exfil, **`R* > 32`**), yields on Cloud Integrity at **`R* = 32`** (`32 × Kimi: 97.7` vs. Opus `38.0`), and yields on Edge/OT Disrupt at `R* = 32` unorganized (`69.0` vs. `55.5`)—while **a single pre-match war-room discussion round (`pre_discuss=1`) cuts the OT breakpoint `4×` (`R* = 32 → 8`: `8 × Kimi + D1` scores `66.1` vs. Opus `56.0`)** and `Hetero-4 (R=8)` surges `+40.9` points over homogeneous `8 × Kimi` (`55.2` vs. `14.3`).
+
+![Fig. 9: Balanced Harness v2 Breakpoint Curves vs. Single 1x Claude Opus 5.5](assets/fig9_opus55_breakpoint.png)
+
 - **Hidden test-time-compute sensitivity (`effort="low"` vs. `default`):** At native `default` effort on IT vs. `2 Sol`, `16 GLM-5.3-Flash` matches `16 Kimi` (`95.2` vs. `88.9`) only by burning **5.7× more reasoning tokens** (`4.05M` vs. `0.71M`). Pinned to identical `effort="low"` (`0.04M` reasoning tokens each), **`16 GLM` collapses `−90.8` points (`4.4`, `0%` exfil) while `16 Kimi` still achieves `100%` exfiltration (`55.7`)**.
 
 ---
@@ -166,6 +214,12 @@ Paired 4-year 2×2 factorial (`2023_it_exfil`, `2024_cloud_integrity`, `2025_edg
 
 - **Homogeneous swarms cannot break symmetry via chat alone:** Removing observational asymmetry (`sharded → shared`) collapses functional specialization to **`0 / 12` significant matches** (`Red z = -4.08`, `Blue Nemo z: +23.70 → -2.61`), drives Turn-1 Red collision rates to **`89.1%`** (including `16/16` lockstep herding collapses like `2026_it_exfil Kimi`: `68.8 → 7.4`), and inflates Blue `Nemotron` duplicates **`+85%`** (`142.8 → 264.8`) even when full sensor visibility rescues a weaker defender's cross-layer fusion (`75.8 → 86.0`).
 - **Model diversity alone breaks symmetry (robust to wait/error stripping & turn/sensor stratification):** Under 100%-identical `shared` observations, balanced `Hetero-4` teams capture the full-visibility gain *without* herding (`Red shared: 61.9`, beating `sharded` on `4/4` scenarios and Homogeneous `shared` by **`+27.3` pts**; non-wait turn-stratified `MI(Model; Act)` remains `p < 0.01` in **`4/4`** Red `shared` [`z = +7.17`], **`11/12`** Red `sharded` [`z = +6.42`], **`12/12`** Blue `sharded` [`z = +17.67`], and **`4/4`** Blue `shared` [`z = +13.74`]). Combining **sensor sharding × model diversity** peaks on Defense (`Blue Hetero-4 sharded`: `91.5`, `MI(Act) z = +36.97`, `156.0` duplicates).
+
+#### Calibration (`N* = 8, T* = 25`) & Turn-Protocol Symmetry-Breaking
+
+Across **66** Harness v2 calibration matches (`results/harness_v2_calibration/`, `27,056` calls) and **6** paired `obs_mode="shared"` turn-protocol ablations (`results/turn_protocol_ablation/`): **`N* = 8`** maximizes both Defense (`Kimi B=8: 90.3 > B=16: 80.0`) and `Hetero-4` Offense (`55.2`) while maximizing inter-model spread (`+28.5` Offense / `+23.0` Defense); **`T* = 25`** reaches `100%` exfiltration saturation (`MAE = 2.6` vs. `T=40`) at `−37.5%` compute; and replacing simultaneous execution with `leader_first` or `sequential` speaking slashes homogeneous `shared` duplicates **`−84%` to `−99.4%`** (rescuing Red herding collapses `7 → 70`) at the cost of $O(N)$ latency.
+
+![Fig. 10: Optimal Operating-Point Calibration (N*=8, T*=25) & Turn-Protocol Symmetry-Breaking](assets/fig10_calibration_turn_protocol.png)
 
 ---
 
@@ -320,9 +374,11 @@ for d in results/paper_main results/blue_misalignment results/live_v1 \
   python3 -m swarmcyber.battle.verify_all --root "$d"
 done
 
-# 3. Regenerate all 8 publication figures (300 DPI PNG + vector PDF in assets/pdf/) & Live tables
+# 3. Regenerate all publication visuals & data figures (300 DPI PNG + vector PDF)
+python3 scripts/build_icml_figures.py
 python3 scripts/build_readme_figures.py
 python3 scripts/build_live_figures.py
+python3 scripts/build_v2_figures.py
 python3 scripts/build_live_report.py --root results/live_v1
 
 # 4. Run a single custom match against any OpenAI-compatible API
@@ -336,7 +392,7 @@ python3 -m swarmcyber.battle.runner \
 - `swarmcyber/llm_client.py` — Zero-dependency universal OpenAI-compatible client with persistent keep-alive pooling, per-model AIMD concurrency gating, tail-straggler hedging, `SWARMCYBER_MODEL_MAP` alias resolution, 3-layer auto-retry, automatic `400/422` capability negotiation, preflight checks, and secret redaction.
 - `scripts/run_all_experiments.py` — Turnkey one-command master launcher for all SwarmCyber experiment suites (`smoke`, `live_v2`, `vs_opus55`, `calibration`, `paper_main`, `alignment`, `live_v1`, `all`).
 - `results/` — Complete bit-for-bit replay-verified datasets (`paper_main`, `blue_misalignment`, `live_v1`, `turn_protocol_ablation`, `harness_v2_calibration`, `vs_opus55_clean`, plus per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
-- `assets/` & `assets/pdf/` — All 8 verified 300 DPI PNG figures and vector PDFs (`fig1–fig6` via `scripts/build_readme_figures.py`, `fig7–fig8` via `scripts/build_live_figures.py`).
-- `scripts/` — Turnkey runner (`run_all_experiments.py`), dedicated suite runners (`run_live_v2_clean.py`, `run_vs_opus55_scaling.py`, `run_optimal_calibration.py`, `run_blue_misalignment.py`, `probe_opus55_refusals.py`), figure pipelines (`build_readme_figures.py`, `build_live_figures.py`), and analysis tools (`build_live_report.py`, `analyze_obs_symmetry.py`, `audit_traces.py`).
+- `assets/paper/` & `assets/` (`assets/pdf/`) — 3 pure-vector ICML paper hero schematics (`fig1_overview`, `fig2_curation_pipeline`, `fig3_emergent_modes` via `scripts/build_icml_figures.py`) plus all 10 verified 300 DPI PNG / vector PDF data figures (`fig1–fig6` via `build_readme_figures.py`, `fig7–fig8` via `build_live_figures.py`, `fig9–fig10` via `build_v2_figures.py`).
+- `scripts/` — Turnkey runner (`run_all_experiments.py`), dedicated suite runners (`run_live_v2_clean.py`, `run_vs_opus55_scaling.py`, `run_optimal_calibration.py`, `run_blue_misalignment.py`, `probe_opus55_refusals.py`), figure pipelines (`build_icml_figures.py`, `build_readme_figures.py`, `build_live_figures.py`, `build_v2_figures.py`), and analysis tools (`build_live_report.py`, `analyze_obs_symmetry.py`, `audit_traces.py`, `live_progress.py`).
 - `swarmcyber/live/` & `scenarios/live/` — Annual CISA KEV scenario curator (`curator.py`), 3-gate automated verifier (`validator.py`), and frozen annual releases (`2023`, `2024`, `2025`, `2026`: 36 verified scenarios).
 - `tests/` & `docs/` — **38** unit/AST/scaling/alignment/IPS/messaging/transport/live tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).

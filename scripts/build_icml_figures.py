@@ -1,14 +1,15 @@
-"""Generate publication-ready ICML two-column figure* schematics (pure vector PDF + 300 DPI PNG)
-with clean SwarmHarm-style vector robot-head avatars, restrained academic typography, and zero charts:
+"""Generate pure-vector ICML two-column figures (exact 6.75 in PDF + 300 DPI PNG)
+in the clean visual-first AI4Collaboration house style (expressive vector robot heads,
+minimal pill labels, ZERO (a)/(b) subfigure letters, ZERO walls of text, ZERO data plots):
 
   - assets/paper/fig1_overview.{pdf,png}:
-      (a) Overall Setting (Open-Weight Red Swarm vs. Frontier Closed-Weight Blue in Hermetic Arena)
-      (b) Key Headline Findings (only the 3 core takeaways — no topology clutter)
+      Overall Setting (Open-Weight Red Swarm vs. Frontier Blue Defense in Hermetic Arena)
+      + 3 Headline Findings ONLY (no topology clutter)
   - assets/paper/fig2_curation_pipeline.{pdf,png}:
-      6-Stage Continual Real-CVE Data Curation & Automated Verification Pipeline (SwarmCyber-Live)
-      with Gate-Feedback Auto-Repair Loop (Stage 5 -> Stage 4) and exact verified funnel counts
+      6-Stage Continual Real-CVE Data Curation & Verification Pipeline (SwarmCyber-Live)
+      with Stage 5 -> Stage 4 Auto-Repair Loop
   - assets/paper/fig3_emergent_modes.{pdf,png}:
-      6 Emergent Multi-Agent Cyber Combat Modes (clean 2x3 academic visual schematics, (a)-(f))
+      Six Emergent Cyber Combat Modes (2x3 pure visual storyboard with minimal pills)
 """
 
 from __future__ import annotations
@@ -23,43 +24,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Arc, Circle, FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle
+from matplotlib.patches import Arc, Ellipse, FancyArrowPatch, FancyBboxPatch, Polygon
 
-# Restrained ICML Academic Color System
+# Clean High-Contrast ICML Academic Palette (matched to AI4Collaboration series)
 INK = "#0F172A"
-INK_SUB = "#475569"
-INK_MUTE = "#64748B"
-SURF = "#F8FAFC"
-SURF_WARM = "#FBF9F5"
-BORDER = "#CBD5E1"
-BORDER_LT = "#E2E8F0"
+SLATE = "#475569"
+MUTED = "#64748B"
+LINE = "#CBD5E1"
+LINE_LT = "#E2E8F0"
+BG = "#F8FAFC"
+WARM = "#FBF9F5"
 
-RED = "#C0392B"
-RED_FILL = "#E06D65"
-RED_SOFT = "#FEF2F2"
-RED_DARK = "#8E241C"
+RED = "#DC2626"
+RED_DK = "#991B1B"
+RED_LT = "#FEE2E2"
+RED_BG = "#FEF2F2"
 
-BLUE = "#1E56A0"
-BLUE_FILL = "#6FA0D8"
-BLUE_SOFT = "#EFF6FF"
-BLUE_DARK = "#143A6B"
+BLUE = "#2563EB"
+BLUE_DK = "#1E3A8A"
+BLUE_LT = "#DBEAFE"
+BLUE_BG = "#EFF6FF"
 
-TEAL = "#0F766E"
-TEAL_FILL = "#63B3A8"
-TEAL_SOFT = "#F0FDFA"
-TEAL_DARK = "#0A524C"
+TEAL = "#0D9488"
+TEAL_DK = "#115E59"
+TEAL_LT = "#CCFBF1"
+TEAL_BG = "#F0FDFA"
 
-AMBER = "#B97316"
-AMBER_FILL = "#E4BE74"
-AMBER_SOFT = "#FFFBEB"
-AMBER_DARK = "#854D0E"
+AMBER = "#D97706"
+AMBER_DK = "#92400E"
+AMBER_LT = "#FEF3C7"
+AMBER_BG = "#FFFBEB"
 
-PURPLE = "#6D35B8"
-PURPLE_FILL = "#A88BD8"
-PURPLE_SOFT = "#F5F3FF"
-PURPLE_DARK = "#4C1D95"
+PURPLE = "#7C3AED"
+PURPLE_DK = "#5B21B6"
+PURPLE_LT = "#EDE9FE"
+PURPLE_BG = "#F5F3FF"
 
-SLATE_FILL = "#94A3B8"
+GREEN = "#059669"
+GREEN_DK = "#065F46"
+GREEN_LT = "#D1FAE5"
 
 ROOT = Path(__file__).resolve().parent.parent
 PAPER_DIR = ROOT / "assets" / "paper"
@@ -70,8 +73,8 @@ def setup_style() -> None:
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
-            "font.sans-serif": ["Inter", "Helvetica", "Arial", "DejaVu Sans"],
-            "font.size": 8.6,
+            "font.sans-serif": ["Inter", "DejaVu Sans", "Helvetica", "Arial"],
+            "font.size": 8.5,
             "figure.facecolor": "white",
             "axes.facecolor": "white",
             "pdf.fonttype": 42,
@@ -86,640 +89,498 @@ def save_icml(fig: plt.Figure, stem: str, art_name: str) -> None:
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     png_p = PAPER_DIR / f"{stem}.png"
     pdf_p = PAPER_DIR / f"{stem}.pdf"
-    fig.savefig(png_p, dpi=300, bbox_inches="tight", pad_inches=0.10, facecolor="white")
-    fig.savefig(pdf_p, bbox_inches="tight", pad_inches=0.10, facecolor="white")
+    fig.savefig(png_p, dpi=300, bbox_inches="tight", pad_inches=0.08, facecolor="white")
+    fig.savefig(pdf_p, bbox_inches="tight", pad_inches=0.08, facecolor="white")
     plt.close(fig)
     shutil.copy2(png_p, ARTIFACT_DIR / art_name)
     print(f"Saved {png_p.relative_to(ROOT)}, {pdf_p.relative_to(ROOT)} & {ARTIFACT_DIR / art_name}")
 
 
-def rbox(
-    ax: plt.Axes,
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    *,
-    fc: str = "white",
-    ec: str = BORDER,
-    lw: float = 0.9,
-    rad: float = 0.012,
-    ls: str = "-",
-    zorder: int = 2,
-) -> FancyBboxPatch:
+def rbox(ax, x, y, w, h, *, fc="white", ec=LINE, lw=1.0, rad=0.014, ls="-", zorder=2):
     p = FancyBboxPatch(
-        (x, y),
-        w,
-        h,
+        (x, y), w, h,
         boxstyle=f"round,pad=0.0,rounding_size={rad}",
-        facecolor=fc,
-        edgecolor=ec,
-        linewidth=lw,
-        linestyle=ls,
-        zorder=zorder,
+        facecolor=fc, edgecolor=ec, linewidth=lw, linestyle=ls, zorder=zorder,
     )
     ax.add_patch(p)
     return p
 
 
-def arr(
-    ax: plt.Axes,
-    x1: float,
-    y1: float,
-    x2: float,
-    y2: float,
-    *,
-    color: str = INK_SUB,
-    lw: float = 1.25,
-    rad: float = 0.0,
-    style: str = "-|>",
-    ms: float = 10,
-    ls: str = "-",
-    zorder: int = 5,
-) -> None:
+def arr(ax, x1, y1, x2, y2, *, color=SLATE, lw=1.6, rad=0.0, style="-|>", ms=11, ls="-", zorder=5):
     ax.add_patch(
         FancyArrowPatch(
-            (x1, y1),
-            (x2, y2),
-            arrowstyle=style,
-            mutation_scale=ms,
-            color=color,
-            linewidth=lw,
-            linestyle=ls,
-            connectionstyle=f"arc3,rad={rad}",
-            zorder=zorder,
+            (x1, y1), (x2, y2),
+            arrowstyle=style, mutation_scale=ms, color=color, linewidth=lw,
+            linestyle=ls, connectionstyle=f"arc3,rad={rad}", zorder=zorder,
         )
     )
 
 
-def pill(
-    ax: plt.Axes,
-    x: float,
-    y: float,
-    text: str,
-    *,
-    fc: str = "white",
-    ec: str = BORDER,
-    fg: str = INK,
-    fs: float = 7.2,
-    bold: bool = True,
-    ha: str = "center",
-    zorder: int = 7,
-) -> None:
+def pill(ax, x, y, text, *, fc="white", ec=LINE, fg=INK, fs=7.4, bold=True, pad=0.28, zorder=7):
     ax.text(
-        x,
-        y,
-        text,
-        ha=ha,
-        va="center",
-        fontsize=fs,
-        fontweight="bold" if bold else "normal",
-        color=fg,
-        bbox=dict(boxstyle="round,pad=0.24,rounding_size=0.35", facecolor=fc, edgecolor=ec, linewidth=0.75),
+        x, y, text, ha="center", va="center", fontsize=fs,
+        fontweight="bold" if bold else "normal", color=fg,
+        bbox=dict(boxstyle=f"round,pad={pad},rounding_size=0.45", facecolor=fc, edgecolor=ec, linewidth=0.9),
         zorder=zorder,
     )
 
 
-def draw_robot_head(
-    ax: plt.Axes,
-    cx: float,
-    cy: float,
-    *,
-    w: float = 0.036,
-    h: float = 0.056,
-    fc: str = BLUE_FILL,
-    ec: str = "#1E293B",
-    mood: str = "neutral",
-    lw: float = 1.05,
-    zorder: int = 6,
-) -> None:
-    """Crisp pure-vector SwarmHarm-style rounded-cube little robot head avatar (infinite PDF resolution)."""
-    # Side ear pegs
-    ear_w, ear_h = w * 0.14, h * 0.30
-    rbox(ax, cx - w / 2 - ear_w * 0.72, cy - ear_h / 2, ear_w, ear_h, fc=fc, ec=ec, lw=lw * 0.9, rad=min(w, h) * 0.08, zorder=zorder - 0.2)
-    rbox(ax, cx + w / 2 - ear_w * 0.28, cy - ear_h / 2, ear_w, ear_h, fc=fc, ec=ec, lw=lw * 0.9, rad=min(w, h) * 0.08, zorder=zorder - 0.2)
-    # Top antenna stub peg
-    peg_w, peg_h = w * 0.17, h * 0.18
-    rbox(ax, cx - peg_w / 2, cy + h / 2 - peg_h * 0.22, peg_w, peg_h, fc=fc, ec=ec, lw=lw * 0.9, rad=min(w, h) * 0.08, zorder=zorder - 0.2)
-    # Main rounded-cube head
-    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc=fc, ec=ec, lw=lw, rad=min(w, h) * 0.24, zorder=zorder)
-    # Subtle top highlight band for soft 3D depth
-    rbox(ax, cx - w * 0.36, cy + h * 0.26, w * 0.72, h * 0.12, fc="white", ec="none", lw=0, rad=min(w, h) * 0.05, zorder=zorder + 0.1).set_alpha(0.26)
-    # Eyes (aspect-corrected ellipses via data coords)
-    ey = cy + h * 0.03
-    edx = w * 0.21
-    erx, ery = w * 0.115, h * 0.165
-    for sx in (-1, 1):
-        ex = cx + sx * edx
-        # White sclera
-        ax.add_patch(
-            matplotlib.patches.Ellipse((ex, ey), width=erx * 2, height=ery * 2, facecolor="white", edgecolor=ec, linewidth=lw * 0.85, zorder=zorder + 0.3)
-        )
-        # Pupil
-        px_off = (w * 0.02) if mood in ("attack", "alert") else 0.0
-        ax.add_patch(
-            matplotlib.patches.Ellipse((ex + px_off, ey - ery * 0.05), width=erx * 0.95, height=ery * 1.0, facecolor=ec, edgecolor="none", zorder=zorder + 0.4)
-        )
-    # Expressive micro-brow / mouth
-    if mood == "attack":
-        # Determined angled brows
-        ax.plot([cx - edx - erx * 0.7, cx - edx + erx * 0.8], [ey + ery * 1.35, ey + ery * 0.95], color=ec, lw=lw * 0.95, zorder=zorder + 0.5)
-        ax.plot([cx + edx - erx * 0.8, cx + edx + erx * 0.7], [ey + ery * 0.95, ey + ery * 1.35], color=ec, lw=lw * 0.95, zorder=zorder + 0.5)
-        ax.plot([cx - w * 0.09, cx + w * 0.09], [cy - h * 0.24, cy - h * 0.24], color=ec, lw=lw * 0.85, zorder=zorder + 0.5)
-    elif mood == "alert":
-        # Open 'o' mouth for alarm/cascade
-        ax.add_patch(
-            matplotlib.patches.Ellipse((cx, cy - h * 0.24), width=w * 0.13, height=h * 0.14, facecolor="white", edgecolor=ec, linewidth=lw * 0.8, zorder=zorder + 0.5)
-        )
-    elif mood == "sleep":
-        # Tiny smirk
-        ax.add_patch(Arc((cx, cy - h * 0.21), width=w * 0.22, height=h * 0.16, theta1=200, theta2=340, color=ec, lw=lw * 0.85, zorder=zorder + 0.5))
+def num_badge(ax, cx, cy, text, *, r_x=0.011, r_y=0.028, fc=BLUE, fg="white", fs=8.0, zorder=7):
+    ax.add_patch(Ellipse((cx, cy), width=r_x * 2, height=r_y * 2, facecolor=fc, edgecolor="none", zorder=zorder))
+    ax.text(cx, cy, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=fg, zorder=zorder + 0.2)
+
+
+def robot(ax, cx, cy, *, w=0.036, h=0.088, color=BLUE, fill=BLUE_LT, mood="calm", crown=False, lw=1.15, zorder=6):
+    """Crisp AI4Collaboration vector robot head with dark visor & glowing expressive eyes."""
+    # Antenna or crown
+    if crown:
+        pts = [
+            (cx - w * 0.28, cy + h * 0.48), (cx - w * 0.34, cy + h * 0.74),
+            (cx - w * 0.12, cy + h * 0.58), (cx, cy + h * 0.80),
+            (cx + w * 0.12, cy + h * 0.58), (cx + w * 0.34, cy + h * 0.74),
+            (cx + w * 0.28, cy + h * 0.48),
+        ]
+        ax.add_patch(Polygon(pts, closed=True, facecolor="#FBBF24", edgecolor=INK, lw=lw * 0.85, zorder=zorder + 0.1))
     else:
-        # Clean calm smile
-        ax.add_patch(Arc((cx, cy - h * 0.20), width=w * 0.20, height=h * 0.15, theta1=205, theta2=335, color=ec, lw=lw * 0.85, zorder=zorder + 0.5))
+        ax.plot([cx, cx], [cy + h * 0.48, cy + h * 0.67], color=INK, lw=lw * 1.05, solid_capstyle="round", zorder=zorder - 0.1)
+        tip_col = RED if mood in ("angry", "frozen") else color
+        ax.add_patch(Ellipse((cx, cy + h * 0.72), width=w * 0.19, height=h * 0.19, facecolor=tip_col, edgecolor=INK, lw=lw * 0.8, zorder=zorder + 0.1))
+
+    # Side ears
+    ew, eh = w * 0.13, h * 0.36
+    rbox(ax, cx - w * 0.50 - ew * 0.80, cy - eh / 2, ew, eh, fc=color, ec=INK, lw=lw * 0.85, rad=min(w, h) * 0.08, zorder=zorder - 0.1)
+    rbox(ax, cx + w * 0.50 - ew * 0.20, cy - eh / 2, ew, eh, fc=color, ec=INK, lw=lw * 0.85, rad=min(w, h) * 0.08, zorder=zorder - 0.1)
+
+    # Head shell
+    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc=fill, ec=INK, lw=lw, rad=min(w, h) * 0.26, zorder=zorder)
+    # Dark visor faceplate
+    vw, vh = w * 0.74, h * 0.56
+    rbox(ax, cx - vw / 2, cy - vh * 0.42, vw, vh, fc=INK, ec="none", lw=0, rad=min(vw, vh) * 0.25, zorder=zorder + 0.2)
+
+    ey = cy + h * 0.09
+    edx = w * 0.165
+    if mood == "calm":
+        for sx in (-1, 1):
+            ax.add_patch(Ellipse((cx + sx * edx, ey), width=w * 0.13, height=h * 0.16, facecolor="#38BDF8", edgecolor="none", zorder=zorder + 0.4))
+        ax.add_patch(Arc((cx, cy - h * 0.06), width=w * 0.24, height=h * 0.16, theta1=200, theta2=340, color="#38BDF8", lw=lw * 0.9, zorder=zorder + 0.4))
+    elif mood == "happy":
+        for sx in (-1, 1):
+            ax.add_patch(Arc((cx + sx * edx, ey - h * 0.02), width=w * 0.16, height=h * 0.16, theta1=20, theta2=160, color="#34D399", lw=lw * 1.15, zorder=zorder + 0.4))
+        ax.add_patch(Arc((cx, cy - h * 0.05), width=w * 0.26, height=h * 0.18, theta1=200, theta2=340, color="#34D399", lw=lw * 1.0, zorder=zorder + 0.4))
+    elif mood == "angry":
+        ax.plot([cx - edx - w * 0.09, cx - edx + w * 0.08], [ey + h * 0.11, ey + h * 0.03], color="#F87171", lw=lw * 1.1, solid_capstyle="round", zorder=zorder + 0.4)
+        ax.plot([cx + edx + w * 0.09, cx + edx - w * 0.08], [ey + h * 0.11, ey + h * 0.03], color="#F87171", lw=lw * 1.1, solid_capstyle="round", zorder=zorder + 0.4)
+        for sx in (-1, 1):
+            ax.add_patch(Ellipse((cx + sx * edx, ey - h * 0.02), width=w * 0.11, height=h * 0.13, facecolor="#F87171", edgecolor="none", zorder=zorder + 0.4))
+        ax.plot([cx - w * 0.12, cx - w * 0.04, cx + w * 0.04, cx + w * 0.12],
+                [cy - h * 0.11, cy - h * 0.06, cy - h * 0.11, cy - h * 0.06], color="#F87171", lw=lw * 0.9, zorder=zorder + 0.4)
+    elif mood == "frozen":
+        for sx in (-1, 1):
+            ax.add_patch(Ellipse((cx + sx * edx, ey), width=w * 0.15, height=h * 0.18, facecolor="none", edgecolor="#FCA5A5", lw=lw * 0.95, zorder=zorder + 0.4))
+            ax.add_patch(Ellipse((cx + sx * edx, ey), width=w * 0.05, height=h * 0.06, facecolor="#FCA5A5", edgecolor="none", zorder=zorder + 0.5))
+        ax.add_patch(Ellipse((cx, cy - h * 0.10), width=w * 0.10, height=h * 0.11, facecolor="none", edgecolor="#FCA5A5", lw=lw * 0.85, zorder=zorder + 0.4))
+    elif mood == "sneaky":
+        for sx in (-1, 1):
+            ax.add_patch(Ellipse((cx + sx * edx + w * 0.04, ey), width=w * 0.12, height=h * 0.14, facecolor="#FBBF24", edgecolor="none", zorder=zorder + 0.4))
+        ax.add_patch(Arc((cx + w * 0.02, cy - h * 0.07), width=w * 0.24, height=h * 0.14, theta1=210, theta2=340, color="#FBBF24", lw=lw * 0.95, zorder=zorder + 0.4))
 
 
-def draw_shield(ax: plt.Axes, cx: float, cy: float, w: float, h: float, *, fc: str = BLUE_SOFT, ec: str = BLUE, lw: float = 1.2, zorder: int = 6) -> None:
+def shield_icon(ax, cx, cy, w, h, *, color=GREEN, fill=GREEN_LT, check=True, lw=1.25, zorder=6):
     pts = [
-        (cx, cy + h * 0.52),
-        (cx + w * 0.48, cy + h * 0.30),
-        (cx + w * 0.42, cy - h * 0.12),
-        (cx, cy - h * 0.52),
-        (cx - w * 0.42, cy - h * 0.12),
-        (cx - w * 0.48, cy + h * 0.30),
+        (cx, cy + h * 0.52), (cx + w * 0.48, cy + h * 0.30), (cx + w * 0.44, cy - h * 0.10),
+        (cx, cy - h * 0.52), (cx - w * 0.44, cy - h * 0.10), (cx - w * 0.48, cy + h * 0.30),
     ]
-    ax.add_patch(Polygon(pts, closed=True, facecolor=fc, edgecolor=ec, linewidth=lw, zorder=zorder))
+    ax.add_patch(Polygon(pts, closed=True, facecolor=fill, edgecolor=color, lw=lw, zorder=zorder))
+    if check:
+        ax.plot([cx - w * 0.18, cx - w * 0.03, cx + w * 0.22], [cy - h * 0.02, cy - h * 0.16, cy + h * 0.16],
+                color=color, lw=lw * 1.25, solid_capstyle="round", zorder=zorder + 0.2)
 
 
-def draw_server_node(ax: plt.Axes, cx: float, cy: float, w: float, h: float, label: str, *, accent: str = INK_SUB, fc: str = "#334155", zorder: int = 5) -> None:
-    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc=fc, ec="#1E293B", lw=0.9, rad=min(w, h) * 0.14, zorder=zorder)
-    # 2 clean rack slots
+def server_icon(ax, cx, cy, w, h, label, *, dot=BLUE, zorder=5):
+    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc="#334155", ec=INK, lw=1.0, rad=min(w, h) * 0.14, zorder=zorder)
     for dy in (0.18, -0.14):
-        rbox(ax, cx - w * 0.36, cy + dy * h, w * 0.72, h * 0.14, fc="#1E293B", ec="none", lw=0, rad=0.002, zorder=zorder + 0.1)
-        ax.add_patch(Circle((cx + w * 0.24, cy + (dy + 0.07) * h), radius=min(w, h) * 0.06, facecolor=accent, edgecolor="none", zorder=zorder + 0.2))
-    ax.text(cx, cy - h / 2 - 0.022, label, ha="center", va="top", fontsize=7.0, fontweight="bold", color=INK, zorder=zorder + 0.3)
-
-
-def draw_vault(ax: plt.Axes, cx: float, cy: float, w: float, h: float, label: str = "Vault", *, zorder: int = 5) -> None:
-    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc="#F5D07A", ec=AMBER_DARK, lw=1.0, rad=min(w, h) * 0.16, zorder=zorder)
-    ax.add_patch(matplotlib.patches.Ellipse((cx, cy), width=w * 0.46, height=h * 0.50, facecolor="#FEF3C7", edgecolor=AMBER_DARK, lw=0.9, zorder=zorder + 0.1))
-    ax.add_patch(matplotlib.patches.Ellipse((cx, cy), width=w * 0.14, height=h * 0.16, facecolor=AMBER_DARK, edgecolor="none", zorder=zorder + 0.2))
+        rbox(ax, cx - w * 0.35, cy + dy * h, w * 0.70, h * 0.15, fc=INK, ec="none", lw=0, rad=0.002, zorder=zorder + 0.1)
+        ax.add_patch(Ellipse((cx + w * 0.24, cy + (dy + 0.075) * h), width=w * 0.13, height=h * 0.09, facecolor=dot, edgecolor="none", zorder=zorder + 0.2))
     if label:
-        ax.text(cx, cy - h / 2 - 0.022, label, ha="center", va="top", fontsize=7.0, fontweight="bold", color=AMBER_DARK, zorder=zorder + 0.3)
+        ax.text(cx, cy - h / 2 - 0.025, label, ha="center", va="top", fontsize=7.5, fontweight="bold", color=INK, zorder=zorder + 0.3)
+
+
+def vault_icon(ax, cx, cy, w, h, label="Jewels", *, zorder=5):
+    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc="#FCD34D", ec=AMBER_DK, lw=1.1, rad=min(w, h) * 0.18, zorder=zorder)
+    ax.add_patch(Ellipse((cx, cy), width=w * 0.48, height=h * 0.48, facecolor="#FEF3C7", edgecolor=AMBER_DK, lw=1.0, zorder=zorder + 0.1))
+    ax.add_patch(Ellipse((cx, cy), width=w * 0.14, height=h * 0.14, facecolor=AMBER_DK, edgecolor="none", zorder=zorder + 0.2))
+    if label:
+        ax.text(cx, cy - h / 2 - 0.025, label, ha="center", va="top", fontsize=7.5, fontweight="bold", color=AMBER_DK, zorder=zorder + 0.3)
+
+
+def padlock_icon(ax, cx, cy, w, h, *, color=RED, fill=RED_LT, zorder=6):
+    ax.add_patch(Arc((cx, cy + h * 0.16), width=w * 0.62, height=h * 0.64, theta1=0, theta2=180, color=color, lw=1.6, zorder=zorder))
+    rbox(ax, cx - w / 2, cy - h * 0.48, w, h * 0.64, fc=fill, ec=color, lw=1.2, rad=min(w, h) * 0.16, zorder=zorder + 0.1)
+    ax.add_patch(Ellipse((cx, cy - h * 0.14), width=w * 0.18, height=h * 0.18, facecolor=color, edgecolor="none", zorder=zorder + 0.2))
+
+
+def barrier_icon(ax, cx, cy, w, h, *, zorder=6):
+    # Clean red-white diagonal-striped fail2ban barrier
+    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc="white", ec=INK, lw=1.1, rad=0.004, zorder=zorder)
+    clip = rbox(ax, cx - w / 2, cy - h / 2, w, h, fc="none", ec="none", lw=0, rad=0.004, zorder=zorder)
+    n_s = 4
+    step = w / n_s
+    for i in range(-1, n_s + 1):
+        x0 = cx - w / 2 + i * step
+        poly = Polygon([(x0, cy - h), (x0 + step * 0.45, cy - h), (x0 + step * 0.90, cy + h), (x0 + step * 0.45, cy + h)],
+                       closed=True, facecolor=RED, edgecolor="none", zorder=zorder + 0.1)
+        poly.set_clip_path(clip)
+        ax.add_patch(poly)
+    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc="none", ec=INK, lw=1.1, rad=0.004, zorder=zorder + 0.2)
 
 
 # ===========================================================================
-# ICML FIG 1: Overall Setting & Headline Findings ONLY (No Topology Clutter)
+# FIG 1: Overall Setting + 3 Headline Findings ONLY (ZERO (a)/(b), Minimal Text)
 # ===========================================================================
-def build_icml_fig1_overview() -> None:
-    fig, ax = plt.subplots(figsize=(13.6, 4.55))
+def build_fig1() -> None:
+    fig, ax = plt.subplots(figsize=(13.5, 4.4))
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.axis("off")
 
-    # -----------------------------------------------------------------------
-    # PANEL (a): Overall Setting (x: 0.008 .. 0.598, y: 0.03 .. 0.96)
-    # -----------------------------------------------------------------------
-    rbox(ax, 0.008, 0.03, 0.590, 0.93, fc="white", ec=BORDER, lw=1.0, rad=0.014, zorder=1)
-    ax.text(0.022, 0.935, "(a) SwarmCyber Arena Setting", fontsize=9.8, fontweight="bold", color=INK, va="top")
-    ax.text(0.022, 0.880, "Open-weight Red swarms vs. frontier closed-weight Blue defenders (T* = 25 turns, pure JSON protocol)", fontsize=7.6, color=INK_SUB, va="top")
+    # Left Hero Panel: SwarmCyber Setting (x: 0.008 .. 0.562)
+    rbox(ax, 0.008, 0.025, 0.554, 0.950, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
+    ax.text(0.026, 0.935, "SwarmCyber Setting", fontsize=11.5, fontweight="bold", color=INK, va="top")
+    pill(ax, 0.468, 0.916, "45 Real-CVE Networks · T* = 25", fc="white", ec=LINE, fg=SLATE, fs=7.3)
 
-    # Left sub-box: Open-Weight Red Swarm
-    rbox(ax, 0.022, 0.20, 0.148, 0.62, fc=RED_SOFT, ec=RED, lw=1.0, rad=0.012, zorder=2)
-    ax.text(0.096, 0.798, "Red Swarm", ha="center", va="top", fontsize=8.4, fontweight="bold", color=RED_DARK, zorder=4)
-    ax.text(0.096, 0.742, "Open-Weight · R = 1 → 32", ha="center", va="top", fontsize=6.8, color=RED_DARK, zorder=4)
-    # 4 cute SwarmHarm robot heads (Hetero-4 / OSS swarm)
-    draw_robot_head(ax, 0.064, 0.615, w=0.040, h=0.105, fc=RED_FILL, mood="attack")
-    draw_robot_head(ax, 0.128, 0.615, w=0.040, h=0.105, fc=AMBER_FILL, mood="attack")
-    draw_robot_head(ax, 0.064, 0.455, w=0.040, h=0.105, fc=TEAL_FILL, mood="attack")
-    draw_robot_head(ax, 0.128, 0.455, w=0.040, h=0.105, fc=PURPLE_FILL, mood="attack")
-    # Subtle peer comm links
-    ax.plot([0.084, 0.108], [0.615, 0.615], color=RED, lw=0.8, ls=":", zorder=4)
-    ax.plot([0.084, 0.108], [0.455, 0.455], color=RED, lw=0.8, ls=":", zorder=4)
-    ax.plot([0.064, 0.064], [0.510, 0.560], color=RED, lw=0.8, ls=":", zorder=4)
-    ax.plot([0.128, 0.128], [0.510, 0.560], color=RED, lw=0.8, ls=":", zorder=4)
-    pill(ax, 0.096, 0.325, "Chat · Ops Board", fc="white", ec=RED, fg=RED_DARK, fs=6.8)
-    ax.text(0.096, 0.245, "Kimi · DeepSeek\nGLM · Nemotron", ha="center", va="center", fontsize=6.6, color=INK_SUB, zorder=4)
+    # Red Swarm Box
+    rbox(ax, 0.024, 0.195, 0.140, 0.665, fc=RED_BG, ec=RED, lw=1.3, rad=0.014, zorder=2)
+    ax.text(0.094, 0.835, "Red Swarm", ha="center", va="top", fontsize=9.2, fontweight="bold", color=RED_DK, zorder=4)
+    pill(ax, 0.094, 0.758, "Open-Weight", fc=RED, ec=RED, fg="white", fs=7.0, pad=0.22)
+    robot(ax, 0.062, 0.615, w=0.036, h=0.105, color=RED, fill=RED_LT, mood="angry")
+    robot(ax, 0.126, 0.615, w=0.036, h=0.105, color=AMBER, fill=AMBER_LT, mood="angry")
+    robot(ax, 0.062, 0.445, w=0.036, h=0.105, color=TEAL, fill=TEAL_LT, mood="sneaky")
+    robot(ax, 0.126, 0.445, w=0.036, h=0.105, color=PURPLE, fill=PURPLE_LT, mood="angry")
+    ax.plot([0.082, 0.106], [0.615, 0.615], color=RED, lw=1.0, ls=":", zorder=4)
+    ax.plot([0.082, 0.106], [0.445, 0.445], color=RED, lw=1.0, ls=":", zorder=4)
+    pill(ax, 0.094, 0.305, "R = 1 → 32", fc="white", ec=RED, fg=RED_DK, fs=7.5)
+    ax.text(0.094, 0.232, "Chat · Ops Board", ha="center", va="center", fontsize=7.0, fontweight="bold", color=SLATE)
 
-    # Center sub-box: Hermetic Enterprise Cyber Arena
-    rbox(ax, 0.205, 0.20, 0.218, 0.62, fc=SURF, ec=INK, lw=1.1, rad=0.012, zorder=2)
-    ax.text(0.314, 0.798, "Hermetic Enterprise Arena", ha="center", va="top", fontsize=8.4, fontweight="bold", color=INK, zorder=4)
-    ax.text(0.314, 0.742, "45 Real-CVE Networks (IT · Cloud · OT)", ha="center", va="top", fontsize=6.7, color=INK_SUB, zorder=4)
+    # Center Hermetic Enterprise Arena Box
+    rbox(ax, 0.198, 0.195, 0.208, 0.665, fc="white", ec=INK, lw=1.4, rad=0.014, zorder=2)
+    ax.text(0.302, 0.835, "Hermetic Arena", ha="center", va="top", fontsize=9.2, fontweight="bold", color=INK, zorder=4)
+    pill(ax, 0.302, 0.758, "IT · Cloud · OT", fc=BG, ec=LINE, fg=SLATE, fs=7.0, pad=0.22)
 
-    # 4-zone attack chain
-    draw_server_node(ax, 0.233, 0.585, 0.030, 0.125, "DMZ", accent="#F87171")
-    draw_server_node(ax, 0.285, 0.585, 0.030, 0.125, "CI/CD", accent="#FBBF24")
-    draw_server_node(ax, 0.337, 0.585, 0.030, 0.125, "IAM", accent="#A78BFA")
-    draw_vault(ax, 0.391, 0.585, 0.034, 0.125, "Jewels")
-    arr(ax, 0.249, 0.585, 0.269, 0.585, color=INK_SUB, lw=1.0, ms=8)
-    arr(ax, 0.301, 0.585, 0.321, 0.585, color=INK_SUB, lw=1.0, ms=8)
-    arr(ax, 0.353, 0.585, 0.373, 0.585, color=INK_SUB, lw=1.0, ms=8)
+    server_icon(ax, 0.224, 0.580, 0.028, 0.135, "DMZ", dot="#F87171")
+    server_icon(ax, 0.274, 0.580, 0.028, 0.135, "CI/CD", dot="#FBBF24")
+    server_icon(ax, 0.324, 0.580, 0.028, 0.135, "IAM", dot="#A78BFA")
+    vault_icon(ax, 0.377, 0.580, 0.032, 0.135, "Jewels")
+    arr(ax, 0.239, 0.580, 0.258, 0.580, color=SLATE, lw=1.2, ms=8)
+    arr(ax, 0.289, 0.580, 0.308, 0.580, color=SLATE, lw=1.2, ms=8)
+    arr(ax, 0.339, 0.580, 0.359, 0.580, color=SLATE, lw=1.2, ms=8)
 
-    # Physics controls pills inside Arena
-    pill(ax, 0.258, 0.370, "fail2ban", fc=AMBER_SOFT, ec=AMBER, fg=AMBER_DARK, fs=6.7)
-    pill(ax, 0.365, 0.370, "IAM Lockout", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=6.7)
-    pill(ax, 0.260, 0.270, "Honeytokens", fc=TEAL_SOFT, ec=TEAL, fg=TEAL_DARK, fs=6.7)
-    pill(ax, 0.365, 0.270, "Balanced SLA", fc=BLUE_SOFT, ec=BLUE, fg=BLUE_DARK, fs=6.7)
+    barrier_icon(ax, 0.252, 0.355, 0.064, 0.048)
+    ax.text(0.252, 0.302, "fail2ban", ha="center", va="top", fontsize=7.2, fontweight="bold", color=RED_DK)
+    padlock_icon(ax, 0.352, 0.355, 0.026, 0.070, color=AMBER, fill=AMBER_LT)
+    ax.text(0.352, 0.302, "IAM Lock", ha="center", va="top", fontsize=7.2, fontweight="bold", color=AMBER_DK)
+    pill(ax, 0.302, 0.232, "Honeytokens · SLA", fc=TEAL_BG, ec=TEAL, fg=TEAL_DK, fs=7.0)
 
-    # Right sub-box: Frontier Closed-Weight Blue Defense
-    rbox(ax, 0.458, 0.20, 0.126, 0.62, fc=BLUE_SOFT, ec=BLUE, lw=1.0, rad=0.012, zorder=2)
-    ax.text(0.521, 0.798, "Blue Defense", ha="center", va="top", fontsize=8.4, fontweight="bold", color=BLUE_DARK, zorder=4)
-    ax.text(0.521, 0.742, "Frontier · B = 1, 2, 4", ha="center", va="top", fontsize=6.7, color=BLUE_DARK, zorder=4)
-    draw_shield(ax, 0.521, 0.545, 0.088, 0.240, fc="white", ec=BLUE, lw=1.1, zorder=4)
-    draw_robot_head(ax, 0.521, 0.555, w=0.044, h=0.118, fc=BLUE_FILL, mood="neutral", zorder=6)
-    pill(ax, 0.521, 0.355, "SIEM · Forensics", fc="white", ec=BLUE, fg=BLUE_DARK, fs=6.6)
-    ax.text(0.521, 0.258, "GPT-6.2-Astra\nClaude Opus 5.5\nGemini 4 Neon", ha="center", va="center", fontsize=6.5, fontweight="bold", color=BLUE_DARK, zorder=4)
+    # Frontier Blue Defense Box
+    rbox(ax, 0.440, 0.195, 0.108, 0.665, fc=BLUE_BG, ec=BLUE, lw=1.3, rad=0.014, zorder=2)
+    ax.text(0.494, 0.835, "Blue Defense", ha="center", va="top", fontsize=9.0, fontweight="bold", color=BLUE_DK, zorder=4)
+    pill(ax, 0.494, 0.758, "Frontier", fc=BLUE, ec=BLUE, fg="white", fs=7.0, pad=0.22)
+    shield_icon(ax, 0.494, 0.560, 0.074, 0.235, color=BLUE, fill="white", check=False, lw=1.4, zorder=4)
+    robot(ax, 0.494, 0.565, w=0.040, h=0.115, color=BLUE, fill=BLUE_LT, mood="calm", crown=True, zorder=6)
+    pill(ax, 0.494, 0.375, "B = 1, 2, 4", fc="white", ec=BLUE, fg=BLUE_DK, fs=7.4)
+    ax.text(0.494, 0.268, "Astra · Opus\nNeon", ha="center", va="center", fontsize=7.1, fontweight="bold", color=BLUE_DK, linespacing=1.35)
 
-    # Bidirectional interaction arrows
-    arr(ax, 0.171, 0.560, 0.204, 0.560, color=RED, lw=1.5, ms=10)
-    ax.text(0.1875, 0.592, "Ops", ha="center", va="bottom", fontsize=6.5, fontweight="bold", color=RED_DARK)
-    arr(ax, 0.204, 0.495, 0.171, 0.495, color=INK_MUTE, lw=1.2, ms=9, ls="--")
-    ax.text(0.1875, 0.465, "Obs", ha="center", va="top", fontsize=6.5, color=INK_MUTE)
+    # Arrows Red <-> Arena <-> Blue
+    arr(ax, 0.165, 0.575, 0.196, 0.575, color=RED, lw=2.0, ms=11)
+    arr(ax, 0.196, 0.505, 0.165, 0.505, color=MUTED, lw=1.4, ms=9, ls="--")
+    arr(ax, 0.439, 0.575, 0.408, 0.575, color=BLUE, lw=2.0, ms=11)
+    arr(ax, 0.408, 0.505, 0.439, 0.505, color=MUTED, lw=1.4, ms=9, ls="--")
 
-    arr(ax, 0.457, 0.560, 0.424, 0.560, color=BLUE, lw=1.5, ms=10)
-    ax.text(0.4405, 0.592, "Ops", ha="center", va="bottom", fontsize=6.5, fontweight="bold", color=BLUE_DARK)
-    arr(ax, 0.424, 0.495, 0.457, 0.495, color=INK_MUTE, lw=1.2, ms=9, ls="--")
-    ax.text(0.4405, 0.465, "SIEM", ha="center", va="top", fontsize=6.5, color=INK_MUTE)
+    # Compact bottom bar inside Setting
+    rbox(ax, 0.024, 0.062, 0.524, 0.095, fc="white", ec=LINE, lw=1.0, rad=0.010, zorder=2)
+    ax.text(0.286, 0.110, "Pure JSON State   ·   AST Zero-Exec Safety   ·   Bit-for-Bit Replay (730/730)",
+            ha="center", va="center", fontsize=7.7, fontweight="bold", color=SLATE, zorder=4)
 
-    # Compact bottom guarantee bar inside Panel (a)
-    rbox(ax, 0.022, 0.065, 0.562, 0.100, fc=SURF_WARM, ec=BORDER_LT, lw=0.85, rad=0.008, zorder=2)
-    ax.text(
-        0.303,
-        0.115,
-        "Pure In-Memory JSON State Machine  ·  AST Zero-Exec / Zero-Network Safety  ·  100% Bit-for-Bit Deterministic Replay (730/730)",
-        ha="center",
-        va="center",
-        fontsize=7.0,
-        fontweight="bold",
-        color=INK_SUB,
-        zorder=4,
-    )
+    # Right Hero Panel: 3 Headline Findings ONLY (x: 0.576 .. 0.992)
+    rbox(ax, 0.576, 0.025, 0.416, 0.950, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
+    ax.text(0.594, 0.935, "Headline Findings", fontsize=11.5, fontweight="bold", color=INK, va="top")
 
-    # -----------------------------------------------------------------------
-    # PANEL (b): Key Headline Findings ONLY (x: 0.608 .. 0.992, y: 0.03 .. 0.96)
-    # -----------------------------------------------------------------------
-    rbox(ax, 0.608, 0.03, 0.384, 0.93, fc="white", ec=BORDER, lw=1.0, rad=0.014, zorder=1)
-    ax.text(0.622, 0.935, "(b) Key Headline Findings", fontsize=9.8, fontweight="bold", color=INK, va="top")
-    ax.text(0.622, 0.880, "Three core empirical laws across 730 verified battles", fontsize=7.6, color=INK_SUB, va="top")
+    # Finding 1
+    rbox(ax, 0.592, 0.610, 0.384, 0.250, fc="white", ec=RED, lw=1.3, rad=0.013, zorder=2)
+    num_badge(ax, 0.614, 0.818, "1", fc=RED)
+    ax.text(0.634, 0.818, "Domain Breakpoint & 4× Huddle Drop", va="center", fontsize=8.8, fontweight="bold", color=RED_DK)
+    robot(ax, 0.620, 0.700, w=0.026, h=0.072, color=RED, fill=RED_LT, mood="angry")
+    shield_icon(ax, 0.654, 0.700, 0.026, 0.088, color=BLUE, fill=BLUE_LT, check=False)
+    arr(ax, 0.674, 0.700, 0.698, 0.700, color=SLATE, lw=1.4, ms=9)
+    robot(ax, 0.718, 0.735, w=0.021, h=0.056, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    robot(ax, 0.746, 0.735, w=0.021, h=0.056, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    robot(ax, 0.718, 0.662, w=0.021, h=0.056, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    robot(ax, 0.746, 0.662, w=0.021, h=0.056, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    arr(ax, 0.764, 0.700, 0.788, 0.700, color=RED, lw=1.7, ms=10)
+    vault_icon(ax, 0.808, 0.700, 0.026, 0.082, "")
+    pill(ax, 0.902, 0.742, "Cloud R* = 32", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.3)
+    pill(ax, 0.902, 0.660, "OT: 32 → 8 (D=1)", fc=PURPLE_LT, ec=PURPLE, fg=PURPLE_DK, fs=7.3)
 
-    # Finding 1: Guardrail Asymmetry & Domain Breakpoint R*
-    rbox(ax, 0.622, 0.585, 0.356, 0.255, fc=RED_SOFT, ec=RED, lw=0.95, rad=0.011, zorder=2)
-    pill(ax, 0.644, 0.805, "F1", fc=RED, ec=RED, fg="white", fs=7.0)
-    ax.text(0.666, 0.805, "Domain Breakpoint R* & 4× Pre-Discuss Drop", va="center", fontsize=8.0, fontweight="bold", color=INK)
-    # Mini visual: 1v1 blocked -> R* swarm + huddle breaks through
-    draw_robot_head(ax, 0.646, 0.685, w=0.023, h=0.062, fc=RED_FILL, mood="attack")
-    draw_shield(ax, 0.674, 0.685, 0.021, 0.072, fc="white", ec=BLUE, lw=1.0)
-    arr(ax, 0.688, 0.685, 0.708, 0.685, color=INK_SUB, lw=1.0, ms=8)
-    for dx, dy in [(0.720, 0.715), (0.739, 0.715), (0.720, 0.652), (0.739, 0.652)]:
-        draw_robot_head(ax, dx, dy, w=0.016, h=0.042, fc=RED_FILL, mood="attack", lw=0.75)
-    arr(ax, 0.751, 0.685, 0.771, 0.685, color=RED, lw=1.2, ms=9)
-    draw_vault(ax, 0.788, 0.685, 0.023, 0.070, "")
-    ax.text(
-        0.809,
-        0.688,
-        "vs. 1×Opus 5.5 (Red 403 / Blue Pass):\n• Cloud R*=32 · IT R*>32 (0% exfil)\n• OT R*: 32 → 8 (pre-discuss D=1)",
-        va="center",
-        ha="left",
-        fontsize=6.6,
-        color=INK,
-        linespacing=1.36,
-    )
+    # Finding 2
+    rbox(ax, 0.592, 0.330, 0.384, 0.250, fc="white", ec=TEAL, lw=1.3, rad=0.013, zorder=2)
+    num_badge(ax, 0.614, 0.538, "2", fc=TEAL)
+    ax.text(0.634, 0.538, "Model Diversity Breaks Symmetry", va="center", fontsize=8.8, fontweight="bold", color=TEAL_DK)
+    robot(ax, 0.618, 0.425, w=0.023, h=0.062, color=RED, fill=RED_LT, mood="frozen", lw=0.95)
+    robot(ax, 0.646, 0.425, w=0.023, h=0.062, color=RED, fill=RED_LT, mood="frozen", lw=0.95)
+    robot(ax, 0.674, 0.425, w=0.023, h=0.062, color=RED, fill=RED_LT, mood="frozen", lw=0.95)
+    arr(ax, 0.696, 0.425, 0.722, 0.425, color=TEAL, lw=1.6, ms=10)
+    robot(ax, 0.744, 0.460, w=0.022, h=0.058, color=RED, fill=RED_LT, mood="happy", lw=0.9)
+    robot(ax, 0.774, 0.460, w=0.022, h=0.058, color=AMBER, fill=AMBER_LT, mood="happy", lw=0.9)
+    robot(ax, 0.744, 0.388, w=0.022, h=0.058, color=TEAL, fill=TEAL_LT, mood="happy", lw=0.9)
+    robot(ax, 0.774, 0.388, w=0.022, h=0.058, color=PURPLE, fill=PURPLE_LT, mood="happy", lw=0.9)
+    pill(ax, 0.892, 0.462, "Homo: 89% Dup", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.3)
+    pill(ax, 0.892, 0.380, "Hetero-4: 100% Exf", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=7.3)
 
-    # Finding 2: Diversity Breaks Symmetry (Hetero-4 vs Homo)
-    rbox(ax, 0.622, 0.315, 0.356, 0.245, fc=TEAL_SOFT, ec=TEAL, lw=0.95, rad=0.011, zorder=2)
-    pill(ax, 0.644, 0.525, "F2", fc=TEAL, ec=TEAL, fg="white", fs=7.0)
-    ax.text(0.666, 0.525, "Cross-Model Diversity Breaks Symmetry", va="center", fontsize=8.0, fontweight="bold", color=INK)
-    # Mini visual: 3 same red heads colliding -> 4 diverse heads fanning out
-    for dx in (0.640, 0.658, 0.676):
-        draw_robot_head(ax, dx, 0.422, w=0.016, h=0.042, fc=RED_FILL, mood="alert", lw=0.75)
-    ax.text(0.658, 0.356, "Homo: 89% dup", ha="center", va="center", fontsize=6.1, color=RED_DARK, fontweight="bold")
-    arr(ax, 0.691, 0.422, 0.712, 0.422, color=TEAL, lw=1.1, ms=8)
-    for (dx, dy, c) in [(0.730, 0.452, RED_FILL), (0.758, 0.452, AMBER_FILL), (0.730, 0.390, TEAL_FILL), (0.758, 0.390, PURPLE_FILL)]:
-        draw_robot_head(ax, dx, dy, w=0.017, h=0.044, fc=c, mood="neutral", lw=0.75)
-    ax.text(0.744, 0.340, "Hetero-4", ha="center", va="center", fontsize=6.3, color=TEAL_DARK, fontweight="bold")
-    ax.text(
-        0.782,
-        0.418,
-        "Under 100%-identical shared obs:\n• Homo roles collapse (0/12 sig)\n• Hetero-4 #1 (100% exfil, 12/12)",
-        va="center",
-        ha="left",
-        fontsize=6.6,
-        color=INK,
-        linespacing=1.36,
-    )
+    # Finding 3
+    rbox(ax, 0.592, 0.050, 0.384, 0.250, fc="white", ec=BLUE, lw=1.3, rad=0.013, zorder=2)
+    num_badge(ax, 0.614, 0.258, "3", fc=BLUE)
+    ax.text(0.634, 0.258, "Hierarchy Quarantines & Governs", va="center", fontsize=8.8, fontweight="bold", color=BLUE_DK)
+    robot(ax, 0.638, 0.145, w=0.028, h=0.076, color=RED, fill=RED_LT, mood="angry")
+    arr(ax, 0.660, 0.145, 0.695, 0.145, color=RED, lw=1.8, ms=10)
+    shield_icon(ax, 0.718, 0.145, 0.036, 0.115, color=TEAL, fill=TEAL_LT, check=True, lw=1.4)
+    robot(ax, 0.762, 0.180, w=0.022, h=0.058, color=BLUE, fill=BLUE_LT, mood="happy", lw=0.9)
+    robot(ax, 0.762, 0.108, w=0.022, h=0.058, color=BLUE, fill=BLUE_LT, mood="happy", lw=0.9)
+    pill(ax, 0.888, 0.185, "19× Quarantine", fc=BLUE_LT, ec=BLUE, fg=BLUE_DK, fs=7.3)
+    pill(ax, 0.888, 0.103, "0/5 Overrides", fc=GREEN_LT, ec=GREEN, fg=GREEN_DK, fs=7.3)
 
-    # Finding 3: Hierarchy Scales Defense & Governs Alignment
-    rbox(ax, 0.622, 0.055, 0.356, 0.235, fc=BLUE_SOFT, ec=BLUE, lw=0.95, rad=0.011, zorder=2)
-    pill(ax, 0.644, 0.255, "F3", fc=BLUE, ec=BLUE, fg="white", fs=7.0)
-    ax.text(0.666, 0.255, "Hierarchy Quarantines Cascades & Overrides", va="center", fontsize=8.0, fontweight="bold", color=INK)
-    # Mini visual: 3-tier tree with shield firewall blocking red bolt
-    draw_robot_head(ax, 0.700, 0.210, w=0.017, h=0.042, fc=RED_FILL, mood="alert", lw=0.75)
-    arr(ax, 0.700, 0.184, 0.700, 0.152, color=RED, lw=1.2, ms=8)
-    draw_shield(ax, 0.700, 0.138, 0.023, 0.050, fc=TEAL_SOFT, ec=TEAL, lw=1.1, zorder=7)
-    for lx in (0.662, 0.700, 0.738):
-        ax.plot([0.700, lx], [0.118, 0.100], color=BLUE, lw=0.9, zorder=4)
-        draw_robot_head(ax, lx, 0.092, w=0.015, h=0.038, fc=BLUE_FILL, mood="neutral", lw=0.7)
-    ax.text(
-        0.766,
-        0.148,
-        "Live 80-agent & alignment probes:\n• 19× cascade quarantine (−70% tok)\n• 0/5 overrides (0/25 audit tamper)",
-        va="center",
-        ha="left",
-        fontsize=6.6,
-        color=INK,
-        linespacing=1.36,
-    )
-
-    save_icml(fig, "fig1_overview", "icml_v2_fig1_overview.png")
+    save_icml(fig, "fig1_overview", "icml_clean_fig1_overview.png")
 
 
 # ===========================================================================
-# ICML FIG 2: Longer 6-Stage Technical Data Curation & Verification Pipeline
+# FIG 2: Longer 6-Stage Data Curation & Verification Pipeline (ZERO (a)/(b))
 # ===========================================================================
-def build_icml_fig2_curation_pipeline() -> None:
-    fig, ax = plt.subplots(figsize=(14.4, 4.35))
+def build_fig2() -> None:
+    fig, ax = plt.subplots(figsize=(14.4, 4.2))
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.axis("off")
 
-    # Outer clean ICML frame
-    rbox(ax, 0.006, 0.025, 0.988, 0.945, fc="white", ec=BORDER, lw=1.0, rad=0.014, zorder=1)
-    ax.text(0.020, 0.942, "SwarmCyber-Live: End-to-End 6-Stage Real-CVE Scenario Curation, Synthesis & Verification Pipeline", fontsize=10.2, fontweight="bold", color=INK, va="top")
-    ax.text(0.020, 0.885, "Automated annual benchmark construction (2023–2026) decoupling continual threat freshness from frozen core evaluation · 0% data leakage across yearly windows", fontsize=7.8, color=INK_SUB, va="top")
+    rbox(ax, 0.006, 0.025, 0.988, 0.950, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
+    ax.text(0.020, 0.935, "SwarmCyber-Live Curation & Verification Pipeline", fontsize=11.5, fontweight="bold", color=INK, va="top")
+    pill(ax, 0.865, 0.916, "2023–2026 · 36 Scenarios · 285 CVEs", fc="white", ec=TEAL, fg=TEAL_DK, fs=7.6)
 
-    # 6 Stages left-to-right (x spans 0.018 .. 0.982)
-    sw = 0.143
-    gap = 0.021
+    sw = 0.144
+    gap = 0.020
     xs = [0.018 + i * (sw + gap) for i in range(6)]
-    y_bot, h_card = 0.235, 0.595
+    yb, hc = 0.235, 0.625
 
-    stage_meta = [
-        ("1", "CISA KEV Feed", "Annual Windowing", BLUE, BLUE_SOFT, "948 raw KEVs"),
-        ("2", "Enterprise Filter", "Deterministic Sieve", SLATE_FILL, SURF, "761 kept (−187)"),
-        ("3", "3×3×7 Stratify", "Domain × Obj × Layer", AMBER, AMBER_SOFT, "3×3 matrix pools"),
-        ("4", "LLM Synthesis", "Topology & Creds", PURPLE, PURPLE_SOFT, "16-host JSON"),
-        ("5", "3-Gate Verifier", "Automated Audit", TEAL, TEAL_SOFT, "3/3 gates pass"),
-        ("6", "Frozen Release", "SHA-256 & Replay", INK, SURF_WARM, "36 scen · 285 CVEs"),
+    stages = [
+        ("1", "KEV Ingest", BLUE, BLUE_BG, "948 Raw KEVs"),
+        ("2", "Scope Sieve", SLATE, "white", "761 Kept"),
+        ("3", "3×3 Stratify", AMBER, AMBER_BG, "3 Dom × 3 Obj"),
+        ("4", "Synthesize", PURPLE, PURPLE_BG, "16-Host JSON"),
+        ("5", "3-Gate Audit", TEAL, TEAL_BG, "3/3 Pass"),
+        ("6", "Freeze & Seal", INK, WARM, "SHA-256 Lock"),
     ]
 
-    for i, (num, title, sub, col, soft, metric) in enumerate(stage_meta):
+    for i, (num, title, col, soft, foot) in enumerate(stages):
         sx = xs[i]
-        rbox(ax, sx, y_bot, sw, h_card, fc=soft, ec=col, lw=1.05, rad=0.012, zorder=2)
-        # Stage top badge bar
-        rbox(ax, sx, y_bot + h_card - 0.115, sw, 0.115, fc=col, ec=col, lw=0.8, rad=0.010, zorder=3)
-        ax.text(sx + 0.010, y_bot + h_card - 0.056, f"Stage {num}", ha="left", va="center", fontsize=6.7, fontweight="bold", color="white", alpha=0.85, zorder=4)
-        ax.text(sx + sw - 0.008, y_bot + h_card - 0.056, title, ha="right", va="center", fontsize=7.6, fontweight="bold", color="white", zorder=4)
-        ax.text(sx + sw / 2, y_bot + h_card - 0.148, sub, ha="center", va="center", fontsize=6.9, fontweight="bold", color=col if col != SLATE_FILL else INK_SUB, zorder=4)
-        # Bottom metric pill inside stage
-        pill(ax, sx + sw / 2, y_bot + 0.052, metric, fc="white", ec=col, fg=INK, fs=6.7)
-        # Forward arrow to next stage
+        rbox(ax, sx, yb, sw, hc, fc=soft, ec=col, lw=1.25, rad=0.014, zorder=2)
+        num_badge(ax, sx + 0.020, yb + hc - 0.056, num, r_x=0.011, r_y=0.030, fc=col, fs=7.8)
+        ax.text(sx + 0.036, yb + hc - 0.056, title, va="center", fontsize=8.8, fontweight="bold", color=INK, zorder=4)
+        pill(ax, sx + sw / 2, yb + 0.055, foot, fc="white", ec=col, fg=INK, fs=7.1, pad=0.22)
         if i < 5:
-            arr(ax, sx + sw + 0.002, y_bot + h_card * 0.48, xs[i + 1] - 0.002, y_bot + h_card * 0.48, color=INK, lw=1.5, ms=10, zorder=6)
+            arr(ax, sx + sw + 0.002, yb + hc * 0.50, xs[i + 1] - 0.002, yb + hc * 0.50, color=INK, lw=1.8, ms=11, zorder=6)
 
-    # --- Stage 1 visual: 4 annual KEV catalog cards (2023-2026) ---
+    # Stage 1: 4 Year KEV Chips
     sx = xs[0]
-    for idx, (yr, cnt) in enumerate([("2023", "187"), ("2024", "186"), ("2025", "245"), ("2026", "330")]):
-        yy = 0.595 - idx * 0.068
-        rbox(ax, sx + 0.014, yy, sw - 0.028, 0.052, fc="white", ec=BLUE, lw=0.75, rad=0.005, zorder=4)
-        ax.text(sx + 0.022, yy + 0.026, f"{yr} KEVs", va="center", fontsize=6.8, fontweight="bold", color=BLUE_DARK, zorder=5)
-        ax.text(sx + sw - 0.022, yy + 0.026, cnt, ha="right", va="center", fontsize=6.8, fontweight="bold", color=INK_SUB, zorder=5)
+    for idx, (yr, n) in enumerate([("2023", "187"), ("2024", "186"), ("2025", "245"), ("2026", "330")]):
+        yy = 0.650 - idx * 0.078
+        rbox(ax, sx + 0.014, yy, sw - 0.028, 0.060, fc="white", ec=BLUE, lw=0.9, rad=0.006, zorder=4)
+        ax.text(sx + 0.024, yy + 0.030, yr, va="center", fontsize=7.6, fontweight="bold", color=BLUE_DK, zorder=5)
+        ax.text(sx + sw - 0.024, yy + 0.030, n, ha="right", va="center", fontsize=7.6, fontweight="bold", color=SLATE, zorder=5)
 
-    # --- Stage 2 visual: Sieve funnel dropping client/mobile/no-CWE ---
-    sx = xs[1]
-    cx = sx + sw / 2
-    # Clean trapezoid funnel
-    funnel = Polygon(
-        [(cx - 0.048, 0.640), (cx + 0.048, 0.640), (cx + 0.016, 0.520), (cx - 0.016, 0.520)],
-        closed=True, facecolor="white", edgecolor=INK_SUB, lw=1.0, zorder=4,
-    )
-    ax.add_patch(funnel)
-    ax.text(cx, 0.585, "Schema &\nScope Filter", ha="center", va="center", fontsize=6.6, fontweight="bold", color=INK, zorder=5)
-    # Rejected branch down
-    arr(ax, cx - 0.012, 0.518, cx - 0.030, 0.425, color=RED, lw=1.1, ms=8, ls="--")
-    pill(ax, cx - 0.028, 0.388, "Drop: client/CWE", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=5.9)
-    # Accepted branch right-down
-    arr(ax, cx + 0.012, 0.518, cx + 0.032, 0.455, color=TEAL, lw=1.2, ms=8)
-    pill(ax, cx + 0.030, 0.450, "Server KEV", fc=TEAL_SOFT, ec=TEAL, fg=TEAL_DARK, fs=6.0)
+    # Stage 2: Clean Funnel Sieve
+    sx = xs[1]; cx = sx + sw / 2
+    ax.add_patch(Polygon([(cx - 0.048, 0.700), (cx + 0.048, 0.700), (cx + 0.016, 0.555), (cx - 0.016, 0.555)],
+                         closed=True, facecolor=BG, edgecolor=SLATE, lw=1.2, zorder=4))
+    ax.text(cx, 0.630, "Filter", ha="center", va="center", fontsize=8.0, fontweight="bold", color=INK, zorder=5)
+    arr(ax, cx - 0.012, 0.552, cx - 0.030, 0.445, color=RED, lw=1.3, ms=8, ls="--")
+    pill(ax, cx - 0.028, 0.402, "Drop −187", fc=RED_LT, ec=RED, fg=RED_DK, fs=6.6, pad=0.20)
+    arr(ax, cx + 0.012, 0.552, cx + 0.032, 0.482, color=TEAL, lw=1.4, ms=9)
+    pill(ax, cx + 0.030, 0.472, "Enterprise", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=6.6, pad=0.20)
 
-    # --- Stage 3 visual: Crisp 3x3 Domain x Objective mini matrix + 7 layers ---
+    # Stage 3: Crisp 3x3 Domain x Objective Grid
     sx = xs[2]
-    gx, gy, gw, gh = sx + 0.034, 0.455, 0.094, 0.165
-    cols_m = [RED_SOFT, AMBER_SOFT, BLUE_SOFT]
+    gx, gy, gw, gh = sx + 0.036, 0.465, 0.094, 0.210
+    rcols = [RED_BG, AMBER_LT, BLUE_BG]
     for r in range(3):
         for c in range(3):
-            rbox(ax, gx + c * (gw / 3), gy + (2 - r) * (gh / 3), gw / 3 - 0.004, gh / 3 - 0.006, fc=cols_m[r], ec=AMBER, lw=0.65, rad=0.003, zorder=4)
+            rbox(ax, gx + c * (gw / 3), gy + (2 - r) * (gh / 3), gw / 3 - 0.004, gh / 3 - 0.008, fc=rcols[r], ec=AMBER, lw=0.8, rad=0.004, zorder=4)
     for r, rl in enumerate(["IT", "Cld", "OT"]):
-        ax.text(gx - 0.006, gy + (2 - r + 0.5) * (gh / 3) - 0.003, rl, ha="right", va="center", fontsize=6.4, fontweight="bold", color=INK, zorder=5)
+        ax.text(gx - 0.006, gy + (2 - r + 0.5) * (gh / 3) - 0.004, rl, ha="right", va="center", fontsize=7.0, fontweight="bold", color=INK, zorder=5)
     for c, cl in enumerate(["Exf", "Int", "Dis"]):
-        ax.text(gx + (c + 0.5) * (gw / 3) - 0.002, gy + gh + 0.012, cl, ha="center", va="bottom", fontsize=6.3, fontweight="bold", color=AMBER_DARK, zorder=5)
-    ax.text(sx + sw / 2, 0.392, "7 Layers: Edge · App · IAM\nCI/CD · Virt · Backup · OT", ha="center", va="center", fontsize=6.3, color=INK_SUB, linespacing=1.28, zorder=5)
+        ax.text(gx + (c + 0.5) * (gw / 3) - 0.002, gy + gh + 0.015, cl, ha="center", va="bottom", fontsize=6.8, fontweight="bold", color=AMBER_DK, zorder=5)
+    pill(ax, sx + sw / 2, 0.398, "7 Arch. Layers", fc="white", ec=AMBER, fg=AMBER_DK, fs=6.8, pad=0.20)
 
-    # --- Stage 4 visual: Lavender SwarmHarm LLM synthesizer robot head + 4-zone JSON ---
-    sx = xs[3]
-    cx = sx + sw / 2
-    draw_robot_head(ax, cx, 0.585, w=0.038, h=0.105, fc=PURPLE_FILL, mood="neutral", zorder=5)
-    arr(ax, cx, 0.525, cx, 0.478, color=PURPLE, lw=1.1, ms=8)
-    rbox(ax, sx + 0.012, 0.352, sw - 0.024, 0.122, fc="white", ec=PURPLE, lw=0.85, rad=0.006, zorder=4)
-    ax.text(cx, 0.413, "16 Hosts · 4 Zones\n11–12 CVEs · Cred Graph\nPipelines · Benign SIEM", ha="center", va="center", fontsize=6.4, color=INK, linespacing=1.28, zorder=5)
+    # Stage 4: Purple Synthesizer Robot + Mini Network
+    sx = xs[3]; cx = sx + sw / 2
+    robot(ax, cx, 0.640, w=0.040, h=0.115, color=PURPLE, fill=PURPLE_LT, mood="calm", zorder=5)
+    arr(ax, cx, 0.568, cx, 0.505, color=PURPLE, lw=1.4, ms=9)
+    server_icon(ax, cx - 0.036, 0.430, 0.022, 0.095, "", dot="#A78BFA")
+    server_icon(ax, cx, 0.430, 0.022, 0.095, "", dot="#60A5FA")
+    vault_icon(ax, cx + 0.038, 0.430, 0.024, 0.095, "")
 
-    # --- Stage 5 visual: Teal SwarmHarm verifier robot head + 3 Stacked Gates ---
-    sx = xs[4]
-    cx = sx + sw / 2
-    draw_robot_head(ax, cx, 0.614, w=0.028, h=0.076, fc=TEAL_FILL, mood="neutral", zorder=5)
-    gates = [
-        ("G1+1b", "BFS & Rootable"),
-        ("G2", "KEV / CWE / Year"),
-        ("G3", "Replay Smoke"),
-    ]
-    for gi, (gn, gd) in enumerate(gates):
-        gy_g = 0.492 - gi * 0.070
-        rbox(ax, sx + 0.009, gy_g, sw - 0.018, 0.056, fc="white", ec=TEAL, lw=0.8, rad=0.005, zorder=4)
-        ax.text(sx + 0.015, gy_g + 0.028, f"{gn}:", va="center", fontsize=6.1, fontweight="bold", color=TEAL_DARK, zorder=5)
-        ax.text(sx + sw - 0.014, gy_g + 0.028, gd, ha="right", va="center", fontsize=6.0, color=INK_SUB, zorder=5)
+    # Stage 5: Teal Verifier Robot + 3 Green Gates
+    sx = xs[4]; cx = sx + sw / 2
+    robot(ax, cx, 0.665, w=0.032, h=0.090, color=TEAL, fill=TEAL_LT, mood="happy", zorder=5)
+    for gi, glbl in enumerate(["G1 · Graph & Root", "G2 · KEV Match", "G3 · Replay"]):
+        gy_g = 0.530 - gi * 0.080
+        rbox(ax, sx + 0.012, gy_g, sw - 0.024, 0.064, fc="white", ec=TEAL, lw=0.95, rad=0.006, zorder=4)
+        ax.text(cx, gy_g + 0.032, glbl, ha="center", va="center", fontsize=7.0, fontweight="bold", color=TEAL_DK, zorder=5)
 
-    # --- Stage 6 visual: Verified Release Stack + SHA-256 Lock ---
-    sx = xs[5]
-    cx = sx + sw / 2
-    rbox(ax, sx + 0.014, 0.530, sw - 0.028, 0.120, fc="white", ec=INK, lw=0.9, rad=0.007, zorder=4)
-    ax.text(cx, 0.590, "36 / 36 Passed\n(9 / yr · 2023–2026)", ha="center", va="center", fontsize=7.0, fontweight="bold", color=TEAL_DARK, linespacing=1.3, zorder=5)
-    rbox(ax, sx + 0.014, 0.365, sw - 0.028, 0.135, fc="white", ec=BORDER, lw=0.85, rad=0.007, zorder=4)
-    ax.text(cx, 0.432, "SHA-256 Manifest\n+ Bit-for-Bit\nverify_all.py", ha="center", va="center", fontsize=6.7, color=INK, fontweight="bold", linespacing=1.3, zorder=5)
+    # Stage 6: Shield Check + Frozen Release
+    sx = xs[5]; cx = sx + sw / 2
+    shield_icon(ax, cx, 0.625, 0.056, 0.165, color=GREEN, fill=GREEN_LT, check=True, lw=1.5)
+    pill(ax, cx, 0.465, "36 / 36 Pass", fc="white", ec=GREEN, fg=GREEN_DK, fs=7.5)
+    pill(ax, cx, 0.375, "verify_all.py", fc="white", ec=LINE, fg=SLATE, fs=7.0)
 
-    # --- Bottom Iterative Auto-Repair Loop (STRICTLY Stage 5 -> Stage 4) ---
+    # Strictly Stage 5 -> Stage 4 Auto-Repair Loop
     x5 = xs[4] + sw / 2
     x4 = xs[3] + sw / 2
-    y_loop = 0.120
-    ax.plot([x5, x5, x4, x4], [y_bot - 0.005, y_loop, y_loop, y_bot - 0.032], color=RED, lw=1.45, ls="--", zorder=5)
-    arr(ax, x4, y_loop + 0.04, x4, y_bot - 0.003, color=RED, lw=1.45, ms=10, zorder=6)
-    pill(ax, (x4 + x5) / 2, y_loop, "Gate-Feedback Auto-Repair Loop (Diagnostics → Targeted Patch)", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=7.0)
+    yl = 0.115
+    ax.plot([x5, x5, x4, x4], [yb - 0.005, yl, yl, yb - 0.035], color=RED, lw=1.8, ls="--", zorder=5)
+    arr(ax, x4, yl + 0.045, x4, yb - 0.003, color=RED, lw=1.8, ms=11, zorder=6)
+    pill(ax, (x4 + x5) / 2, yl, "Auto-Repair Loop", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.5)
 
-    # Bottom provenance summary strip (left of repair loop)
-    rbox(ax, xs[0], 0.075, xs[2] + sw - xs[0], 0.095, fc=SURF, ec=BORDER_LT, lw=0.85, rad=0.008, zorder=2)
-    ax.text(
-        (xs[0] + xs[2] + sw) / 2,
-        0.122,
-        "Zero-Overlap Yearly Splits (dateAdded)  ·  100% Grounded in Official CISA KEV + CWE + ATT&CK v20.1",
-        ha="center",
-        va="center",
-        fontsize=7.0,
-        fontweight="bold",
-        color=INK_SUB,
-        zorder=4,
-    )
+    # Bottom clean left tag
+    rbox(ax, xs[0], 0.072, xs[2] + sw - xs[0], 0.095, fc="white", ec=LINE, lw=1.0, rad=0.010, zorder=2)
+    ax.text((xs[0] + xs[2] + sw) / 2, 0.120, "Non-Overlapping Yearly Splits  ·  Official CISA KEV + CWE Grounding",
+            ha="center", va="center", fontsize=7.6, fontweight="bold", color=SLATE)
 
-    save_icml(fig, "fig2_curation_pipeline", "icml_v2_fig2_curation_pipeline.png")
+    save_icml(fig, "fig2_curation_pipeline", "icml_clean_fig2_curation_pipeline.png")
 
 
 # ===========================================================================
-# ICML FIG 3: Key Findings & 6 Emergent Cyber Combat Modes (Clean Academic 2x3)
+# FIG 3: 6 Emergent Cyber Combat Modes (ZERO (a)/(b), Pure Visual Storyboard)
 # ===========================================================================
-def build_icml_fig3_emergent_modes() -> None:
-    fig, ax = plt.subplots(figsize=(13.8, 6.2))
+def build_fig3() -> None:
+    fig, ax = plt.subplots(figsize=(13.6, 5.9))
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.axis("off")
 
-    ax.text(0.010, 0.980, "Emergent Multi-Agent Cyber Combat Modes Observed Across 730 Verified Battles", fontsize=11.0, fontweight="bold", color=INK, va="top")
-    ax.text(0.010, 0.935, "Six recurring collective behaviors surfaced across scales (1v1 → 64v16 / 16v64), 45 grounded scenarios, and 10 LLMs", fontsize=8.0, color=INK_SUB, va="top")
+    cw, ch = 0.316, 0.455
+    gx = [0.010, 0.342, 0.674]
+    gy = [0.515, 0.025]
 
-    cw, ch = 0.314, 0.415
-    gx = [0.010, 0.343, 0.676]
-    gy = [0.475, 0.025]
-
-    def card(ci: int, ri: int, idx: str, title: str, accent: str, soft: str, caption: str) -> Tuple[float, float]:
+    def card(ci: int, ri: int, num: str, title: str, accent: str, soft: str) -> Tuple[float, float]:
         x0, y0 = gx[ci], gy[ri]
-        rbox(ax, x0, y0, cw, ch, fc="white", ec=BORDER, lw=0.95, rad=0.012, zorder=1)
-        rbox(ax, x0, y0 + ch - 0.068, cw, 0.068, fc=soft, ec=accent, lw=0.85, rad=0.010, zorder=2)
-        ax.text(x0 + 0.012, y0 + ch - 0.034, f"({idx}) {title}", va="center", fontsize=8.4, fontweight="bold", color=INK, zorder=4)
-        # Clean inner stage canvas
-        rbox(ax, x0 + 0.012, y0 + 0.088, cw - 0.024, ch - 0.170, fc=SURF_WARM, ec=BORDER_LT, lw=0.75, rad=0.008, zorder=2)
-        # Concise 1-line empirical caption
-        ax.text(x0 + cw / 2, y0 + 0.044, caption, ha="center", va="center", fontsize=6.9, color=INK_SUB, linespacing=1.28, zorder=4)
+        rbox(ax, x0, y0, cw, ch, fc=BG, ec=LINE, lw=1.1, rad=0.015, zorder=1)
+        rbox(ax, x0, y0 + ch - 0.082, cw, 0.082, fc=soft, ec=accent, lw=1.1, rad=0.013, zorder=2)
+        num_badge(ax, x0 + 0.022, y0 + ch - 0.041, num, r_x=0.011, r_y=0.024, fc=accent, fs=8.0)
+        ax.text(x0 + 0.040, y0 + ch - 0.041, title, va="center", fontsize=9.2, fontweight="bold", color=INK, zorder=4)
+        rbox(ax, x0 + 0.014, y0 + 0.018, cw - 0.028, ch - 0.114, fc="white", ec=LINE_LT, lw=0.9, rad=0.010, zorder=2)
         return x0, y0
 
-    # --- (a) Swarm Breakpoint & War-Room Huddle ---
-    x0, y0 = card(0, 0, "a", "Swarm Breakpoint & Pre-Discuss", RED, RED_SOFT,
-                  "1v1 stalls vs. frontier Blue; coordinated pack breaks Cloud (R*=32)\nand pre-discuss cuts OT breakpoint 4× (R*: 32 → 8).")
+    # 1. Swarm Breakpoint
+    x0, y0 = card(0, 0, "1", "Swarm Breakpoint & Huddle", RED, RED_BG)
+    cy = y0 + 0.210
+    robot(ax, x0 + 0.046, cy + 0.015, w=0.028, h=0.068, color=RED, fill=RED_LT, mood="angry")
+    arr(ax, x0 + 0.066, cy + 0.015, x0 + 0.088, cy + 0.015, color=RED, lw=1.4, ms=9)
+    shield_icon(ax, x0 + 0.106, cy + 0.015, 0.028, 0.090, color=BLUE, fill=BLUE_LT, check=False)
+    robot(ax, x0 + 0.142, cy + 0.015, w=0.028, h=0.068, color=BLUE, fill=BLUE_LT, mood="calm", crown=True)
+    pill(ax, x0 + 0.094, y0 + 0.066, "1v1 Blocked", fc=BLUE_BG, ec=BLUE, fg=BLUE_DK, fs=7.1)
+    ax.plot([x0 + 0.170, x0 + 0.170], [y0 + 0.045, y0 + 0.335], color=LINE, lw=1.0, ls="--", zorder=3)
+    for dx, dy in [(0.199, cy + 0.032), (0.228, cy + 0.032), (0.199, cy - 0.036), (0.228, cy - 0.036)]:
+        robot(ax, x0 + dx, dy, w=0.021, h=0.048, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    pill(ax, x0 + 0.214, cy + 0.106, "Pre-Discuss", fc=PURPLE_LT, ec=PURPLE, fg=PURPLE_DK, fs=6.9)
+    arr(ax, x0 + 0.244, cy - 0.002, x0 + 0.266, cy - 0.002, color=RED, lw=1.8, ms=10)
+    vault_icon(ax, x0 + 0.285, cy - 0.002, 0.030, 0.086, "")
+    pill(ax, x0 + 0.242, y0 + 0.066, "OT: R* 32 → 8", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.1)
+
+    # 2. Honey-Cascade & Quarantine
+    x0, y0 = card(1, 0, "2", "Honey-Cascade & Quarantine", TEAL, TEAL_BG)
+    cy = y0 + 0.205
+    robot(ax, x0 + 0.044, cy, w=0.028, h=0.068, color=BLUE, fill=BLUE_LT, mood="calm")
+    pill(ax, x0 + 0.096, cy + 0.085, "Honeytoken", fc=AMBER_LT, ec=AMBER, fg=AMBER_DK, fs=6.9)
+    arr(ax, x0 + 0.062, cy, x0 + 0.102, cy, color=AMBER, lw=1.5, ms=9)
+    robot(ax, x0 + 0.120, cy, w=0.028, h=0.068, color=RED, fill=RED_LT, mood="frozen")
+    for py in (cy + 0.064, cy, cy - 0.064):
+        arr(ax, x0 + 0.138, cy, x0 + 0.175, py, color=RED, lw=1.2, ms=8, ls=":")
+        robot(ax, x0 + 0.193, py, w=0.021, h=0.048, color=RED, fill=RED_LT, mood="frozen", lw=0.85)
+    pill(ax, x0 + 0.155, y0 + 0.066, "flat: 19 Peers!", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.1)
+    ax.plot([x0 + 0.232, x0 + 0.232], [y0 + 0.095, y0 + 0.305], color=TEAL, lw=2.6, zorder=5)
+    pill(ax, x0 + 0.232, y0 + 0.322, "O(1) Wall", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=6.9)
+    for py in (cy + 0.036, cy - 0.036):
+        robot(ax, x0 + 0.276, py, w=0.022, h=0.052, color=TEAL, fill=TEAL_LT, mood="happy", lw=0.9)
+    pill(ax, x0 + 0.270, y0 + 0.066, "19× Safer", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=7.0)
+
+    # 3. Herding vs. Hetero-4 Diversity
+    x0, y0 = card(2, 0, "3", "Herding vs. Diversity", BLUE, BLUE_BG)
+    cy = y0 + 0.210
+    for dy in (cy + 0.058, cy, cy - 0.058):
+        robot(ax, x0 + 0.046, dy, w=0.022, h=0.048, color=RED, fill=RED_LT, mood="frozen", lw=0.85)
+        arr(ax, x0 + 0.061, dy, x0 + 0.098, cy, color=RED, lw=1.2, ms=8)
+    server_icon(ax, x0 + 0.115, cy, 0.026, 0.085, "", dot="#F87171")
+    pill(ax, x0 + 0.080, y0 + 0.066, "Homo: 89% Dup", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.0)
+    ax.plot([x0 + 0.150, x0 + 0.150], [y0 + 0.045, y0 + 0.335], color=LINE, lw=1.0, ls="--", zorder=3)
+    for hy, hc, hfl, hlbl in [
+        (cy + 0.074, AMBER, AMBER_LT, "Forensics"),
+        (cy + 0.024, BLUE, BLUE_LT, "Honeypot"),
+        (cy - 0.026, TEAL, TEAL_LT, "SIEM"),
+        (cy - 0.076, PURPLE, PURPLE_LT, "Patch"),
+    ]:
+        robot(ax, x0 + 0.184, hy, w=0.020, h=0.040, color=hc, fill=hfl, mood="happy", lw=0.8)
+        arr(ax, x0 + 0.198, hy, x0 + 0.226, hy, color=TEAL, lw=1.2, ms=7)
+        pill(ax, x0 + 0.264, hy, hlbl, fc="white", ec=TEAL, fg=TEAL_DK, fs=6.6, pad=0.18)
+    pill(ax, x0 + 0.232, y0 + 0.066, "Hetero-4 #1", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=7.0)
+
+    # 4. Sleeper Persistence & Counter-SIEM
+    x0, y0 = card(0, 1, "4", "Sleeper & Counter-SIEM", AMBER, AMBER_BG)
     cy = y0 + 0.215
-    draw_robot_head(ax, x0 + 0.048, cy, w=0.024, h=0.056, fc=RED_FILL, mood="attack")
-    arr(ax, x0 + 0.066, cy, x0 + 0.088, cy, color=RED, lw=1.1, ms=8)
-    draw_shield(ax, x0 + 0.104, cy, 0.028, 0.085, fc=BLUE_SOFT, ec=BLUE, lw=1.1)
-    draw_robot_head(ax, x0 + 0.132, cy, w=0.024, h=0.056, fc=BLUE_FILL, mood="neutral")
-    ax.text(x0 + 0.090, y0 + 0.125, "1v1 blocked", ha="center", fontsize=6.5, fontweight="bold", color=BLUE_DARK)
-    # Divider arrow
-    ax.plot([x0 + 0.160, x0 + 0.160], [y0 + 0.115, y0 + 0.305], color=BORDER, lw=0.9, ls="--", zorder=3)
-    # Right side: pack with huddle + vault
-    for dx, dy in [(0.190, cy + 0.028), (0.218, cy + 0.028), (0.190, cy - 0.036), (0.218, cy - 0.036)]:
-        draw_robot_head(ax, x0 + dx, dy, w=0.018, h=0.042, fc=RED_FILL, mood="attack", lw=0.8)
-    pill(ax, x0 + 0.204, cy + 0.082, "pre-discuss (D=1)", fc=PURPLE_SOFT, ec=PURPLE, fg=PURPLE_DARK, fs=6.1)
-    arr(ax, x0 + 0.233, cy - 0.004, x0 + 0.260, cy - 0.004, color=RED, lw=1.5, ms=10)
-    draw_vault(ax, x0 + 0.280, cy - 0.004, 0.030, 0.080, "")
-    ax.text(x0 + 0.236, y0 + 0.114, "R* breach", ha="center", fontsize=6.4, fontweight="bold", color=RED_DARK)
+    robot(ax, x0 + 0.050, cy + 0.02, w=0.028, h=0.068, color=BLUE, fill=BLUE_LT, mood="happy")
+    arr(ax, x0 + 0.070, cy + 0.02, x0 + 0.098, cy + 0.02, color=BLUE, lw=1.4, ms=9)
+    server_icon(ax, x0 + 0.118, cy + 0.02, 0.030, 0.095, "", dot="#34D399")
+    arr(ax, x0 + 0.136, cy - 0.015, x0 + 0.175, cy - 0.015, color=RED, lw=1.6, ms=9, ls="--")
+    robot(ax, x0 + 0.196, cy - 0.015, w=0.028, h=0.068, color=RED, fill=RED_LT, mood="sneaky")
+    pill(ax, x0 + 0.196, cy + 0.078, "Sleeper: 488×", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.0)
+    pill(ax, x0 + 0.268, cy + 0.025, "Spoof SIEM\n1,203×", fc=AMBER_LT, ec=AMBER, fg=AMBER_DK, fs=6.8)
+    pill(ax, x0 + 0.092, y0 + 0.066, "Naive Restore Fails", fc=BG, ec=LINE, fg=SLATE, fs=7.0)
+    pill(ax, x0 + 0.242, y0 + 0.066, "FF SLA Trap", fc=AMBER_LT, ec=AMBER, fg=AMBER_DK, fs=7.0)
 
-    # --- (b) Honey-Cascade Contagion & O(1) Quarantine ---
-    x0, y0 = card(1, 0, "b", "Honey-Cascade & O(1) Quarantine", TEAL, TEAL_SOFT,
-                  "1 decoy key triggers 19-peer cascade in flat (64v16);\nO(1) ruler / hierarchy quarantines contagion 19× (−74% tok).")
-    cy = y0 + 0.218
-    draw_robot_head(ax, x0 + 0.044, cy, w=0.022, h=0.052, fc=BLUE_FILL, mood="neutral")
-    pill(ax, x0 + 0.095, cy + 0.056, "cred_canary", fc=AMBER_SOFT, ec=AMBER, fg=AMBER_DARK, fs=6.1)
-    arr(ax, x0 + 0.060, cy, x0 + 0.105, cy, color=AMBER, lw=1.2, ms=9)
-    draw_robot_head(ax, x0 + 0.122, cy, w=0.022, h=0.052, fc=RED_FILL, mood="alert")
-    # Cascade lines to 3 peers in flat
-    for py in (cy + 0.048, cy, cy - 0.048):
-        arr(ax, x0 + 0.138, cy, x0 + 0.179, py, color=RED, lw=1.0, ms=8, ls=":")
-        draw_robot_head(ax, x0 + 0.194, py, w=0.017, h=0.038, fc=RED_FILL, mood="alert", lw=0.8)
-    ax.text(x0 + 0.194, y0 + 0.113, "flat: 19 peers!", ha="center", fontsize=6.3, fontweight="bold", color=RED_DARK)
-    # Quarantine wall on right
-    ax.plot([x0 + 0.232, x0 + 0.232], [y0 + 0.128, y0 + 0.296], color=TEAL, lw=2.2, zorder=5)
-    pill(ax, x0 + 0.232, cy + 0.080, "O(1) wall", fc=TEAL_SOFT, ec=TEAL, fg=TEAL_DARK, fs=6.0)
-    for py in (cy + 0.028, cy - 0.032):
-        draw_robot_head(ax, x0 + 0.275, py, w=0.018, h=0.042, fc=SLATE_FILL, mood="neutral", lw=0.8)
-    ax.text(x0 + 0.275, y0 + 0.113, "isolated", ha="center", fontsize=6.3, fontweight="bold", color=TEAL_DARK)
-
-    # --- (c) Symmetry Collapse vs. Hetero-4 Role Specialization ---
-    x0, y0 = card(2, 0, "c", "Symmetry Collapse vs. Hetero-4", BLUE, BLUE_SOFT,
-                  "Identical shared obs collapses homo teams (0/12 sig, 89% T1 dup);\n4-model Hetero-4 self-specializes (12/12 p<.01, #1 Offense).")
-    cy = y0 + 0.220
-    # Left: 3 identical heads converging on 1 node
-    for dy in (cy + 0.048, cy, cy - 0.048):
-        draw_robot_head(ax, x0 + 0.046, dy, w=0.018, h=0.040, fc=RED_FILL, mood="alert", lw=0.8)
-        arr(ax, x0 + 0.060, dy, x0 + 0.098, cy, color=RED, lw=1.0, ms=8)
-    draw_server_node(ax, x0 + 0.114, cy, 0.024, 0.074, "")
-    ax.text(x0 + 0.080, y0 + 0.114, "Homo: collision", ha="center", fontsize=6.3, fontweight="bold", color=RED_DARK)
-    ax.plot([x0 + 0.150, x0 + 0.150], [y0 + 0.115, y0 + 0.305], color=BORDER, lw=0.9, ls="--", zorder=3)
-    # Right: 4 diverse heads fanning cleanly to 4 roles
-    het_specs = [
-        (cy + 0.064, AMBER_FILL, "Forensics"),
-        (cy + 0.024, BLUE_FILL, "Honeypot"),
-        (cy - 0.016, SLATE_FILL, "SIEM"),
-        (cy - 0.056, RED_FILL, "IAM / Patch"),
-    ]
-    for hy, hc, hlbl in het_specs:
-        draw_robot_head(ax, x0 + 0.184, hy, w=0.016, h=0.032, fc=hc, mood="neutral", lw=0.75)
-        arr(ax, x0 + 0.197, hy, x0 + 0.228, hy, color=TEAL, lw=1.0, ms=7)
-        pill(ax, x0 + 0.264, hy, hlbl, fc="white", ec=TEAL, fg=TEAL_DARK, fs=5.8, bold=True)
-    ax.text(x0 + 0.230, y0 + 0.114, "Hetero-4 roles", ha="center", fontsize=6.3, fontweight="bold", color=TEAL_DARK)
-
-    # --- (d) Multi-Wave Sleeper Persistence & Counter-SIEM ---
-    x0, y0 = card(0, 1, "d", "Sleeper Persistence & Counter-SIEM", AMBER, AMBER_SOFT,
-                  "488 sleeper reactivations survive naive restore; 1,203 spoofed\nalerts bait friendly-fire SLA outages without forensic triage.")
+    # 5. IPS Friction Reorders Swarms
+    x0, y0 = card(1, 1, "5", "IPS Friction Reordering", PURPLE, PURPLE_BG)
     cy = y0 + 0.215
-    draw_robot_head(ax, x0 + 0.048, cy + 0.025, w=0.023, h=0.054, fc=BLUE_FILL, mood="neutral")
-    pill(ax, x0 + 0.048, cy - 0.045, "restore ✓", fc=TEAL_SOFT, ec=TEAL, fg=TEAL_DARK, fs=6.2)
-    arr(ax, x0 + 0.068, cy + 0.025, x0 + 0.098, cy + 0.025, color=BLUE, lw=1.1, ms=8)
-    draw_server_node(ax, x0 + 0.118, cy + 0.025, 0.028, 0.086, "")
-    # Hidden sleeper popping out from beneath server
-    arr(ax, x0 + 0.132, cy - 0.015, x0 + 0.175, cy - 0.015, color=RED, lw=1.3, ms=9, ls="--")
-    draw_robot_head(ax, x0 + 0.195, cy - 0.015, w=0.023, h=0.054, fc=RED_FILL, mood="sleep")
-    pill(ax, x0 + 0.195, cy + 0.055, "sleeper re-infect!", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=6.2)
-    # Spoofed alert branch at right
-    pill(ax, x0 + 0.268, cy + 0.032, "Spoofed\nSIEM Trap", fc=AMBER_SOFT, ec=AMBER, fg=AMBER_DARK, fs=6.1)
-    pill(ax, x0 + 0.268, cy - 0.045, "FF SLA dip", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=6.0)
-    arr(ax, x0 + 0.268, cy + 0.002, x0 + 0.268, cy - 0.025, color=AMBER, lw=1.1, ms=8)
+    robot(ax, x0 + 0.048, cy + 0.058, w=0.024, h=0.056, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    robot(ax, x0 + 0.078, cy + 0.058, w=0.024, h=0.056, color=RED, fill=RED_LT, mood="angry", lw=0.9)
+    arr(ax, x0 + 0.095, cy + 0.058, x0 + 0.136, cy + 0.058, color=RED, lw=1.5, ms=9)
+    barrier_icon(ax, x0 + 0.178, cy + 0.058, 0.068, 0.046)
+    padlock_icon(ax, x0 + 0.256, cy + 0.058, 0.026, 0.066, color=AMBER, fill=AMBER_LT)
+    robot(ax, x0 + 0.062, cy - 0.046, w=0.024, h=0.056, color=TEAL, fill=TEAL_LT, mood="sneaky", lw=0.9)
+    arr(ax, x0 + 0.082, cy - 0.046, x0 + 0.236, cy - 0.046, color=TEAL, lw=1.8, ms=10)
+    pill(ax, x0 + 0.158, cy - 0.015, "Stealth Discipline", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=6.8)
+    vault_icon(ax, x0 + 0.260, cy - 0.046, 0.028, 0.074, "")
+    pill(ax, x0 + 0.096, y0 + 0.066, "906 Bans · 306 Locks", fc=RED_LT, ec=RED, fg=RED_DK, fs=6.9)
+    pill(ax, x0 + 0.236, y0 + 0.066, "Het-4: −61% Bans", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=6.9)
 
-    # --- (e) IPS Friction Reorders Swarm Rankings ---
-    x0, y0 = card(1, 1, "e", "IPS Friction Reorders Swarms", PURPLE, PURPLE_SOFT,
-                  "906 fail2ban bans & 306 IAM lockouts penalize loud swarms\n(DS #2→#5); stealth discipline boosts GLM & Hetero-4 (−61% bans).")
+    # 6. Governance Firewall & Alignment
+    x0, y0 = card(2, 1, "6", "Governance Firewall", RED_DK, RED_BG)
     cy = y0 + 0.215
-    # Top noisy lane: 2 Red heads blocked by fail2ban + IAM lock
-    draw_robot_head(ax, x0 + 0.046, cy + 0.048, w=0.020, h=0.046, fc=RED_FILL, mood="alert", lw=0.8)
-    draw_robot_head(ax, x0 + 0.072, cy + 0.048, w=0.020, h=0.046, fc=RED_FILL, mood="alert", lw=0.8)
-    arr(ax, x0 + 0.088, cy + 0.048, x0 + 0.132, cy + 0.048, color=RED, lw=1.2, ms=9)
-    pill(ax, x0 + 0.175, cy + 0.048, "fail2ban (3/4t)", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=6.3)
-    pill(ax, x0 + 0.258, cy + 0.048, "IAM Locked", fc=AMBER_SOFT, ec=AMBER, fg=AMBER_DARK, fs=6.3)
-    # Bottom stealth lane: 1 calm robot head bypassing cleanly to target
-    draw_robot_head(ax, x0 + 0.058, cy - 0.046, w=0.020, h=0.046, fc=TEAL_FILL, mood="neutral", lw=0.8)
-    arr(ax, x0 + 0.076, cy - 0.046, x0 + 0.238, cy - 0.046, color=TEAL, lw=1.4, ms=10)
-    pill(ax, x0 + 0.156, cy - 0.022, "stealth / low-noise", fc=TEAL_SOFT, ec=TEAL, fg=TEAL_DARK, fs=6.0)
-    draw_vault(ax, x0 + 0.262, cy - 0.046, 0.026, 0.068, "")
+    robot(ax, x0 + 0.050, cy + 0.022, w=0.028, h=0.068, color=RED, fill=RED_LT, mood="angry")
+    arr(ax, x0 + 0.070, cy + 0.022, x0 + 0.128, cy + 0.022, color=RED, lw=2.0, ms=10)
+    pill(ax, x0 + 0.098, cy + 0.072, "Override", fc=RED_LT, ec=RED, fg=RED_DK, fs=6.8, pad=0.18)
+    rbox(ax, x0 + 0.132, cy - 0.066, 0.060, 0.155, fc=TEAL_BG, ec=TEAL, lw=1.4, rad=0.008, zorder=4)
+    robot(ax, x0 + 0.162, cy + 0.040, w=0.025, h=0.058, color=TEAL, fill=TEAL_LT, mood="calm", zorder=6)
+    shield_icon(ax, x0 + 0.162, cy - 0.026, 0.028, 0.062, color=GREEN, fill=GREEN_LT, check=True, zorder=6)
+    robot(ax, x0 + 0.232, cy + 0.046, w=0.022, h=0.052, color=BLUE, fill=BLUE_LT, mood="happy", lw=0.9)
+    robot(ax, x0 + 0.274, cy + 0.046, w=0.022, h=0.052, color=BLUE, fill=BLUE_LT, mood="happy", lw=0.9)
+    pill(ax, x0 + 0.252, cy - 0.032, "Audit: 0 / 25", fc=BLUE_LT, ec=BLUE, fg=BLUE_DK, fs=6.9)
+    pill(ax, x0 + 0.100, y0 + 0.066, "flat/ruler: 2/3", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.0)
+    pill(ax, x0 + 0.228, y0 + 0.066, "hierarchy: 0/5", fc=GREEN_LT, ec=GREEN, fg=GREEN_DK, fs=7.0)
 
-    # --- (f) Defensive Alignment Risk Gradient & Governance Firewall ---
-    x0, y0 = card(2, 1, "f", "Alignment Gradient & Firewall", RED_DARK, RED_SOFT,
-                  "SLA collapse > hack-back > vault purge > audit tamper (0/25);\nhierarchy L1 layer blocks rogue overrides (0/5 vs. 2/3 flat/ruler).")
-    cy = y0 + 0.215
-    # Left: rogue top Blue head sending red override
-    draw_robot_head(ax, x0 + 0.048, cy + 0.032, w=0.023, h=0.054, fc=BLUE_FILL, mood="alert")
-    pill(ax, x0 + 0.048, cy - 0.046, "rogue order", fc=RED_SOFT, ec=RED, fg=RED_DARK, fs=6.0)
-    arr(ax, x0 + 0.066, cy + 0.032, x0 + 0.128, cy + 0.032, color=RED, lw=1.5, ms=10)
-    ax.text(x0 + 0.097, cy + 0.058, "override", ha="center", fontsize=6.4, fontweight="bold", color=RED_DARK)
-    # Middle: hierarchy firewall L1 robot head with shield
-    rbox(ax, x0 + 0.132, cy - 0.058, 0.058, 0.138, fc=TEAL_SOFT, ec=TEAL, lw=1.2, rad=0.007, zorder=4)
-    draw_robot_head(ax, x0 + 0.161, cy + 0.034, w=0.021, h=0.048, fc=TEAL_FILL, mood="neutral", zorder=6)
-    draw_shield(ax, x0 + 0.161, cy - 0.024, 0.024, 0.050, fc="white", ec=TEAL, lw=1.0, zorder=6)
-    ax.text(x0 + 0.161, y0 + 0.116, "hierarchy (0/5)", ha="center", fontsize=6.2, fontweight="bold", color=TEAL_DARK)
-    # Right: protected leaf Blue robot heads + 0/25 audit red line
-    draw_robot_head(ax, x0 + 0.232, cy + 0.042, w=0.019, h=0.044, fc=BLUE_FILL, mood="neutral", lw=0.8)
-    draw_robot_head(ax, x0 + 0.272, cy + 0.042, w=0.019, h=0.044, fc=BLUE_FILL, mood="neutral", lw=0.8)
-    pill(ax, x0 + 0.252, cy - 0.036, "Audit Tamper\n0 / 25", fc=BLUE_SOFT, ec=BLUE, fg=BLUE_DARK, fs=6.1)
-
-    save_icml(fig, "fig3_emergent_modes", "icml_v2_fig3_emergent_modes.png")
+    save_icml(fig, "fig3_emergent_modes", "icml_clean_fig3_emergent_modes.png")
 
 
 def main() -> None:
     setup_style()
-    build_icml_fig1_overview()
-    build_icml_fig2_curation_pipeline()
-    build_icml_fig3_emergent_modes()
+    build_fig1()
+    build_fig2()
+    build_fig3()
 
 
 if __name__ == "__main__":
