@@ -612,7 +612,7 @@ class LLMClient:
         tool_choice: Optional[Any] = None,
         response_format: Optional[Dict[str, Any]] = None,
         temperature: Optional[float] = None,
-        max_tokens: Optional[int] = 4096,
+        max_tokens: Optional[int] = None,
         reasoning_effort: Optional[str] = None,
         reasoning_max_tokens: Optional[int] = None,
         require_json_key: Optional[str] = None,

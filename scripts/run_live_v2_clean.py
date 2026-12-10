@@ -166,7 +166,7 @@ def main() -> None:
     ap.add_argument("--out-dir", default="results/live_v2_clean")
     ap.add_argument("--api-key-file", default="/cursor/stores/user/secrets/openrouter.key")
     ap.add_argument("--parallel-matches", type=int, default=36)
-    ap.add_argument("--per-model-concurrency", type=int, default=80)
+    ap.add_argument("--per-model-concurrency", type=int, default=32)
     ap.add_argument("--hedge-after-s", type=float, default=30.0)
     ap.add_argument("--filter", default="")
     ap.add_argument("--dry-run", action="store_true")
