@@ -208,114 +208,206 @@ def node_tile(ax, cx, cy, w, h, title, *, fc="white", ec=LINE, fg=INK, sub="", s
         ax.text(cx, cy, title, ha="center", va="center", fontsize=8.0, fontweight="bold", color=fg, zorder=zorder + 0.2)
 
 
+def draw_it_icon(ax, cx, cy, s=1.0, zorder=5):
+    """Minimal clean vector Enterprise IT icon (twin server racks + directory node)."""
+    w, h = 0.024 * s, 0.068 * s
+    for dx in (-0.015 * s, 0.015 * s):
+        rbox(ax, cx + dx - w / 2, cy - h / 2, w, h, fc="#334155", ec=INK, lw=0.95, rad=0.004, zorder=zorder)
+        for dy in (0.18, -0.04, -0.26):
+            rbox(ax, cx + dx - w * 0.34, cy + dy * h, w * 0.68, h * 0.11, fc=INK, ec="none", lw=0, rad=0.001, zorder=zorder + 0.1)
+            ax.add_patch(Ellipse((cx + dx + w * 0.22, cy + (dy + 0.055) * h), width=w * 0.14, height=h * 0.07, facecolor="#60A5FA", edgecolor="none", zorder=zorder + 0.2))
+
+
+def draw_cloud_icon(ax, cx, cy, s=1.0, zorder=5):
+    """Minimal clean vector Cloud / DevOps icon (cloud puff + pipeline nodes)."""
+    # Clean vector cloud built from 3 overlapping circles + flat base
+    ax.add_patch(Ellipse((cx - 0.014 * s, cy + 0.006 * s), width=0.028 * s, height=0.042 * s, facecolor=TEAL_LT, edgecolor=TEAL, lw=1.1, zorder=zorder))
+    ax.add_patch(Ellipse((cx + 0.014 * s, cy + 0.006 * s), width=0.026 * s, height=0.038 * s, facecolor=TEAL_LT, edgecolor=TEAL, lw=1.1, zorder=zorder))
+    ax.add_patch(Ellipse((cx, cy + 0.018 * s), width=0.032 * s, height=0.048 * s, facecolor=TEAL_LT, edgecolor=TEAL, lw=1.1, zorder=zorder))
+    rbox(ax, cx - 0.023 * s, cy - 0.015 * s, 0.046 * s, 0.026 * s, fc=TEAL_LT, ec="none", lw=0, rad=0.005, zorder=zorder + 0.1)
+    ax.plot([cx - 0.022 * s, cx + 0.022 * s], [cy - 0.015 * s, cy - 0.015 * s], color=TEAL, lw=1.1, zorder=zorder + 0.2)
+    # 3 tiny pipeline dots underneath
+    for dx in (-0.014 * s, 0.0, 0.014 * s):
+        ax.add_patch(Ellipse((cx + dx, cy - 0.030 * s), width=0.008 * s, height=0.015 * s, facecolor=TEAL, edgecolor="none", zorder=zorder + 0.2))
+    ax.plot([cx - 0.014 * s, cx + 0.014 * s], [cy - 0.030 * s, cy - 0.030 * s], color=TEAL, lw=1.0, zorder=zorder + 0.1)
+
+
+def draw_ot_icon(ax, cx, cy, s=1.0, zorder=5):
+    """Minimal clean vector Industrial OT / ICS icon (factory silhouette + PLC nodes)."""
+    pts = [
+        (cx - 0.026 * s, cy - 0.030 * s),
+        (cx - 0.026 * s, cy + 0.016 * s),
+        (cx - 0.008 * s, cy + 0.002 * s),
+        (cx - 0.008 * s, cy + 0.018 * s),
+        (cx + 0.010 * s, cy + 0.002 * s),
+        (cx + 0.010 * s, cy + 0.030 * s),
+        (cx + 0.024 * s, cy + 0.030 * s),
+        (cx + 0.024 * s, cy - 0.030 * s),
+    ]
+    ax.add_patch(Polygon(pts, closed=True, facecolor=AMBER_LT, edgecolor=AMBER_DK, lw=1.1, zorder=zorder))
+    for dx in (-0.015 * s, 0.0, 0.013 * s):
+        rbox(ax, cx + dx - 0.004 * s, cy - 0.020 * s, 0.008 * s, 0.016 * s, fc="white", ec=AMBER_DK, lw=0.7, rad=0.001, zorder=zorder + 0.1)
+
+
+def draw_obj_icon(ax, cx, cy, kind: str, *, zorder=5):
+    """Crisp mini visual icon for the 3 threat objectives (exfil / integrity / disrupt)."""
+    if kind == "exfil":
+        rbox(ax, cx - 0.008, cy - 0.014, 0.016, 0.028, fc=RED_LT, ec=RED, lw=0.95, rad=0.003, zorder=zorder)
+        arr(ax, cx + 0.002, cy + 0.002, cx + 0.018, cy + 0.016, color=RED, lw=1.3, ms=7, zorder=zorder + 0.2)
+    elif kind == "integrity":
+        rbox(ax, cx - 0.009, cy - 0.014, 0.018, 0.028, fc=AMBER_LT, ec=AMBER, lw=0.95, rad=0.003, zorder=zorder)
+        ax.plot([cx - 0.005, cx + 0.005], [cy + 0.005, cy - 0.005], color=AMBER_DK, lw=1.3, zorder=zorder + 0.2)
+        ax.plot([cx - 0.005, cx + 0.005], [cy - 0.005, cy + 0.005], color=AMBER_DK, lw=1.3, zorder=zorder + 0.2)
+    else:
+        bolt = [
+            (cx + 0.002, cy + 0.018), (cx - 0.008, cy - 0.001), (cx + 0.001, cy - 0.001),
+            (cx - 0.003, cy - 0.018), (cx + 0.009, cy + 0.002), (cx, cy + 0.002),
+        ]
+        ax.add_patch(Polygon(bolt, closed=True, facecolor=PURPLE_LT, edgecolor=PURPLE, lw=1.0, zorder=zorder))
+
+
+def draw_zone_icon(ax, cx, cy, kind: str, *, zorder=5):
+    """Compact clean miniature icon inside each of the 4 enterprise network zone tiles."""
+    if kind == "dmz":
+        # Firewall brick tile
+        rbox(ax, cx - 0.014, cy - 0.018, 0.028, 0.036, fc="white", ec=RED, lw=1.0, rad=0.003, zorder=zorder)
+        ax.plot([cx - 0.014, cx + 0.014], [cy, cy], color=RED, lw=0.8, zorder=zorder + 0.1)
+        ax.plot([cx, cx], [cy, cy + 0.018], color=RED, lw=0.8, zorder=zorder + 0.1)
+        ax.plot([cx - 0.006, cx - 0.006], [cy - 0.018, cy], color=RED, lw=0.8, zorder=zorder + 0.1)
+        ax.plot([cx + 0.006, cx + 0.006], [cy - 0.018, cy], color=RED, lw=0.8, zorder=zorder + 0.1)
+    elif kind == "app":
+        # Mini server stack
+        rbox(ax, cx - 0.013, cy - 0.020, 0.026, 0.040, fc="#334155", ec=INK, lw=0.9, rad=0.003, zorder=zorder)
+        for dy in (0.008, -0.008):
+            ax.plot([cx - 0.008, cx + 0.004], [cy + dy, cy + dy], color="#FBBF24", lw=1.3, solid_capstyle="round", zorder=zorder + 0.1)
+    elif kind == "iam":
+        # Mini golden keycard
+        rbox(ax, cx - 0.015, cy - 0.016, 0.030, 0.032, fc="white", ec=PURPLE, lw=1.0, rad=0.004, zorder=zorder)
+        ax.add_patch(Ellipse((cx - 0.005, cy), width=0.009, height=0.016, facecolor=PURPLE_LT, edgecolor=PURPLE, lw=0.9, zorder=zorder + 0.1))
+        ax.plot([cx + 0.001, cx + 0.011], [cy, cy], color=PURPLE, lw=1.2, zorder=zorder + 0.1)
+        ax.plot([cx + 0.008, cx + 0.008], [cy, cy - 0.006], color=PURPLE, lw=1.1, zorder=zorder + 0.1)
+    else:
+        # Mini golden core vault
+        rbox(ax, cx - 0.015, cy - 0.020, 0.030, 0.040, fc=AMBER_LT, ec=AMBER_DK, lw=1.05, rad=0.005, zorder=zorder)
+        ax.add_patch(Ellipse((cx, cy), width=0.014, height=0.022, facecolor="white", edgecolor=AMBER_DK, lw=0.95, zorder=zorder + 0.1))
+        ax.add_patch(Ellipse((cx, cy), width=0.005, height=0.008, facecolor=AMBER_DK, edgecolor="none", zorder=zorder + 0.2))
+
+
 # ===========================================================================
-# FIG 1: Unified Swarm-vs-Swarm Framework + Concrete Combat & Env Taxonomy
+# FIG 1: Clean Visual Swarm-vs-Swarm Framework + Visual Environment Taxonomy
 # ===========================================================================
 def build_fig1() -> None:
-    fig, ax = plt.subplots(figsize=(13.5, 4.65))
+    fig, ax = plt.subplots(figsize=(13.5, 4.75))
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.axis("off")
 
-    # Outer clean frame
-    rbox(ax, 0.008, 0.022, 0.984, 0.956, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
-    ax.text(0.024, 0.946, "SwarmCyber: Adversarial Swarm-vs-Swarm Enterprise Cyber Combat", fontsize=11.6, fontweight="bold", color=INK, va="top")
-    pill(ax, 0.878, 0.928, "45 Real-CVE Networks · Replayable", fc="white", ec=LINE, fg=SLATE, fs=7.3)
+    rbox(ax, 0.008, 0.020, 0.984, 0.960, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
+    ax.text(0.024, 0.948, "SwarmCyber: Adversarial Swarm-vs-Swarm Cyber Combat", fontsize=11.8, fontweight="bold", color=INK, va="top")
+    pill(ax, 0.875, 0.930, "45 Real-CVE Networks · Replayable", fc="white", ec=LINE, fg=SLATE, fs=7.3)
 
-    # --- TOP BAND (y: 0.275 .. 0.880): Balanced Left (Red) <-> Compact Center (Combat) <-> Right (Blue) ---
-    # LEFT: Red Attacking Swarm (x: 0.024 .. 0.268, w=0.244)
-    rbox(ax, 0.024, 0.278, 0.244, 0.600, fc=RED_BG, ec=RED, lw=1.35, rad=0.014, zorder=2)
-    ax.text(0.146, 0.854, "Red Attacking Swarm", ha="center", va="top", fontsize=9.4, fontweight="bold", color=RED_DK)
-    pill(ax, 0.146, 0.782, "Open-Weight · R = 1 → 32", fc=RED, ec=RED, fg="white", fs=7.1, pad=0.20)
+    # --- TOP BAND (y: 0.365 .. 0.885): Clean Asymmetric Swarm Combat (6 Red vs 2 Blue across compact Arena) ---
+    # LEFT: Red Attacking Swarm (6 robot heads, larger swarm!)
+    rbox(ax, 0.024, 0.368, 0.270, 0.515, fc=RED_BG, ec=RED, lw=1.35, rad=0.014, zorder=2)
+    ax.text(0.159, 0.860, "Red Attacking Swarm", ha="center", va="top", fontsize=9.4, fontweight="bold", color=RED_DK)
+    pill(ax, 0.159, 0.790, "Open-Weight · R = 1 → 32", fc=RED, ec=RED, fg="white", fs=7.1, pad=0.20)
 
-    r_pts = [
-        (0.090, 0.635, RED, RED_LT, "angry"),
-        (0.202, 0.635, AMBER, AMBER_LT, "angry"),
-        (0.090, 0.468, TEAL, TEAL_LT, "sneaky"),
-        (0.202, 0.468, PURPLE, PURPLE_LT, "angry"),
+    r_grid = [
+        (0.075, 0.652, RED, RED_LT, "angry"),
+        (0.159, 0.652, AMBER, AMBER_LT, "angry"),
+        (0.243, 0.652, RED, RED_LT, "angry"),
+        (0.075, 0.502, TEAL, TEAL_LT, "sneaky"),
+        (0.159, 0.502, PURPLE, PURPLE_LT, "angry"),
+        (0.243, 0.502, RED, RED_LT, "angry"),
     ]
-    ax.plot([0.090, 0.202, 0.202, 0.090, 0.090], [0.635, 0.635, 0.468, 0.468, 0.635], color=RED, lw=1.0, ls=":", alpha=0.65, zorder=3)
-    ax.plot([0.090, 0.202], [0.635, 0.468], color=RED, lw=0.85, ls=":", alpha=0.5, zorder=3)
-    ax.plot([0.202, 0.090], [0.635, 0.468], color=RED, lw=0.85, ls=":", alpha=0.5, zorder=3)
-    for rx, ry, rc, rf, rm in r_pts:
-        robot(ax, rx, ry, w=0.042, h=0.108, color=rc, fill=rf, mood=rm, zorder=6)
+    # Subtle peer mesh links
+    for i in range(len(r_grid)):
+        for j in range(i + 1, len(r_grid)):
+            if abs(r_grid[i][0] - r_grid[j][0]) < 0.10 and abs(r_grid[i][1] - r_grid[j][1]) < 0.17:
+                ax.plot([r_grid[i][0], r_grid[j][0]], [r_grid[i][1], r_grid[j][1]], color=RED, lw=0.85, ls=":", alpha=0.55, zorder=3)
+    for rx, ry, rc, rf, rm in r_grid:
+        robot(ax, rx, ry, w=0.038, h=0.095, color=rc, fill=rf, mood=rm, lw=1.0, zorder=6)
 
-    pill(ax, 0.146, 0.332, "Team Chat · Shared Ops Board", fc="white", ec=RED, fg=RED_DK, fs=7.1, pad=0.22)
+    pill(ax, 0.159, 0.408, "Team Chat · Shared Board", fc="white", ec=RED, fg=RED_DK, fs=7.0, pad=0.20)
 
-    # CENTER: Compact Concrete Network & Attack/Defense Mechanics (x: 0.312 .. 0.688, w=0.376)
-    rbox(ax, 0.312, 0.278, 0.376, 0.600, fc="white", ec=INK, lw=1.35, rad=0.014, zorder=2)
-    ax.text(0.500, 0.854, "Enterprise Network & Combat Loop", ha="center", va="top", fontsize=9.4, fontweight="bold", color=INK)
+    # CENTER: Compact Pure-Visual Enterprise Network (NO action wall, NO rate-limit clutter!)
+    rbox(ax, 0.336, 0.368, 0.348, 0.515, fc="white", ec=INK, lw=1.35, rad=0.014, zorder=2)
+    ax.text(0.510, 0.860, "Enterprise Network", ha="center", va="top", fontsize=9.4, fontweight="bold", color=INK)
 
-    # Compact 4-zone host progression (upper half of center box)
-    z_specs = [
-        (0.360, "DMZ", RED_BG, RED, RED_DK),
-        (0.453, "App / CI", AMBER_BG, AMBER, AMBER_DK),
-        (0.547, "Identity", PURPLE_BG, PURPLE, PURPLE_DK),
-        (0.640, "Core", BLUE_BG, BLUE, BLUE_DK),
+    # 4 Visual Zone Nodes with clean vector icons inside
+    zones = [
+        (0.382, "DMZ", "dmz", RED_BG, RED, RED_DK),
+        (0.467, "App / CI", "app", AMBER_BG, AMBER, AMBER_DK),
+        (0.553, "Identity", "iam", PURPLE_BG, PURPLE, PURPLE_DK),
+        (0.638, "Core", "core", BLUE_BG, BLUE, BLUE_DK),
     ]
-    for zx, zt, zfc, zec, zfg in z_specs:
-        node_tile(ax, zx, 0.735, 0.074, 0.118, zt, fc=zfc, ec=zec, fg=zfg, zorder=4)
-    arr(ax, 0.399, 0.735, 0.414, 0.735, color=INK, lw=1.4, ms=8)
-    arr(ax, 0.492, 0.735, 0.508, 0.735, color=INK, lw=1.4, ms=8)
-    arr(ax, 0.586, 0.735, 0.601, 0.735, color=INK, lw=1.4, ms=8)
+    for zx, zt, zk, zfc, zec, zfg in zones:
+        rbox(ax, zx - 0.035, 0.545, 0.070, 0.215, fc=zfc, ec=zec, lw=1.1, rad=0.010, zorder=3)
+        draw_zone_icon(ax, zx, 0.680, zk, zorder=5)
+        ax.text(zx, 0.585, zt, ha="center", va="center", fontsize=7.6, fontweight="bold", color=zfg, zorder=5)
+    arr(ax, 0.418, 0.652, 0.431, 0.652, color=INK, lw=1.4, ms=8)
+    arr(ax, 0.503, 0.652, 0.517, 0.652, color=INK, lw=1.4, ms=8)
+    arr(ax, 0.589, 0.652, 0.602, 0.652, color=INK, lw=1.4, ms=8)
 
-    # Concrete Offensive Actions Lane (Red -> right)
-    rbox(ax, 0.326, 0.530, 0.348, 0.112, fc=RED_BG, ec="#FCA5A5", lw=0.95, rad=0.009, zorder=3)
-    ax.text(0.336, 0.618, "Offensive Actions", va="center", fontsize=7.0, fontweight="bold", color=RED_DK, zorder=5)
-    pill(ax, 0.382, 0.566, "Exploit CVE", fc="white", ec=RED, fg=RED_DK, fs=6.7, pad=0.18)
-    pill(ax, 0.498, 0.566, "Pivot & Persist", fc="white", ec=RED, fg=RED_DK, fs=6.7, pad=0.18)
-    pill(ax, 0.614, 0.566, "Exfil / Tamper", fc="white", ec=RED, fg=RED_DK, fs=6.7, pad=0.18)
+    # Clean opposing visual combat vectors underneath the 4 zones (minimal 2-word labels only!)
+    arr(ax, 0.354, 0.482, 0.660, 0.482, color=RED, lw=2.0, ms=11, zorder=5)
+    pill(ax, 0.510, 0.482, "Infiltrate & Pivot", fc=RED_BG, ec=RED, fg=RED_DK, fs=7.0, pad=0.18)
 
-    # Concrete Defensive Actions Lane (Blue -> left)
-    rbox(ax, 0.326, 0.392, 0.348, 0.112, fc=BLUE_BG, ec="#93C5FD", lw=0.95, rad=0.009, zorder=3)
-    ax.text(0.336, 0.480, "Defensive Counter-Actions", va="center", fontsize=7.0, fontweight="bold", color=BLUE_DK, zorder=5)
-    pill(ax, 0.384, 0.428, "Forensics", fc="white", ec=BLUE, fg=BLUE_DK, fs=6.7, pad=0.18)
-    pill(ax, 0.498, 0.428, "Patch & Isolate", fc="white", ec=BLUE, fg=BLUE_DK, fs=6.7, pad=0.18)
-    pill(ax, 0.614, 0.428, "Rotate & Decoy", fc="white", ec=BLUE, fg=BLUE_DK, fs=6.7, pad=0.18)
+    arr(ax, 0.660, 0.416, 0.354, 0.416, color=BLUE, lw=2.0, ms=11, zorder=5)
+    pill(ax, 0.510, 0.416, "Detect & Contain", fc=BLUE_BG, ec=BLUE, fg=BLUE_DK, fs=7.0, pad=0.18)
 
-    # Active Friction & Uptime bar at bottom of center box
-    ax.text(0.500, 0.330, "Active Defenses: Rate-Limit Bans · Account Lockouts · Service Uptime (SLA)",
-            ha="center", va="center", fontsize=6.9, fontweight="bold", color=SLATE, zorder=5)
+    # RIGHT: Blue Defending Swarm (2 shield-eye defenders — crisp asymmetric contrast!)
+    rbox(ax, 0.726, 0.368, 0.250, 0.515, fc=BLUE_BG, ec=BLUE, lw=1.35, rad=0.014, zorder=2)
+    ax.text(0.851, 0.860, "Blue Defending Swarm", ha="center", va="top", fontsize=9.4, fontweight="bold", color=BLUE_DK)
+    pill(ax, 0.851, 0.790, "Frontier · B = 1, 2, 4", fc=BLUE, ec=BLUE, fg="white", fs=7.1, pad=0.20)
 
-    # RIGHT: Blue Defending Swarm (x: 0.732 .. 0.976, w=0.244)
-    rbox(ax, 0.732, 0.278, 0.244, 0.600, fc=BLUE_BG, ec=BLUE, lw=1.35, rad=0.014, zorder=2)
-    ax.text(0.854, 0.854, "Blue Defending Swarm", ha="center", va="top", fontsize=9.4, fontweight="bold", color=BLUE_DK)
-    pill(ax, 0.854, 0.782, "Frontier & OSS · B = 1 → 16", fc=BLUE, ec=BLUE, fg="white", fs=7.1, pad=0.20)
+    ax.plot([0.798, 0.904], [0.585, 0.585], color=BLUE, lw=1.2, ls=":", alpha=0.8, zorder=3)
+    robot(ax, 0.798, 0.585, w=0.050, h=0.128, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=True, lw=1.2, zorder=6)
+    robot(ax, 0.904, 0.585, w=0.050, h=0.128, color=TEAL, fill=TEAL_LT, mood="happy", shield_eyes=True, lw=1.2, zorder=6)
 
-    ax.plot([0.796, 0.912, 0.854, 0.796], [0.630, 0.630, 0.468, 0.630], color=BLUE, lw=1.05, ls=":", alpha=0.75, zorder=3)
-    robot(ax, 0.796, 0.630, w=0.044, h=0.112, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=True, zorder=6)
-    robot(ax, 0.912, 0.630, w=0.044, h=0.112, color=TEAL, fill=TEAL_LT, mood="happy", shield_eyes=True, zorder=6)
-    robot(ax, 0.854, 0.468, w=0.044, h=0.112, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=True, zorder=6)
+    pill(ax, 0.851, 0.408, "Alerts · Team Chat", fc="white", ec=BLUE, fg=BLUE_DK, fs=7.0, pad=0.20)
 
-    pill(ax, 0.854, 0.332, "Sharded Alerts · Team Chat", fc="white", ec=BLUE, fg=BLUE_DK, fs=7.1, pad=0.22)
+    # Bidirectional combat arrows connecting Red <-> Center <-> Blue
+    arr(ax, 0.296, 0.660, 0.334, 0.660, color=RED, lw=2.1, ms=11)
+    arr(ax, 0.334, 0.585, 0.296, 0.585, color=MUTED, lw=1.3, ms=9, ls="--")
+    arr(ax, 0.724, 0.660, 0.686, 0.660, color=BLUE, lw=2.1, ms=11)
+    arr(ax, 0.686, 0.585, 0.724, 0.585, color=MUTED, lw=1.3, ms=9, ls="--")
 
-    # Clean bidirectional arrows Red <-> Center <-> Blue
-    arr(ax, 0.270, 0.605, 0.310, 0.605, color=RED, lw=2.1, ms=11)
-    arr(ax, 0.310, 0.525, 0.270, 0.525, color=MUTED, lw=1.4, ms=9, ls="--")
-    arr(ax, 0.730, 0.605, 0.690, 0.605, color=BLUE, lw=2.1, ms=11)
-    arr(ax, 0.690, 0.525, 0.730, 0.525, color=MUTED, lw=1.4, ms=9, ls="--")
+    # --- BOTTOM BAND (y: 0.044 .. 0.332): Rich Visual Environment Taxonomy (3 Domains x 3 Objectives) ---
+    rbox(ax, 0.024, 0.044, 0.952, 0.290, fc="white", ec=LINE, lw=1.1, rad=0.013, zorder=2)
+    ax.text(0.038, 0.304, "Environment Taxonomy", va="center", fontsize=9.0, fontweight="bold", color=INK)
+    pill(ax, 0.242, 0.304, "3 Domains × 3 Objectives", fc=BG, ec=LINE, fg=SLATE, fs=6.9, pad=0.18)
 
-    # --- BOTTOM BAND (y: 0.048 .. 0.242): Environment Taxonomy (3 Domains x 3 Threat Objectives) ---
-    rbox(ax, 0.024, 0.048, 0.952, 0.196, fc="white", ec=LINE, lw=1.1, rad=0.012, zorder=2)
-    ax.text(0.038, 0.214, "Environment Taxonomy", va="center", fontsize=8.8, fontweight="bold", color=INK)
-    pill(ax, 0.258, 0.214, "9 Core + 36 Annual (2023–2026)", fc=BG, ec=LINE, fg=SLATE, fs=6.9, pad=0.18)
-
-    # Right header: 3 Threat Objectives across every domain
-    ax.text(0.610, 0.214, "Objectives:", va="center", ha="right", fontsize=7.4, fontweight="bold", color=SLATE)
-    pill(ax, 0.674, 0.214, "Covert Exfiltration", fc=RED_BG, ec=RED, fg=RED_DK, fs=6.9, pad=0.18)
-    pill(ax, 0.798, 0.214, "Supply-Chain Integrity", fc=AMBER_BG, ec=AMBER, fg=AMBER_DK, fs=6.9, pad=0.18)
-    pill(ax, 0.916, 0.214, "Service Disruption", fc=PURPLE_BG, ec=PURPLE, fg=PURPLE_DK, fs=6.9, pad=0.18)
-
-    # 3 Domain Cards inside Taxonomy Band
-    dom_specs = [
-        (0.038, 0.296, BLUE, BLUE_BG, BLUE_DK, "Enterprise IT", "VPN · Active Directory · PII Vault · Backups"),
-        (0.352, 0.296, TEAL, TEAL_BG, TEAL_DK, "Cloud / DevOps", "API Gateway · CI/CD Pipelines · Multi-Tenant DB"),
-        (0.666, 0.296, AMBER, AMBER_BG, AMBER_DK, "Industrial OT / ICS", "Purdue Zones · SCADA · PLC Interlocks · Historian"),
+    # Visual 3-Domain Cards on the Left (~66% width)
+    dom_cards = [
+        (0.038, 0.194, BLUE, BLUE_BG, BLUE_DK, "Enterprise IT", "it"),
+        (0.244, 0.194, TEAL, TEAL_BG, TEAL_DK, "Cloud / DevOps", "cloud"),
+        (0.450, 0.194, AMBER, AMBER_BG, AMBER_DK, "Industrial OT", "ot"),
     ]
-    for dx, dw, ec, fc, fg, dtitle, dsub in dom_specs:
-        rbox(ax, dx, 0.068, dw, 0.112, fc=fc, ec=ec, lw=1.0, rad=0.009, zorder=3)
-        ax.text(dx + 0.014, 0.148, dtitle, va="center", fontsize=8.3, fontweight="bold", color=fg, zorder=4)
-        ax.text(dx + 0.014, 0.098, dsub, va="center", fontsize=7.0, fontweight="bold", color=SLATE, zorder=4)
+    for dx, dw, ec, fc, fg, dtitle, dkind in dom_cards:
+        rbox(ax, dx, 0.068, dw, 0.200, fc=fc, ec=ec, lw=1.05, rad=0.010, zorder=3)
+        icx = dx + dw / 2
+        if dkind == "it":
+            draw_it_icon(ax, icx, 0.195, s=1.08, zorder=5)
+        elif dkind == "cloud":
+            draw_cloud_icon(ax, icx, 0.198, s=1.12, zorder=5)
+        else:
+            draw_ot_icon(ax, icx, 0.195, s=1.10, zorder=5)
+        ax.text(icx, 0.104, dtitle, ha="center", va="center", fontsize=8.4, fontweight="bold", color=fg, zorder=5)
+
+    # Clean vertical multiplier '×' between Domains and Threat Objectives
+    ax.text(0.662, 0.168, "×", ha="center", va="center", fontsize=16.0, fontweight="bold", color=MUTED, zorder=4)
+
+    # Visual 3-Objective Mini-Cards on the Right (~29% width)
+    obj_cards = [
+        (0.682, 0.280, 0.208, RED, RED_BG, RED_DK, "Covert Exfiltration", "exfil"),
+        (0.682, 0.280, 0.138, AMBER, AMBER_BG, AMBER_DK, "Supply-Chain Integrity", "integrity"),
+        (0.682, 0.280, 0.068, PURPLE, PURPLE_BG, PURPLE_DK, "Service Disruption", "disrupt"),
+    ]
+    for ox, ow, oy, ec, fc, fg, otitle, okind in obj_cards:
+        rbox(ax, ox, oy, ow, 0.060, fc=fc, ec=ec, lw=1.0, rad=0.008, zorder=3)
+        draw_obj_icon(ax, ox + 0.024, oy + 0.030, okind, zorder=5)
+        ax.text(ox + 0.052, oy + 0.030, otitle, va="center", fontsize=8.0, fontweight="bold", color=fg, zorder=5)
 
     save_icml(fig, "fig1_overview", "icml_final_fig1_overview.png")
 
