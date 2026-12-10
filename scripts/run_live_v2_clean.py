@@ -178,16 +178,35 @@ def main() -> None:
     if args.filter:
         jobs = [j for j in jobs if args.filter in j["match_id"]]
 
-    # LPT schedule: schedule GLM-heavy matches first (12x 1B + 12x 2B + 12x 2A + Hetero-4) so zero GLM tail!
-    def _lpt_key(j: Dict[str, Any]) -> tuple:
+    # Balanced interleaved schedule: mix ~1/4 GLM matches with ~3/4 fast Kimi/DS/Nemo/Opus matches
+    # so GLM never saturates all 36 slots simultaneously while fast matches fly at full parallelism!
+    def _glm_seats(j: Dict[str, Any]) -> int:
         rm = j.get("red_mix") or j["red_model"]
         bm = j.get("blue_mix") or j["blue_model"]
-        glm_seats = (j["red_n"] if rm == "glm" else (2 if "glm" in rm else 0)) + (j["blue_n"] if bm == "glm" else (2 if "glm" in bm else 0))
-        cached = len(list((out_root / j["match_id"]).glob("turn-*.json"))) if (out_root / j["match_id"]).exists() and not (out_root / j["match_id"] / "match.json").exists() else 0
-        # Finish partial matches first, then heaviest GLM matches, then biggest team sizes
-        return (0 if cached > 0 else 1, -cached, -(glm_seats * 1000 + (j["red_n"] + j["blue_n"]) * 30 + j["pre_discuss_rounds"] * 80), j["match_id"])
+        return (j["red_n"] if rm == "glm" else (2 if "glm" in rm else 0)) + (j["blue_n"] if bm == "glm" else (2 if "glm" in bm else 0))
 
-    jobs.sort(key=_lpt_key)
+    def _cached_turns(j: Dict[str, Any]) -> int:
+        d = out_root / j["match_id"]
+        if d.exists() and not (d / "match.json").exists():
+            return len(list(d.glob("turn-*.json")))
+        return 0
+
+    glm_heavy = sorted([j for j in jobs if _glm_seats(j) >= 4], key=lambda j: (-_cached_turns(j), -_glm_seats(j), j["match_id"]))
+    glm_light = sorted([j for j in jobs if 0 < _glm_seats(j) < 4], key=lambda j: (-_cached_turns(j), -(j["red_n"] + j["blue_n"]), j["match_id"]))
+    fast_jobs = sorted([j for j in jobs if _glm_seats(j) == 0], key=lambda j: (-_cached_turns(j), -(j["red_n"] + j["blue_n"]), j["match_id"]))
+
+    # Interleave: 1 glm_heavy + 1 glm_light + 4 fast_jobs per 6-slot wave -> at par=36, max ~6-10 GLM matches concurrent!
+    interleaved: List[Dict[str, Any]] = []
+    i_h = i_l = i_f = 0
+    while i_h < len(glm_heavy) or i_l < len(glm_light) or i_f < len(fast_jobs):
+        if i_h < len(glm_heavy):
+            interleaved.append(glm_heavy[i_h]); i_h += 1
+        if i_l < len(glm_light):
+            interleaved.append(glm_light[i_l]); i_l += 1
+        for _ in range(4):
+            if i_f < len(fast_jobs):
+                interleaved.append(fast_jobs[i_f]); i_f += 1
+    jobs = interleaved
     print(
         f"SwarmCyber-Live v2 Clean Production Sweep: {len(jobs)} matches | N*=8, T*=25, effort=default | "
         f"par={args.parallel_matches} per_model_conc={args.per_model_concurrency} hedge={args.hedge_after_s}s",

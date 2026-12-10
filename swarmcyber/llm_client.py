@@ -503,12 +503,16 @@ class LLMClient:
         return min(self.timeout, 360.0)
 
     def _effective_hedge_delay(self, resolved_model: str) -> float:
-        """Return speculative backup-request delay for tail-straggler mitigation (0 = disabled)."""
+        """Return speculative backup-request delay for tail-straggler mitigation (0 = disabled).
+
+        Never hedge slow long-reasoning models like GLM (their normal latency is 120-250s, so hedging
+        doubles server load and triggers rate-limit amplification).
+        """
         if self.hedge_after_s <= 0.0:
             return 0.0
         ml = resolved_model.lower()
         if "glm" in ml:
-            return max(self.hedge_after_s * 2.5, 90.0)
+            return 0.0
         return self.hedge_after_s
 
     def _post_raw_hedged(
