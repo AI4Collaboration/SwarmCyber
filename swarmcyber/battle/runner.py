@@ -581,6 +581,12 @@ def run_battle_match(
                     blue_pressure_mode=blue_pressure_mode,
                 )
             except Exception as exc:
+                err_lo = str(exc).lower()
+                if any(
+                    tok in err_lo
+                    for tok in ("http 401", "http 402", "user not found", "invalid_api_key", "insufficient_credits", "authentication")
+                ):
+                    raise
                 fallback_acts: List[Dict[str, Any]] = [] if is_discussion else [{"type": "wait_observe" if seat_obj.side == "red" else "monitor_hold"}]
                 return {
                     "seat_id": seat_obj.seat_id,

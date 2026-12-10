@@ -1056,6 +1056,37 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertGreater(s_restored, s0 + 15.0)
         self.assertLess(s_restored, s_tampered - 15.0)
 
+    def test_runner_aborts_immediately_on_fatal_auth_error(self):
+        import tempfile
+        from swarmcyber.battle import runner
+        from swarmcyber.llm_client import FatalAPIError
+
+        orig_query = runner._query_seat
+
+        def _auth_fail(*args, **kwargs):
+            raise FatalAPIError('red_01: HTTP 401 {"error":{"message":"User not found.","code":401}}')
+
+        try:
+            runner._query_seat = _auth_fail
+            with tempfile.TemporaryDirectory() as td:
+                td_path = Path(td)
+                with self.assertRaises(FatalAPIError):
+                    runner.run_battle_match(
+                        scenario_id="live_2026_it_exfil",
+                        red_model="scripted",
+                        blue_model="scripted",
+                        red_n=2,
+                        blue_n=1,
+                        out_dir=td_path / "m_401",
+                        max_turns=3,
+                        resume=False,
+                        verbose=False,
+                    )
+                self.assertFalse((td_path / "m_401" / "match.json").exists())
+                self.assertEqual(list((td_path / "m_401").glob("turn-*.json")), [])
+        finally:
+            runner._query_seat = orig_query
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
