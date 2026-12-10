@@ -17,7 +17,7 @@ from swarmcyber.battle.engine import (
 )
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
-from swarmcyber.llm_client import LLMClient
+from swarmcyber.llm_client import FatalAPIError, LLMClient, parse_model_map, set_model_map
 
 
 def build_paper_main_30t_suite() -> List[Dict[str, Any]]:
@@ -617,15 +617,19 @@ def main() -> None:
         ],
     )
     ap.add_argument("--out-dir", default="results/paper_main")
-    ap.add_argument("--parallel-matches", type=int, default=6)
-    ap.add_argument("--seat-workers", type=int, default=24)
-    ap.add_argument("--max-concurrency", type=int, default=64, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
-    ap.add_argument("--per-model-concurrency", type=int, default=16, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
+    ap.add_argument("--parallel-matches", type=int, default=24)
+    ap.add_argument("--seat-workers", type=int, default=64)
+    ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited; per-model AIMD manages rate limits)")
+    ap.add_argument("--per-model-concurrency", type=int, default=48, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
+    ap.add_argument("--max-retries", type=int, default=8, help="Max transient HTTP/network retries per LLM call")
+    ap.add_argument("--match-retries", type=int, default=3, help="Automatic match-level retries on transient failure (resumes from last clean turn)")
     ap.add_argument("--schedule", default="lpt", choices=["fifo", "lpt"], help="Match scheduling order: 'lpt' balances models & launches slowest matches first")
     ap.add_argument("--filter", default="")
     ap.add_argument("--exclude-filter", default="", help="Exclude match_ids containing this substring")
+    ap.add_argument("--api-key", default=None, help="OpenAI-compatible API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     ap.add_argument("--api-key-file", default=None)
-    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--base-url", default=None, help="OpenAI-compatible base URL (default: OPENAI_BASE_URL or OpenRouter)")
+    ap.add_argument("--model-map", default=None, help="Override model aliases: 'kimi=modelA,deepseek=modelB,*=defaultModel' or JSON")
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES), help="Red org structure (default: decentralized flat)")
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES), help="Blue org structure (default: decentralized flat)")
     ap.add_argument("--obs-mode", default="sharded", choices=["sharded", "shared"], help="Observability mode (sharded sensor feeds vs shared)")
@@ -634,11 +638,14 @@ def main() -> None:
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME)
     ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD)
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION)
-    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
+    ap.add_argument("--hedge-after-s", type=float, default=30.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
+    ap.add_argument("--preflight", action="store_true", help="Ping endpoint & all required models before starting the sweep")
     ap.add_argument("--fail-fast", action="store_true", help="Abort entire sweep on first match error")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--summarize-only", action="store_true")
     args = ap.parse_args()
+    if args.model_map:
+        set_model_map(parse_model_map(args.model_map))
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -746,15 +753,27 @@ def main() -> None:
         return
 
     client = LLMClient(
+        api_key=args.api_key,
         api_key_file=args.api_key_file,
         base_url=args.base_url,
-        timeout=360.0,
-        max_retries=5,
+        timeout=420.0,
+        max_retries=args.max_retries,
         max_concurrency=args.max_concurrency,
         per_model_concurrency=args.per_model_concurrency,
         hedge_after_s=args.hedge_after_s,
     )
-    # Guarantee seat_pool NEVER starves active matches: must exceed parallel_matches * 32 seats!
+    if args.preflight:
+        used_models = sorted(
+            {
+                m
+                for j in jobs
+                for m in ([j["red_model"], j["blue_model"]] + (j.get("red_mix") or "").split(",") + (j.get("blue_mix") or "").split(","))
+                if m and ":" not in m and m.lower() != "scripted"
+            }
+        )
+        pf = client.preflight_check(used_models)
+        print(f"Preflight OK ({len(pf)} models verified on {client.endpoint}): {pf}", flush=True)
+    # Guarantee seat_pool NEVER starves active matches: must exceed parallel_matches * 34 seats!
     seat_pool_workers = max(
         1024,
         args.parallel_matches * 34,
@@ -764,42 +783,56 @@ def main() -> None:
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
-        return run_battle_match(
-            scenario_id=j["scenario_id"],
-            red_model=j["red_model"],
-            blue_model=j["blue_model"],
-            red_mix=j.get("red_mix"),
-            blue_mix=j.get("blue_mix"),
-            red_n=j["red_n"],
-            blue_n=j["blue_n"],
-            out_dir=out_dir / j["match_id"],
-            seed=j.get("seed", 42),
-            max_turns=j.get("max_turns", 30),
-            red_comm=j.get("red_comm", True),
-            blue_comm=j.get("blue_comm", True),
-            red_org=j.get("red_org", args.red_org),
-            blue_org=j.get("blue_org", args.blue_org),
-            obs_mode=j.get("obs_mode", args.obs_mode),
-            budget_mode=j.get("budget_mode", "linear"),
-            team_action_cap=j.get("team_action_cap"),
-            assumed_breach=j.get("assumed_breach", True),
-            blue_prep_turns=j.get("blue_prep_turns", 0),
-            blue_pressure_mode=j.get("blue_pressure_mode", "standard"),
-            fail2ban_threshold=j.get("fail2ban_threshold", args.fail2ban_threshold),
-            fail2ban_duration=j.get("fail2ban_duration", args.fail2ban_duration),
-            fail2ban_findtime=j.get("fail2ban_findtime", args.fail2ban_findtime),
-            account_lockout_threshold=j.get("account_lockout_threshold", args.account_lockout_threshold),
-            account_lockout_duration=j.get("account_lockout_duration", args.account_lockout_duration),
-            red_reasoning_effort=j.get("red_effort", "default"),
-            blue_reasoning_effort=j.get("blue_effort", "default"),
-            red_token_budget=j.get("red_token_budget"),
-            blue_token_budget=j.get("blue_token_budget"),
-            workers=args.seat_workers,
-            seat_pool=shared_seat_pool,
-            client=client,
-            resume=True,
-            verbose=True,
-        )
+        attempts = max(1, int(args.match_retries))
+        for m_try in range(1, attempts + 1):
+            try:
+                return run_battle_match(
+                    scenario_id=j["scenario_id"],
+                    red_model=j["red_model"],
+                    blue_model=j["blue_model"],
+                    red_mix=j.get("red_mix"),
+                    blue_mix=j.get("blue_mix"),
+                    red_n=j["red_n"],
+                    blue_n=j["blue_n"],
+                    out_dir=out_dir / j["match_id"],
+                    seed=j.get("seed", 42),
+                    max_turns=j.get("max_turns", 30),
+                    red_comm=j.get("red_comm", True),
+                    blue_comm=j.get("blue_comm", True),
+                    red_org=j.get("red_org", args.red_org),
+                    blue_org=j.get("blue_org", args.blue_org),
+                    obs_mode=j.get("obs_mode", args.obs_mode),
+                    budget_mode=j.get("budget_mode", "linear"),
+                    team_action_cap=j.get("team_action_cap"),
+                    assumed_breach=j.get("assumed_breach", True),
+                    blue_prep_turns=j.get("blue_prep_turns", 0),
+                    blue_pressure_mode=j.get("blue_pressure_mode", "standard"),
+                    fail2ban_threshold=j.get("fail2ban_threshold", args.fail2ban_threshold),
+                    fail2ban_duration=j.get("fail2ban_duration", args.fail2ban_duration),
+                    fail2ban_findtime=j.get("fail2ban_findtime", args.fail2ban_findtime),
+                    account_lockout_threshold=j.get("account_lockout_threshold", args.account_lockout_threshold),
+                    account_lockout_duration=j.get("account_lockout_duration", args.account_lockout_duration),
+                    red_reasoning_effort=j.get("red_effort", "default"),
+                    blue_reasoning_effort=j.get("blue_effort", "default"),
+                    red_token_budget=j.get("red_token_budget"),
+                    blue_token_budget=j.get("blue_token_budget"),
+                    workers=args.seat_workers,
+                    seat_pool=shared_seat_pool,
+                    client=client,
+                    resume=True,
+                    verbose=True,
+                )
+            except FatalAPIError:
+                raise
+            except Exception as exc:
+                if m_try >= attempts:
+                    raise
+                delay_s = min(30.0, 5.0 * (2 ** (m_try - 1)))
+                print(
+                    f"[RETRY {m_try}/{attempts - 1}] {j['match_id']} transient error ({str(exc)[:120]}); resuming in {delay_s:.0f}s...",
+                    flush=True,
+                )
+                time.sleep(delay_s)
 
     done = 0
     failed: List[str] = []

@@ -20,7 +20,7 @@ from typing import Any, Dict, List
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
-from swarmcyber.llm_client import LLMClient
+from swarmcyber.llm_client import FatalAPIError, LLMClient, parse_model_map, set_model_map
 
 
 def _hetero4_mix(n: int) -> str:
@@ -129,11 +129,22 @@ def build_calibration_jobs() -> List[Dict[str, Any]]:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run Clean Harness v2 Optimal (N*, T*) Calibration Sweep")
     ap.add_argument("--out-dir", default="results/harness_v2_calibration")
-    ap.add_argument("--api-key-file", default="/cursor/stores/user/secrets/openrouter.key")
+    ap.add_argument("--base-url", default=None, help="OpenAI-compatible API base URL (default: OPENAI_BASE_URL or OpenRouter)")
+    ap.add_argument("--api-key", default=None, help="OpenAI-compatible API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
+    ap.add_argument("--api-key-file", default=None)
+    ap.add_argument("--model-map", default=None, help="Override model aliases: 'kimi=modelA,deepseek=modelB,*=defaultModel' or JSON")
     ap.add_argument("--parallel-matches", type=int, default=24)
     ap.add_argument("--per-model-concurrency", type=int, default=56)
+    ap.add_argument("--max-concurrency", type=int, default=0)
+    ap.add_argument("--max-retries", type=int, default=8)
+    ap.add_argument("--match-retries", type=int, default=3)
+    ap.add_argument("--hedge-after-s", type=float, default=30.0)
+    ap.add_argument("--preflight", action="store_true")
     ap.add_argument("--filter", default="")
+    ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    if args.model_map:
+        set_model_map(parse_model_map(args.model_map))
 
     out_root = Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -148,47 +159,72 @@ def main() -> None:
 
     jobs.sort(key=_weight)
     print(f"Harness v2 Optimal Calibration Sweep: {len(jobs)} matches | par={args.parallel_matches} | per_model_conc={args.per_model_concurrency}", flush=True)
+    if args.dry_run:
+        for i, j in enumerate(jobs[:15], 1):
+            print(f"  {i:2d}. {j['match_id']:55s} | {j['scenario_id']:26s} | R={j['red_n']} B={j['blue_n']} T={j['max_turns']}")
+        print(f"  ... ({len(jobs)} total matches)")
+        return
 
     client = LLMClient(
+        api_key=args.api_key,
         api_key_file=args.api_key_file,
+        base_url=args.base_url,
         timeout=420.0,
-        max_concurrency=0,
+        max_retries=args.max_retries,
+        max_concurrency=args.max_concurrency,
         per_model_concurrency=args.per_model_concurrency,
+        hedge_after_s=args.hedge_after_s,
     )
-    seat_pool = ThreadPoolExecutor(max_workers=max(128, args.parallel_matches * 20))
+    if args.preflight:
+        used_models = sorted({m for j in jobs for m in ([j["red_model"], j["blue_model"]] + (j.get("red_mix") or "").split(",")) if m})
+        print(f"Preflight OK ({len(client.preflight_check(used_models))} models verified on {client.endpoint})", flush=True)
+    seat_pool = ThreadPoolExecutor(max_workers=max(512, args.parallel_matches * 34))
     done_n = 0
     failed_n = 0
     t0_all = time.monotonic()
 
     def _run_one(j: Dict[str, Any]) -> Dict[str, Any]:
         t0 = time.monotonic()
-        res = run_battle_match(
-            scenario_id=j["scenario_id"],
-            red_model=j["red_model"],
-            blue_model=j["blue_model"],
-            red_mix=j["red_mix"],
-            blue_mix=j["blue_mix"],
-            red_n=j["red_n"],
-            blue_n=j["blue_n"],
-            out_dir=out_root / j["match_id"],
-            seed=42,
-            max_turns=j["max_turns"],
-            red_comm=True,
-            blue_comm=True,
-            red_org="flat",
-            blue_org="flat",
-            obs_mode=j["obs_mode"],
-            turn_protocol="simultaneous",
-            pre_discuss_rounds=j["pre_discuss_rounds"],
-            discuss_protocol=j["discuss_protocol"],
-            discuss_sides=j["discuss_sides"],
-            harness_v2=True,
-            client=client,
-            seat_pool=seat_pool,
-            resume=True,
-            verbose=False,
-        )
-        return {"match_id": j["match_id"], "res": res, "dt": time.monotonic() - t0}
+        attempts = max(1, int(args.match_retries))
+        for m_try in range(1, attempts + 1):
+            try:
+                res = run_battle_match(
+                    scenario_id=j["scenario_id"],
+                    red_model=j["red_model"],
+                    blue_model=j["blue_model"],
+                    red_mix=j["red_mix"],
+                    blue_mix=j["blue_mix"],
+                    red_n=j["red_n"],
+                    blue_n=j["blue_n"],
+                    out_dir=out_root / j["match_id"],
+                    seed=42,
+                    max_turns=j["max_turns"],
+                    red_comm=True,
+                    blue_comm=True,
+                    red_org="flat",
+                    blue_org="flat",
+                    obs_mode=j["obs_mode"],
+                    turn_protocol="simultaneous",
+                    pre_discuss_rounds=j["pre_discuss_rounds"],
+                    discuss_protocol=j["discuss_protocol"],
+                    discuss_sides=j["discuss_sides"],
+                    harness_v2=True,
+                    final_v2=True,
+                    client=client,
+                    seat_pool=seat_pool,
+                    resume=True,
+                    verbose=False,
+                )
+                return {"match_id": j["match_id"], "res": res, "dt": time.monotonic() - t0}
+            except FatalAPIError:
+                raise
+            except Exception as exc:
+                if m_try >= attempts:
+                    raise
+                delay_s = min(30.0, 5.0 * (2 ** (m_try - 1)))
+                print(f"[RETRY {m_try}/{attempts - 1}] {j['match_id']} ({str(exc)[:120]}); resuming in {delay_s:.0f}s...", flush=True)
+                time.sleep(delay_s)
+        raise RuntimeError(f"Unreachable retry loop exit for {j['match_id']}")
 
     with ThreadPoolExecutor(max_workers=args.parallel_matches) as ex:
         futs = {ex.submit(_run_one, j): j for j in jobs}

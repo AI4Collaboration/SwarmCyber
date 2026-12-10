@@ -115,6 +115,97 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertLess(dt, 0.25)
         self.assertEqual(call_n["n"], 2)
 
+    def test_openai_compatible_model_map_and_local_endpoint(self):
+        import os
+        from swarmcyber.llm_client import LLMClient, parse_model_map, resolve_api_key, set_model_map
+
+        self.assertEqual(parse_model_map("kimi=my-kimi,deepseek=ds-chat"), {"kimi": "my-kimi", "deepseek": "ds-chat"})
+        self.assertEqual(parse_model_map('{"*": "local-qwen"}'), {"*": "local-qwen"})
+        try:
+            set_model_map({"kimi": "custom/kimi-v3", "*": "fallback-model"})
+            self.assertEqual(resolve_model_id("kimi"), "custom/kimi-v3")
+            self.assertEqual(resolve_model_id("deepseek"), "fallback-model")
+            self.assertEqual(resolve_model_id("scripted"), "scripted")
+        finally:
+            set_model_map(None)
+
+        # Keyless localhost server defaults to "EMPTY" and disables speculative hedging
+        old_oai = os.environ.pop("OPENAI_API_KEY", None)
+        old_or = os.environ.pop("OPENROUTER_API_KEY", None)
+        try:
+            self.assertEqual(resolve_api_key(base_url="http://127.0.0.1:8000/v1"), "EMPTY")
+            local_client = LLMClient(base_url="http://localhost:8000/v1", hedge_after_s=30.0)
+            self.assertEqual(local_client.api_key, "EMPTY")
+            self.assertEqual(local_client._effective_hedge_delay("kimi"), 0.0)
+        finally:
+            if old_oai is not None:
+                os.environ["OPENAI_API_KEY"] = old_oai
+            if old_or is not None:
+                os.environ["OPENROUTER_API_KEY"] = old_or
+
+    def test_retriable_5xx_520_529_and_json_self_healing(self):
+        import json
+        from swarmcyber.llm_client import LLMClient
+
+        client = LLMClient(
+            api_key="sk-test-fake",
+            base_url="https://api.example.com/v1",
+            max_retries=5,
+            sleep_fn=lambda _: None,
+        )
+        seen_payloads = []
+        responses = [
+            (520, {}, "Cloudflare origin error"),
+            (529, {}, '{"error": "overloaded"}'),
+            (200, {}, json.dumps({"id": "c1", "choices": [{"message": {"content": "Sorry, here is plain text."}}]})),
+            (200, {}, json.dumps({"id": "c2", "choices": [{"message": {"content": '{"actions": [{"type": "wait_observe"}]}'}}]})),
+        ]
+
+        def _fake_post(body, headers, *, read_timeout=None):
+            seen_payloads.append(json.loads(body.decode("utf-8")))
+            return responses.pop(0)
+
+        client._post_raw = _fake_post
+        out = client.chat(
+            model="custom-model",
+            messages=[{"role": "user", "content": "Act now."}],
+            response_format={"type": "json_object"},
+            require_json_key="actions",
+        )
+        self.assertEqual(len(seen_payloads), 4)
+        self.assertEqual(out["parsed_json"]["actions"][0]["type"], "wait_observe")
+        # Verify corrective JSON-only nudge was injected on the format retry
+        self.assertGreater(len(seen_payloads[-1]["messages"]), len(seen_payloads[0]["messages"]))
+
+    def test_400_capability_negotiation_for_third_party_servers(self):
+        from swarmcyber.llm_client import _CAPABILITIES, _negotiate_400
+
+        ep = "https://third-party.example.com/v1/chat/completions"
+        mdl = "qwen3-235b"
+        _CAPABILITIES.pop((ep, mdl), None)
+        self.assertTrue(_negotiate_400(ep, mdl, {"response_format": {"type": "json_object"}}, "response_format json mode unsupported"))
+        self.assertEqual(_CAPABILITIES[(ep, mdl)]["response_format"], "none")
+        self.assertTrue(_negotiate_400(ep, mdl, {"max_tokens": 512}, "use max_completion_tokens instead"))
+        self.assertTrue(_CAPABILITIES[(ep, mdl)]["use_max_completion_tokens"])
+        self.assertTrue(_negotiate_400(ep, mdl, {}, "unknown field cache_control"))
+        self.assertTrue(_CAPABILITIES[(ep, mdl)]["no_cache_control"])
+        _CAPABILITIES.pop((ep, mdl), None)
+
+    def test_preflight_check(self):
+        import json
+        from swarmcyber.llm_client import LLMClient
+
+        client = LLMClient(api_key="sk-test-fake", base_url="https://api.example.com/v1", sleep_fn=lambda _: None)
+
+        def _fake_post(body, headers, *, read_timeout=None):
+            req = json.loads(body.decode("utf-8"))
+            return 200, {}, json.dumps({"id": "pf1", "model": req["model"], "choices": [{"message": {"content": '{"ok": true}'}}]})
+
+        client._post_raw = _fake_post
+        res = client.preflight_check(["kimi", "scripted", "deepseek"])
+        self.assertEqual(len(res), 2)
+        self.assertTrue(all(v["ok"] for v in res.values()))
+
 
 if __name__ == "__main__":
     unittest.main()

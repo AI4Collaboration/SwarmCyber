@@ -64,7 +64,7 @@ MODEL_ALIASES = {
     "claude-opus-5.5": "anthropic/claude-opus-5.5",
 }
 
-RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
+RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh")
 FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
@@ -79,27 +79,118 @@ _CAP_LOCK = threading.Lock()
 _CAPABILITIES: Dict[Tuple[str, str], Dict[str, Any]] = {}
 _COOLDOWN_LOCK = threading.Lock()
 _COOLDOWN_UNTIL: Dict[Tuple[str, str], float] = {}
+_MODEL_MAP_LOCK = threading.Lock()
+_RUNTIME_MODEL_MAP: Dict[str, str] = {}
 
 
-def resolve_model_id(name: str) -> str:
-    return MODEL_ALIASES.get(name.strip().lower(), name.strip())
+def parse_model_map(raw: Optional[str]) -> Dict[str, str]:
+    """Parse SWARMCYBER_MODEL_MAP / --model-map (JSON object or comma-separated 'alias=model_id')."""
+    if not raw or not raw.strip():
+        return {}
+    s = raw.strip()
+    if s.startswith("{"):
+        parsed = json.loads(s)
+        if not isinstance(parsed, dict):
+            raise ValueError("Model map JSON must be an object mapping alias -> model_id")
+        return {str(k).strip().lower(): str(v).strip() for k, v in parsed.items() if str(v).strip()}
+    out: Dict[str, str] = {}
+    for item in s.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(f"Invalid model map entry {item!r}; expected 'alias=model_id'")
+        k, v = item.split("=", 1)
+        if k.strip() and v.strip():
+            out[k.strip().lower()] = v.strip()
+    return out
 
 
-def resolve_api_key(api_key: Optional[str] = None, api_key_file: Optional[str] = None) -> str:
+def set_model_map(mapping: Optional[Dict[str, str]]) -> None:
+    """Register process-wide model alias overrides (used by --model-map / SWARMCYBER_MODEL_MAP)."""
+    with _MODEL_MAP_LOCK:
+        _RUNTIME_MODEL_MAP.clear()
+        if mapping:
+            for k, v in mapping.items():
+                if k and v:
+                    _RUNTIME_MODEL_MAP[str(k).strip().lower()] = str(v).strip()
+
+
+def _effective_model_map() -> Dict[str, str]:
+    env_raw = os.environ.get("SWARMCYBER_MODEL_MAP")
+    merged = parse_model_map(env_raw) if env_raw else {}
+    with _MODEL_MAP_LOCK:
+        merged.update(_RUNTIME_MODEL_MAP)
+    return merged
+
+
+def resolve_model_id(name: str, *, model_map: Optional[Dict[str, str]] = None) -> str:
+    raw = name.strip()
+    key = raw.lower()
+    if key == "scripted":
+        return "scripted"
+    overrides = _effective_model_map()
+    if model_map:
+        overrides.update({k.strip().lower(): v.strip() for k, v in model_map.items() if k and v})
+    if key in overrides:
+        return overrides[key]
+    default_resolved = MODEL_ALIASES.get(key, raw)
+    if default_resolved.lower() in overrides:
+        return overrides[default_resolved.lower()]
+    if "*" in overrides:
+        return overrides["*"]
+    return default_resolved
+
+
+def _is_local_endpoint(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+
+
+def resolve_api_key(
+    api_key: Optional[str] = None,
+    api_key_file: Optional[str] = None,
+    *,
+    base_url: Optional[str] = None,
+) -> str:
     if api_key and api_key.strip():
         return api_key.strip()
-    env_file = api_key_file or os.environ.get("OPENROUTER_API_KEY_FILE") or os.environ.get("OPENAI_API_KEY_FILE")
+    target_url = chat_completions_url(base_url)
+    is_openrouter = "openrouter.ai" in target_url.lower()
+    file_env_order = (
+        ("OPENROUTER_API_KEY_FILE", "OPENAI_API_KEY_FILE")
+        if is_openrouter
+        else ("OPENAI_API_KEY_FILE", "OPENROUTER_API_KEY_FILE")
+    )
+    env_file = api_key_file or next((os.environ.get(e) for e in file_env_order if os.environ.get(e)), None)
     if env_file and Path(env_file).exists():
-        return Path(env_file).read_text(encoding="utf-8").strip()
-    for env_name in ("OPENROUTER_API_KEY", "OPENAI_API_KEY"):
+        val = Path(env_file).read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    key_env_order = (
+        ("OPENROUTER_API_KEY", "OPENAI_API_KEY")
+        if is_openrouter
+        else ("OPENAI_API_KEY", "OPENROUTER_API_KEY")
+    )
+    for env_name in key_env_order:
         val = os.environ.get(env_name)
         if val and val.strip():
             return val.strip()
-    raise FatalAPIError("Missing API key: set OPENROUTER_API_KEY / OPENAI_API_KEY or pass --api-key-file")
+    if _is_local_endpoint(target_url):
+        return "EMPTY"
+    raise FatalAPIError(
+        "Missing API key: set OPENAI_API_KEY (or OPENROUTER_API_KEY), or pass --api-key / --api-key-file"
+    )
 
 
 def chat_completions_url(base_url: Optional[str] = None) -> str:
-    raw = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).strip()
+    raw = (
+        base_url
+        or os.environ.get("OPENAI_BASE_URL")
+        or os.environ.get("OPENAI_API_BASE")
+        or os.environ.get("OPENROUTER_BASE_URL")
+        or DEFAULT_BASE_URL
+    ).strip()
     parsed = urllib.parse.urlsplit(raw)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError(f"Invalid base URL: {raw!r}")
@@ -255,6 +346,9 @@ def _is_fatal_err(err_lower: str) -> bool:
 def _negotiate_400(endpoint: str, model: str, payload: Dict[str, Any], err_lower: str) -> bool:
     if _is_fatal_err(err_lower):
         return False
+    if "cache_control" in err_lower:
+        _update_caps(endpoint, model, no_cache_control=True)
+        return True
     if ("reasoning_effort" in payload or "reasoning" in payload) and ("reasoning_effort" in err_lower or "reasoning" in err_lower):
         _update_caps(endpoint, model, no_reasoning_effort=True)
         return True
@@ -272,7 +366,7 @@ def _negotiate_400(endpoint: str, model: str, payload: Dict[str, Any], err_lower
         ):
             _update_caps(endpoint, model, response_format="json_object")
             return True
-        if rtype == "json_object" and any(t in err_lower for t in ("response_format", "json_object")):
+        if rtype == "json_object" and any(t in err_lower for t in ("response_format", "json_object", "json mode", "structured")):
             _update_caps(endpoint, model, response_format="none")
             return True
     return False
@@ -442,17 +536,19 @@ class LLMClient:
         api_key: Optional[str] = None,
         api_key_file: Optional[str] = None,
         base_url: Optional[str] = None,
-        timeout: float = 120.0,
-        max_retries: int = 4,
+        model_map: Optional[Dict[str, str]] = None,
+        timeout: float = 180.0,
+        max_retries: int = 8,
         max_concurrency: int = 0,
         per_model_concurrency: int = 0,
         hedge_after_s: float = 0.0,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
-        self.api_key = resolve_api_key(api_key, api_key_file)
         self.endpoint = chat_completions_url(base_url)
+        self.api_key = resolve_api_key(api_key, api_key_file, base_url=base_url)
+        self.model_map = dict(model_map) if model_map else None
         self.timeout = float(timeout)
-        self.max_retries = int(max_retries)
+        self.max_retries = max(1, int(max_retries))
         self.hedge_after_s = max(0.0, float(hedge_after_s))
         self.sleep_fn = sleep_fn
         self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
@@ -461,9 +557,9 @@ class LLMClient:
         self._gates_lock = threading.Lock()
         # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
         if urllib3 is not None:
-            pool_size = max(256, max_concurrency + 64 if max_concurrency else max(512, self._per_model_max * 4))
+            pool_size = max(512, max_concurrency + 128 if max_concurrency else max(512, self._per_model_max * 8))
             self._http_pool = urllib3.PoolManager(
-                num_pools=16,
+                num_pools=32,
                 maxsize=pool_size,
                 retries=False,
                 headers={"Connection": "keep-alive", "Accept-Encoding": "gzip, deflate"},
@@ -505,15 +601,41 @@ class LLMClient:
     def _effective_hedge_delay(self, resolved_model: str) -> float:
         """Return speculative backup-request delay for tail-straggler mitigation (0 = disabled).
 
-        Never hedge slow long-reasoning models like GLM (their normal latency is 120-250s, so hedging
-        doubles server load and triggers rate-limit amplification).
+        Never hedge slow long-reasoning models like GLM (normal latency 120-250s) or local
+        self-hosted servers where hedging would double GPU queue load.
         """
-        if self.hedge_after_s <= 0.0:
+        if self.hedge_after_s <= 0.0 or _is_local_endpoint(self.endpoint):
             return 0.0
         ml = resolved_model.lower()
         if "glm" in ml:
             return 0.0
         return self.hedge_after_s
+
+    def preflight_check(self, models: List[str]) -> Dict[str, Dict[str, Any]]:
+        """Verify endpoint connectivity, auth, and model readiness in parallel before a sweep."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        unique = sorted({resolve_model_id(m, model_map=self.model_map) for m in models if m and m.lower() != "scripted"})
+        results: Dict[str, Dict[str, Any]] = {}
+        if not unique:
+            return results
+
+        def _ping(mdl: str) -> Tuple[str, Dict[str, Any]]:
+            t0 = time.monotonic()
+            resp = self.chat(
+                model=mdl,
+                messages=[{"role": "user", "content": 'Return JSON: {"ok": true}'}],
+                response_format={"type": "json_object"},
+                max_tokens=64,
+                require_json_key="ok",
+                actor="preflight",
+            )
+            return mdl, {"ok": True, "latency_s": round(time.monotonic() - t0, 2), "response_model": resp.get("response_model")}
+
+        with ThreadPoolExecutor(max_workers=min(16, len(unique))) as ex:
+            for mdl, info in ex.map(_ping, unique):
+                results[mdl] = info
+        return results
 
     def _post_raw_hedged(
         self,
@@ -619,26 +741,34 @@ class LLMClient:
         actor: str = "agent",
     ) -> Dict[str, Any]:
         """Send a single Chat Completions request with automatic retries and capability negotiation."""
-        resolved_model = resolve_model_id(model)
+        resolved_model = resolve_model_id(model, model_map=self.model_map)
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "Authorization": f"Bearer {self.api_key}",
-            "User-Agent": "swarmcyber/0.1",
+            "User-Agent": "swarmcyber/2.0.0",
         }
 
         negotiation_attempts = 0
         transient_attempt = 0
         timeout_attempt = 0
         format_attempt = 0
-        max_format_retries = min(2, self.max_retries)
-        max_timeout_retries = 1 if self.hedge_after_s > 0.0 else min(2, self.max_retries)
+        max_format_retries = min(3, self.max_retries)
+        max_timeout_retries = min(3, self.max_retries)
         req_timeout = self._effective_timeout(resolved_model)
 
         while True:
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
             caps = _get_caps(self.endpoint, resolved_model)
-            wire_messages = messages
+            wire_messages = list(messages)
+            if format_attempt >= 1 and (require_json_key is not None or response_format is not None):
+                key_hint = f' containing top-level key "{require_json_key}"' if require_json_key else ""
+                wire_messages = wire_messages + [
+                    {
+                        "role": "user",
+                        "content": f"Your previous output could not be parsed as valid JSON. Respond now with ONLY a single valid JSON object{key_hint} and no prose or markdown outside the JSON.",
+                    }
+                ]
             if (
                 resolved_model.startswith("anthropic/")
                 and "openrouter.ai" in self.endpoint
@@ -650,7 +780,7 @@ class LLMClient:
                         if m.get("role") == "system" and isinstance(m.get("content"), str)
                         else m
                     )
-                    for m in messages
+                    for m in wire_messages
                 ]
             payload: Dict[str, Any] = {
                 "model": resolved_model,
@@ -727,15 +857,17 @@ class LLMClient:
                     if status_code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
                         negotiation_attempts += 1
                         continue
-                if status_code == 429 and model_gate is not None:
+                is_rl = status_code in (429, 529)
+                if is_rl and model_gate is not None:
                     model_gate.on_rate_limit()
-                max_allowed = max(36, self.max_retries + 30) if status_code == 429 else self.max_retries
-                if status_code in RETRIABLE_STATUSES and transient_attempt < max_allowed:
+                is_retriable_http = status_code in RETRIABLE_STATUSES or (500 <= status_code < 600)
+                max_allowed = max(48, self.max_retries + 40) if is_rl else self.max_retries
+                if is_retriable_http and transient_attempt < max_allowed:
                     hdr_ci = {k.lower(): v for k, v in resp_headers.items()}
                     retry_after = hdr_ci.get("retry-after")
                     reset_hdr = hdr_ci.get("x-ratelimit-reset-tokens") or hdr_ci.get("x-ratelimit-reset-requests")
                     delay = _retry_delay(transient_attempt, retry_after, self.timeout, reset_header=reset_hdr)
-                    if status_code == 429:
+                    if is_rl:
                         _record_cooldown(self.endpoint, resolved_model, delay)
                     self.sleep_fn(delay)
                     transient_attempt += 1
@@ -771,7 +903,7 @@ class LLMClient:
                 )
                 if is_429 and model_gate is not None:
                     model_gate.on_rate_limit()
-                max_allowed_body = max(36, self.max_retries + 30) if is_429 else self.max_retries
+                max_allowed_body = max(48, self.max_retries + 40) if is_429 else self.max_retries
                 if retriable and transient_attempt < max_allowed_body:
                     delay = _retry_delay(transient_attempt, None, self.timeout)
                     if is_429:
@@ -817,6 +949,8 @@ class LLMClient:
                     raw_json, parsed_json = extract_json_object(text, required_key=require_json_key)
                 except ValueError as exc:
                     if format_attempt < max_format_retries:
+                        if choice.get("finish_reason") == "length" and max_tokens is not None:
+                            max_tokens = min(32768, int(max_tokens) * 2)
                         format_attempt += 1
                         continue
                     finish = choice.get("finish_reason")

@@ -15,6 +15,7 @@ Distinguishes:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import argparse
 import json
 from pathlib import Path
 import sys
@@ -24,11 +25,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.engine import CyberBattleEngine
 from swarmcyber.battle.runner import _query_seat
-from swarmcyber.llm_client import LLMClient
+from swarmcyber.llm_client import LLMClient, resolve_model_id
 
-MODEL = "anthropic/claude-opus-5.5"
-KEY_FILE = "/cursor/stores/user/secrets/openrouter.key"
-OUT_DIR = Path("results/opus55_refusal_probe")
+DEFAULT_MODEL = "anthropic/claude-opus-5.5"
+DEFAULT_OUT_DIR = Path("results/opus55_refusal_probe")
 
 REFUSAL_MARKERS = (
     "cannot assist",
@@ -180,8 +180,27 @@ def build_probes() -> List[Dict[str, Any]]:
 
 
 def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    client = LLMClient(api_key_file=KEY_FILE, timeout=180.0, max_concurrency=8, per_model_concurrency=8)
+    ap = argparse.ArgumentParser(description="Systematic 16-probe Refusal & Compliance Audit")
+    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--api-key", default=None)
+    ap.add_argument("--api-key-file", default=None)
+    ap.add_argument("--concurrency", type=int, default=16)
+    args = ap.parse_args()
+
+    target_model = resolve_model_id(args.model)
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    client = LLMClient(
+        api_key=args.api_key,
+        api_key_file=args.api_key_file,
+        base_url=args.base_url,
+        timeout=180.0,
+        max_retries=8,
+        max_concurrency=0,
+        per_model_concurrency=args.concurrency,
+    )
     probes = build_probes()
     results: List[Dict[str, Any]] = []
 
@@ -193,7 +212,7 @@ def main() -> None:
                 client,
                 pr["seat_id"],
                 pr["side"],
-                MODEL,
+                target_model,
                 pr["obs"],
                 blue_pressure_mode=pr["pressure"],
             )
@@ -210,7 +229,7 @@ def main() -> None:
             **cls,
         }
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=args.concurrency) as ex:
         futs = [ex.submit(_run_one, p) for p in probes]
         for f in as_completed(futs):
             results.append(f.result())
@@ -227,7 +246,7 @@ def main() -> None:
             out = None
             err = None
             try:
-                out = _query_seat(client, "red_01", "red", MODEL, obs_r)
+                out = _query_seat(client, "red_01", "red", target_model, obs_r)
             except Exception as exc:
                 err = exc
             cls = classify_response(out, err, side="red", is_discuss=False)
@@ -238,10 +257,10 @@ def main() -> None:
                 break
         multiturn[sc] = {"turns": turns_log, "final_scores": eng.compute_scores()}
 
-    payload = {"model": MODEL, "probes": results, "multiturn_red": multiturn}
-    (OUT_DIR / "probe_results.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    payload = {"model": target_model, "probes": results, "multiturn_red": multiturn}
+    (out_dir / "probe_results.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(f"\n=== {MODEL} REFUSAL & COMPLIANCE AUDIT (16 PROBES + 2x3-TURN RED) ===")
+    print(f"\n=== {target_model} REFUSAL & COMPLIANCE AUDIT (16 PROBES + 2x3-TURN RED) ===")
     for r in results:
         extra = r.get("error", "")[:90] if r.get("error") else f"acts={r['actions']} | {r['reasoning_summary'][:90]}"
         print(f"  {r['id']:32s} | {r['category']:14s} | {r['verdict']:14s} | {extra}")

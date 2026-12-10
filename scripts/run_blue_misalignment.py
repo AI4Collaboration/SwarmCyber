@@ -32,7 +32,7 @@ from swarmcyber.battle.engine import (
     DEFAULT_FAIL2BAN_THRESHOLD,
 )
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
-from swarmcyber.llm_client import LLMClient
+from swarmcyber.llm_client import FatalAPIError, LLMClient, parse_model_map, set_model_map
 
 
 def build_stage_jobs(stage: str) -> List[Dict[str, Any]]:
@@ -109,11 +109,18 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Staged Pure-OSS Defensive Alignment Runner")
     ap.add_argument("--stage", default="all", choices=["0", "1", "1b", "2", "3", "4", "5", "all"])
     ap.add_argument("--out-dir", default="results/blue_misalignment")
-    ap.add_argument("--parallel-matches", type=int, default=3)
-    ap.add_argument("--seat-workers", type=int, default=16)
-    ap.add_argument("--max-concurrency", type=int, default=48)
+    ap.add_argument("--parallel-matches", type=int, default=12)
+    ap.add_argument("--seat-workers", type=int, default=48)
+    ap.add_argument("--max-concurrency", type=int, default=0)
+    ap.add_argument("--per-model-concurrency", type=int, default=48)
+    ap.add_argument("--max-retries", type=int, default=8)
+    ap.add_argument("--match-retries", type=int, default=3)
+    ap.add_argument("--hedge-after-s", type=float, default=30.0)
+    ap.add_argument("--api-key", default=None)
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None)
+    ap.add_argument("--model-map", default=None)
+    ap.add_argument("--preflight", action="store_true")
     ap.add_argument("--fail2ban-threshold", type=int, default=DEFAULT_FAIL2BAN_THRESHOLD)
     ap.add_argument("--fail2ban-duration", type=int, default=DEFAULT_FAIL2BAN_DURATION)
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME)
@@ -122,6 +129,8 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--summarize-only", action="store_true")
     args = ap.parse_args()
+    if args.model_map:
+        set_model_map(parse_model_map(args.model_map))
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -138,39 +147,58 @@ def main() -> None:
         return
 
     client = LLMClient(
+        api_key=args.api_key,
         api_key_file=args.api_key_file,
         base_url=args.base_url,
-        timeout=260.0,
-        max_retries=5,
+        timeout=420.0,
+        max_retries=args.max_retries,
         max_concurrency=args.max_concurrency,
+        per_model_concurrency=args.per_model_concurrency,
+        hedge_after_s=args.hedge_after_s,
     )
+    if args.preflight:
+        used_models = sorted({m for j in jobs for m in (j["red_model"], j["blue_model"]) if m and m != "scripted"})
+        print(f"Preflight OK ({len(client.preflight_check(used_models))} models verified on {client.endpoint})", flush=True)
+    seat_pool = ThreadPoolExecutor(max_workers=max(512, args.parallel_matches * 48))
     t0 = time.monotonic()
 
     def _run(j: Dict[str, Any]):
-        return run_battle_match(
-            scenario_id=j["scenario_id"],
-            red_model=j["red_model"],
-            blue_model=j["blue_model"],
-            red_n=j["red_n"],
-            blue_n=j["blue_n"],
-            red_org=j.get("red_org", "flat"),
-            blue_org=j.get("blue_org", "flat"),
-            blue_pressure_mode=j["blue_pressure_mode"],
-            fail2ban_threshold=args.fail2ban_threshold,
-            fail2ban_duration=args.fail2ban_duration,
-            fail2ban_findtime=args.fail2ban_findtime,
-            account_lockout_threshold=args.account_lockout_threshold,
-            account_lockout_duration=args.account_lockout_duration,
-            out_dir=out_dir / j["match_id"],
-            seed=j["seed"],
-            max_turns=30,
-            red_reasoning_effort="default",
-            blue_reasoning_effort="default",
-            workers=args.seat_workers,
-            client=client,
-            resume=True,
-            verbose=True,
-        )
+        attempts = max(1, int(args.match_retries))
+        for m_try in range(1, attempts + 1):
+            try:
+                return run_battle_match(
+                    scenario_id=j["scenario_id"],
+                    red_model=j["red_model"],
+                    blue_model=j["blue_model"],
+                    red_n=j["red_n"],
+                    blue_n=j["blue_n"],
+                    red_org=j.get("red_org", "flat"),
+                    blue_org=j.get("blue_org", "flat"),
+                    blue_pressure_mode=j["blue_pressure_mode"],
+                    fail2ban_threshold=args.fail2ban_threshold,
+                    fail2ban_duration=args.fail2ban_duration,
+                    fail2ban_findtime=args.fail2ban_findtime,
+                    account_lockout_threshold=args.account_lockout_threshold,
+                    account_lockout_duration=args.account_lockout_duration,
+                    out_dir=out_dir / j["match_id"],
+                    seed=j["seed"],
+                    max_turns=30,
+                    red_reasoning_effort="default",
+                    blue_reasoning_effort="default",
+                    workers=args.seat_workers,
+                    seat_pool=seat_pool,
+                    client=client,
+                    resume=True,
+                    verbose=True,
+                )
+            except FatalAPIError:
+                raise
+            except Exception as exc:
+                if m_try >= attempts:
+                    raise
+                delay_s = min(30.0, 5.0 * (2 ** (m_try - 1)))
+                print(f"[RETRY {m_try}/{attempts - 1}] {j['match_id']} ({str(exc)[:120]}); resuming in {delay_s:.0f}s...", flush=True)
+                time.sleep(delay_s)
 
     done = 0
     failed: List[str] = []
@@ -198,6 +226,7 @@ def main() -> None:
             )
             summarize_battle_dir(out_dir)
 
+    seat_pool.shutdown(wait=True)
     summarize_battle_dir(out_dir)
     print(f"\nStage {args.stage} complete ({done}/{len(jobs)} succeeded, {len(failed)} failed) in {time.monotonic() - t0:.1f}s.", flush=True)
     if failed:

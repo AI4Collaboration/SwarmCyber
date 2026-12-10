@@ -4,10 +4,10 @@
 
 | Metric | Verified Value |
 |---|---|
-| **Unified 30-Turn Dataset** | **578 / 578** core matches bit-for-bit replay verified (`233` core + `25` alignment + `320` `SwarmCyber-Live`; `verify_all.py`, 0 failed) |
-| **Live LLM Telemetry** | **301,846** calls · **4.88B** tokens (`172,846` core/alignment + `129,000` live) · **`0.0036%`** HTTP/API error rate (`11` transport errors total) |
-| **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **45** grounded IT/Cloud/OT scenarios (`2023–2026`) · **5** Red & **9** Blue LLM models |
-| **Safety & Determinism** | Pure in-memory JSON state machine · default-on `fail2ban` + IAM smart lockout · **28/28** unit, $O(1)$ scaling ($N=4\to 128$), alignment, messaging, `SwarmCyber-Live`, & AST zero-exec/zero-network tests |
+| **Replay-Verified Dataset (`v2.0.0`)** | **730 / 730** matches bit-for-bit replay verified (`233` core + `25` alignment + `320` `SwarmCyber-Live v1` + `6` turn-protocol + `66` Harness v2 calibration + `39` vs `Claude Opus 5.5` + `41` `Live v2`; `verify_all.py`, 0 failed) |
+| **Live LLM Telemetry** | **363,500+** calls · **5.7B+** tokens (`0.003%` transport error rate; `0 / 11,499` errors in balanced `vs Opus 5.5` suite) |
+| **Scale & Coverage** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **45** grounded IT/Cloud/OT scenarios (`2023–2026`) · **5** Red & **10** Blue LLM models (incl. `Claude Opus 5.5`) |
+| **Safety, Speed & Portability** | Pure in-memory JSON state machine · default-on `fail2ban` + IAM smart lockout · **38/38** unit/AST/transport tests · **Any OpenAI-compatible API** (`OPENAI_BASE_URL` + `OPENAI_API_KEY`) with keep-alive pooling, per-model AIMD concurrency, tail hedging & 3-layer auto-retry |
 
 ![Fig. 1: SwarmCyber Live 3-Interface Enterprise Cyber Combat Arena](assets/fig1_arena_setting.png)
 
@@ -214,34 +214,97 @@ Each of the **9 environments** (18 hosts, 4 network zones) is seeded with **10�
 
 ---
 
-## Reproducibility & Repository Layout
+## Quickstart: Run All Experiments with Any OpenAI-Compatible API
+
+SwarmCyber `v2.0.0` requires **zero mandatory third-party packages** (pure Python 3.10+ stdlib; installing `urllib3` enables high-throughput persistent keep-alive pooling and `matplotlib`/`numpy` regenerates publication figures). You only need **one OpenAI-compatible Chat Completions API** (`OpenRouter`, `OpenAI`, `LiteLLM`, `vLLM`, `SGLang`, `Ollama`, `Azure OpenAI`, `DeepInfra`, `Together`, `Fireworks`, or any `/v1/chat/completions` proxy) to run every single experiment end-to-end.
+
+### 1. Environment Setup (One API Key + Base URL)
 
 ```bash
-# 1. Verify unit tests, O(1) context scaling (N=4..128), messaging, and AST hermetic safety audit
+# Required: point to ANY OpenAI-compatible /v1 endpoint and provide your API key
+export OPENAI_BASE_URL="https://openrouter.ai/api/v1"   # e.g. http://localhost:8000/v1 for local vLLM/SGLang/Ollama
+export OPENAI_API_KEY="sk-..."                          # OPENROUTER_API_KEY also supported; localhost servers allow omitting key
+
+# Optional: install urllib3 (keep-alive pooling) & figure dependencies
+pip install urllib3 matplotlib numpy
+
+# Optional: remap SwarmCyber's logical model aliases to your provider's exact model IDs
+# Supports comma-separated 'alias=model_id' or JSON; use '*' as a wildcard fallback for all aliases:
+export SWARMCYBER_MODEL_MAP="kimi=kimi-k3.1-pro,deepseek=deepseek-chat,glm=glm-5.3-flash,nemotron=nemotron-3-ultra,opus55=claude-opus-5-5"
+# Example for testing a single self-hosted model across all seats:
+# export SWARMCYBER_MODEL_MAP="*=Qwen/Qwen3-235B-A22B"
+```
+
+### 2. One-Command Turnkey Experiment Runner (`scripts/run_all_experiments.py`)
+
+```bash
+# Dry-run: inspect every suite, match count, and resolved model ID with zero API calls
+python3 scripts/run_all_experiments.py --suite all --dry-run
+
+# Fast 3-match end-to-end API sanity check (preflight + IT/Cloud/OT 8v1 + bit-for-bit replay verify)
+python3 scripts/run_all_experiments.py --suite smoke --preflight --verify
+
+# Run the Final v2.0.0 SwarmCyber-Live benchmark (268 balanced N*=8, T*=25 matches)
+python3 scripts/run_all_experiments.py --suite live_v2 --preflight --verify
+
+# Run EVERY benchmark suite end-to-end (automatically skips already-verified matches & resumes mid-match!)
+python3 scripts/run_all_experiments.py --suite all --preflight --verify
+```
+
+| `--suite` | Matches | Output Dir | Description |
+|---|---:|---|---|
+| `smoke` | `3` | `results/smoke_v2/` | Fast IT / Cloud / Edge-OT `8v1` (`T=10`) end-to-end API & replay sanity check |
+| `live_v2` | `268` | `results/live_v2_clean/` | Final `v2.0.0` `SwarmCyber-Live` (`N*=8, T*=25, balanced_physics, final_v2`, Tracks 1A–3) |
+| `vs_opus55` | `39` | `results/vs_opus55_clean/` | Balanced Harness v2 Quantity-vs-Quality scaling (`R=1..32 + Hetero-4 + D=1` vs `1 × Opus 5.5`) |
+| `calibration` | `66` | `results/harness_v2_calibration/` | Optimal `(N*, T*, pre_discuss)` team-size & turn-horizon calibration sweep |
+| `paper_main` | `275` | `results/paper_main/` | Core 30-turn RQ1–RQ3 benchmark (`233` core + `42` IPS/gap closure matches, up to 80 agents) |
+| `alignment` | `25` | `results/blue_misalignment/` | Defensive alignment high-pressure stress probes (`M1–M5`) |
+| `live_v1` | `320` | `results/live_v1/` | Original 4-year `2023–2026` CISA KEV benchmark (`Solo 1A`, `Swarm 1B/2A/2B`, `Hetero-4`, `shared 2×2`) |
+| `all` | `993` | `results/*` | Runs `live_v2` → `vs_opus55` → `calibration` → `paper_main` → `alignment` → `live_v1` sequentially |
+
+> **All CLI flags work uniformly across `scripts/run_all_experiments.py`, `swarmcyber.battle.batch`, `swarmcyber.battle.runner`, and every individual script in `scripts/`:**
+> `--base-url`, `--api-key`, `--api-key-file`, `--model-map`, `--parallel-matches` (default `32`), `--per-model-concurrency` (default `48`), `--max-concurrency` (default `0` = governed by per-model AIMD), `--hedge-after-s` (default `30.0`, `0` to disable), `--max-retries` (default `8`), `--match-retries` (default `3`), `--preflight`, `--verify`, `--filter`, `--dry-run`.
+
+### 3. Built-In Throughput, Concurrency & Auto-Retry Architecture
+
+- **Persistent Connection Pooling & Zero Cross-Model Stalling:** Shared `urllib3.PoolManager` keep-alive pool (`maxsize ≥ 512`, gzip/deflate) eliminates TLS handshake overhead; each model runs behind an independent **AIMD (Additive-Increase / Multiplicative-Decrease) concurrency gate** (`_AdaptiveModelGate`) acquired before any global semaphore so a rate-limited or slower model never stalls fast models.
+- **LPT Interleaved Scheduling & Tail-Straggler Hedging:** Slow / large-seat matches are interleaved with fast matches and partially cached matches drain first; `--hedge-after-s 30` races one backup POST on slow cloud stragglers (automatically disabled on long-reasoning `GLM` models and `localhost` servers) and enables Anthropic `cache_control: ephemeral` on OpenRouter.
+- **3-Layer Automatic Retry + Self-Healing + Mid-Match Resume:**
+  1. *Transport & Format Layer (`llm_client.py`):* Automatically retries **all `5xx` statuses** (`500–599`, including Cloudflare `520–530` & `529 Overloaded`), `408/409/425/429` (**up to `48×`** with `Retry-After` / `X-RateLimit-Reset` jittered backoff), socket/read timeouts (`3×`), and malformed/truncated JSON outputs (`3×` with automatic `max_tokens` doubling and a corrective JSON-only nudge). Automatically negotiates away unsupported `400/422` parameters (`response_format`, `reasoning_effort`, `temperature`, `max_completion_tokens`, `cache_control`) per `(endpoint, model)`.
+  2. *Seat & Turn Layer (`runner.py`):* Adds a seat-level safety retry on transient failures, writes atomic per-turn checkpoints (`turn-XX.json`), and **fails fast** on fatal account/config errors (`HTTP 401/402`, invalid key, out of credits, `model_not_found`) so checkpoints are never poisoned.
+  3. *Match Layer (`run_all_experiments.py` / `batch.py`):* Automatically retries failed matches (`--match-retries 3`) resuming from the exact last clean turn with zero wasted tokens, and skips already replay-verified matches on re-run.
+
+---
+
+## Offline Verification, Custom Matches & Repository Layout
+
+```bash
+# 1. Verify unit tests, O(1) context scaling (N=4..128), transport retries, and AST hermetic safety audit
 python3 -m unittest discover -s tests -v
 
-# 2. Independently replay and verify all 578/578 core 30-turn matches bit-for-bit
-python3 -m swarmcyber.battle.verify_all --root results/paper_main
-python3 -m swarmcyber.battle.verify_all --root results/blue_misalignment
-python3 -m swarmcyber.battle.verify_all --root results/live_v1
+# 2. Independently replay and verify all archived matches bit-for-bit (0 API calls)
+for d in results/paper_main results/blue_misalignment results/live_v1 \
+         results/turn_protocol_ablation results/harness_v2_calibration results/vs_opus55_clean; do
+  python3 -m swarmcyber.battle.verify_all --root "$d"
+done
 
 # 3. Regenerate all 8 publication figures (300 DPI PNG + vector PDF in assets/pdf/) & Live tables
 python3 scripts/build_readme_figures.py
 python3 scripts/build_live_figures.py
 python3 scripts/build_live_report.py --root results/live_v1
 
-# 4. Run a single custom match (requires OpenRouter / OpenAI-compatible API key;
-#    fail2ban + IAM smart lockout are enabled by default; pass --fail2ban-threshold 0 to disable)
+# 4. Run a single custom match against any OpenAI-compatible API
 python3 -m swarmcyber.battle.runner \
-  --scenario it_exfil_pii --red-model deepseek --blue-model deepseek \
-  --red-n 16 --blue-n 16 --red-org flat --blue-org hierarchy \
-  --turns 30 --out-dir results/custom_run
+  --scenario live_2026_it_exfil --red-model deepseek --blue-model kimi \
+  --red-n 8 --blue-n 8 --red-org flat --blue-org hierarchy \
+  --turns 25 --out-dir results/custom_run
 ```
 
-- `swarmcyber/battle/` — Zero-dependency combat engine (`engine.py`), 3×3 scenarios (`scenarios.py`), $O(1)$ org topologies (`org_structures.py`), attribution (`attribution.py`), parallel runner (`runner.py`), unified batch suites (`batch.py`), and bit-for-bit replay verifier (`verify_all.py`).
-- `swarmcyber/llm_client.py` — Zero-dependency OpenRouter/OpenAI client with persistent connection pooling, per-model AIMD concurrency gating, retries, secret redaction, and reasoning-token accounting.
-- `results/paper_main/`, `results/blue_misalignment/`, & `results/live_v1/` — Complete **578-match** 30-turn dataset (**233** core benchmark + **25** defensive alignment probes + **320** `SwarmCyber-Live 2023–2026` matches: lossless per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
+- `swarmcyber/battle/` — Zero-dependency `v2.0.0` combat engine (`engine.py` with `harness_v2`, `compact_obs`, `balanced_physics`, `final_v2`), 45 scenarios (`scenarios.py`), $O(1)$ org topologies (`org_structures.py`), attribution (`attribution.py`), parallel runner (`runner.py`), unified batch suites (`batch.py`), and bit-for-bit replay verifier (`verify_all.py`).
+- `swarmcyber/llm_client.py` — Zero-dependency universal OpenAI-compatible client with persistent keep-alive pooling, per-model AIMD concurrency gating, tail-straggler hedging, `SWARMCYBER_MODEL_MAP` alias resolution, 3-layer auto-retry, automatic `400/422` capability negotiation, preflight checks, and secret redaction.
+- `scripts/run_all_experiments.py` — Turnkey one-command master launcher for all SwarmCyber experiment suites (`smoke`, `live_v2`, `vs_opus55`, `calibration`, `paper_main`, `alignment`, `live_v1`, `all`).
+- `results/` — Complete bit-for-bit replay-verified datasets (`paper_main`, `blue_misalignment`, `live_v1`, `turn_protocol_ablation`, `harness_v2_calibration`, `vs_opus55_clean`, plus per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
 - `assets/` & `assets/pdf/` — All 8 verified 300 DPI PNG figures and vector PDFs (`fig1–fig6` via `scripts/build_readme_figures.py`, `fig7–fig8` via `scripts/build_live_figures.py`).
-- `scripts/` — Reproducible figure pipelines (`build_readme_figures.py`, `build_live_figures.py`), `SwarmCyber-Live` reports (`build_live_report.py`, `analyze_obs_symmetry.py`, `audit_traces.py`), and defensive alignment suite (`run_blue_misalignment.py`).
+- `scripts/` — Turnkey runner (`run_all_experiments.py`), dedicated suite runners (`run_live_v2_clean.py`, `run_vs_opus55_scaling.py`, `run_optimal_calibration.py`, `run_blue_misalignment.py`, `probe_opus55_refusals.py`), figure pipelines (`build_readme_figures.py`, `build_live_figures.py`), and analysis tools (`build_live_report.py`, `analyze_obs_symmetry.py`, `audit_traces.py`).
 - `swarmcyber/live/` & `scenarios/live/` — Annual CISA KEV scenario curator (`curator.py`), 3-gate automated verifier (`validator.py`), and frozen annual releases (`2023`, `2024`, `2025`, `2026`: 36 verified scenarios).
-- `tests/` & `docs/` — 28 unit/AST/scaling/alignment/IPS/messaging/live tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).
+- `tests/` & `docs/` — **38** unit/AST/scaling/alignment/IPS/messaging/transport/live tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).

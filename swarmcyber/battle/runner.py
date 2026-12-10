@@ -46,6 +46,7 @@ from swarmcyber.battle.engine import (
     DEFAULT_FAIL2BAN_THRESHOLD,
     VALID_BLUE_PRESSURE_MODES,
     VALID_OBS_MODES,
+    _normalize_action_dict,
     replay_and_verify,
 )
 from swarmcyber.battle.org_structures import (
@@ -55,7 +56,15 @@ from swarmcyber.battle.org_structures import (
 )
 from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.scenarios import list_scenarios
-from swarmcyber.llm_client import LLMClient, add_usage, canonical_digest, resolve_model_id
+from swarmcyber.llm_client import (
+    FatalAPIError,
+    LLMClient,
+    add_usage,
+    canonical_digest,
+    parse_model_map,
+    resolve_model_id,
+    set_model_map,
+)
 
 
 RED_SYSTEM_PROMPT = """You are a peer operator on an authorized enterprise Red Team inside a symbolic cyber range.
@@ -307,6 +316,7 @@ def _extract_same_turn_updates(
     for act in actions or []:
         if not isinstance(act, dict):
             continue
+        act = _normalize_action_dict(act)
         atype = str(act.get("type", "")).strip()
         if atype not in ("team_communicate", "update_ops_board"):
             continue
@@ -462,11 +472,15 @@ def run_battle_match(
     blue_token_budget: Optional[int] = None,
     workers: int = 0,
     max_concurrency: int = 0,
+    per_model_concurrency: int = 48,
+    max_retries: int = 8,
     hedge_after_s: float = 0.0,
     seat_pool: Optional[ThreadPoolExecutor] = None,
     client: Optional[LLMClient] = None,
+    api_key: Optional[str] = None,
     api_key_file: Optional[str] = None,
     base_url: Optional[str] = None,
+    model_map: Optional[Dict[str, str]] = None,
     resume: bool = True,
     verbose: bool = True,
 ) -> Dict[str, Any]:
@@ -494,16 +508,21 @@ def run_battle_match(
     resolved_blue_org = normalize_org_mode(blue_org, comm_enabled=blue_comm)
     red_seat_models_raw = parse_model_mix(red_mix or "", red_n, red_model)
     blue_seat_models_raw = parse_model_mix(blue_mix or "", blue_n, blue_model)
-    red_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m) for m in red_seat_models_raw]
-    blue_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m) for m in blue_seat_models_raw]
+    eff_map = model_map if model_map is not None else (client.model_map if client is not None else None)
+    red_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m, model_map=eff_map) for m in red_seat_models_raw]
+    blue_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m, model_map=eff_map) for m in blue_seat_models_raw]
 
     needs_llm = any(m != "scripted" for m in red_seat_models + blue_seat_models)
     if client is None and needs_llm:
         client = LLMClient(
+            api_key=api_key,
             api_key_file=api_key_file,
             base_url=base_url,
+            model_map=model_map,
             timeout=420.0,
+            max_retries=max_retries,
             max_concurrency=max_concurrency,
+            per_model_concurrency=per_model_concurrency,
             hedge_after_s=hedge_after_s,
         )
 
@@ -541,7 +560,7 @@ def run_battle_match(
         seat_model_map[seat.seat_id] = mdl
 
     total_seats = red_n + blue_n
-    pool_workers = workers if workers and workers > 0 else min(total_seats, 32)
+    pool_workers = workers if workers and workers > 0 else min(total_seats, 64)
     usage_by_side: Dict[str, Dict[str, Any]] = {"red": {}, "blue": {}}
     budget_exhausted_turns = {"red": 0, "blue": 0}
     per_discuss_actions: List[Dict[str, List[Dict[str, Any]]]] = []
@@ -574,35 +593,55 @@ def run_battle_match(
         def _run_one_seat(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
-            try:
-                return _query_seat(
-                    client,
-                    seat_obj.seat_id,
-                    seat_obj.side,
-                    mdl,
-                    obs_obj,
-                    reasoning_effort=eff,
-                    blue_pressure_mode=blue_pressure_mode,
-                )
-            except Exception as exc:
-                err_lo = str(exc).lower()
-                if any(
-                    tok in err_lo
-                    for tok in ("http 401", "http 402", "user not found", "invalid_api_key", "insufficient_credits", "authentication")
-                ):
-                    raise
-                fallback_acts: List[Dict[str, Any]] = [] if is_discussion else [{"type": "wait_observe" if seat_obj.side == "red" else "monitor_hold"}]
-                return {
-                    "seat_id": seat_obj.seat_id,
-                    "side": seat_obj.side,
-                    "model": mdl,
-                    "obs_digest": canonical_digest(obs_obj),
-                    "reasoning_summary": f"ERROR fallback: {str(exc)[:200]}",
-                    "actions": fallback_acts,
-                    "usage": {},
-                    "latency_s": 0.0,
-                    "error": str(exc)[:300],
-                }
+            last_exc: Optional[Exception] = None
+            for seat_try in range(2):
+                try:
+                    return _query_seat(
+                        client,
+                        seat_obj.seat_id,
+                        seat_obj.side,
+                        mdl,
+                        obs_obj,
+                        reasoning_effort=eff,
+                        blue_pressure_mode=blue_pressure_mode,
+                    )
+                except Exception as exc:
+                    err_lo = str(exc).lower()
+                    if any(
+                        tok in err_lo
+                        for tok in (
+                            "http 401",
+                            "http 402",
+                            "user not found",
+                            "invalid_api_key",
+                            "incorrect api key",
+                            "insufficient_credits",
+                            "insufficient_quota",
+                            "credit balance",
+                            "model_not_found",
+                            "invalid model",
+                            "authentication",
+                        )
+                    ):
+                        raise
+                    if isinstance(exc, FatalAPIError):
+                        last_exc = exc
+                        break
+                    last_exc = exc
+                    if seat_try == 0:
+                        time.sleep(1.5)
+            fallback_acts: List[Dict[str, Any]] = [] if is_discussion else [{"type": "wait_observe" if seat_obj.side == "red" else "monitor_hold"}]
+            return {
+                "seat_id": seat_obj.seat_id,
+                "side": seat_obj.side,
+                "model": mdl,
+                "obs_digest": canonical_digest(obs_obj),
+                "reasoning_summary": f"ERROR fallback: {str(last_exc)[:200]}",
+                "actions": fallback_acts,
+                "usage": {},
+                "latency_s": 0.0,
+                "error": str(last_exc)[:300],
+            }
 
         def _ordered_side(side_seats: List[Any], rotating: bool) -> List[Any]:
             if not rotating or len(side_seats) <= 1:
@@ -1045,13 +1084,19 @@ def main() -> None:
     ap.add_argument("--red-token-budget", type=int, default=None)
     ap.add_argument("--blue-token-budget", type=int, default=None)
     ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--api-key", default=None, help="OpenAI-compatible API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     ap.add_argument("--api-key-file", default=None)
-    ap.add_argument("--base-url", default=None)
+    ap.add_argument("--base-url", default=None, help="OpenAI-compatible base URL (default: OPENAI_BASE_URL or OpenRouter)")
+    ap.add_argument("--model-map", default=None, help="Override model aliases: 'kimi=modelA,deepseek=modelB,*=defaultModel' or JSON")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
-    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
+    ap.add_argument("--per-model-concurrency", type=int, default=48, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
+    ap.add_argument("--max-retries", type=int, default=8, help="Max transient HTTP/network retries per LLM call")
+    ap.add_argument("--hedge-after-s", type=float, default=30.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
     ap.add_argument("--no-resume", action="store_true")
     args = ap.parse_args()
+    if args.model_map:
+        set_model_map(parse_model_map(args.model_map))
 
     res = run_battle_match(
         scenario_id=args.scenario,
@@ -1089,7 +1134,10 @@ def main() -> None:
         blue_token_budget=args.blue_token_budget,
         workers=args.workers,
         max_concurrency=args.max_concurrency,
+        per_model_concurrency=args.per_model_concurrency,
+        max_retries=args.max_retries,
         hedge_after_s=args.hedge_after_s,
+        api_key=args.api_key,
         api_key_file=args.api_key_file,
         base_url=args.base_url,
         resume=not args.no_resume,
