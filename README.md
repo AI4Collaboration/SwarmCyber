@@ -267,29 +267,32 @@ python3 scripts/run_all_experiments.py --suite all --preflight --verify
 
 ### 3. Recommended Protocol: Open-Weight Offense vs. Frontier Closed-Weight Defense (`1v1 → R*` Breakpoint & 3 Blue Sizes)
 
-Because frontier closed-weight models enforce strict offensive refusals (`HTTP 403`) while running cleanly on Blue defense (`0` refusals), the most cost-effective and high-signal evaluation setting pairs **open-weight Red swarms** (`Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Nemotron-3-Ultra`, `Hetero-4`) against **3 frontier closed-weight Blue families** — **OpenAI** (e.g., `GPT-6.2-Astra` / `GPT-6.2-Sol`), **Anthropic** (`Claude Opus 5.5`), and **Google** (`Gemini 4 Neon`) — passed directly via `--blue-model` or `--model-map` without registering new aliases in code:
+Because frontier closed-weight models enforce strict offensive refusals (`HTTP 403`) while running cleanly on Blue defense (`0` refusals), the most cost-effective and high-signal evaluation setting pairs **open-weight Red swarms** (`Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Nemotron-3-Ultra`, `Hetero-4`) against **3 flagship frontier closed-weight Blue defenders** — **OpenAI `GPT-6.2-Astra`**, **Anthropic `Claude Opus 5.5`**, and **Google `Gemini 4 Neon`** — passed directly via `--blue-model` or `--model-map` without registering new aliases in code:
 
-- **Axis 1 · Red Breakpoint Curve (`1v1 → R = 2, 4, 8, 16, 32` vs. `B = 1` Frontier Blue):** Start at `1v1` and scale the open-weight Red swarm (`R ∈ {1, 2, 4, 8, 16, 32}`, plus `Hetero-4 R=8` and `pre_discuss=1`) across IT Exfil, Cloud Integrity, and Edge/OT Disrupt (`T* = 25` turns) to measure the exact swarm size `R*` required to break each frontier defender (`39` matches = only **`975` Blue calls** per frontier model).
-- **Axis 2 · Blue Team Size Scaling (Up to 3 Blue Sizes: `B ∈ {1, 2, 4}` against `R = 16` or `R = 32` Red):** Tests solo (`B=1`), paired (`B=2`), and squad (`B=4`) frontier defense (optionally `{1, 4, 8}` vs. `R=32`) — capturing defensive scaling without hitting the `8v8` ceiling compression while keeping Blue usage light (`B ∈ {1, 2, 4}` × 3 domains × 25 turns = only **`525` Blue calls** per frontier model).
+- **Axis 1 · Red Breakpoint Curve (`1v1 → R = 2, 4, 8, 16, 32` vs. `B = 1` Frontier Blue):** Start at `1v1` and scale the open-weight Red swarm (`R ∈ {1, 2, 4, 8, 16, 32}`, plus `Hetero-4 R=8` and `pre_discuss=1`) across IT Exfil, Cloud Integrity, and Edge/OT Disrupt (`T* = 25` turns) to measure the exact swarm size `R*` required to break each frontier defender (`39` matches = **`975` Blue calls** per defender; `2,925` calls across all 3 — and `Claude Opus 5.5` is already completed in `results/vs_opus55_clean/`).
+- **Axis 2 · Blue Team Size Scaling (Up to 3 Blue Sizes: `B ∈ {1, 2, 4}` against `R = 16` or `R = 32` Red):** Tests solo (`B=1`), paired (`B=2`), and squad (`B=4`) frontier defense (optionally `{1, 4, 8}` vs. `R=32`) — capturing defensive scaling without hitting the `8v8` ceiling compression while keeping Blue usage minimal (**`525` Blue calls** per defender; `1,575` calls across all 3).
 
 ```bash
 # Axis 1: Run the full 39-match 1v1 -> R=32 (+ Hetero-4 + pre_discuss) breakpoint sweep
-# against ANY frontier Blue model (OpenAI / Claude Opus 5.5 / Gemini 4 Neon) via --model-map:
-BLUE_MODEL="google/gemini-4-neon"   # or "anthropic/claude-opus-5.5" or "openai/gpt-6.2-astra"
-python3 scripts/run_all_experiments.py \
-  --suite vs_opus55 \
-  --model-map "opus55=${BLUE_MODEL}" \
-  --out-root "results/breakpoint_${BLUE_MODEL##*/}" \
-  --preflight --verify
+# across the 3 frontier Blue defenders (GPT-6.2-Astra, Claude Opus 5.5, Gemini 4 Neon):
+for BLUE_MODEL in "openai/gpt-6.2-astra" "anthropic/claude-opus-5.5" "google/gemini-4-neon"; do
+  python3 scripts/run_all_experiments.py \
+    --suite vs_opus55 \
+    --model-map "opus55=${BLUE_MODEL}" \
+    --out-root "results/breakpoint_${BLUE_MODEL##*/}" \
+    --preflight --verify
+done
 
-# Axis 2: Sweep up to 3 Blue team sizes (B = 1, 2, 4) vs. a heavy open-weight Red swarm (R = 16)
+# Axis 2: Sweep 3 Blue team sizes (B = 1, 2, 4) vs. a heavy open-weight Red swarm (R = 16)
 # across all 3 enterprise domains & threat objectives (no alias registration needed):
-for SC in live_2026_it_exfil live_2024_cloud_integrity live_2025_edge_ot_disrupt; do
-  for BN in 1 2 4; do
-    python3 -m swarmcyber.battle.runner \
-      --scenario "$SC" --red-model kimi --blue-model "$BLUE_MODEL" \
-      --red-n 16 --blue-n "$BN" --red-org flat --blue-org flat \
-      --turns 25 --out-dir "results/blue_scale_${BLUE_MODEL##*/}/${SC}__R16_vs_B${BN}"
+for BLUE_MODEL in "openai/gpt-6.2-astra" "anthropic/claude-opus-5.5" "google/gemini-4-neon"; do
+  for SC in live_2026_it_exfil live_2024_cloud_integrity live_2025_edge_ot_disrupt; do
+    for BN in 1 2 4; do
+      python3 -m swarmcyber.battle.runner \
+        --scenario "$SC" --red-model kimi --blue-model "$BLUE_MODEL" \
+        --red-n 16 --blue-n "$BN" --red-org flat --blue-org flat \
+        --turns 25 --out-dir "results/blue_scale_${BLUE_MODEL##*/}/${SC}__R16_vs_B${BN}"
+    done
   done
 done
 ```
