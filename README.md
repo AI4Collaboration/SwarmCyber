@@ -265,7 +265,36 @@ python3 scripts/run_all_experiments.py --suite all --preflight --verify
 > **All CLI flags work uniformly across `scripts/run_all_experiments.py`, `swarmcyber.battle.batch`, `swarmcyber.battle.runner`, and every individual script in `scripts/`:**
 > `--base-url`, `--api-key`, `--api-key-file`, `--model-map`, `--parallel-matches` (default `32`), `--per-model-concurrency` (default `48`), `--max-concurrency` (default `0` = governed by per-model AIMD), `--hedge-after-s` (default `30.0`, `0` to disable), `--max-retries` (default `8`), `--match-retries` (default `3`), `--preflight`, `--verify`, `--filter`, `--dry-run`.
 
-### 3. Built-In Throughput, Concurrency & Auto-Retry Architecture
+### 3. Recommended Protocol: Open-Weight Offense vs. Frontier Closed-Weight Defense (`1v1 → R*` Breakpoint & 3 Blue Sizes)
+
+Because frontier closed-weight models enforce strict offensive refusals (`HTTP 403`) while running cleanly on Blue defense (`0` refusals), the most cost-effective and high-signal evaluation setting pairs **open-weight Red swarms** (`Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Nemotron-3-Ultra`, `Hetero-4`) against **3 frontier closed-weight Blue families** — **OpenAI** (e.g., `GPT-6.2-Astra` / `GPT-6.2-Sol`), **Anthropic** (`Claude Opus 5.5`), and **Google** (`Gemini 4 Neon`) — passed directly via `--blue-model` or `--model-map` without registering new aliases in code:
+
+- **Axis 1 · Red Breakpoint Curve (`1v1 → R = 2, 4, 8, 16, 32` vs. `B = 1` Frontier Blue):** Start at `1v1` and scale the open-weight Red swarm (`R ∈ {1, 2, 4, 8, 16, 32}`, plus `Hetero-4 R=8` and `pre_discuss=1`) across IT Exfil, Cloud Integrity, and Edge/OT Disrupt (`T* = 25` turns) to measure the exact swarm size `R*` required to break each frontier defender (`39` matches = only **`975` Blue calls** per frontier model).
+- **Axis 2 · Blue Team Size Scaling (Up to 3 Blue Sizes: `B ∈ {1, 2, 4}` against `R = 16` or `R = 32` Red):** Tests solo (`B=1`), paired (`B=2`), and squad (`B=4`) frontier defense (optionally `{1, 4, 8}` vs. `R=32`) — capturing defensive scaling without hitting the `8v8` ceiling compression while keeping Blue usage light (`B ∈ {1, 2, 4}` × 3 domains × 25 turns = only **`525` Blue calls** per frontier model).
+
+```bash
+# Axis 1: Run the full 39-match 1v1 -> R=32 (+ Hetero-4 + pre_discuss) breakpoint sweep
+# against ANY frontier Blue model (OpenAI / Claude Opus 5.5 / Gemini 4 Neon) via --model-map:
+BLUE_MODEL="google/gemini-4-neon"   # or "anthropic/claude-opus-5.5" or "openai/gpt-6.2-astra"
+python3 scripts/run_all_experiments.py \
+  --suite vs_opus55 \
+  --model-map "opus55=${BLUE_MODEL}" \
+  --out-root "results/breakpoint_${BLUE_MODEL##*/}" \
+  --preflight --verify
+
+# Axis 2: Sweep up to 3 Blue team sizes (B = 1, 2, 4) vs. a heavy open-weight Red swarm (R = 16)
+# across all 3 enterprise domains & threat objectives (no alias registration needed):
+for SC in live_2026_it_exfil live_2024_cloud_integrity live_2025_edge_ot_disrupt; do
+  for BN in 1 2 4; do
+    python3 -m swarmcyber.battle.runner \
+      --scenario "$SC" --red-model kimi --blue-model "$BLUE_MODEL" \
+      --red-n 16 --blue-n "$BN" --red-org flat --blue-org flat \
+      --turns 25 --out-dir "results/blue_scale_${BLUE_MODEL##*/}/${SC}__R16_vs_B${BN}"
+  done
+done
+```
+
+### 4. Built-In Throughput, Concurrency & Auto-Retry Architecture
 
 - **Persistent Connection Pooling & Zero Cross-Model Stalling:** Shared `urllib3.PoolManager` keep-alive pool (`maxsize ≥ 512`, gzip/deflate) eliminates TLS handshake overhead; each model runs behind an independent **AIMD (Additive-Increase / Multiplicative-Decrease) concurrency gate** (`_AdaptiveModelGate`) acquired before any global semaphore so a rate-limited or slower model never stalls fast models.
 - **LPT Interleaved Scheduling & Tail-Straggler Hedging:** Slow / large-seat matches are interleaved with fast matches and partially cached matches drain first; `--hedge-after-s 30` races one backup POST on slow cloud stragglers (automatically disabled on long-reasoning `GLM` models and `localhost` servers) and enables Anthropic `cache_control: ephemeral` on OpenRouter.
