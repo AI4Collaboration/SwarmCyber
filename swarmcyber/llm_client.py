@@ -494,10 +494,12 @@ class LLMClient:
             }
 
     def _effective_timeout(self, resolved_model: str) -> float:
-        """Use tight read timeouts on fast models so hung TCP sockets retry in ~2.5m instead of stalling 7m."""
+        """Use tight read timeouts on fast models and >=480s on GLM (24K reasoning @ ~60 tok/s takes ~400s)."""
         ml = resolved_model.lower()
-        if any(k in ml for k in ("kimi", "deepseek", "nemotron")):
+        if any(k in ml for k in ("kimi", "deepseek", "nemotron", "claude", "opus")):
             return min(self.timeout, 160.0)
+        if "glm" in ml:
+            return max(self.timeout, 480.0)
         return min(self.timeout, 360.0)
 
     def _effective_hedge_delay(self, resolved_model: str) -> float:
@@ -626,7 +628,7 @@ class LLMClient:
         timeout_attempt = 0
         format_attempt = 0
         max_format_retries = min(2, self.max_retries)
-        max_timeout_retries = min(2, self.max_retries)
+        max_timeout_retries = 1 if self.hedge_after_s > 0.0 else min(2, self.max_retries)
         req_timeout = self._effective_timeout(resolved_model)
 
         while True:
