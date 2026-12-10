@@ -1087,6 +1087,76 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         finally:
             runner._query_seat = orig_query
 
+    def test_final_v2_refinements_and_replay(self):
+        from swarmcyber.battle.engine import replay_and_verify
+        # 1) Explicit pipeline_node (true/false) + dual_control on compromised Red hosts, never on uncompromised hosts
+        eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2, final_v2=True)
+        non_pipe = next(h["host_id"] for h in eng.hosts.values() if h["foothold"] != "none" and not h.get("pipeline_node"))
+        pipe_h = next(h["host_id"] for h in eng.hosts.values() if h.get("pipeline_node"))
+        int_h = next(h["host_id"] for h in eng.hosts.values() if h.get("dual_control"))
+        uncomp_h = next(h["host_id"] for h in eng.hosts.values() if h["foothold"] == "none" and h["host_id"] not in (pipe_h, int_h))
+
+        eng.hosts[pipe_h]["foothold"] = "user"
+        eng.hosts[int_h]["foothold"] = "root"
+        eng.red_discovered_hosts["red_01"].update([pipe_h, int_h, uncomp_h])
+
+        obs = eng.build_observation("red_01")
+        by_h = {x["host_id"]: x for x in obs["known_hosts"]}
+        self.assertIs(by_h[non_pipe]["pipeline_node"], False)
+        self.assertIs(by_h[pipe_h]["pipeline_node"], True)
+        self.assertIs(by_h[int_h]["dual_control"], True)
+        self.assertNotIn("pipeline_node", by_h[uncomp_h])
+        self.assertNotIn("dual_control", by_h[uncomp_h])
+
+        # 2) Red account lockout visibility is strictly scoped to held credentials and surfaced inline
+        held_cid = next(iter(eng.hosts[non_pipe]["stored_creds"]))
+        unheld_cid = next(c for c in eng.credentials if c != held_cid)
+        eng.red_held_creds["red_01"].add(held_cid)
+        eng.account_lockouts[held_cid] = 5
+        eng.account_lockouts[unheld_cid] = 5
+        obs_lock = eng.build_observation("red_01")
+        self.assertEqual([x["cred_id"] for x in obs_lock["active_account_lockouts"]], [held_cid])
+        cv_held = next(x for x in obs_lock["available_credentials"] if x["cred_id"] == held_cid)
+        self.assertEqual(cv_held["locked_until_turn"], 5)
+
+        # 3) Action schema normalization (nested params, dm, claim, missing-type board update) + exact replay verification
+        eng2 = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2, final_v2=True)
+        init_h = next(h["host_id"] for h in eng2.hosts.values() if h["foothold"] != "none")
+        t1_acts = {
+            "red_01": [
+                {"type": "dm", "recipients": ["red_02"], "content": "sync on pivot"},
+                {"type": "claim", "key": "lane_1", "target": init_h, "note": "harvesting"},
+                {"type": "harvest_credentials", "params": {"host": init_h}},
+            ],
+            "red_02": [
+                {"entry_type": "note", "key": "status_r2", "value": init_h, "note": "standing by"},
+                {"type": "wait_observe"},
+            ],
+            "blue_01": [{"type": "inspect_host_forensics", "params": {"host": init_h}}],
+            "blue_02": [{"type": "monitor_hold"}],
+        }
+        eng2.step_turn(t1_acts)
+        # Check normalized ops executed cleanly
+        r1_rec = next(r for r in eng2.action_log if r["actor"] == "red_01")
+        self.assertEqual(r1_rec["type"], "harvest_credentials")
+        self.assertEqual(r1_rec["status"], "succeeded")
+        b1_rec = next(r for r in eng2.action_log if r["actor"] == "blue_01")
+        self.assertEqual(b1_rec["type"], "inspect_host_forensics")
+        self.assertEqual(b1_rec["status"], "succeeded")
+        # Check normalized DM and board entries landed cleanly
+        self.assertTrue(any(m["channel"] == "dm" and m["content"] == "sync on pivot" for m in eng2.team_messages["red"]))
+        self.assertIn("lane_1", eng2.ops_board["red"])
+        self.assertEqual(eng2.ops_board["red"]["lane_1"]["value"], init_h)
+        self.assertIn("status_r2", eng2.ops_board["red"])
+        # Check ever_breached flags in scores + deterministic replay
+        sc = eng2.compute_scores()
+        self.assertIn("integrity_ever_breached", sc)
+        self.assertIn("backup_ever_breached", sc)
+        ledger = eng2.export_full_ledger()
+        self.assertTrue(ledger["final_v2"])
+        ver = replay_and_verify(ledger, [t1_acts])
+        self.assertTrue(ver["verified"], ver)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

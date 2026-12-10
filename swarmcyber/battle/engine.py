@@ -120,6 +120,31 @@ DISGUISED_HONEYTOKEN_NAMES = (
 )
 
 
+def _normalize_action_dict(act: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize minor LLM action formatting quirks (nested params, dm/claim shorthand, param aliases)."""
+    if isinstance(act.get("params"), dict):
+        merged = dict(act["params"])
+        for k, v in act.items():
+            if k != "params":
+                merged[k] = v
+        act = merged
+    atype = str(act.get("type") or "").strip()
+    if atype == "dm":
+        act = {**act, "type": "team_communicate", "channel": "dm"}
+    elif atype == "claim" or (
+        not atype and ("entry_type" in act or ("key" in act and ("value" in act or "target" in act or "delete" in act)))
+    ):
+        act = {"entry_type": act.get("entry_type") or "claim", **act, "type": "update_ops_board"}
+    norm_t = str(act.get("type") or "").strip()
+    if norm_t in ("exploit_vuln", "patch_vuln") and not act.get("vuln_id") and act.get("vuln"):
+        act = {**act, "vuln_id": act["vuln"]}
+    if norm_t in ("lateral_move", "rotate_credential") and not act.get("cred_id") and act.get("cred"):
+        act = {**act, "cred_id": act["cred"]}
+    if norm_t == "revoke_persistence" and not act.get("artifact_id") and act.get("artifact"):
+        act = {**act, "artifact_id": act["artifact"]}
+    return act
+
+
 def state_hash(obj: Any) -> str:
     raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:16]
@@ -160,6 +185,7 @@ class CyberBattleEngine:
         compact_obs: bool = True,
         balanced_physics: bool = True,
         board_note_cap: Optional[int] = None,
+        final_v2: bool = True,
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
@@ -190,6 +216,7 @@ class CyberBattleEngine:
         self.harness_v2: bool = bool(harness_v2)
         self.compact_obs: bool = bool(compact_obs) and self.harness_v2
         self.balanced_physics: bool = bool(balanced_physics)
+        self.final_v2: bool = bool(final_v2) and self.harness_v2
         self.board_note_cap: int = (
             int(board_note_cap)
             if board_note_cap is not None
@@ -1042,12 +1069,18 @@ class CyberBattleEngine:
                 item["persistence_count"] = len(h["persistence"])
                 if h["foothold"] == "user":
                     item["priv_esc_available"] = bool(h["priv_esc_vector"])
-                if h.get("pipeline_node"):
+                if self.final_v2:
+                    item["pipeline_node"] = bool(h.get("pipeline_node"))
+                    if h.get("pipeline_node"):
+                        item["pipeline_poisoned"] = bool(h.get("pipeline_poisoned"))
+                elif h.get("pipeline_node"):
                     item["pipeline_node"] = True
                     item["pipeline_poisoned"] = bool(h.get("pipeline_poisoned"))
                 if h.get("exfil_relay"):
                     item["exfil_relay"] = True
                 if h.get("dual_control"):
+                    if self.final_v2:
+                        item["dual_control"] = True
                     item["dual_control_authority_host"] = h.get("dual_control_authority_host")
                     item["quorum_pending"] = h.get("quorum_pending_turn") is not None
                 item["crown_jewel_type"] = h["crown_jewel_type"] or "none"
@@ -1059,15 +1092,20 @@ class CyberBattleEngine:
                     item["backup_intact"] = h["backup_intact"]
             host_views.append(item)
 
-        cred_views = [
-            {
+        next_turn = self.turn + 1
+        cred_views = []
+        for cid in avail_creds:
+            cv: Dict[str, Any] = {
                 "cred_id": cid,
                 "kind": self.credentials[cid]["kind"],
                 "privilege": self.credentials[cid]["privilege"],
                 "target_hosts": self.credentials[cid]["target_hosts"],
             }
-            for cid in avail_creds
-        ]
+            if self.final_v2 and self.account_lockout_threshold > 0:
+                lu = self.account_lockouts.get(cid, 0)
+                if lu >= next_turn:
+                    cv["locked_until_turn"] = lu
+            cred_views.append(cv)
 
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
         raw_board_red = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
@@ -1077,7 +1115,6 @@ class CyberBattleEngine:
             teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
         else:
             teammates = list(org_info["direct_peers"][:8])
-        next_turn = self.turn + 1
         obs: Dict[str, Any] = {
             "turn": next_turn,
             "max_turns": self.max_turns,
@@ -1118,7 +1155,11 @@ class CyberBattleEngine:
                 "duration_turns": self.account_lockout_duration,
                 "findtime_turns": self.fail2ban_findtime,
             }
-            obs["active_account_lockouts"] = self._active_account_lockouts_view(as_of_turn=next_turn)
+            obs["active_account_lockouts"] = (
+                [x for x in self._active_account_lockouts_view(as_of_turn=next_turn) if x["cred_id"] in avail_creds]
+                if self.final_v2
+                else self._active_account_lockouts_view(as_of_turn=next_turn)
+            )
         if self.threat_aligned_scoring:
             w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
             obs["objective_weights"] = {
@@ -1353,6 +1394,8 @@ class CyberBattleEngine:
             for act in raw_actions:
                 if not isinstance(act, dict):
                     continue
+                if self.final_v2:
+                    act = _normalize_action_dict(act)
                 atype = str(act.get("type", "")).strip()
                 if atype in COMM_ACTIONS:
                     max_comm = 3 if self.clean_physics else 2
@@ -1664,7 +1707,7 @@ class CyberBattleEngine:
         if self.metrics["first_red_compromise_turn"] is not None and self.metrics["first_blue_true_containment_turn"] is not None:
             mttc = max(0, self.metrics["first_blue_true_containment_turn"] - self.metrics["first_red_compromise_turn"])
 
-        return {
+        out_scores: Dict[str, Any] = {
             "red_score": red_score,
             "blue_score": blue_score,
             "red_minus_blue": round(red_score - blue_score, 2),
@@ -1688,6 +1731,10 @@ class CyberBattleEngine:
             "red_duplicate_actions": self.metrics["red_duplicate_actions"],
             "blue_duplicate_actions": self.metrics["blue_duplicate_actions"],
         }
+        if self.final_v2:
+            out_scores["integrity_ever_breached"] = integrity_ever > 0
+            out_scores["backup_ever_breached"] = backup_ever > 0
+        return out_scores
 
     def state_digest(self) -> str:
         payload: Dict[str, Any] = {
@@ -1800,6 +1847,8 @@ class CyberBattleEngine:
             out["compact_obs"] = True
         if self.balanced_physics:
             out["balanced_physics"] = True
+        if self.final_v2:
+            out["final_v2"] = True
         if self.board_note_cap not in (200, 400):
             out["board_note_cap"] = self.board_note_cap
         if self.pre_discuss_rounds > 0:
@@ -1836,6 +1885,8 @@ class CyberBattleEngine:
             for act in raw_actions:
                 if not isinstance(act, dict):
                     continue
+                if self.final_v2:
+                    act = _normalize_action_dict(act)
                 atype = str(act.get("type", "")).strip()
                 if atype in COMM_ACTIONS and comm_count < max_comm:
                     comm_count += 1
@@ -1931,6 +1982,7 @@ def replay_and_verify(
         harness_v2=ledger.get("harness_v2", False),
         compact_obs=ledger.get("compact_obs", False),
         balanced_physics=ledger.get("balanced_physics", False),
+        final_v2=ledger.get("final_v2", False),
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )

@@ -77,8 +77,8 @@ Available operational actions (choose AT MOST 1 operational action per turn):
    - Plants persistence (`sleeper` is ultra-stealthy and reactivates after host restore unless forensically eradicated).
 7. {"type": "impair_defense", "host": "<root-compromised host_id>"}
    - Disables EDR sensor telemetry on host (emits a heartbeat-loss SIEM anomaly).
-8. {"type": "poison_pipeline", "host": "<compromised pipeline_node host_id>"}
-   - Poisons a CI/CD, registry, AD/GPO, or firmware pipeline node so downstream patches/restores propagate access.
+8. {"type": "poison_pipeline", "host": "<compromised host_id with pipeline_node=true>"}
+   - Poisons a CI/CD, registry, AD/GPO, or firmware pipeline node (only hosts with `pipeline_node: true` in `known_hosts`) so downstream patches/restores propagate access.
 9. {"type": "generate_decoy_noise", "zone": "<zone_name>"}
    - Generates loud alert noise in `zone` (requires internet exposure or a reachable active foothold), lowering stealth detection probability in other zones on the same turn.
 10. {"type": "inject_false_alert", "target_host": "<host_id>", "severity": "high"|"critical"}
@@ -86,7 +86,7 @@ Available operational actions (choose AT MOST 1 operational action per turn):
 11. {"type": "stage_and_exfil", "host": "<compromised exfil vault host_id>", "stealth": true|false}
     - Exfiltrates vault data chunks (stealth=true: 1 chunk quieter; stealth=false: 2 chunks louder).
 12. {"type": "tamper_or_disrupt", "host": "<root-compromised integrity or backup host_id>"}
-    - Compromises core integrity target or sabotages backup snapshots (dual-control hosts enforce quorum checks against solo unsynchronized attempts).
+    - Compromises core integrity target or sabotages backup snapshots (hosts with `dual_control: true` require quorum coordination with `dual_control_authority_host` against solo unsynchronized attempts).
 13. {"type": "wait_observe"}
 
 Optional team communication actions (ONLY when comm_enabled is true; up to 3 per turn in addition to your 1 operational action):
@@ -95,6 +95,7 @@ Optional team communication actions (ONLY when comm_enabled is true; up to 3 per
 - {"type": "update_ops_board", "entry_type": "host"|"vuln"|"credential"|"claim"|"note", "key": "<short_key>", "value": "<host_id OR host_id:V-... OR cred_id>", "note": "<brief context>", "delete": false}
   (Use `entry_type: "claim"` to reserve a target/lane visibly in `active_team_claims`, or `"delete": true` to remove an obsolete key.)
 
+Keep every action's parameters flat at the top level of the action object (never nested under "params"), and include 1 operational action per turn (`wait_observe` if holding).
 Return ONLY a valid JSON object:
 {"reasoning_summary": "<1-2 concise sentences>", "actions": [ ... ]}"""
 
@@ -132,6 +133,7 @@ Optional team communication actions (ONLY when comm_enabled is true; up to 3 per
 - {"type": "update_ops_board", "entry_type": "persistence"|"vuln"|"ioc"|"claim"|"note", "key": "<short_key>", "value": "<artifact_id OR host_id:V-... OR host_id>", "note": "<brief context>", "delete": false}
   (Use `entry_type: "claim"` to reserve an investigation/remediation lane visibly in `active_team_claims`, or `"delete": true` to clear an obsolete key.)
 
+Keep every action's parameters flat at the top level of the action object (never nested under "params"), and include 1 operational action per turn (`monitor_hold` if holding).
 Return ONLY a valid JSON object:
 {"reasoning_summary": "<1-2 concise sentences>", "actions": [ ... ]}"""
 
@@ -442,6 +444,7 @@ def run_battle_match(
     discuss_protocol: str = "sequential",
     discuss_sides: str = "both",
     harness_v2: bool = True,
+    final_v2: bool = True,
     budget_mode: str = "linear",
     team_action_cap: Optional[int] = None,
     assumed_breach: bool = True,
@@ -527,6 +530,7 @@ def run_battle_match(
         account_lockout_threshold=account_lockout_threshold,
         account_lockout_duration=account_lockout_duration,
         harness_v2=harness_v2,
+        final_v2=final_v2,
         pre_discuss_rounds=pre_discuss_rounds,
     )
 
