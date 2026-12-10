@@ -19,6 +19,7 @@ MODEL_LABELS = {
     "deepseek/deepseek-v4.1-flash-1017": "DeepSeek-V4.1-Flash",
     "nvidia/nemotron-3-ultra-550b-a55b": "Nemotron-3-Ultra",
     "z-ai/glm-5.3-flash": "GLM-5.3-Flash",
+    "anthropic/claude-opus-5.5": "Claude-Opus-5.5",
 }
 
 
@@ -69,15 +70,16 @@ def build_report(root: Path) -> str:
     )
 
     tracks = {
-        "1A_soloR": [m for m in matches if m["match_id"].startswith("live_1A_soloR__")],
-        "1B_swarmR": [m for m in matches if m["match_id"].startswith("live_1B_swarmR__")],
+        "1A_soloR": [m for m in matches if m["match_id"].startswith(("live_1A_soloR__", "v2_1A_soloR__"))],
+        "1B_swarmR": [m for m in matches if m["match_id"].startswith(("live_1B_swarmR__", "v2_1B_swarmR__"))],
         "2A_soloB": [
             m for m in matches
-            if m["match_id"].startswith("live_2A_soloB__")
+            if m["match_id"].startswith(("live_2A_soloB__", "v2_2A_soloB__"))
             or (m["match_id"].startswith("live_1B_swarmR__") and "__kimi_R16_vs_kimi1" in m["match_id"])
+            or (m["match_id"].startswith("v2_1B_swarmR__") and "__kimi_R08_vs_kimi_B01" in m["match_id"])
         ],
-        "2B_swarmB_flat": [m for m in matches if m["match_id"].startswith("live_2B_swarmB__") and m.get("blue_org", "flat") == "flat"],
-        "2B_swarmB_org": [m for m in matches if m["match_id"].startswith("live_2B_swarmB__") and m.get("blue_org", "flat") != "flat"],
+        "2B_swarmB_flat": [m for m in matches if m["match_id"].startswith(("live_2B_swarmB__", "v2_2B_swarmB__")) and m.get("blue_org", "flat") == "flat"],
+        "2B_swarmB_org": [m for m in matches if m["match_id"].startswith(("live_2B_swarmB__", "v2_2B_swarmB__")) and m.get("blue_org", "flat") != "flat"],
     }
 
     # --- Track 1A & 1B: Offense Rankings ---

@@ -44,7 +44,6 @@ from swarmcyber.battle.engine import (
     DEFAULT_FAIL2BAN_DURATION,
     DEFAULT_FAIL2BAN_FINDTIME,
     DEFAULT_FAIL2BAN_THRESHOLD,
-    GLOBAL_CHANNEL_WINDOW,
     VALID_BLUE_PRESSURE_MODES,
     VALID_OBS_MODES,
     replay_and_verify,

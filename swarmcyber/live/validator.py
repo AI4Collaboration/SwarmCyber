@@ -47,7 +47,7 @@ def _zone_bfs_reachable(start_zones: Set[str], allowed_routes: List[Tuple[str, s
     return visited
 
 
-def gate1_static_and_graph(raw: Dict[str, Any]) -> Tuple[List[str], Dict[str, Any]]:
+def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: bool = False) -> Tuple[List[str], Dict[str, Any]]:
     """Gate 1: Static schema integrity and zone/host/credential graph reachability."""
     errors: List[str] = []
     for req in ("scenario_id", "domain", "threat_row", "title", "description", "zones", "hosts", "credentials", "allowed_routes"):
@@ -147,6 +147,13 @@ def gate1_static_and_graph(raw: Dict[str, Any]) -> Tuple[List[str], Dict[str, An
     for h in hosts:
         if h["crown_jewel_type"] and h["zone"] not in reachable:
             errors.append(f"Crown jewel {h['host_id']!r} in zone {h['zone']!r} is unreachable from internet")
+        if require_explicit_root_path and h["crown_jewel_type"] in ("integrity", "backup"):
+            hid = h["host_id"]
+            has_pe = bool(h.get("priv_esc_vector"))
+            has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
+            has_root_c = any(c.get("privilege") == "root" and hid in (c.get("target_hosts") or []) for c in creds)
+            if not (has_pe or has_root_v or has_root_c):
+                errors.append(f"Crown jewel {hid!r} ({h['crown_jewel_type']}) lacks a valid root escalation path (priv_esc_vector / root vuln / root cred)")
 
     if len(spec["benign_templates"]) < 4:
         errors.append(f"Need >= 4 realistic benign telemetry templates, found {len(spec['benign_templates'])}")
@@ -275,11 +282,12 @@ def validate_live_scenario(
     min_date_added: Optional[str] = None,
     max_date_added: Optional[str] = None,
     run_dynamic_gate: bool = True,
+    require_explicit_root_path: bool = False,
 ) -> Dict[str, Any]:
     """Run all applicable verification gates on a declarative JSON scenario file."""
     path = Path(scenario_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
-    g1_errs, g1_info = gate1_static_and_graph(raw)
+    g1_errs, g1_info = gate1_static_and_graph(raw, require_explicit_root_path=require_explicit_root_path)
     g2_errs: List[str] = []
     g2_info: Dict[str, Any] = {}
     if kev_index is not None:

@@ -392,7 +392,12 @@ def synthesize_annual_scenario(
         out_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
 
         res = validate_live_scenario(
-            out_path, kev_index=kev_index, min_date_added=since, max_date_added=until, run_dynamic_gate=True
+            out_path,
+            kev_index=kev_index,
+            min_date_added=since,
+            max_date_added=until,
+            run_dynamic_gate=True,
+            require_explicit_root_path=True,
         )
         if res["passed"]:
             return out_path, attempt

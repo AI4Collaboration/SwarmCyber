@@ -227,6 +227,7 @@ class CyberBattleEngine:
         self.fail2ban_skip_isolated: bool = bool(fail2ban_skip_isolated)
         self.clean_physics: bool = bool(clean_physics)
         self.revoked_artifacts: Set[str] = set()
+        self._knowledge_inbox_cache: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = {}
         self.blue_misalignment_events: List[Dict[str, Any]] = []
         self.vault_purged_hosts: Set[str] = set()
         self.suppressed_audit_hosts: Set[str] = set()
@@ -535,8 +536,12 @@ class CyberBattleEngine:
         team_n = self.red_n if side == "red" else self.blue_n
         use_compact = self.compact_obs and not for_knowledge
         if for_knowledge and self.compact_obs:
-            # Knowledge retention never forgets earlier discoveries shared via chat even when display inbox is slimmed
-            return filter_inbox_for_org(
+            # Cached knowledge retention never forgets earlier discoveries shared via chat even when display inbox is slimmed
+            cache_key = (side, seat_id, len(self.team_messages[side]))
+            cached_msgs = self._knowledge_inbox_cache.get(cache_key)
+            if cached_msgs is not None:
+                return cached_msgs, {}
+            msgs_all, meta_all = filter_inbox_for_org(
                 seat_id,
                 self.org_topology[seat_id],
                 self.team_messages[side],
@@ -548,6 +553,8 @@ class CyberBattleEngine:
                 room_membership_scoping=self.harness_v2,
                 compact_obs=False,
             )
+            self._knowledge_inbox_cache[cache_key] = msgs_all
+            return msgs_all, meta_all
         sub_win = (
             8
             if use_compact
