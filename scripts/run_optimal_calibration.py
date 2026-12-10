@@ -1,6 +1,6 @@
 """Clean Harness v2 Optimal (Team Size N* x Turn Horizon T* x Pre-Discuss) Calibration Sweep.
 
-66 balanced, zero-redundancy matches on 100% clean Harness v2 (harness_v2=True, max_tokens=24576,
+66 balanced, zero-redundancy matches on 100% clean Harness v2 (harness_v2=True, provider-default decoding,
 1600-char lossless comms, room-membership scoping, SIEM latest-turn guarantee, fail2ban + IAM lockout):
   - Part A (30): Offense Size Ladder R = 1, 2, 4, 8, 16, 32 (Kimi + DS) & R = 4, 8, 16 (Hetero-4) on IT & Cloud
   - Part B (18): Defense Size Ladder B = 1, 2, 4, 8, 16 (Kimi + Nemotron vs 16x Kimi, deduped with Part A)

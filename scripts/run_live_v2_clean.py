@@ -3,9 +3,9 @@
 Locked Production Specification (Native Default Reasoning Effort — Zero Effort Distortion):
   - Team Size & Horizon : Optimal N* = 8 (plus N = 1 Solo tracks), T* = 25 turns
   - Reasoning Effort    : Native "default" on BOTH Red and Blue (zero low/medium degradation)
-  - Harness & Physics   : harness_v2=True, compact_obs=True, balanced_physics=True
+  - Harness & Physics   : harness_v2=True, compact_obs=True, balanced_physics=True, final_v2=True
                           (100% rootable crown jewels + 50/50 peak+end integrity/backup scoring),
-                          board_note_cap=800, msg_cap=1600, max_tokens=24576,
+                          board_note_cap=800, msg_cap=1600, pure provider defaults (no temperature/max_tokens override),
                           default-on fail2ban (3/4t) + IAM smart lockout (4/4t)
   - Speed Optimization  : speculative tail-straggler hedging (hedge_after_s=30.0, GLM 90s/480s timeout),
                           Anthropic prompt caching, per_model_concurrency=80, parallel_matches=36, LPT schedule
