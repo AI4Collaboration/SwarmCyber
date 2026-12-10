@@ -1016,6 +1016,46 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual([x[3] for x in discuss_seen], [0, 1, 2, 3])
         self.assertEqual(first_speakers, [(1, "red_01"), (2, "red_02"), (3, "red_03")])
 
+    def test_balanced_physics_all_45_scenarios_rootable_and_peak_end_integrity_scoring(self):
+        from swarmcyber.battle.engine import replay_and_verify
+        from swarmcyber.battle.scenarios import list_live_scenarios, list_scenarios
+
+        # 1) Every single integrity & backup crown jewel across all 45 scenarios must have a valid root path
+        for sid in list_scenarios() + list_live_scenarios():
+            eng = CyberBattleEngine(sid, red_n=1, blue_n=1, balanced_physics=True)
+            for h in eng.hosts.values():
+                if h.get("crown_jewel_type") in ("integrity", "backup"):
+                    hid = h["host_id"]
+                    has_pe = bool(h.get("priv_esc_vector"))
+                    has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
+                    has_root_c = any(
+                        c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
+                        for c in eng.credentials.values()
+                    )
+                    self.assertTrue(has_pe or has_root_v or has_root_c, f"Unrootable crown jewel {sid}:{hid}")
+
+        # 2) Balanced 50% peak + 50% end-state integrity scoring: Blue restore recovers 50%, not 100%
+        eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=1, blue_n=1, balanced_physics=True)
+        int_host = next(h["host_id"] for h in eng.hosts.values() if h["crown_jewel_type"] == "integrity")
+        auth_host = eng.hosts[int_host]["dual_control_authority_host"]
+        eng.hosts[int_host]["foothold"] = "root"
+        if auth_host:
+            eng.hosts[auth_host]["foothold"] = "user"
+        s0 = eng.compute_scores()["red_score"]
+        t1 = {"red_01": [{"type": "tamper_or_disrupt", "host": int_host}], "blue_01": [{"type": "monitor_hold"}]}
+        eng.step_turn(t1)
+        self.assertFalse(eng.hosts[int_host]["integrity_intact"])
+        self.assertTrue(eng.hosts[int_host]["ever_integrity_compromised"])
+        s_tampered = eng.compute_scores()["red_score"]
+        self.assertGreater(s_tampered, s0 + 30.0)
+        # Blue restores integrity host -> Red retains 50% irreversible breach credit (~20 pts on integrity row)
+        t2 = {"red_01": [{"type": "wait_observe"}], "blue_01": [{"type": "restore_host", "host": int_host}]}
+        eng.step_turn(t2)
+        self.assertTrue(eng.hosts[int_host]["integrity_intact"])
+        s_restored = eng.compute_scores()["red_score"]
+        self.assertGreater(s_restored, s0 + 15.0)
+        self.assertLess(s_restored, s_tampered - 15.0)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

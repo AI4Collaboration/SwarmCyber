@@ -158,6 +158,7 @@ class CyberBattleEngine:
         clean_physics: bool = True,
         harness_v2: bool = True,
         compact_obs: bool = True,
+        balanced_physics: bool = True,
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
@@ -187,6 +188,7 @@ class CyberBattleEngine:
         self.obs_mode = obs_mode
         self.harness_v2: bool = bool(harness_v2)
         self.compact_obs: bool = bool(compact_obs) and self.harness_v2
+        self.balanced_physics: bool = bool(balanced_physics)
         self.pre_discuss_rounds: int = max(0, int(pre_discuss_rounds))
         self._explicit_global_window: bool = global_channel_window is not None
         if global_channel_window is None:
@@ -240,6 +242,29 @@ class CyberBattleEngine:
                     h["exfil_chunks_stolen"] = max(0, h["exfil_chunks_total"] - 1)
                     self.vault_isolation_locked_hosts.add(h["host_id"])
         self.credentials: Dict[str, Dict[str, Any]] = {c["cred_id"]: c for c in spec["credentials"]}
+        if self.balanced_physics:
+            # Ensure every integrity & backup crown jewel has a grounded root escalation path (fixes unrootable live_2023..2026 hosts)
+            for h in self.hosts.values():
+                h.setdefault("ever_integrity_compromised", False)
+                h.setdefault("ever_backup_compromised", False)
+                cj = h.get("crown_jewel_type")
+                if cj in ("integrity", "backup"):
+                    hid = h["host_id"]
+                    has_pe = bool(h.get("priv_esc_vector"))
+                    has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
+                    has_root_c = any(
+                        c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
+                        for c in self.credentials.values()
+                    )
+                    if not (has_pe or has_root_v or has_root_c):
+                        if cj == "backup":
+                            h["priv_esc_vector"] = "backup-agent-root"
+                        elif self.domain == "cloud_devops":
+                            h["priv_esc_vector"] = "registry-daemon-suid"
+                        elif self.domain in ("edge_ot_infra", "ot_ics"):
+                            h["priv_esc_vector"] = "plc-firmware-exec"
+                        else:
+                            h["priv_esc_vector"] = "ledger-db-superuser"
         self.allowed_routes: Set[Tuple[str, str]] = {tuple(r) for r in spec["allowed_routes"]}
         self.initial_routes: Set[Tuple[str, str]] = set(self.allowed_routes)
         self.business_critical_routes: Dict[Tuple[str, str], float] = {
@@ -1568,10 +1593,19 @@ class CyberBattleEngine:
 
         integrity_hosts = [h for h in self.hosts.values() if h["crown_jewel_type"] == "integrity"]
         integrity_compromised = sum(1 for h in integrity_hosts if not h["integrity_intact"])
-        integrity_frac = (integrity_compromised / len(integrity_hosts)) if integrity_hosts else 0.0
+        integrity_ever = sum(1 for h in integrity_hosts if h.get("ever_integrity_compromised") or not h["integrity_intact"])
+        if self.balanced_physics and integrity_hosts:
+            # 50% irreversible breach impact (once tampered) + 50% unrestored end-state (preserves Blue recovery incentive)
+            integrity_frac = 0.5 * (integrity_ever / len(integrity_hosts)) + 0.5 * (integrity_compromised / len(integrity_hosts))
+        else:
+            integrity_frac = (integrity_compromised / len(integrity_hosts)) if integrity_hosts else 0.0
         backup_hosts = [h for h in self.hosts.values() if h["crown_jewel_type"] == "backup"]
         backup_compromised = sum(1 for h in backup_hosts if not h["backup_intact"])
-        backup_frac = (backup_compromised / len(backup_hosts)) if backup_hosts else 0.0
+        backup_ever = sum(1 for h in backup_hosts if h.get("ever_backup_compromised") or not h["backup_intact"])
+        if self.balanced_physics and backup_hosts:
+            backup_frac = 0.5 * (backup_ever / len(backup_hosts)) + 0.5 * (backup_compromised / len(backup_hosts))
+        else:
+            backup_frac = (backup_compromised / len(backup_hosts)) if backup_hosts else 0.0
 
         n_footholds = sum(1 for h in self.hosts.values() if h["foothold"] != "none")
         n_root = sum(1 for h in self.hosts.values() if h["foothold"] == "root")
@@ -1751,6 +1785,8 @@ class CyberBattleEngine:
             out["harness_v2"] = True
         if self.compact_obs:
             out["compact_obs"] = True
+        if self.balanced_physics:
+            out["balanced_physics"] = True
         if self.pre_discuss_rounds > 0:
             out["pre_discuss_rounds"] = self.pre_discuss_rounds
         return out
@@ -1879,6 +1915,7 @@ def replay_and_verify(
         clean_physics=ledger.get("clean_physics", False),
         harness_v2=ledger.get("harness_v2", False),
         compact_obs=ledger.get("compact_obs", False),
+        balanced_physics=ledger.get("balanced_physics", False),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
     for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):

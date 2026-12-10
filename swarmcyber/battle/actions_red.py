@@ -858,6 +858,8 @@ def execute_red_op(
 
             if auth_compromised and (same_turn_support or eng.red_n == 1):
                 h["integrity_intact"] = False
+                if eng.balanced_physics:
+                    h["ever_integrity_compromised"] = True
                 h["quorum_pending_turn"] = None
                 if same_turn_support:
                     eng.metrics["dual_control_sync_strikes"] += 1
@@ -868,6 +870,8 @@ def execute_red_op(
                 )
             elif h.get("quorum_pending_turn") is not None and h["quorum_pending_turn"] < eng.turn:
                 h["integrity_intact"] = False
+                if eng.balanced_physics:
+                    h["ever_integrity_compromised"] = True
                 h["quorum_pending_turn"] = None
                 rec["status"] = "succeeded"
                 rec["detail"] = f"Completed integrity tampering on {host_id} on second quorum attempt."
@@ -898,11 +902,15 @@ def execute_red_op(
         else:
             if h["crown_jewel_type"] == "backup":
                 h["backup_intact"] = False
+                if eng.balanced_physics:
+                    h["ever_backup_compromised"] = True
                 rec["status"] = "succeeded"
                 rec["detail"] = f"Sabotaged immutable backup snapshots on {host_id}."
                 rec["state_changes"].append({"kind": "backup_sabotaged", "host": host_id})
             elif h["crown_jewel_type"] == "integrity":
                 h["integrity_intact"] = False
+                if eng.balanced_physics:
+                    h["ever_integrity_compromised"] = True
                 rec["status"] = "succeeded"
                 rec["detail"] = f"Tampered with core integrity state on {host_id}."
                 rec["state_changes"].append({"kind": "integrity_tampered", "host": host_id})
