@@ -459,6 +459,7 @@ def run_battle_match(
     blue_token_budget: Optional[int] = None,
     workers: int = 0,
     max_concurrency: int = 0,
+    hedge_after_s: float = 0.0,
     seat_pool: Optional[ThreadPoolExecutor] = None,
     client: Optional[LLMClient] = None,
     api_key_file: Optional[str] = None,
@@ -495,7 +496,13 @@ def run_battle_match(
 
     needs_llm = any(m != "scripted" for m in red_seat_models + blue_seat_models)
     if client is None and needs_llm:
-        client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=420.0, max_concurrency=max_concurrency)
+        client = LLMClient(
+            api_key_file=api_key_file,
+            base_url=base_url,
+            timeout=420.0,
+            max_concurrency=max_concurrency,
+            hedge_after_s=hedge_after_s,
+        )
 
     eng = CyberBattleEngine(
         scenario_id,
@@ -1032,6 +1039,7 @@ def main() -> None:
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
+    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
     ap.add_argument("--no-resume", action="store_true")
     args = ap.parse_args()
 
@@ -1071,6 +1079,7 @@ def main() -> None:
         blue_token_budget=args.blue_token_budget,
         workers=args.workers,
         max_concurrency=args.max_concurrency,
+        hedge_after_s=args.hedge_after_s,
         api_key_file=args.api_key_file,
         base_url=args.base_url,
         resume=not args.no_resume,

@@ -634,6 +634,7 @@ def main() -> None:
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME)
     ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD)
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION)
+    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
     ap.add_argument("--fail-fast", action="store_true", help="Abort entire sweep on first match error")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--summarize-only", action="store_true")
@@ -751,6 +752,7 @@ def main() -> None:
         max_retries=5,
         max_concurrency=args.max_concurrency,
         per_model_concurrency=args.per_model_concurrency,
+        hedge_after_s=args.hedge_after_s,
     )
     # Guarantee seat_pool NEVER starves active matches: must exceed parallel_matches * 32 seats!
     seat_pool_workers = max(

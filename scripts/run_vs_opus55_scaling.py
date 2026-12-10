@@ -107,6 +107,7 @@ def main() -> None:
         timeout=420.0,
         max_concurrency=0,
         per_model_concurrency=args.per_model_concurrency,
+        hedge_after_s=35.0,
     )
     seat_pool = ThreadPoolExecutor(max_workers=max(128, args.parallel_matches * 20))
     done_n = 0
