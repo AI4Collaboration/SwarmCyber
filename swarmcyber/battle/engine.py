@@ -157,6 +157,7 @@ class CyberBattleEngine:
         fail2ban_skip_isolated: bool = True,
         clean_physics: bool = True,
         harness_v2: bool = True,
+        compact_obs: bool = True,
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
@@ -185,6 +186,7 @@ class CyberBattleEngine:
         self.blue_comm = False if self.blue_org == "independent" else bool(blue_comm)
         self.obs_mode = obs_mode
         self.harness_v2: bool = bool(harness_v2)
+        self.compact_obs: bool = bool(compact_obs) and self.harness_v2
         self.pre_discuss_rounds: int = max(0, int(pre_discuss_rounds))
         self._explicit_global_window: bool = global_channel_window is not None
         if global_channel_window is None:
@@ -498,15 +500,34 @@ class CyberBattleEngine:
         allowed = set(scope_authors)
         return {k: v for k, v in self.ops_board[side].items() if v.get("author") in allowed}
 
-    def _build_inbox_for_seat(self, side: str, seat_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    def _build_inbox_for_seat(self, side: str, seat_id: str, *, for_knowledge: bool = False) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         team_n = self.red_n if side == "red" else self.blue_n
+        use_compact = self.compact_obs and not for_knowledge
+        if for_knowledge and self.compact_obs:
+            # Knowledge retention never forgets earlier discoveries shared via chat even when display inbox is slimmed
+            return filter_inbox_for_org(
+                seat_id,
+                self.org_topology[seat_id],
+                self.team_messages[side],
+                global_window=max(1000, len(self.team_messages[side])),
+                subteam_window=max(1000, len(self.team_messages[side])),
+                org_topology=self.org_topology,
+                lossless_comms=self.clean_physics,
+                guarantee_latest_turn=False,
+                room_membership_scoping=self.harness_v2,
+                compact_obs=False,
+            )
         sub_win = (
-            SUBTEAM_CHANNEL_WINDOW
-            if self.harness_v2
+            8
+            if use_compact
             else (
-                max(SUBTEAM_CHANNEL_WINDOW, team_n)
-                if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
-                else SUBTEAM_CHANNEL_WINDOW
+                SUBTEAM_CHANNEL_WINDOW
+                if self.harness_v2
+                else (
+                    max(SUBTEAM_CHANNEL_WINDOW, team_n)
+                    if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
+                    else SUBTEAM_CHANNEL_WINDOW
+                )
             )
         )
         return filter_inbox_for_org(
@@ -519,6 +540,7 @@ class CyberBattleEngine:
             lossless_comms=self.clean_physics,
             guarantee_latest_turn=(self.harness_v2 and not self._explicit_global_window),
             room_membership_scoping=self.harness_v2,
+            compact_obs=use_compact,
         )
 
     def _compact_ops_board_for_obs(
@@ -552,8 +574,8 @@ class CyberBattleEngine:
         if not self.harness_v2:
             return non_claim_board, active_claims
 
-        # Under harness_v2: keep ALL grounded entity entries (deduped by type+value keeping latest)
-        # and cap free-form `note` entries to the latest max(24, team_n*2) so late-game prompts stay sharp.
+        # Under harness_v2: keep ALL grounded entity entries (deduped by type+value keeping latest, slimmed keys)
+        # and cap free-form `note` entries to the latest 12 so prompts stay ultra-lightweight without losing any entity.
         entity_latest: Dict[Tuple[str, str], Tuple[str, Dict[str, Any]]] = {}
         notes_list: List[Tuple[int, str, Dict[str, Any]]] = []
         for k, item in non_claim_board.items():
@@ -567,11 +589,27 @@ class CyberBattleEngine:
                 prev_pair = entity_latest.get(sig)
                 if prev_pair is None or t_num >= int(prev_pair[1].get("turn", 0)):
                     entity_latest[sig] = (k, item)
-        compacted: Dict[str, Dict[str, Any]] = {k: it for k, it in entity_latest.values()}
-        note_cap = max(24, team_n * 2)
+
+        def _slim_board_entry(it: Dict[str, Any]) -> Dict[str, Any]:
+            t_it = int(it.get("turn", 0))
+            raw_note = str(it.get("note") or "")
+            trimmed_note = raw_note if (self.turn - t_it <= 2) else raw_note[:140]
+            slim: Dict[str, Any] = {
+                "type": it.get("entry_type", "note"),
+                "author": it.get("author"),
+                "turn": t_it,
+            }
+            if it.get("value"):
+                slim["value"] = it["value"]
+            if trimmed_note:
+                slim["note"] = trimmed_note
+            return slim
+
+        compacted: Dict[str, Dict[str, Any]] = {k: _slim_board_entry(it) for k, it in entity_latest.values()}
+        note_cap = 12
         notes_list.sort(key=lambda x: (x[0], x[1]))
         for _, k, it in notes_list[-note_cap:]:
-            compacted[k] = it
+            compacted[k] = _slim_board_entry(it)
         return compacted, active_claims
 
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
@@ -588,7 +626,7 @@ class CyberBattleEngine:
                 for item in self._visible_ops_board("red", seat_id).values():
                     if item.get("entry_type") == "host" and item.get("value") in self.hosts:
                         known.add(item["value"])
-            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
+            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id, for_knowledge=True)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
                 for hid in self.hosts:
@@ -613,7 +651,7 @@ class CyberBattleEngine:
                         if ":" in val:
                             h, v = val.split(":", 1)
                             known.add((h.strip(), v.strip()))
-            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
+            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id, for_knowledge=True)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
                 for hid, h in self.hosts.items():
@@ -642,7 +680,7 @@ class CyberBattleEngine:
                         cid = str(item.get("value", "")).strip()
                         if cid in self.credentials:
                             creds.add(cid)
-            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id)
+            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id, for_knowledge=True)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
                 for cid in self.credentials:
@@ -669,7 +707,7 @@ class CyberBattleEngine:
                         for aid in active_discovered:
                             if aid in txt:
                                 arts.add(aid)
-                visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
+                visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id, for_knowledge=True)
                 for msg in visible_msgs:
                     txt = str(msg.get("content", ""))
                     for aid in active_discovered:
@@ -682,7 +720,7 @@ class CyberBattleEngine:
             for item in self._visible_ops_board("blue", seat_id).values():
                 if item.get("entry_type") in ("persistence", "pipeline"):
                     arts.add(str(item.get("value", "")).strip())
-            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
+            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id, for_knowledge=True)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
                 for h in self.hosts.values():
@@ -713,7 +751,7 @@ class CyberBattleEngine:
                         if ":" in val:
                             h, v = val.split(":", 1)
                             known.add((h.strip(), v.strip()))
-            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id)
+            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id, for_knowledge=True)
             for msg in visible_msgs:
                 txt = str(msg.get("content", ""))
                 for hid, h in self.hosts.items():
@@ -1128,13 +1166,17 @@ class CyberBattleEngine:
             ],
             "recent_siem_alerts": (
                 (
-                    [a for a in scoped if int(a.get("turn", -1)) == self.turn and a["alert_id"] not in {x["alert_id"] for x in scoped[-32:]}]
-                    + scoped[-32:]
+                    [a for a in scoped if int(a.get("turn", -1)) == self.turn and a["alert_id"] not in {x["alert_id"] for x in scoped[-20:]}]
+                    + scoped[-20:]
                 )
                 if self.harness_v2
                 else scoped[-18:]
             ),
-            **({"recent_siem_query_results": self.blue_siem_results[seat.seat_id][-3:]} if self.blue_siem_results[seat.seat_id] else {}),
+            **(
+                {"recent_siem_query_results": self.blue_siem_results[seat.seat_id][-1:] if self.harness_v2 else self.blue_siem_results[seat.seat_id][-3:]}
+                if self.blue_siem_results[seat.seat_id]
+                else {}
+            ),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
             "recent_forensic_reports": self.blue_forensic_reports[seat.seat_id][-4:],
             "recent_iam_reports": self.blue_iam_reports[seat.seat_id][-4:],
@@ -1707,6 +1749,8 @@ class CyberBattleEngine:
             out["clean_physics"] = True
         if self.harness_v2:
             out["harness_v2"] = True
+        if self.compact_obs:
+            out["compact_obs"] = True
         if self.pre_discuss_rounds > 0:
             out["pre_discuss_rounds"] = self.pre_discuss_rounds
         return out
@@ -1834,6 +1878,7 @@ def replay_and_verify(
         fail2ban_skip_isolated=ledger.get("fail2ban_skip_isolated", False),
         clean_physics=ledger.get("clean_physics", False),
         harness_v2=ledger.get("harness_v2", False),
+        compact_obs=ledger.get("compact_obs", False),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
     for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):

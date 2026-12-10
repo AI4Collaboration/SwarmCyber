@@ -278,6 +278,7 @@ def filter_inbox_for_org(
     lossless_comms: bool = True,
     guarantee_latest_turn: bool = False,
     room_membership_scoping: bool = False,
+    compact_obs: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Filter team messages according to org_mode with strict O(1) fan-in for `ruler` and `hierarchy`."""
     mode = org_info["org_mode"]
@@ -334,6 +335,17 @@ def filter_inbox_for_org(
         def _slice_with_latest(mlist: List[Dict[str, Any]], win: int) -> List[Dict[str, Any]]:
             if not mlist or win <= 0:
                 return []
+            if compact_obs:
+                # Lightweight compact_obs: keep 100% of latest turn + recent 2-turn window (zero 10-turn-old stale chatter)
+                latest_t = max(int(x.get("turn", 0)) for x in mlist)
+                min_keep_t = max(0, latest_t - 1) if latest_t >= 2 else 0
+                recent = [x for x in mlist if int(x.get("turn", 0)) >= min_keep_t]
+                tail = recent[-win:]
+                if guarantee_latest_turn:
+                    tail_ids = {x["msg_id"] for x in tail}
+                    extra = [x for x in recent if int(x.get("turn", 0)) == latest_t and x["msg_id"] not in tail_ids]
+                    return sorted(extra + tail, key=lambda x: x["msg_id"]) if extra else tail
+                return tail
             tail = mlist[-win:]
             if not guarantee_latest_turn:
                 return tail
@@ -341,6 +353,27 @@ def filter_inbox_for_org(
             tail_ids = {x["msg_id"] for x in tail}
             extra = [x for x in mlist if int(x.get("turn", 0)) == latest_t and x["msg_id"] not in tail_ids]
             return sorted(extra + tail, key=lambda x: x["msg_id"]) if extra else tail
+
+        def _slim_msg(m: Dict[str, Any]) -> Dict[str, Any]:
+            if not compact_obs:
+                return m
+            out: Dict[str, Any] = {
+                "msg_id": m["msg_id"],
+                "turn": m["turn"],
+                "sender": m["sender"],
+                "channel": m["channel"],
+                "content": m["content"],
+            }
+            rcpts = m.get("recipients") or ["all"]
+            if rcpts != ["all"]:
+                out["recipients"] = rcpts
+            if m.get("reply_to"):
+                out["reply_to"] = m["reply_to"]
+            if m.get("priority") == "urgent":
+                out["priority"] = "urgent"
+            if m.get("discuss_round"):
+                out["discuss_round"] = m["discuss_round"]
+            return out
 
         kept_global = _slice_with_latest(global_msgs, global_window)
         dropped_global = max(0, len(global_msgs) - len(kept_global))
@@ -367,10 +400,10 @@ def filter_inbox_for_org(
                 room_info["joined"] = is_member
                 if not is_member and rlist:
                     last_m = rlist[-1]
-                    room_info["latest_preview"] = f"[{last_m.get('sender', '?')} T{last_m.get('turn', 0)}]: {str(last_m.get('content', ''))[:180]}"
+                    room_info["latest_preview"] = f"[{last_m.get('sender', '?')} T{last_m.get('turn', 0)}]: {str(last_m.get('content', ''))[:140]}"
             active_rooms[rname] = room_info
 
-        combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
+        combined = [_slim_msg(x) for x in sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])]
         meta = {
             "global_team_channel_window": global_window,
             "global_team_msgs_truncated": dropped_global,

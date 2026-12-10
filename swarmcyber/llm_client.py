@@ -570,9 +570,23 @@ class LLMClient:
         while True:
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
             caps = _get_caps(self.endpoint, resolved_model)
+            wire_messages = messages
+            if (
+                resolved_model.startswith("anthropic/")
+                and "openrouter.ai" in self.endpoint
+                and not caps.get("no_cache_control")
+            ):
+                wire_messages = [
+                    (
+                        {"role": "system", "content": [{"type": "text", "text": m["content"], "cache_control": {"type": "ephemeral"}}]}
+                        if m.get("role") == "system" and isinstance(m.get("content"), str)
+                        else m
+                    )
+                    for m in messages
+                ]
             payload: Dict[str, Any] = {
                 "model": resolved_model,
-                "messages": messages,
+                "messages": wire_messages,
             }
             if tools:
                 payload["tools"] = tools
