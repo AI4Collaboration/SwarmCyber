@@ -59,6 +59,8 @@ MODEL_ALIASES = {
     "gpt-6.1-terra": "openai/gpt-6.1-terra",
     "gpt-6.2-astra": "openai/gpt-6.2-astra",
     "gpt-6.2-sol": "openai/gpt-6.2-sol",
+    "opus55": "anthropic/claude-opus-5.5",
+    "claude-opus-5.5": "anthropic/claude-opus-5.5",
 }
 
 RETRIABLE_STATUSES = {408, 409, 429, 500, 502, 503, 504}
