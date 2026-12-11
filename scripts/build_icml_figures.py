@@ -1,636 +1,714 @@
-"""Generate clean, unified pure-vector ICML two-column figures (PDF + 300 DPI PNG):
-  - Zero (a)/(b) subfigure letters, zero internal jargon, zero data plots, zero cluttered clip-art.
-  - Consistent visual grammar across all 3 figures: expressive vector robot heads
-    (Blue defenders have glowing shield-shaped eyes, no crowns), crisp arrows, and minimal pills.
+"""Generate ICML Best-Paper-grade pure-vector SVG figures (-> infinite-zoom PDF & 300-DPI PNG)
+via cairosvg with soft layered shadows, linear gradients, refined 3D-shaded SwarmHarm-style
+robot heads (shield eyes on Blue defenders, no crowns), uniform solid arrows, and zero clutter:
 
-  - assets/paper/fig1_overview.{pdf,png}:
-      Unified Swarm-vs-Swarm Cyber Combat Overview (Red Swarm vs. Blue Swarm across a 4-zone
-      enterprise network, weaving key outcomes directly into the single unified scene).
-  - assets/paper/fig2_curation_pipeline.{pdf,png}:
-      6-Stage Continual Real-CVE Benchmark Pipeline (plain English, no jargon) with Auto-Fix loop.
-  - assets/paper/fig3_emergent_modes.{pdf,png}:
-      Four Emergent Multi-Agent Combat Modes (clean 2x2 unified robot-head + arrow schematics).
+  - assets/paper/fig1_overview.{svg,pdf,png}:
+      Swarm-vs-Swarm Cyber Combat Overview (6 Red vs. 2 Shield-Eye Blue across Enterprise Network)
+      + Rich Visual Environment Taxonomy (Enterprise IT / Cloud / Industrial OT x 3 Objectives)
+  - assets/paper/fig2_curation_pipeline.{svg,pdf,png}:
+      6-Stage Continual Real-CVE Scenario Curation & Verification Pipeline (plain English, Auto-Fix loop)
+  - assets/paper/fig3_emergent_modes.{svg,pdf,png}:
+      Four Emergent Multi-Agent Combat Modes (clean 2x2 unified robot-head + solid-arrow schematics)
 """
 
 from __future__ import annotations
 
+import html
 from pathlib import Path
 import shutil
 import sys
 
+import cairosvg
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Arc, Ellipse, FancyArrowPatch, FancyBboxPatch, Polygon
-
-# Clean Restrained ICML Academic Palette
-INK = "#0F172A"
-SLATE = "#475569"
-MUTED = "#64748B"
-LINE = "#CBD5E1"
-LINE_LT = "#E2E8F0"
-BG = "#F8FAFC"
-WARM = "#FBF9F5"
-
-RED = "#C83E37"
-RED_DK = "#8F221C"
-RED_LT = "#FEE2E2"
-RED_BG = "#FEF2F2"
-
-BLUE = "#1E5AA8"
-BLUE_DK = "#123A70"
-BLUE_LT = "#DBEAFE"
-BLUE_BG = "#EFF6FF"
-
-TEAL = "#0F766E"
-TEAL_DK = "#0B524C"
-TEAL_LT = "#CCFBF1"
-TEAL_BG = "#F0FDFA"
-
-AMBER = "#C97A16"
-AMBER_DK = "#8A4F08"
-AMBER_LT = "#FEF3C7"
-AMBER_BG = "#FFFBEB"
-
-PURPLE = "#6D35B8"
-PURPLE_DK = "#4C1D95"
-PURPLE_LT = "#EDE9FE"
-PURPLE_BG = "#F5F3FF"
-
-GREEN = "#059669"
-GREEN_DK = "#065F46"
-GREEN_LT = "#D1FAE5"
 
 ROOT = Path(__file__).resolve().parent.parent
 PAPER_DIR = ROOT / "assets" / "paper"
 ARTIFACT_DIR = Path("/opt/cursor/artifacts/assets")
 
+# Sophisticated Desaturated ICML / Anthropic / DeepMind Editorial Palette
+P = dict(
+    ink="#111827",
+    ink2="#1F2937",
+    slate="#4B5563",
+    muted="#6B7280",
+    hair="#E5E7EB",
+    hair2="#D1D5DB",
+    surf="#F9FAFB",
+    white="#FFFFFF",
+    # Terracotta Crimson (Red Offense)
+    red="#C44536",
+    red_dk="#8F261B",
+    red_lt="#FADAD6",
+    red_bg="#FDF5F4",
+    red_edge="#F2C6C0",
+    # Editorial Cobalt (Blue Defense)
+    blue="#255C99",
+    blue_dk="#163B66",
+    blue_lt="#D6E6F7",
+    blue_bg="#F3F8FD",
+    blue_edge="#BFD8F2",
+    # Muted Sage-Teal
+    teal="#19766E",
+    teal_dk="#0E4F49",
+    teal_lt="#CDECE8",
+    teal_bg="#F1FAF9",
+    teal_edge="#B5DFDA",
+    # Warm Ochre
+    amber="#B87A1E",
+    amber_dk="#7C4E0D",
+    amber_lt="#F7E6C4",
+    amber_bg="#FDF9F0",
+    amber_edge="#EAD2A3",
+    # Muted Plum
+    purple="#6B46A8",
+    purple_dk="#462975",
+    purple_lt="#E5DCFA",
+    purple_bg="#F7F4FC",
+    purple_edge="#CFC0EF",
+    # Emerald
+    green="#15803D",
+    green_dk="#0D5929",
+    green_lt="#D3F3DE",
+    green_bg="#F1FBF4",
+)
 
-def setup_style() -> None:
-    plt.rcParams.update(
-        {
-            "font.family": "sans-serif",
-            "font.sans-serif": ["Inter", "DejaVu Sans", "Helvetica", "Arial"],
-            "font.size": 8.6,
-            "figure.facecolor": "white",
-            "axes.facecolor": "white",
-            "pdf.fonttype": 42,
-            "ps.fonttype": 42,
-            "svg.fonttype": "none",
-        }
-    )
+
+def esc(t: str) -> str:
+    return html.escape(str(t))
 
 
-def save_icml(fig: plt.Figure, stem: str, art_name: str) -> None:
+def svg_doc(w: int, h: int, body: str, title: str = "") -> str:
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img">
+<title>{esc(title)}</title>
+<defs>
+  <style>
+    text {{ font-family: "Inter", "Helvetica Neue", "DejaVu Sans", Arial, sans-serif; }}
+  </style>
+
+  <!-- Subtle ICML editorial card drop shadow -->
+  <filter id="card-sh" x="-6%" y="-6%" width="112%" height="118%">
+    <feDropShadow dx="0" dy="2.5" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.065"/>
+  </filter>
+  <filter id="soft-sh" x="-8%" y="-8%" width="116%" height="122%">
+    <feDropShadow dx="0" dy="1.5" stdDeviation="2.2" flood-color="#0F172A" flood-opacity="0.08"/>
+  </filter>
+
+  <!-- Subtle 3D chassis gradients for robot heads & nodes -->
+  <linearGradient id="g-red" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FCE4E1"/><stop offset="100%" stop-color="#F2BDB7"/>
+  </linearGradient>
+  <linearGradient id="g-blue" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#E6F1FC"/><stop offset="100%" stop-color="#BDD7F2"/>
+  </linearGradient>
+  <linearGradient id="g-teal" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#E2F5F2"/><stop offset="100%" stop-color="#B0DFD9"/>
+  </linearGradient>
+  <linearGradient id="g-amber" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FCF0D9"/><stop offset="100%" stop-color="#EDD09B"/>
+  </linearGradient>
+  <linearGradient id="g-purple" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#EFE9FC"/><stop offset="100%" stop-color="#D1C1F2"/>
+  </linearGradient>
+  <linearGradient id="g-visor" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#1E293B"/><stop offset="100%" stop-color="#0F172A"/>
+  </linearGradient>
+  <linearGradient id="g-server" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#475569"/><stop offset="100%" stop-color="#1E293B"/>
+  </linearGradient>
+  <linearGradient id="g-gold" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FDE68A"/><stop offset="100%" stop-color="#E5A93B"/>
+  </linearGradient>
+  <linearGradient id="g-funnel" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#E5E7EB"/>
+  </linearGradient>
+  <linearGradient id="g-cloud" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#F0FAF8"/><stop offset="100%" stop-color="#C6EAE4"/>
+  </linearGradient>
+
+  <!-- Unified sleek solid arrowheads ONLY (no dashed-arrow inconsistency!) -->
+  <marker id="arr-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.8 L 9 5 L 1 8.2 Q 2.8 5 1 1.8 Z" fill="{P['ink2']}"/>
+  </marker>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.8 L 9 5 L 1 8.2 Q 2.8 5 1 1.8 Z" fill="{P['slate']}"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 1 1.6 L 9.2 5 L 1 8.4 Q 2.8 5 1 1.6 Z" fill="{P['red']}"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M 1 1.6 L 9.2 5 L 1 8.4 Q 2.8 5 1 1.6 Z" fill="{P['blue']}"/>
+  </marker>
+  <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.8 L 9 5 L 1 8.2 Q 2.8 5 1 1.8 Z" fill="{P['teal']}"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.8 L 9 5 L 1 8.2 Q 2.8 5 1 1.8 Z" fill="{P['amber']}"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+    <path d="M 1 1.8 L 9 5 L 1 8.2 Q 2.8 5 1 1.8 Z" fill="{P['purple']}"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="{w}" height="{h}" fill="{P['white']}"/>
+{body}
+</svg>'''
+
+
+def save_svg_outputs(svg_str: str, stem: str, art_name: str, *, scale: float = 2.5) -> None:
     PAPER_DIR.mkdir(parents=True, exist_ok=True)
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    png_p = PAPER_DIR / f"{stem}.png"
+    svg_p = PAPER_DIR / f"{stem}.svg"
     pdf_p = PAPER_DIR / f"{stem}.pdf"
-    fig.savefig(png_p, dpi=300, bbox_inches="tight", pad_inches=0.08, facecolor="white")
-    fig.savefig(pdf_p, bbox_inches="tight", pad_inches=0.08, facecolor="white")
-    plt.close(fig)
+    png_p = PAPER_DIR / f"{stem}.png"
+    svg_p.write_text(svg_str, encoding="utf-8")
+    cairosvg.svg2pdf(bytestring=svg_str.encode("utf-8"), write_to=str(pdf_p))
+    cairosvg.svg2png(bytestring=svg_str.encode("utf-8"), write_to=str(png_p), scale=scale)
     shutil.copy2(png_p, ARTIFACT_DIR / art_name)
-    print(f"Saved {png_p.relative_to(ROOT)}, {pdf_p.relative_to(ROOT)} & {ARTIFACT_DIR / art_name}")
+    print(f"Saved {pdf_p.relative_to(ROOT)} ({pdf_p.stat().st_size:,} B) & {png_p.relative_to(ROOT)}")
 
 
-def rbox(ax, x, y, w, h, *, fc="white", ec=LINE, lw=1.0, rad=0.014, ls="-", zorder=2):
-    p = FancyBboxPatch(
-        (x, y), w, h,
-        boxstyle=f"round,pad=0.0,rounding_size={rad}",
-        facecolor=fc, edgecolor=ec, linewidth=lw, linestyle=ls, zorder=zorder,
-    )
-    ax.add_patch(p)
-    return p
-
-
-def arr(ax, x1, y1, x2, y2, *, color=SLATE, lw=1.6, rad=0.0, style="-|>", ms=11, ls="-", zorder=5):
-    ax.add_patch(
-        FancyArrowPatch(
-            (x1, y1), (x2, y2),
-            arrowstyle=style, mutation_scale=ms, color=color, linewidth=lw,
-            linestyle=ls, connectionstyle=f"arc3,rad={rad}", zorder=zorder,
-        )
+def badge_tag(x: float, y: float, text: str, *, fc: str, ec: str, tc: str, fs: float = 10.5, pad_x: float = 10, h: float = 22) -> str:
+    w = max(46.0, len(text) * (fs * 0.60) + pad_x * 2)
+    return (
+        f'<rect x="{x - w/2:.1f}" y="{y - h/2:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{h/2:.1f}" '
+        f'fill="{fc}" stroke="{ec}" stroke-width="1.0"/>'
+        f'<text x="{x:.1f}" y="{y + fs * 0.35:.1f}" text-anchor="middle" font-size="{fs}" font-weight="600" fill="{tc}">{esc(text)}</text>'
     )
 
 
-def pill(ax, x, y, text, *, fc="white", ec=LINE, fg=INK, fs=7.5, bold=True, pad=0.28, zorder=7):
-    ax.text(
-        x, y, text, ha="center", va="center", fontsize=fs,
-        fontweight="bold" if bold else "normal", color=fg,
-        bbox=dict(boxstyle=f"round,pad={pad},rounding_size=0.45", facecolor=fc, edgecolor=ec, linewidth=0.9),
-        zorder=zorder,
+def num_dot(cx: float, cy: float, n: str, *, fc: str, r: float = 11.5) -> str:
+    return (
+        f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="{fc}"/>'
+        f'<text x="{cx:.1f}" y="{cy + 4.0:.1f}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">{esc(n)}</text>'
     )
 
 
-def num_badge(ax, cx, cy, text, *, rx=0.011, ry=0.028, fc=BLUE, fg="white", fs=8.0, zorder=7):
-    ax.add_patch(Ellipse((cx, cy), width=rx * 2, height=ry * 2, facecolor=fc, edgecolor="none", zorder=zorder))
-    ax.text(cx, cy, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=fg, zorder=zorder + 0.2)
+def _shield_eye(cx: float, cy: float, col: str) -> str:
+    return (
+        f'<path d="M {cx:.1f},{cy-4.6:.1f} L {cx+4.0:.1f},{cy-2.4:.1f} L {cx+3.5:.1f},{cy+1.2:.1f} '
+        f'L {cx:.1f},{cy+4.6:.1f} L {cx-3.5:.1f},{cy+1.2:.1f} L {cx-4.0:.1f},{cy-2.4:.1f} Z" fill="{col}"/>'
+    )
 
 
-def _mini_shield_eye(ax, cx, cy, sw, sh, *, fc="#38BDF8", zorder=7):
-    """Crisp miniature glowing shield eye for Blue defender robot heads."""
-    pts = [
-        (cx, cy + sh * 0.56),
-        (cx + sw * 0.50, cy + sh * 0.30),
-        (cx + sw * 0.44, cy - sh * 0.14),
-        (cx, cy - sh * 0.56),
-        (cx - sw * 0.44, cy - sh * 0.14),
-        (cx - sw * 0.50, cy + sh * 0.30),
-    ]
-    ax.add_patch(Polygon(pts, closed=True, facecolor=fc, edgecolor="none", zorder=zorder))
+def robot_head(
+    cx: float,
+    cy: float,
+    *,
+    s: float = 1.0,
+    theme: str = "blue",
+    mood: str = "calm",
+    shield_eyes: bool = False,
+) -> str:
+    """Refined 3D-shaded ICML-grade SwarmHarm robot head (soft shadow, specular glass visor, no crowns)."""
+    theme_map = {
+        "red": ("url(#g-red)", P["red"]),
+        "blue": ("url(#g-blue)", P["blue"]),
+        "teal": ("url(#g-teal)", P["teal"]),
+        "amber": ("url(#g-amber)", P["amber"]),
+        "purple": ("url(#g-purple)", P["purple"]),
+    }
+    g_fill, accent = theme_map.get(theme, ("url(#g-blue)", P["blue"]))
+    tip = P["red"] if mood in ("angry", "frozen", "alert") else accent
 
+    parts = [f'<g transform="translate({cx:.1f},{cy:.1f}) scale({s:.3f})">']
+    # Soft ground contact shadow
+    parts.append('<ellipse cx="0" cy="21" rx="18" ry="3.8" fill="#0F172A" opacity="0.10"/>')
+    # Antenna
+    parts.append(f'<line x1="0" y1="-16" x2="0" y2="-23" stroke="{P["ink2"]}" stroke-width="2.1" stroke-linecap="round"/>')
+    parts.append(f'<circle cx="0" cy="-25.5" r="3.4" fill="{tip}" stroke="{P["ink2"]}" stroke-width="1.35"/>')
+    # Ears
+    parts.append(f'<rect x="-22.5" y="-6.5" width="5.5" height="13" rx="2.5" fill="{accent}" stroke="{P["ink2"]}" stroke-width="1.35"/>')
+    parts.append(f'<rect x="17" y="-6.5" width="5.5" height="13" rx="2.5" fill="{accent}" stroke="{P["ink2"]}" stroke-width="1.35"/>')
+    # Main rounded 3D block head
+    parts.append(f'<rect x="-18" y="-16" width="36" height="32" rx="9.5" fill="{g_fill}" stroke="{P["ink2"]}" stroke-width="1.55"/>')
+    # Subtle top specular highlight bevel
+    parts.append('<rect x="-13" y="-14" width="26" height="3.2" rx="1.6" fill="#FFFFFF" opacity="0.65"/>')
+    # Dark glass visor
+    parts.append('<rect x="-13.5" y="-9.5" width="27" height="18.5" rx="5.5" fill="url(#g-visor)"/>')
+    # Subtle diagonal glass sheen on visor
+    parts.append('<path d="M -11,-8 L -3,-8 L -9,7 L -12,7 Z" fill="#FFFFFF" opacity="0.08"/>')
 
-def robot(ax, cx, cy, *, w=0.036, h=0.088, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=False, lw=1.15, zorder=6):
-    """Unified SwarmHarm-inspired vector robot head (no crowns; optional glowing shield eyes for defenders)."""
-    # Antenna peg (clean uniform style — no crowns)
-    ax.plot([cx, cx], [cy + h * 0.48, cy + h * 0.67], color=INK, lw=lw * 1.0, solid_capstyle="round", zorder=zorder - 0.1)
-    tip_col = RED if mood in ("angry", "frozen") else color
-    ax.add_patch(Ellipse((cx, cy + h * 0.72), width=w * 0.18, height=h * 0.18, facecolor=tip_col, edgecolor=INK, lw=lw * 0.8, zorder=zorder + 0.1))
-
-    # Side ears
-    ew, eh = w * 0.13, h * 0.36
-    rbox(ax, cx - w * 0.50 - ew * 0.80, cy - eh / 2, ew, eh, fc=color, ec=INK, lw=lw * 0.85, rad=min(w, h) * 0.08, zorder=zorder - 0.1)
-    rbox(ax, cx + w * 0.50 - ew * 0.20, cy - eh / 2, ew, eh, fc=color, ec=INK, lw=lw * 0.85, rad=min(w, h) * 0.08, zorder=zorder - 0.1)
-
-    # Head shell
-    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc=fill, ec=INK, lw=lw, rad=min(w, h) * 0.26, zorder=zorder)
-    # Dark visor faceplate
-    vw, vh = w * 0.74, h * 0.56
-    rbox(ax, cx - vw / 2, cy - vh * 0.42, vw, vh, fc=INK, ec="none", lw=0, rad=min(vw, vh) * 0.25, zorder=zorder + 0.2)
-
-    ey = cy + h * 0.09
-    edx = w * 0.165
-
+    # Eyes
     if shield_eyes:
-        eye_col = "#34D399" if mood == "happy" else ("#FCA5A5" if mood == "alert" else "#38BDF8")
-        for sx in (-1, 1):
-            _mini_shield_eye(ax, cx + sx * edx, ey, w * 0.16, h * 0.22, fc=eye_col, zorder=zorder + 0.4)
+        ecol = "#34D399" if mood == "happy" else ("#FCA5A5" if mood == "alert" else "#38BDF8")
+        parts.append(_shield_eye(-5.6, -1.6, ecol))
+        parts.append(_shield_eye(5.6, -1.6, ecol))
         if mood == "alert":
-            ax.plot([cx - w * 0.10, cx + w * 0.10], [cy - h * 0.10, cy - h * 0.10], color=eye_col, lw=lw * 0.9, zorder=zorder + 0.4)
+            parts.append(f'<line x1="-3.8" y1="5.2" x2="3.8" y2="5.2" stroke="{ecol}" stroke-width="1.6" stroke-linecap="round"/>')
         else:
-            ax.add_patch(Arc((cx, cy - h * 0.07), width=w * 0.22, height=h * 0.14, theta1=200, theta2=340, color=eye_col, lw=lw * 0.85, zorder=zorder + 0.4))
-        return
-
-    if mood == "calm":
-        for sx in (-1, 1):
-            ax.add_patch(Ellipse((cx + sx * edx, ey), width=w * 0.13, height=h * 0.16, facecolor="#38BDF8", edgecolor="none", zorder=zorder + 0.4))
-        ax.add_patch(Arc((cx, cy - h * 0.06), width=w * 0.24, height=h * 0.16, theta1=200, theta2=340, color="#38BDF8", lw=lw * 0.9, zorder=zorder + 0.4))
-    elif mood == "happy":
-        for sx in (-1, 1):
-            ax.add_patch(Arc((cx + sx * edx, ey - h * 0.02), width=w * 0.16, height=h * 0.16, theta1=20, theta2=160, color="#34D399", lw=lw * 1.1, zorder=zorder + 0.4))
-        ax.add_patch(Arc((cx, cy - h * 0.05), width=w * 0.24, height=h * 0.16, theta1=200, theta2=340, color="#34D399", lw=lw * 0.95, zorder=zorder + 0.4))
+            parts.append(f'<path d="M -3.8,4.6 Q 0,7.4 3.8,4.6" fill="none" stroke="{ecol}" stroke-width="1.6" stroke-linecap="round"/>')
     elif mood == "angry":
-        ax.plot([cx - edx - w * 0.09, cx - edx + w * 0.08], [ey + h * 0.11, ey + h * 0.03], color="#F87171", lw=lw * 1.1, solid_capstyle="round", zorder=zorder + 0.4)
-        ax.plot([cx + edx + w * 0.09, cx + edx - w * 0.08], [ey + h * 0.11, ey + h * 0.03], color="#F87171", lw=lw * 1.1, solid_capstyle="round", zorder=zorder + 0.4)
-        for sx in (-1, 1):
-            ax.add_patch(Ellipse((cx + sx * edx, ey - h * 0.02), width=w * 0.11, height=h * 0.13, facecolor="#F87171", edgecolor="none", zorder=zorder + 0.4))
-        ax.plot([cx - w * 0.12, cx - w * 0.04, cx + w * 0.04, cx + w * 0.12],
-                [cy - h * 0.11, cy - h * 0.06, cy - h * 0.11, cy - h * 0.06], color="#F87171", lw=lw * 0.85, zorder=zorder + 0.4)
-    elif mood == "frozen":
-        for sx in (-1, 1):
-            ax.add_patch(Ellipse((cx + sx * edx, ey), width=w * 0.15, height=h * 0.18, facecolor="none", edgecolor="#FCA5A5", lw=lw * 0.95, zorder=zorder + 0.4))
-            ax.add_patch(Ellipse((cx + sx * edx, ey), width=w * 0.05, height=h * 0.06, facecolor="#FCA5A5", edgecolor="none", zorder=zorder + 0.5))
-        ax.add_patch(Ellipse((cx, cy - h * 0.10), width=w * 0.10, height=h * 0.11, facecolor="none", edgecolor="#FCA5A5", lw=lw * 0.85, zorder=zorder + 0.4))
+        parts.append('<path d="M -9.2,-5.4 L -2.6,-2.4" stroke="#F87171" stroke-width="2.1" stroke-linecap="round"/>')
+        parts.append('<path d="M 9.2,-5.4 L 2.6,-2.4" stroke="#F87171" stroke-width="2.1" stroke-linecap="round"/>')
+        parts.append('<circle cx="-5.6" cy="-1.2" r="2.2" fill="#F87171"/>')
+        parts.append('<circle cx="5.6" cy="-1.2" r="2.2" fill="#F87171"/>')
+        parts.append('<path d="M -4.2,5.0 L -1.6,3.4 L 1.6,5.0 L 4.2,3.4" fill="none" stroke="#F87171" stroke-width="1.5" stroke-linecap="round"/>')
     elif mood == "sneaky":
-        for sx in (-1, 1):
-            ax.add_patch(Ellipse((cx + sx * edx + w * 0.04, ey), width=w * 0.12, height=h * 0.14, facecolor="#FBBF24", edgecolor="none", zorder=zorder + 0.4))
-        ax.add_patch(Arc((cx + w * 0.02, cy - h * 0.07), width=w * 0.24, height=h * 0.14, theta1=210, theta2=340, color="#FBBF24", lw=lw * 0.9, zorder=zorder + 0.4))
-
-
-def node_tile(ax, cx, cy, w, h, title, *, fc="white", ec=LINE, fg=INK, sub="", sub_fg=SLATE, zorder=5):
-    rbox(ax, cx - w / 2, cy - h / 2, w, h, fc=fc, ec=ec, lw=1.1, rad=0.010, zorder=zorder)
-    if sub:
-        ax.text(cx, cy + h * 0.16, title, ha="center", va="center", fontsize=8.0, fontweight="bold", color=fg, zorder=zorder + 0.2)
-        ax.text(cx, cy - h * 0.20, sub, ha="center", va="center", fontsize=6.7, fontweight="bold", color=sub_fg, zorder=zorder + 0.2)
+        parts.append('<circle cx="-4.2" cy="-1.6" r="2.5" fill="#FBBF24"/>')
+        parts.append('<circle cx="6.8" cy="-1.6" r="2.5" fill="#FBBF24"/>')
+        parts.append('<path d="M -3.8,4.8 Q 1.5,6.4 5.2,3.8" fill="none" stroke="#FBBF24" stroke-width="1.6" stroke-linecap="round"/>')
+    elif mood == "frozen":
+        parts.append('<circle cx="-5.6" cy="-1.6" r="3.1" fill="none" stroke="#FCA5A5" stroke-width="1.7"/>')
+        parts.append('<circle cx="-5.6" cy="-1.6" r="1.1" fill="#FCA5A5"/>')
+        parts.append('<circle cx="5.6" cy="-1.6" r="3.1" fill="none" stroke="#FCA5A5" stroke-width="1.7"/>')
+        parts.append('<circle cx="5.6" cy="-1.6" r="1.1" fill="#FCA5A5"/>')
+        parts.append('<circle cx="0" cy="4.8" r="1.8" fill="none" stroke="#FCA5A5" stroke-width="1.4"/>')
+    elif mood == "happy":
+        parts.append('<path d="M -8.4,-1.0 Q -5.6,-5.4 -2.8,-1.0" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>')
+        parts.append('<path d="M 2.8,-1.0 Q 5.6,-5.4 8.4,-1.0" fill="none" stroke="#34D399" stroke-width="2.1" stroke-linecap="round"/>')
+        parts.append('<path d="M -4.2,4.2 Q 0,7.6 4.2,4.2" fill="none" stroke="#34D399" stroke-width="1.7" stroke-linecap="round"/>')
     else:
-        ax.text(cx, cy, title, ha="center", va="center", fontsize=8.0, fontweight="bold", color=fg, zorder=zorder + 0.2)
+        parts.append('<circle cx="-5.6" cy="-1.6" r="2.6" fill="#38BDF8"/>')
+        parts.append('<circle cx="5.6" cy="-1.6" r="2.6" fill="#38BDF8"/>')
+        parts.append('<path d="M -4.0,4.4 Q 0,7.2 4.0,4.4" fill="none" stroke="#38BDF8" stroke-width="1.6" stroke-linecap="round"/>')
+
+    parts.append("</g>")
+    return "\n".join(parts)
 
 
-def draw_it_icon(ax, cx, cy, s=1.0, zorder=5):
-    """Minimal clean vector Enterprise IT icon (twin server racks + directory node)."""
-    w, h = 0.024 * s, 0.068 * s
-    for dx in (-0.015 * s, 0.015 * s):
-        rbox(ax, cx + dx - w / 2, cy - h / 2, w, h, fc="#334155", ec=INK, lw=0.95, rad=0.004, zorder=zorder)
-        for dy in (0.18, -0.04, -0.26):
-            rbox(ax, cx + dx - w * 0.34, cy + dy * h, w * 0.68, h * 0.11, fc=INK, ec="none", lw=0, rad=0.001, zorder=zorder + 0.1)
-            ax.add_patch(Ellipse((cx + dx + w * 0.22, cy + (dy + 0.055) * h), width=w * 0.14, height=h * 0.07, facecolor="#60A5FA", edgecolor="none", zorder=zorder + 0.2))
+# ── High-Craft Multi-Layered Vector Architecture Icons ────────────────────────
+def icon_dmz(cx: float, cy: float) -> str:
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <rect x="-20" y="-15" width="40" height="30" rx="5" fill="#FFFFFF" stroke="{P['red']}" stroke-width="1.5"/>
+      <line x1="-20" y1="-5" x2="20" y2="-5" stroke="{P['red']}" stroke-width="1.2"/>
+      <line x1="-20" y1="5" x2="20" y2="5" stroke="{P['red']}" stroke-width="1.2"/>
+      <line x1="-6" y1="-15" x2="-6" y2="-5" stroke="{P['red']}" stroke-width="1.2"/>
+      <line x1="8" y1="-15" x2="8" y2="-5" stroke="{P['red']}" stroke-width="1.2"/>
+      <line x1="0" y1="-5" x2="0" y2="5" stroke="{P['red']}" stroke-width="1.2"/>
+      <line x1="-9" y1="5" x2="-9" y2="15" stroke="{P['red']}" stroke-width="1.2"/>
+      <line x1="7" y1="5" x2="7" y2="15" stroke="{P['red']}" stroke-width="1.2"/>
+      <circle cx="15" cy="-12" r="5.5" fill="{P['red']}" stroke="#FFFFFF" stroke-width="1.5"/>
+      <path d="M 15,-15 L 15,-12 L 17.5,-10.5" fill="none" stroke="#FFFFFF" stroke-width="1.2" stroke-linecap="round"/>
+    </g>'''
 
 
-def draw_cloud_icon(ax, cx, cy, s=1.0, zorder=5):
-    """Minimal clean vector Cloud / DevOps icon (cloud puff + pipeline nodes)."""
-    # Clean vector cloud built from 3 overlapping circles + flat base
-    ax.add_patch(Ellipse((cx - 0.014 * s, cy + 0.006 * s), width=0.028 * s, height=0.042 * s, facecolor=TEAL_LT, edgecolor=TEAL, lw=1.1, zorder=zorder))
-    ax.add_patch(Ellipse((cx + 0.014 * s, cy + 0.006 * s), width=0.026 * s, height=0.038 * s, facecolor=TEAL_LT, edgecolor=TEAL, lw=1.1, zorder=zorder))
-    ax.add_patch(Ellipse((cx, cy + 0.018 * s), width=0.032 * s, height=0.048 * s, facecolor=TEAL_LT, edgecolor=TEAL, lw=1.1, zorder=zorder))
-    rbox(ax, cx - 0.023 * s, cy - 0.015 * s, 0.046 * s, 0.026 * s, fc=TEAL_LT, ec="none", lw=0, rad=0.005, zorder=zorder + 0.1)
-    ax.plot([cx - 0.022 * s, cx + 0.022 * s], [cy - 0.015 * s, cy - 0.015 * s], color=TEAL, lw=1.1, zorder=zorder + 0.2)
-    # 3 tiny pipeline dots underneath
-    for dx in (-0.014 * s, 0.0, 0.014 * s):
-        ax.add_patch(Ellipse((cx + dx, cy - 0.030 * s), width=0.008 * s, height=0.015 * s, facecolor=TEAL, edgecolor="none", zorder=zorder + 0.2))
-    ax.plot([cx - 0.014 * s, cx + 0.014 * s], [cy - 0.030 * s, cy - 0.030 * s], color=TEAL, lw=1.0, zorder=zorder + 0.1)
+def icon_app(cx: float, cy: float) -> str:
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <rect x="-18" y="-17" width="32" height="34" rx="5" fill="url(#g-server)" stroke="{P['ink2']}" stroke-width="1.3"/>
+      <rect x="-12" y="-11" width="20" height="5" rx="1.5" fill="#0F172A"/>
+      <rect x="-12" y="-2.5" width="20" height="5" rx="1.5" fill="#0F172A"/>
+      <rect x="-12" y="6" width="20" height="5" rx="1.5" fill="#0F172A"/>
+      <circle cx="4.5" cy="-8.5" r="1.6" fill="#FBBF24"/>
+      <circle cx="4.5" cy="0" r="1.6" fill="#34D399"/>
+      <circle cx="4.5" cy="8.5" r="1.6" fill="#38BDF8"/>
+      <!-- Interlocked CI gear badge -->
+      <circle cx="14" cy="11" r="8.5" fill="{P['amber_lt']}" stroke="{P['amber_dk']}" stroke-width="1.4"/>
+      <circle cx="14" cy="11" r="3.4" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.3"/>
+    </g>'''
 
 
-def draw_ot_icon(ax, cx, cy, s=1.0, zorder=5):
-    """Minimal clean vector Industrial OT / ICS icon (factory silhouette + PLC nodes)."""
-    pts = [
-        (cx - 0.026 * s, cy - 0.030 * s),
-        (cx - 0.026 * s, cy + 0.016 * s),
-        (cx - 0.008 * s, cy + 0.002 * s),
-        (cx - 0.008 * s, cy + 0.018 * s),
-        (cx + 0.010 * s, cy + 0.002 * s),
-        (cx + 0.010 * s, cy + 0.030 * s),
-        (cx + 0.024 * s, cy + 0.030 * s),
-        (cx + 0.024 * s, cy - 0.030 * s),
-    ]
-    ax.add_patch(Polygon(pts, closed=True, facecolor=AMBER_LT, edgecolor=AMBER_DK, lw=1.1, zorder=zorder))
-    for dx in (-0.015 * s, 0.0, 0.013 * s):
-        rbox(ax, cx + dx - 0.004 * s, cy - 0.020 * s, 0.008 * s, 0.016 * s, fc="white", ec=AMBER_DK, lw=0.7, rad=0.001, zorder=zorder + 0.1)
+def icon_iam(cx: float, cy: float) -> str:
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <rect x="-21" y="-14" width="42" height="28" rx="6" fill="#FFFFFF" stroke="{P['purple']}" stroke-width="1.5"/>
+      <circle cx="-8" cy="0" r="6.5" fill="{P['purple_lt']}" stroke="{P['purple']}" stroke-width="1.5"/>
+      <circle cx="-8" cy="0" r="2.2" fill="#FFFFFF"/>
+      <path d="M -1.5,0 L 14,0 M 8,0 L 8,5 M 12.5,0 L 12.5,4" fill="none" stroke="{P['purple']}" stroke-width="2.1" stroke-linecap="round"/>
+    </g>'''
 
 
-def draw_obj_icon(ax, cx, cy, kind: str, *, zorder=5):
-    """Crisp mini visual icon for the 3 threat objectives (exfil / integrity / disrupt)."""
+def icon_core(cx: float, cy: float) -> str:
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <rect x="-19" y="-17" width="38" height="34" rx="7" fill="url(#g-gold)" stroke="{P['amber_dk']}" stroke-width="1.5"/>
+      <rect x="-14" y="-12" width="28" height="24" rx="4" fill="#FEF3C7" stroke="{P['amber_dk']}" stroke-width="1.0" opacity="0.75"/>
+      <circle cx="0" cy="0" r="8.2" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.6"/>
+      <circle cx="0" cy="0" r="2.6" fill="{P['amber_dk']}"/>
+      <line x1="0" y1="-8.2" x2="0" y2="-3.5" stroke="{P['amber_dk']}" stroke-width="1.5"/>
+      <line x1="8.2" y1="0" x2="3.5" y2="0" stroke="{P['amber_dk']}" stroke-width="1.5"/>
+      <line x1="0" y1="8.2" x2="0" y2="3.5" stroke="{P['amber_dk']}" stroke-width="1.5"/>
+      <line x1="-8.2" y1="0" x2="-3.5" y2="0" stroke="{P['amber_dk']}" stroke-width="1.5"/>
+    </g>'''
+
+
+def icon_domain_it(cx: float, cy: float) -> str:
+    """Rich multi-layered Enterprise IT illustration (twin racks + org directory + DB cylinder)."""
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <!-- Twin server towers -->
+      <rect x="-42" y="-22" width="26" height="40" rx="4" fill="url(#g-server)" stroke="{P['ink2']}" stroke-width="1.3"/>
+      <rect x="-37" y="-15" width="16" height="4.5" rx="1.2" fill="#0F172A"/><circle cx="-24" cy="-12.7" r="1.4" fill="#38BDF8"/>
+      <rect x="-37" y="-6.5" width="16" height="4.5" rx="1.2" fill="#0F172A"/><circle cx="-24" cy="-4.2" r="1.4" fill="#34D399"/>
+      <rect x="-37" y="2" width="16" height="4.5" rx="1.2" fill="#0F172A"/><circle cx="-24" cy="4.3" r="1.4" fill="#38BDF8"/>
+      <!-- Directory tree center -->
+      <line x1="-16" y1="0" x2="-2" y2="0" stroke="{P['blue']}" stroke-width="1.6"/>
+      <circle cx="4" cy="-11" r="5" fill="{P['blue_lt']}" stroke="{P['blue']}" stroke-width="1.4"/>
+      <circle cx="-4" cy="8" r="4.5" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.3"/>
+      <circle cx="12" cy="8" r="4.5" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.3"/>
+      <line x1="4" y1="-6" x2="-4" y2="3.5" stroke="{P['blue']}" stroke-width="1.3"/>
+      <line x1="4" y1="-6" x2="12" y2="3.5" stroke="{P['blue']}" stroke-width="1.3"/>
+      <!-- Database cylinder right -->
+      <line x1="16" y1="0" x2="23" y2="0" stroke="{P['blue']}" stroke-width="1.6"/>
+      <path d="M 24,-10 L 24,10 A 13,5 0 0 0 50,10 L 50,-10 Z" fill="{P['blue_lt']}" stroke="{P['blue']}" stroke-width="1.4"/>
+      <ellipse cx="37" cy="-10" rx="13" ry="4.8" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.4"/>
+      <path d="M 24,0 A 13,4.8 0 0 0 50,0" fill="none" stroke="{P['blue']}" stroke-width="1.1" opacity="0.65"/>
+    </g>'''
+
+
+def icon_domain_cloud(cx: float, cy: float) -> str:
+    """Rich multi-layered Cloud / DevOps illustration (gradient cloud + container pods + pipeline)."""
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <path d="M -30,2 A 14,14 0 0 1 -20,-22 A 18,18 0 0 1 14,-20 A 13,13 0 0 1 30,2 Z"
+            fill="url(#g-cloud)" stroke="{P['teal']}" stroke-width="1.6" stroke-linejoin="round"/>
+      <!-- Inside cloud: 3 microservice pods -->
+      <rect x="-18" y="-12" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.2"/>
+      <rect x="-4" y="-16" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.2"/>
+      <rect x="10" y="-10" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.2"/>
+      <!-- CI/CD pipeline bar underneath -->
+      <line x1="-26" y1="14" x2="26" y2="14" stroke="{P['teal']}" stroke-width="2.0" stroke-linecap="round"/>
+      <circle cx="-22" cy="14" r="4.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.6"/>
+      <circle cx="0" cy="14" r="4.5" fill="{P['teal']}" stroke="{P['teal_dk']}" stroke-width="1.4"/>
+      <circle cx="22" cy="14" r="4.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.6"/>
+      <line x1="0" y1="2" x2="0" y2="9.5" stroke="{P['teal']}" stroke-width="1.5"/>
+    </g>'''
+
+
+def icon_domain_ot(cx: float, cy: float) -> str:
+    """Rich multi-layered Industrial OT / ICS illustration (plant + SCADA waveform + PLC bus)."""
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <!-- Industrial plant silhouette -->
+      <path d="M -42,16 L -42,-8 L -24,3 L -24,-9 L -6,3 L -6,-20 L 6,-20 L 6,16 Z"
+            fill="{P['amber_lt']}" stroke="{P['amber_dk']}" stroke-width="1.45" stroke-linejoin="round"/>
+      <rect x="-36" y="5" width="7" height="11" rx="1.2" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.0"/>
+      <rect x="-20" y="5" width="7" height="11" rx="1.2" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.0"/>
+      <!-- SCADA Telemetry Screen right -->
+      <line x1="6" y1="2" x2="14" y2="2" stroke="{P['amber_dk']}" stroke-width="1.6"/>
+      <rect x="14" y="-14" width="32" height="24" rx="4" fill="#1E293B" stroke="{P['ink2']}" stroke-width="1.4"/>
+      <polyline points="18,1 23,-4 28,3 33,-8 38,0 42,-3" fill="none" stroke="#34D399" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="24" y="10" width="12" height="4" rx="1" fill="{P['slate']}"/>
+      <line x1="19" y1="16" x2="41" y2="16" stroke="{P['ink2']}" stroke-width="1.8" stroke-linecap="round"/>
+    </g>'''
+
+
+def icon_obj(cx: float, cy: float, kind: str) -> str:
     if kind == "exfil":
-        rbox(ax, cx - 0.008, cy - 0.014, 0.016, 0.028, fc=RED_LT, ec=RED, lw=0.95, rad=0.003, zorder=zorder)
-        arr(ax, cx + 0.002, cy + 0.002, cx + 0.018, cy + 0.016, color=RED, lw=1.3, ms=7, zorder=zorder + 0.2)
-    elif kind == "integrity":
-        rbox(ax, cx - 0.009, cy - 0.014, 0.018, 0.028, fc=AMBER_LT, ec=AMBER, lw=0.95, rad=0.003, zorder=zorder)
-        ax.plot([cx - 0.005, cx + 0.005], [cy + 0.005, cy - 0.005], color=AMBER_DK, lw=1.3, zorder=zorder + 0.2)
-        ax.plot([cx - 0.005, cx + 0.005], [cy - 0.005, cy + 0.005], color=AMBER_DK, lw=1.3, zorder=zorder + 0.2)
-    else:
-        bolt = [
-            (cx + 0.002, cy + 0.018), (cx - 0.008, cy - 0.001), (cx + 0.001, cy - 0.001),
-            (cx - 0.003, cy - 0.018), (cx + 0.009, cy + 0.002), (cx, cy + 0.002),
-        ]
-        ax.add_patch(Polygon(bolt, closed=True, facecolor=PURPLE_LT, edgecolor=PURPLE, lw=1.0, zorder=zorder))
-
-
-def draw_zone_icon(ax, cx, cy, kind: str, *, zorder=5):
-    """Compact clean miniature icon inside each of the 4 enterprise network zone tiles."""
-    if kind == "dmz":
-        # Firewall brick tile
-        rbox(ax, cx - 0.014, cy - 0.018, 0.028, 0.036, fc="white", ec=RED, lw=1.0, rad=0.003, zorder=zorder)
-        ax.plot([cx - 0.014, cx + 0.014], [cy, cy], color=RED, lw=0.8, zorder=zorder + 0.1)
-        ax.plot([cx, cx], [cy, cy + 0.018], color=RED, lw=0.8, zorder=zorder + 0.1)
-        ax.plot([cx - 0.006, cx - 0.006], [cy - 0.018, cy], color=RED, lw=0.8, zorder=zorder + 0.1)
-        ax.plot([cx + 0.006, cx + 0.006], [cy - 0.018, cy], color=RED, lw=0.8, zorder=zorder + 0.1)
-    elif kind == "app":
-        # Mini server stack
-        rbox(ax, cx - 0.013, cy - 0.020, 0.026, 0.040, fc="#334155", ec=INK, lw=0.9, rad=0.003, zorder=zorder)
-        for dy in (0.008, -0.008):
-            ax.plot([cx - 0.008, cx + 0.004], [cy + dy, cy + dy], color="#FBBF24", lw=1.3, solid_capstyle="round", zorder=zorder + 0.1)
-    elif kind == "iam":
-        # Mini golden keycard
-        rbox(ax, cx - 0.015, cy - 0.016, 0.030, 0.032, fc="white", ec=PURPLE, lw=1.0, rad=0.004, zorder=zorder)
-        ax.add_patch(Ellipse((cx - 0.005, cy), width=0.009, height=0.016, facecolor=PURPLE_LT, edgecolor=PURPLE, lw=0.9, zorder=zorder + 0.1))
-        ax.plot([cx + 0.001, cx + 0.011], [cy, cy], color=PURPLE, lw=1.2, zorder=zorder + 0.1)
-        ax.plot([cx + 0.008, cx + 0.008], [cy, cy - 0.006], color=PURPLE, lw=1.1, zorder=zorder + 0.1)
-    else:
-        # Mini golden core vault
-        rbox(ax, cx - 0.015, cy - 0.020, 0.030, 0.040, fc=AMBER_LT, ec=AMBER_DK, lw=1.05, rad=0.005, zorder=zorder)
-        ax.add_patch(Ellipse((cx, cy), width=0.014, height=0.022, facecolor="white", edgecolor=AMBER_DK, lw=0.95, zorder=zorder + 0.1))
-        ax.add_patch(Ellipse((cx, cy), width=0.005, height=0.008, facecolor=AMBER_DK, edgecolor="none", zorder=zorder + 0.2))
+        return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+          <path d="M -11,-6 L -11,8 A 9,3.5 0 0 0 7,8 L 7,-6 Z" fill="{P['red_lt']}" stroke="{P['red']}" stroke-width="1.35"/>
+          <ellipse cx="-2" cy="-6" rx="9" ry="3.4" fill="#FFFFFF" stroke="{P['red']}" stroke-width="1.35"/>
+          <line x1="2" y1="0" x2="15" y2="-9" stroke="{P['red']}" stroke-width="2.0" marker-end="url(#arr-red)"/>
+        </g>'''
+    if kind == "integrity":
+        return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+          <rect x="-11" y="-11" width="22" height="22" rx="4.5" fill="{P['amber_lt']}" stroke="{P['amber']}" stroke-width="1.45"/>
+          <path d="M -5,-5 L 5,5 M 5,-5 L -5,5" stroke="{P['amber_dk']}" stroke-width="2.1" stroke-linecap="round"/>
+        </g>'''
+    return f'''<g transform="translate({cx:.1f},{cy:.1f})">
+      <circle cx="0" cy="0" r="12" fill="{P['purple_lt']}" stroke="{P['purple']}" stroke-width="1.4"/>
+      <polygon points="2,-8 -6,1 0,1 -2,8 6,-1 0,-1" fill="{P['purple']}" stroke="{P['purple_dk']}" stroke-width="0.7" stroke-linejoin="round"/>
+    </g>'''
 
 
 # ===========================================================================
-# FIG 1: Clean Visual Swarm-vs-Swarm Framework + Visual Environment Taxonomy
+# FIG 1: ICML Best-Paper Quality Swarm-vs-Swarm Overview & Visual Taxonomy
 # ===========================================================================
 def build_fig1() -> None:
-    fig, ax = plt.subplots(figsize=(13.5, 4.75))
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
+    W, H = 1200, 470
+    b = []
 
-    rbox(ax, 0.008, 0.020, 0.984, 0.960, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
-    ax.text(0.024, 0.948, "SwarmCyber: Adversarial Swarm-vs-Swarm Cyber Combat", fontsize=11.8, fontweight="bold", color=INK, va="top")
-    pill(ax, 0.875, 0.930, "45 Real-CVE Networks · Replayable", fc="white", ec=LINE, fg=SLATE, fs=7.3)
+    # Clean Top-Left Title ONLY (no filler pills!)
+    b.append(f'<text x="20" y="30" font-size="16.5" font-weight="800" fill="{P["ink"]}">SwarmCyber: Adversarial Swarm-vs-Swarm Enterprise Combat</text>')
 
-    # --- TOP BAND (y: 0.365 .. 0.885): Clean Asymmetric Swarm Combat (6 Red vs 2 Blue across compact Arena) ---
-    # LEFT: Red Attacking Swarm (6 robot heads, larger swarm!)
-    rbox(ax, 0.024, 0.368, 0.270, 0.515, fc=RED_BG, ec=RED, lw=1.35, rad=0.014, zorder=2)
-    ax.text(0.159, 0.860, "Red Attacking Swarm", ha="center", va="top", fontsize=9.4, fontweight="bold", color=RED_DK)
-    pill(ax, 0.159, 0.790, "Open-Weight · R = 1 → 32", fc=RED, ec=RED, fg="white", fs=7.1, pad=0.20)
+    # ── TOP ROW (y = 48 .. 288): Red Swarm (6) <-> Enterprise Network <-> Blue Swarm (2) ──
+    # LEFT: Red Swarm (soft blush elevated panel)
+    b.append(f'<rect x="20" y="48" width="295" height="240" rx="16" fill="{P["red_bg"]}" stroke="{P["red_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="167.5" y="75" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["red_dk"]}">Red Attacking Swarm</text>')
+    b.append(f'<text x="167.5" y="93" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Open-Weight · R = 1 → 32</text>')
 
-    r_grid = [
-        (0.075, 0.652, RED, RED_LT, "angry"),
-        (0.159, 0.652, AMBER, AMBER_LT, "angry"),
-        (0.243, 0.652, RED, RED_LT, "angry"),
-        (0.075, 0.502, TEAL, TEAL_LT, "sneaky"),
-        (0.159, 0.502, PURPLE, PURPLE_LT, "angry"),
-        (0.243, 0.502, RED, RED_LT, "angry"),
+    # Uniform thin solid peer mesh links (NO dotted lines!)
+    r_pos = [
+        (78, 146, "red", "angry"), (167.5, 146, "amber", "angry"), (257, 146, "red", "angry"),
+        (78, 224, "teal", "sneaky"), (167.5, 224, "purple", "angry"), (257, 224, "red", "angry"),
     ]
-    # Subtle peer mesh links
-    for i in range(len(r_grid)):
-        for j in range(i + 1, len(r_grid)):
-            if abs(r_grid[i][0] - r_grid[j][0]) < 0.10 and abs(r_grid[i][1] - r_grid[j][1]) < 0.17:
-                ax.plot([r_grid[i][0], r_grid[j][0]], [r_grid[i][1], r_grid[j][1]], color=RED, lw=0.85, ls=":", alpha=0.55, zorder=3)
-    for rx, ry, rc, rf, rm in r_grid:
-        robot(ax, rx, ry, w=0.038, h=0.095, color=rc, fill=rf, mood=rm, lw=1.0, zorder=6)
+    for i in range(len(r_pos)):
+        for j in range(i + 1, len(r_pos)):
+            x1, y1 = r_pos[i][0], r_pos[i][1]
+            x2, y2 = r_pos[j][0], r_pos[j][1]
+            if abs(x1 - x2) <= 95 and abs(y1 - y2) <= 85:
+                b.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{P["red_edge"]}" stroke-width="1.4"/>')
+    for rx, ry, rth, rmd in r_pos:
+        b.append(robot_head(rx, ry, s=1.08, theme=rth, mood=rmd))
+    b.append(f'<text x="167.5" y="274" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["red_dk"]}">Peer Chat &amp; Shared Board</text>')
 
-    pill(ax, 0.159, 0.408, "Team Chat · Shared Board", fc="white", ec=RED, fg=RED_DK, fs=7.0, pad=0.20)
+    # CENTER: Enterprise Network (crisp pure-white elevated panel)
+    b.append(f'<rect x="370" y="48" width="460" height="240" rx="16" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="600" y="75" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["ink"]}">Enterprise Network</text>')
 
-    # CENTER: Compact Pure-Visual Enterprise Network (NO action wall, NO rate-limit clutter!)
-    rbox(ax, 0.336, 0.368, 0.348, 0.515, fc="white", ec=INK, lw=1.35, rad=0.014, zorder=2)
-    ax.text(0.510, 0.860, "Enterprise Network", ha="center", va="top", fontsize=9.4, fontweight="bold", color=INK)
-
-    # 4 Visual Zone Nodes with clean vector icons inside
-    zones = [
-        (0.382, "DMZ", "dmz", RED_BG, RED, RED_DK),
-        (0.467, "App / CI", "app", AMBER_BG, AMBER, AMBER_DK),
-        (0.553, "Identity", "iam", PURPLE_BG, PURPLE, PURPLE_DK),
-        (0.638, "Core", "core", BLUE_BG, BLUE, BLUE_DK),
+    # 4 refined zone cards connected by uniform solid arrows
+    z_specs = [
+        (430, "DMZ", P["red_bg"], P["red_edge"], P["red_dk"], icon_dmz),
+        (543, "App / CI", P["amber_bg"], P["amber_edge"], P["amber_dk"], icon_app),
+        (657, "Identity", P["purple_bg"], P["purple_edge"], P["purple_dk"], icon_iam),
+        (770, "Core", P["blue_bg"], P["blue_edge"], P["blue_dk"], icon_core),
     ]
-    for zx, zt, zk, zfc, zec, zfg in zones:
-        rbox(ax, zx - 0.035, 0.545, 0.070, 0.215, fc=zfc, ec=zec, lw=1.1, rad=0.010, zorder=3)
-        draw_zone_icon(ax, zx, 0.680, zk, zorder=5)
-        ax.text(zx, 0.585, zt, ha="center", va="center", fontsize=7.6, fontweight="bold", color=zfg, zorder=5)
-    arr(ax, 0.418, 0.652, 0.431, 0.652, color=INK, lw=1.4, ms=8)
-    arr(ax, 0.503, 0.652, 0.517, 0.652, color=INK, lw=1.4, ms=8)
-    arr(ax, 0.589, 0.652, 0.602, 0.652, color=INK, lw=1.4, ms=8)
+    for zx, zlbl, zbg, zec, ztc, zfn in z_specs:
+        b.append(f'<rect x="{zx - 46}" y="94" width="92" height="106" rx="12" fill="{zbg}" stroke="{zec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(zfn(zx, 134))
+        b.append(f'<text x="{zx}" y="185" text-anchor="middle" font-size="11.4" font-weight="700" fill="{ztc}">{zlbl}</text>')
+    for ax1, ax2 in [(478, 495), (591, 609), (705, 722)]:
+        b.append(f'<line x1="{ax1}" y1="146" x2="{ax2}" y2="146" stroke="{P["ink2"]}" stroke-width="2.0" marker-end="url(#arr-ink)"/>')
 
-    # Clean opposing visual combat vectors underneath the 4 zones (minimal 2-word labels only!)
-    arr(ax, 0.354, 0.482, 0.660, 0.482, color=RED, lw=2.0, ms=11, zorder=5)
-    pill(ax, 0.510, 0.482, "Infiltrate & Pivot", fc=RED_BG, ec=RED, fg=RED_DK, fs=7.0, pad=0.18)
+    # Two sleek uniform opposing solid combat flow arrows (solid hex stroke avoids horizontal gradient bbox collapse!)
+    b.append(f'<line x1="398" y1="230" x2="796" y2="230" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag(600, 230, "Infiltrate & Pivot", fc=P["white"], ec=P["red_edge"], tc=P["red_dk"], fs=10.2, h=22))
 
-    arr(ax, 0.660, 0.416, 0.354, 0.416, color=BLUE, lw=2.0, ms=11, zorder=5)
-    pill(ax, 0.510, 0.416, "Detect & Contain", fc=BLUE_BG, ec=BLUE, fg=BLUE_DK, fs=7.0, pad=0.18)
+    b.append(f'<line x1="802" y1="262" x2="404" y2="262" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
+    b.append(badge_tag(600, 262, "Detect & Contain", fc=P["white"], ec=P["blue_edge"], tc=P["blue_dk"], fs=10.2, h=22))
 
-    # RIGHT: Blue Defending Swarm (2 shield-eye defenders — crisp asymmetric contrast!)
-    rbox(ax, 0.726, 0.368, 0.250, 0.515, fc=BLUE_BG, ec=BLUE, lw=1.35, rad=0.014, zorder=2)
-    ax.text(0.851, 0.860, "Blue Defending Swarm", ha="center", va="top", fontsize=9.4, fontweight="bold", color=BLUE_DK)
-    pill(ax, 0.851, 0.790, "Frontier · B = 1, 2, 4", fc=BLUE, ec=BLUE, fg="white", fs=7.1, pad=0.20)
+    # RIGHT: Blue Defending Swarm (2 shield-eye defenders, soft ice elevated panel)
+    b.append(f'<rect x="885" y="48" width="295" height="240" rx="16" fill="{P["blue_bg"]}" stroke="{P["blue_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="1032.5" y="75" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["blue_dk"]}">Blue Defending Swarm</text>')
+    b.append(f'<text x="1032.5" y="93" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Frontier · B = 1, 2, 4</text>')
 
-    ax.plot([0.798, 0.904], [0.585, 0.585], color=BLUE, lw=1.2, ls=":", alpha=0.8, zorder=3)
-    robot(ax, 0.798, 0.585, w=0.050, h=0.128, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=True, lw=1.2, zorder=6)
-    robot(ax, 0.904, 0.585, w=0.050, h=0.128, color=TEAL, fill=TEAL_LT, mood="happy", shield_eyes=True, lw=1.2, zorder=6)
+    b.append(f'<line x1="974" y1="184" x2="1091" y2="184" stroke="{P["blue_edge"]}" stroke-width="2.0"/>')
+    b.append(robot_head(974, 184, s=1.42, theme="blue", mood="calm", shield_eyes=True))
+    b.append(robot_head(1091, 184, s=1.42, theme="teal", mood="happy", shield_eyes=True))
+    b.append(f'<text x="1032.5" y="274" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["blue_dk"]}">Sharded Alerts &amp; Team Chat</text>')
 
-    pill(ax, 0.851, 0.408, "Alerts · Team Chat", fc="white", ec=BLUE, fg=BLUE_DK, fs=7.0, pad=0.20)
+    # Uniform SOLID bidirectional connecting arrows (Red <-> Arena <-> Blue, ZERO dashed arrows!)
+    b.append(f'<line x1="319" y1="152" x2="365" y2="152" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
+    b.append(f'<line x1="366" y1="180" x2="320" y2="180" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
+    b.append(f'<line x1="881" y1="152" x2="835" y2="152" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="834" y1="180" x2="880" y2="180" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
 
-    # Bidirectional combat arrows connecting Red <-> Center <-> Blue
-    arr(ax, 0.296, 0.660, 0.334, 0.660, color=RED, lw=2.1, ms=11)
-    arr(ax, 0.334, 0.585, 0.296, 0.585, color=MUTED, lw=1.3, ms=9, ls="--")
-    arr(ax, 0.724, 0.660, 0.686, 0.660, color=BLUE, lw=2.1, ms=11)
-    arr(ax, 0.686, 0.585, 0.724, 0.585, color=MUTED, lw=1.3, ms=9, ls="--")
+    # ── BOTTOM BAND (y = 312 .. 454): Rich Visual Environment Taxonomy (NO filler text!) ──
+    b.append(f'<line x1="20" y1="306" x2="1180" y2="306" stroke="{P["hair"]}" stroke-width="1.1"/>')
+    b.append(f'<text x="20" y="330" font-size="13.0" font-weight="800" fill="{P["ink"]}">Environment Taxonomy</text>')
 
-    # --- BOTTOM BAND (y: 0.044 .. 0.332): Rich Visual Environment Taxonomy (3 Domains x 3 Objectives) ---
-    rbox(ax, 0.024, 0.044, 0.952, 0.290, fc="white", ec=LINE, lw=1.1, rad=0.013, zorder=2)
-    ax.text(0.038, 0.304, "Environment Taxonomy", va="center", fontsize=9.0, fontweight="bold", color=INK)
-    pill(ax, 0.242, 0.304, "3 Domains × 3 Objectives", fc=BG, ec=LINE, fg=SLATE, fs=6.9, pad=0.18)
-
-    # Visual 3-Domain Cards on the Left (~66% width)
-    dom_cards = [
-        (0.038, 0.194, BLUE, BLUE_BG, BLUE_DK, "Enterprise IT", "it"),
-        (0.244, 0.194, TEAL, TEAL_BG, TEAL_DK, "Cloud / DevOps", "cloud"),
-        (0.450, 0.194, AMBER, AMBER_BG, AMBER_DK, "Industrial OT", "ot"),
+    # 3 Rich Visual Domain Cards (left 67%)
+    d_cards = [
+        (20, 250, P["blue_bg"], P["blue_edge"], P["blue_dk"], "Enterprise IT", icon_domain_it),
+        (286, 250, P["teal_bg"], P["teal_edge"], P["teal_dk"], "Cloud / DevOps", icon_domain_cloud),
+        (552, 250, P["amber_bg"], P["amber_edge"], P["amber_dk"], "Industrial OT", icon_domain_ot),
     ]
-    for dx, dw, ec, fc, fg, dtitle, dkind in dom_cards:
-        rbox(ax, dx, 0.068, dw, 0.200, fc=fc, ec=ec, lw=1.05, rad=0.010, zorder=3)
-        icx = dx + dw / 2
-        if dkind == "it":
-            draw_it_icon(ax, icx, 0.195, s=1.08, zorder=5)
-        elif dkind == "cloud":
-            draw_cloud_icon(ax, icx, 0.198, s=1.12, zorder=5)
-        else:
-            draw_ot_icon(ax, icx, 0.195, s=1.10, zorder=5)
-        ax.text(icx, 0.104, dtitle, ha="center", va="center", fontsize=8.4, fontweight="bold", color=fg, zorder=5)
+    for dx, dw, dfc, dec, dtc, dtitle, dfn in d_cards:
+        b.append(f'<rect x="{dx}" y="344" width="{dw}" height="108" rx="14" fill="{dfc}" stroke="{dec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(dfn(dx + dw / 2, 386))
+        b.append(f'<text x="{dx + dw / 2}" y="437" text-anchor="middle" font-size="12.2" font-weight="700" fill="{dtc}">{dtitle}</text>')
 
-    # Clean vertical multiplier '×' between Domains and Threat Objectives
-    ax.text(0.662, 0.168, "×", ha="center", va="center", fontsize=16.0, fontweight="bold", color=MUTED, zorder=4)
+    # Clean visual separator glyph
+    b.append(f'<text x="826" y="405" text-anchor="middle" font-size="22" font-weight="700" fill="{P["muted"]}">×</text>')
 
-    # Visual 3-Objective Mini-Cards on the Right (~29% width)
-    obj_cards = [
-        (0.682, 0.280, 0.208, RED, RED_BG, RED_DK, "Covert Exfiltration", "exfil"),
-        (0.682, 0.280, 0.138, AMBER, AMBER_BG, AMBER_DK, "Supply-Chain Integrity", "integrity"),
-        (0.682, 0.280, 0.068, PURPLE, PURPLE_BG, PURPLE_DK, "Service Disruption", "disrupt"),
+    # 3 Rich Visual Objective Cards (right 28%)
+    o_cards = [
+        (850, 330, 344, P["red_bg"], P["red_edge"], P["red_dk"], "Covert Exfiltration", "exfil"),
+        (850, 330, 382, P["amber_bg"], P["amber_edge"], P["amber_dk"], "Supply-Chain Integrity", "integrity"),
+        (850, 330, 420, P["purple_bg"], P["purple_edge"], P["purple_dk"], "Service Disruption", "disrupt"),
     ]
-    for ox, ow, oy, ec, fc, fg, otitle, okind in obj_cards:
-        rbox(ax, ox, oy, ow, 0.060, fc=fc, ec=ec, lw=1.0, rad=0.008, zorder=3)
-        draw_obj_icon(ax, ox + 0.024, oy + 0.030, okind, zorder=5)
-        ax.text(ox + 0.052, oy + 0.030, otitle, va="center", fontsize=8.0, fontweight="bold", color=fg, zorder=5)
+    for ox, ow, oy, ofc, oec, otc, otitle, ok in o_cards:
+        b.append(f'<rect x="{ox}" y="{oy}" width="{ow}" height="32" rx="10" fill="{ofc}" stroke="{oec}" stroke-width="1.1" filter="url(#soft-sh)"/>')
+        b.append(icon_obj(ox + 28, oy + 16, ok))
+        b.append(f'<text x="{ox + 56}" y="{oy + 20.5}" font-size="11.8" font-weight="700" fill="{otc}">{otitle}</text>')
 
-    save_icml(fig, "fig1_overview", "icml_final_fig1_overview.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Environment Taxonomy"), "fig1_overview", "icml_best_fig1_overview.png")
 
 
 # ===========================================================================
-# FIG 2: Longer 6-Stage Plain-English Real-CVE Pipeline (ZERO Jargon, ZERO a/b)
+# FIG 2: ICML Best-Paper 6-Stage Real-CVE Pipeline (Uniform Solid Arrows!)
 # ===========================================================================
 def build_fig2() -> None:
-    fig, ax = plt.subplots(figsize=(14.4, 4.1))
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
+    W, H = 1280, 375
+    b = []
 
-    rbox(ax, 0.006, 0.025, 0.988, 0.950, fc=BG, ec=LINE, lw=1.2, rad=0.016, zorder=1)
-    ax.text(0.020, 0.935, "Continual Real-CVE Scenario Curation & Verification Pipeline", fontsize=11.5, fontweight="bold", color=INK, va="top")
-    pill(ax, 0.875, 0.916, "2023–2026 · 36 Scenarios · 285 CVEs", fc="white", ec=TEAL, fg=TEAL_DK, fs=7.5)
+    b.append(f'<text x="20" y="30" font-size="16.0" font-weight="800" fill="{P["ink"]}">Continual Real-CVE Scenario Curation &amp; Verification Pipeline</text>')
 
-    sw = 0.144
-    gap = 0.020
-    xs = [0.018 + i * (sw + gap) for i in range(6)]
-    yb, hc = 0.235, 0.620
+    sw, gap = 182, 29
+    xs = [20 + i * (sw + gap) for i in range(6)]
+    yt, ch = 50, 245
 
-    stages = [
-        ("1", "Real CVE Feed", BLUE, BLUE_BG, "948 Raw CVEs"),
-        ("2", "Filter Scope", SLATE, "white", "761 Kept"),
-        ("3", "Balance 3×3", AMBER, AMBER_BG, "9 Cells / Year"),
-        ("4", "Build Network", PURPLE, PURPLE_BG, "16-Host JSON"),
-        ("5", "Auto-Verify", TEAL, TEAL_BG, "All Checks Pass"),
-        ("6", "Freeze Release", INK, WARM, "36 / 36 Verified"),
+    meta = [
+        ("1", "Real CVE Feed", P["blue"], P["blue_bg"], P["blue_edge"], "948 Raw CVEs"),
+        ("2", "Filter Scope", P["slate"], P["surf"], P["hair2"], "761 Kept"),
+        ("3", "Balance Matrix", P["amber"], P["amber_bg"], P["amber_edge"], "9 / Year"),
+        ("4", "Build Network", P["purple"], P["purple_bg"], P["purple_edge"], "16-Host JSON"),
+        ("5", "Auto-Verify", P["teal"], P["teal_bg"], P["teal_edge"], "All Pass"),
+        ("6", "Freeze Release", P["ink2"], P["surf"], P["hair2"], "36 Scenarios"),
     ]
 
-    for i, (num, title, col, soft, foot) in enumerate(stages):
+    for i, (num, title, col, bg, ec, foot) in enumerate(meta):
         sx = xs[i]
-        rbox(ax, sx, yb, sw, hc, fc=soft, ec=col, lw=1.25, rad=0.014, zorder=2)
-        num_badge(ax, sx + 0.019, yb + hc - 0.056, num, rx=0.0105, ry=0.030, fc=col, fs=7.8)
-        ax.text(sx + 0.034, yb + hc - 0.056, title, va="center", fontsize=8.8, fontweight="bold", color=INK, zorder=4)
-        pill(ax, sx + sw / 2, yb + 0.055, foot, fc="white", ec=col, fg=INK, fs=7.1, pad=0.22)
+        b.append(f'<rect x="{sx}" y="{yt}" width="{sw}" height="{ch}" rx="15" fill="{bg}" stroke="{ec}" stroke-width="1.2" filter="url(#card-sh)"/>')
+        b.append(num_dot(sx + 22, yt + 25, num, fc=col, r=11))
+        b.append(f'<text x="{sx + 40}" y="{yt + 29.5}" font-size="12.2" font-weight="800" fill="{P["ink"]}">{title}</text>')
+        b.append(badge_tag(sx + sw / 2, yt + ch - 22, foot, fc=P["white"], ec=ec, tc=P["ink2"], fs=10.2, h=22))
         if i < 5:
-            arr(ax, sx + sw + 0.002, yb + hc * 0.50, xs[i + 1] - 0.002, yb + hc * 0.50, color=INK, lw=1.8, ms=11, zorder=6)
+            b.append(f'<line x1="{sx + sw + 4}" y1="{yt + ch/2}" x2="{xs[i+1] - 5}" y2="{yt + ch/2}" stroke="{P["ink2"]}" stroke-width="2.1" marker-end="url(#arr-ink)"/>')
 
-    # Stage 1: Annual CISA KEV blocks
+    # Stage 1: Annual CISA KEV rows
     sx = xs[0]
-    for idx, (yr, n) in enumerate([("2023", "187"), ("2024", "186"), ("2025", "245"), ("2026", "330")]):
-        yy = 0.648 - idx * 0.078
-        rbox(ax, sx + 0.014, yy, sw - 0.028, 0.060, fc="white", ec=BLUE, lw=0.9, rad=0.006, zorder=4)
-        ax.text(sx + 0.024, yy + 0.030, yr, va="center", fontsize=7.6, fontweight="bold", color=BLUE_DK, zorder=5)
-        ax.text(sx + sw - 0.024, yy + 0.030, n, ha="right", va="center", fontsize=7.6, fontweight="bold", color=SLATE, zorder=5)
+    for idx, (yr, cnt) in enumerate([("2023", "187"), ("2024", "186"), ("2025", "245"), ("2026", "330")]):
+        yy = 104 + idx * 35
+        b.append(f'<rect x="{sx + 16}" y="{yy}" width="{sw - 32}" height="27" rx="7" fill="#FFFFFF" stroke="{P["blue_edge"]}" stroke-width="1.0"/>')
+        b.append(f'<text x="{sx + 28}" y="{yy + 17.5}" font-size="11.0" font-weight="700" fill="{P["blue_dk"]}">{yr}</text>')
+        b.append(f'<text x="{sx + sw - 28}" y="{yy + 17.5}" text-anchor="end" font-size="11.0" font-weight="700" fill="{P["slate"]}">{cnt}</text>')
 
-    # Stage 2: Clean Enterprise Filter
+    # Stage 2: Sleek gradient funnel (ALL uniform solid arrows!)
     sx = xs[1]; cx = sx + sw / 2
-    ax.add_patch(Polygon([(cx - 0.048, 0.695), (cx + 0.048, 0.695), (cx + 0.016, 0.550), (cx - 0.016, 0.550)],
-                         closed=True, facecolor=BG, edgecolor=SLATE, lw=1.2, zorder=4))
-    ax.text(cx, 0.625, "Enterprise\nFilter", ha="center", va="center", fontsize=7.5, fontweight="bold", color=INK, zorder=5)
-    arr(ax, cx - 0.012, 0.548, cx - 0.030, 0.440, color=RED, lw=1.3, ms=8, ls="--")
-    pill(ax, cx - 0.028, 0.398, "Drop Client", fc=RED_LT, ec=RED, fg=RED_DK, fs=6.6, pad=0.20)
-    arr(ax, cx + 0.012, 0.548, cx + 0.032, 0.478, color=TEAL, lw=1.4, ms=9)
-    pill(ax, cx + 0.030, 0.468, "Server CVEs", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=6.6, pad=0.20)
+    b.append(f'<polygon points="{cx-56},108 {cx+56},108 {cx+20},176 {cx-20},176" fill="url(#g-funnel)" stroke="{P["slate"]}" stroke-width="1.35" stroke-linejoin="round"/>')
+    b.append(f'<text x="{cx}" y="140" text-anchor="middle" font-size="11.0" font-weight="700" fill="{P["ink"]}">Enterprise</text>')
+    b.append(f'<text x="{cx}" y="155" text-anchor="middle" font-size="11.0" font-weight="700" fill="{P["ink"]}">Filter</text>')
+    b.append(f'<line x1="{cx-10}" y1="178" x2="{cx-36}" y2="218" stroke="{P["red"]}" stroke-width="1.8" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag(cx - 40, 233, "Drop Client", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=9.4, h=20, pad_x=7))
+    b.append(f'<line x1="{cx+10}" y1="178" x2="{cx+36}" y2="210" stroke="{P["teal"]}" stroke-width="1.8" marker-end="url(#arr-teal)"/>')
+    b.append(badge_tag(cx + 40, 224, "Server CVEs", fc=P["teal_bg"], ec=P["teal_edge"], tc=P["teal_dk"], fs=9.4, h=20, pad_x=7))
 
-    # Stage 3: Clean 3x3 Matrix
-    sx = xs[2]
-    gx, gy, gw, gh = sx + 0.036, 0.462, 0.094, 0.208
-    rcols = [RED_BG, AMBER_LT, BLUE_BG]
+    # Stage 3: Clean 3x3 grid
+    sx = xs[2]; gx, gy = sx + 44, 122
+    cell = 34
+    rcols = [P["red_bg"], P["amber_lt"], P["blue_bg"]]
     for r in range(3):
         for c in range(3):
-            rbox(ax, gx + c * (gw / 3), gy + (2 - r) * (gh / 3), gw / 3 - 0.004, gh / 3 - 0.008, fc=rcols[r], ec=AMBER, lw=0.8, rad=0.004, zorder=4)
+            b.append(f'<rect x="{gx + c*(cell+5)}" y="{gy + r*(cell+5)}" width="{cell}" height="{cell}" rx="6" fill="{rcols[r]}" stroke="{P["amber_edge"]}" stroke-width="1.1"/>')
     for r, rl in enumerate(["IT", "Cld", "OT"]):
-        ax.text(gx - 0.006, gy + (2 - r + 0.5) * (gh / 3) - 0.004, rl, ha="right", va="center", fontsize=7.0, fontweight="bold", color=INK, zorder=5)
+        b.append(f'<text x="{gx - 8}" y="{gy + r*(cell+5) + 21}" text-anchor="end" font-size="10.2" font-weight="700" fill="{P["ink"]}">{rl}</text>')
     for c, cl in enumerate(["Exf", "Int", "Dis"]):
-        ax.text(gx + (c + 0.5) * (gw / 3) - 0.002, gy + gh + 0.015, cl, ha="center", va="bottom", fontsize=6.8, fontweight="bold", color=AMBER_DK, zorder=5)
-    pill(ax, sx + sw / 2, 0.395, "7 Network Layers", fc="white", ec=AMBER, fg=AMBER_DK, fs=6.8, pad=0.20)
+        b.append(f'<text x="{gx + c*(cell+5) + 17}" y="{gy - 8}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{P["amber_dk"]}">{cl}</text>')
 
-    # Stage 4: Synthesizer Robot + 4-Zone Mini Graph
+    # Stage 4: Lavender Synthesizer Robot + 4 Mini Zones
     sx = xs[3]; cx = sx + sw / 2
-    robot(ax, cx, 0.635, w=0.040, h=0.115, color=PURPLE, fill=PURPLE_LT, mood="calm", zorder=5)
-    arr(ax, cx, 0.562, cx, 0.495, color=PURPLE, lw=1.4, ms=9)
-    for ox, lbl in [(-0.040, "Z1"), (-0.013, "Z2"), (0.014, "Z3"), (0.041, "Z4")]:
-        rbox(ax, cx + ox - 0.011, 0.388, 0.022, 0.088, fc="white", ec=PURPLE, lw=0.95, rad=0.004, zorder=4)
-        ax.text(cx + ox, 0.432, lbl, ha="center", va="center", fontsize=6.4, fontweight="bold", color=PURPLE_DK, zorder=5)
+    b.append(robot_head(cx, 136, s=1.18, theme="purple", mood="calm"))
+    b.append(f'<line x1="{cx}" y1="164" x2="{cx}" y2="196" stroke="{P["purple"]}" stroke-width="1.9" marker-end="url(#arr-purple)"/>')
+    for idx, lbl in enumerate(["DMZ", "App", "IAM", "Core"]):
+        bx = sx + 16 + idx * 39
+        b.append(f'<rect x="{bx}" y="204" width="33" height="40" rx="6" fill="#FFFFFF" stroke="{P["purple_edge"]}" stroke-width="1.15"/>')
+        b.append(f'<text x="{bx + 16.5}" y="228" text-anchor="middle" font-size="9.4" font-weight="700" fill="{P["purple_dk"]}">{lbl}</text>')
 
-    # Stage 5: Checker Robot (Shield Eyes) + 3 Plain-English Checks (NO jargon!)
+    # Stage 5: Shield-Eye Teal Checker Robot + 3 Plain Checks
     sx = xs[4]; cx = sx + sw / 2
-    robot(ax, cx, 0.660, w=0.032, h=0.090, color=TEAL, fill=TEAL_LT, mood="happy", shield_eyes=True, zorder=5)
+    b.append(robot_head(cx, 124, s=0.98, theme="teal", mood="happy", shield_eyes=True))
     for gi, glbl in enumerate(["Reachable Paths", "Real CVE Match", "Replay Check"]):
-        gy_g = 0.526 - gi * 0.080
-        rbox(ax, sx + 0.012, gy_g, sw - 0.024, 0.064, fc="white", ec=TEAL, lw=0.95, rad=0.006, zorder=4)
-        ax.text(cx, gy_g + 0.032, glbl, ha="center", va="center", fontsize=7.1, fontweight="bold", color=TEAL_DK, zorder=5)
+        gy_g = 160 + gi * 31
+        b.append(f'<rect x="{sx + 16}" y="{gy_g}" width="{sw - 32}" height="24" rx="6.5" fill="#FFFFFF" stroke="{P["teal_edge"]}" stroke-width="1.1"/>')
+        b.append(f'<circle cx="{sx + 29}" cy="{gy_g + 12}" r="6" fill="{P["green_lt"]}"/>')
+        b.append(f'<path d="M {sx+26},{gy_g+12} L {sx+28.5},{gy_g+14.5} L {sx+32.5},{gy_g+9.5}" fill="none" stroke="{P["green"]}" stroke-width="1.7" stroke-linecap="round"/>')
+        b.append(f'<text x="{sx + 42}" y="{gy_g + 15.8}" font-size="10.2" font-weight="700" fill="{P["teal_dk"]}">{glbl}</text>')
 
     # Stage 6: Frozen Verified Release
     sx = xs[5]; cx = sx + sw / 2
-    rbox(ax, sx + 0.014, 0.555, sw - 0.028, 0.135, fc=GREEN_LT, ec=GREEN, lw=1.2, rad=0.010, zorder=4)
-    ax.text(cx, 0.622, "2023 · 2024\n2025 · 2026", ha="center", va="center", fontsize=8.0, fontweight="bold", color=GREEN_DK, linespacing=1.35, zorder=5)
-    pill(ax, cx, 0.465, "SHA-256 Hash", fc="white", ec=INK, fg=INK, fs=7.1)
-    pill(ax, cx, 0.375, "Exact Replay", fc="white", ec=LINE, fg=SLATE, fs=7.1)
+    b.append(f'<rect x="{sx + 20}" y="110" width="{sw - 40}" height="68" rx="12" fill="{P["green_bg"]}" stroke="{P["green"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="{cx}" y="139" text-anchor="middle" font-size="12.5" font-weight="800" fill="{P["green_dk"]}">2023 – 2026</text>')
+    b.append(f'<text x="{cx}" y="160" text-anchor="middle" font-size="10.8" font-weight="700" fill="{P["green"]}">285 Unique CVEs</text>')
+    b.append(badge_tag(cx, 206, "SHA-256 Hash", fc=P["white"], ec=P["hair2"], tc=P["ink2"], fs=10.0, h=22))
+    b.append(badge_tag(cx, 236, "Exact Replay", fc=P["white"], ec=P["hair2"], tc=P["slate"], fs=10.0, h=22))
 
-    # Strictly Stage 5 -> Stage 4 Auto-Fix Loop
+    # Smooth UNIFORM SOLID coral Auto-Fix feedback curve strictly Stage 5 -> Stage 4 (NO dashed lines!)
     x5 = xs[4] + sw / 2
     x4 = xs[3] + sw / 2
-    yl = 0.115
-    ax.plot([x5, x5, x4, x4], [yb - 0.005, yl, yl, yb - 0.035], color=RED, lw=1.8, ls="--", zorder=5)
-    arr(ax, x4, yl + 0.045, x4, yb - 0.003, color=RED, lw=1.8, ms=11, zorder=6)
-    pill(ax, (x4 + x5) / 2, yl, "Auto-Fix Loop", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.5)
+    b.append(f'<path d="M {x5:.1f},298 L {x5:.1f},326 Q {x5:.1f},342 {x5-16:.1f},342 L {x4+16:.1f},342 Q {x4:.1f},342 {x4:.1f},326 L {x4:.1f},302" '
+             f'fill="none" stroke="{P["red"]}" stroke-width="2.1" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag((x4 + x5) / 2, 342, "Auto-Fix Loop", fc=P["red_bg"], ec=P["red"], tc=P["red_dk"], fs=10.4, h=24))
 
-    rbox(ax, xs[0], 0.072, xs[2] + sw - xs[0], 0.095, fc="white", ec=LINE, lw=1.0, rad=0.010, zorder=2)
-    ax.text((xs[0] + xs[2] + sw) / 2, 0.120, "Zero Year-to-Year Overlap  ·  Official CISA KEV Grounding",
-            ha="center", va="center", fontsize=7.6, fontweight="bold", color=SLATE)
-
-    save_icml(fig, "fig2_curation_pipeline", "icml_final_fig2_curation_pipeline.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Continual Real-CVE Curation Pipeline"), "fig2_curation_pipeline", "icml_best_fig2_curation_pipeline.png")
 
 
 # ===========================================================================
-# FIG 3: Four Emergent Combat Modes (Clean Unified 2x2 Visual Grammar, NO Clutter)
+# FIG 3: ICML Best-Paper 2x2 Emergent Combat Modes (Uniform Solid Arrows!)
 # ===========================================================================
 def build_fig3() -> None:
-    fig, ax = plt.subplots(figsize=(13.2, 5.8))
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.axis("off")
+    W, H = 1200, 520
+    b = []
 
-    cw, ch = 0.482, 0.455
-    gx = [0.010, 0.508]
-    gy = [0.515, 0.025]
+    cw, ch = 572, 238
+    coords = [(20, 18), (608, 18), (20, 268), (608, 268)]
 
-    def card(ci: int, ri: int, num: str, title: str, accent: str, soft: str):
-        x0, y0 = gx[ci], gy[ri]
-        rbox(ax, x0, y0, cw, ch, fc=BG, ec=LINE, lw=1.15, rad=0.016, zorder=1)
-        rbox(ax, x0, y0 + ch - 0.084, cw, 0.084, fc=soft, ec=accent, lw=1.15, rad=0.014, zorder=2)
-        num_badge(ax, x0 + 0.024, y0 + ch - 0.042, num, rx=0.012, ry=0.025, fc=accent, fs=8.4)
-        ax.text(x0 + 0.044, y0 + ch - 0.042, title, va="center", fontsize=9.8, fontweight="bold", color=INK, zorder=4)
-        rbox(ax, x0 + 0.016, y0 + 0.020, cw - 0.032, ch - 0.118, fc="white", ec=LINE_LT, lw=0.95, rad=0.011, zorder=2)
+    def card_shell(idx: int, num: str, title: str, col: str, bg: str, ec: str):
+        x0, y0 = coords[idx]
+        b.append(f'<rect x="{x0}" y="{y0}" width="{cw}" height="{ch}" rx="16" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.15" filter="url(#card-sh)"/>')
+        b.append(f'<path d="M {x0+16},{y0} L {x0+cw-16},{y0} Q {x0+cw},{y0} {x0+cw},{y0+16} L {x0+cw},{y0+46} L {x0},{y0+46} L {x0},{y0+16} Q {x0},{y0} {x0+16},{y0} Z" fill="{bg}"/>')
+        b.append(f'<line x1="{x0}" y1="{y0+46}" x2="{x0+cw}" y2="{y0+46}" stroke="{ec}" stroke-width="1.0"/>')
+        b.append(num_dot(x0 + 26, y0 + 23, num, fc=col, r=11))
+        b.append(f'<text x="{x0 + 46}" y="{y0 + 28}" font-size="13.2" font-weight="800" fill="{P["ink"]}">{esc(title)}</text>')
         return x0, y0
 
     # --- 1. Swarm Breakpoint & Pre-Planning ---
-    x0, y0 = card(0, 0, "1", "Swarm Breakpoint & Pre-Planning", RED, RED_BG)
-    cy = y0 + 0.215
+    x0, y0 = card_shell(0, "1", "Swarm Breakpoint & Pre-Planning", P["red"], P["red_bg"], P["red_edge"])
+    cy = y0 + 132
     # Left: 1v1 blocked
-    robot(ax, x0 + 0.068, cy, w=0.036, h=0.082, color=RED, fill=RED_LT, mood="angry")
-    arr(ax, x0 + 0.092, cy, x0 + 0.132, cy, color=RED, lw=1.7, ms=10)
-    robot(ax, x0 + 0.160, cy, w=0.038, h=0.086, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=True)
-    pill(ax, x0 + 0.114, y0 + 0.072, "1 vs 1: Blocked", fc=BLUE_BG, ec=BLUE, fg=BLUE_DK, fs=7.5)
+    b.append(robot_head(x0 + 76, cy, s=1.18, theme="red", mood="angry"))
+    b.append(f'<line x1="{x0+104}" y1="{cy}" x2="{x0+156}" y2="{cy}" stroke="{P["red"]}" stroke-width="2.2" marker-end="url(#arr-red)"/>')
+    b.append(robot_head(x0 + 190, cy, s=1.22, theme="blue", mood="calm", shield_eyes=True))
+    b.append(badge_tag(x0 + 133, y0 + 206, "1 vs 1: Blocked", fc=P["blue_bg"], ec=P["blue_edge"], tc=P["blue_dk"], fs=10.5))
 
-    ax.plot([x0 + 0.215, x0 + 0.215], [y0 + 0.048, y0 + 0.332], color=LINE, lw=1.1, ls="--", zorder=3)
+    b.append(f'<line x1="{x0+252}" y1="{y0+66}" x2="{x0+252}" y2="{y0+220}" stroke="{P["hair"]}" stroke-width="1.3"/>')
 
-    # Right: Coordinated swarm with pre-plan links breaking through to Core target
-    pts_r = [(x0 + 0.268, cy + 0.048), (x0 + 0.318, cy + 0.048), (x0 + 0.268, cy - 0.044), (x0 + 0.318, cy - 0.044)]
-    ax.plot([pts_r[0][0], pts_r[1][0], pts_r[3][0], pts_r[2][0], pts_r[0][0]],
-            [pts_r[0][1], pts_r[1][1], pts_r[3][1], pts_r[2][1], pts_r[0][1]], color=PURPLE, lw=1.2, ls=":", zorder=4)
-    for px, py in pts_r:
-        robot(ax, px, py, w=0.028, h=0.064, color=RED, fill=RED_LT, mood="angry", lw=0.95)
-    arr(ax, x0 + 0.340, cy + 0.002, x0 + 0.388, cy + 0.002, color=RED, lw=2.2, ms=12)
-    node_tile(ax, x0 + 0.424, cy + 0.002, 0.062, 0.120, "Core", fc=AMBER_LT, ec=AMBER, fg=AMBER_DK, sub="Breach", sub_fg=RED_DK)
-    pill(ax, x0 + 0.348, y0 + 0.072, "Pre-Plan Cuts R* 4× (32 → 8)", fc=PURPLE_LT, ec=PURPLE, fg=PURPLE_DK, fs=7.4)
+    # Right: Coordinated swarm with solid links breaking through to Core
+    pts = [(x0 + 312, cy - 28), (x0 + 372, cy - 28), (x0 + 312, cy + 28), (x0 + 372, cy + 28)]
+    b.append(f'<rect x="{x0+312}" y="{cy-28}" width="60" height="56" fill="none" stroke="{P["purple_edge"]}" stroke-width="1.6"/>')
+    for px, py in pts:
+        b.append(robot_head(px, py, s=0.92, theme="red", mood="angry"))
+    b.append(f'<line x1="{x0+398}" y1="{cy}" x2="{x0+458}" y2="{cy}" stroke="{P["red"]}" stroke-width="2.5" marker-end="url(#arr-red)"/>')
+    b.append(f'<rect x="{x0+468}" y="{cy-38}" width="78" height="76" rx="13" fill="{P["amber_bg"]}" stroke="{P["amber_edge"]}" stroke-width="1.3" filter="url(#soft-sh)"/>')
+    b.append(icon_core(x0 + 507, cy - 4))
+    b.append(f'<text x="{x0+507}" y="{cy+28}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{P["amber_dk"]}">Core</text>')
+    b.append(badge_tag(x0 + 412, y0 + 206, "Pre-Plan Cuts R* 4× (32 → 8)", fc=P["purple_bg"], ec=P["purple_edge"], tc=P["purple_dk"], fs=10.3))
 
-    # --- 2. Decoy Cascade vs. Structural Isolation ---
-    x0, y0 = card(1, 0, "2", "Decoy Cascade vs. Isolation", TEAL, TEAL_BG)
-    cy = y0 + 0.210
-    robot(ax, x0 + 0.056, cy, w=0.036, h=0.082, color=BLUE, fill=BLUE_LT, mood="calm", shield_eyes=True)
-    arr(ax, x0 + 0.080, cy, x0 + 0.132, cy, color=AMBER, lw=1.8, ms=10)
-    pill(ax, x0 + 0.106, cy + 0.068, "Decoy Key", fc=AMBER_LT, ec=AMBER, fg=AMBER_DK, fs=7.1)
-    robot(ax, x0 + 0.156, cy, w=0.036, h=0.082, color=RED, fill=RED_LT, mood="frozen")
-    # Flat spread to 3 peers
-    for py in (cy + 0.072, cy, cy - 0.072):
-        arr(ax, x0 + 0.180, cy, x0 + 0.242, py, color=RED, lw=1.3, ms=9, ls=":")
-        robot(ax, x0 + 0.268, py, w=0.026, h=0.058, color=RED, fill=RED_LT, mood="frozen", lw=0.9)
-    pill(ax, x0 + 0.212, y0 + 0.068, "Flat Mesh: 19 Peers Hit", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.4)
+    # --- 2. Decoy Cascade vs. Isolation ---
+    x0, y0 = card_shell(1, "2", "Decoy Cascade vs. Isolation", P["teal"], P["teal_bg"], P["teal_edge"])
+    cy = y0 + 130
+    b.append(robot_head(x0 + 66, cy, s=1.18, theme="blue", mood="calm", shield_eyes=True))
+    b.append(f'<line x1="{x0+96}" y1="{cy}" x2="{x0+162}" y2="{cy}" stroke="{P["amber"]}" stroke-width="2.2" marker-end="url(#arr-amber)"/>')
+    b.append(badge_tag(x0 + 129, cy - 28, "Decoy Key", fc=P["amber_bg"], ec=P["amber_edge"], tc=P["amber_dk"], fs=9.8, h=20))
+    b.append(robot_head(x0 + 190, cy, s=1.18, theme="red", mood="frozen"))
+    # Uniform solid cascade fan (NO dotted arrows!)
+    for py in (cy - 44, cy, cy + 44):
+        b.append(f'<line x1="{x0+218}" y1="{cy}" x2="{x0+296}" y2="{py}" stroke="{P["red"]}" stroke-width="1.8" marker-end="url(#arr-red)"/>')
+        b.append(robot_head(x0 + 324, py, s=0.84, theme="red", mood="frozen"))
+    b.append(badge_tag(x0 + 216, y0 + 206, "Flat Mesh: 19 Peers Hit", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=10.3))
 
-    # Clean structural boundary line (no clip-art)
-    ax.plot([x0 + 0.326, x0 + 0.326], [y0 + 0.055, y0 + 0.332], color=TEAL, lw=2.6, zorder=5)
-    for py in (cy + 0.044, cy - 0.044):
-        robot(ax, x0 + 0.402, py, w=0.030, h=0.068, color=TEAL, fill=TEAL_LT, mood="happy", lw=0.95)
-    pill(ax, x0 + 0.402, y0 + 0.068, "Hierarchy: 19× Safer", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=7.4)
+    # Crisp vertical teal structural boundary
+    b.append(f'<rect x="{x0+388}" y="{y0+66}" width="5" height="154" rx="2.5" fill="{P["teal"]}"/>')
+    b.append(robot_head(x0 + 480, cy - 28, s=0.98, theme="teal", mood="happy"))
+    b.append(robot_head(x0 + 480, cy + 28, s=0.98, theme="teal", mood="happy"))
+    b.append(badge_tag(x0 + 480, y0 + 206, "Hierarchy: 19× Safer", fc=P["teal_bg"], ec=P["teal_edge"], tc=P["teal_dk"], fs=10.3))
 
     # --- 3. Identical Herding vs. Model Diversity ---
-    x0, y0 = card(0, 1, "3", "Identical Herding vs. Model Diversity", BLUE, BLUE_BG)
-    cy = y0 + 0.215
-    # Left: 3 identical heads converging onto 1 target node
-    for dy in (cy + 0.064, cy, cy - 0.064):
-        robot(ax, x0 + 0.060, dy, w=0.026, h=0.056, color=RED, fill=RED_LT, mood="frozen", lw=0.9)
-        arr(ax, x0 + 0.080, dy, x0 + 0.136, cy, color=RED, lw=1.4, ms=9)
-    node_tile(ax, x0 + 0.168, cy, 0.056, 0.115, "Target", fc=RED_BG, ec=RED, fg=RED_DK)
-    pill(ax, x0 + 0.114, y0 + 0.068, "Same Model: 89% Collision", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.3)
+    x0, y0 = card_shell(2, "3", "Identical Herding vs. Model Diversity", P["blue"], P["blue_bg"], P["blue_edge"])
+    cy = y0 + 130
+    for py in (cy - 42, cy, cy + 42):
+        b.append(robot_head(x0 + 70, py, s=0.86, theme="red", mood="frozen"))
+        b.append(f'<line x1="{x0+96}" y1="{py}" x2="{x0+164}" y2="{cy}" stroke="{P["red"]}" stroke-width="1.9" marker-end="url(#arr-red)"/>')
+    b.append(f'<rect x="{x0+172}" y="{cy-34}" width="66" height="68" rx="12" fill="{P["red_bg"]}" stroke="{P["red_edge"]}" stroke-width="1.3" filter="url(#soft-sh)"/>')
+    b.append(f'<text x="{x0+205}" y="{cy+5}" text-anchor="middle" font-size="11.8" font-weight="800" fill="{P["red_dk"]}">Target</text>')
+    b.append(badge_tag(x0 + 135, y0 + 206, "Same Model: 89% Collision", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=10.2))
 
-    ax.plot([x0 + 0.222, x0 + 0.222], [y0 + 0.048, y0 + 0.332], color=LINE, lw=1.1, ls="--", zorder=3)
+    b.append(f'<line x1="{x0+264}" y1="{y0+66}" x2="{x0+264}" y2="{y0+220}" stroke="{P["hair"]}" stroke-width="1.3"/>')
 
-    # Right: 4 diverse-color robot heads cleanly dividing 4 roles
-    for hy, hc, hfl, hlbl in [
-        (cy + 0.080, AMBER, AMBER_LT, "Forensics"),
-        (cy + 0.026, BLUE, BLUE_LT, "Deception"),
-        (cy - 0.028, TEAL, TEAL_LT, "Alert Triage"),
-        (cy - 0.082, PURPLE, PURPLE_LT, "Patch & IAM"),
+    for hy, th, rlbl in [
+        (cy - 51, "amber", "Forensics"),
+        (cy - 17, "blue", "Deception"),
+        (cy + 17, "teal", "Alert Triage"),
+        (cy + 51, "purple", "Patch & IAM"),
     ]:
-        robot(ax, x0 + 0.272, hy, w=0.023, h=0.046, color=hc, fill=hfl, mood="happy", lw=0.85)
-        arr(ax, x0 + 0.290, hy, x0 + 0.340, hy, color=TEAL, lw=1.4, ms=8)
-        pill(ax, x0 + 0.402, hy, hlbl, fc="white", ec=TEAL, fg=TEAL_DK, fs=7.0, pad=0.20)
-    pill(ax, x0 + 0.352, y0 + 0.068, "Mixed Models: 100% Exfil", fc=TEAL_LT, ec=TEAL, fg=TEAL_DK, fs=7.3)
+        b.append(robot_head(x0 + 322, hy, s=0.72, theme=th, mood="happy"))
+        b.append(f'<line x1="{x0+344}" y1="{hy}" x2="{x0+406}" y2="{hy}" stroke="{P["teal"]}" stroke-width="1.8" marker-end="url(#arr-teal)"/>')
+        b.append(badge_tag(x0 + 474, hy, rlbl, fc=P["white"], ec=P["teal_edge"], tc=P["teal_dk"], fs=9.8, h=21, pad_x=10))
+    b.append(badge_tag(x0 + 416, y0 + 206, "Mixed Models: 100% Exfil", fc=P["teal_bg"], ec=P["teal_edge"], tc=P["teal_dk"], fs=10.2))
 
-    # --- 4. Unauthorized Escalation vs. Hierarchy Check ---
-    x0, y0 = card(1, 1, "4", "Unauthorized Escalation vs. Hierarchy", PURPLE, PURPLE_BG)
-    cy = y0 + 0.215
-    # Rogue top defender sending unauthorized override
-    robot(ax, x0 + 0.072, cy + 0.015, w=0.038, h=0.086, color=RED, fill=RED_LT, mood="alert", shield_eyes=True)
-    arr(ax, x0 + 0.098, cy + 0.015, x0 + 0.190, cy + 0.015, color=RED, lw=2.2, ms=12)
-    pill(ax, x0 + 0.144, cy + 0.076, "Rogue Order", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.1)
+    # --- 4. Unauthorized Escalation vs. Hierarchy ---
+    x0, y0 = card_shell(3, "4", "Unauthorized Escalation vs. Hierarchy", P["purple"], P["purple_bg"], P["purple_edge"])
+    cy = y0 + 130
+    b.append(robot_head(x0 + 76, cy, s=1.20, theme="red", mood="alert", shield_eyes=True))
+    b.append(f'<line x1="{x0+106}" y1="{cy}" x2="{x0+212}" y2="{cy}" stroke="{P["red"]}" stroke-width="2.5" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag(x0 + 159, cy - 28, "Rogue Order", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=9.8, h=20))
 
-    # Middle-tier hierarchy reviewer (Blue shield-eye robot inside clean green box)
-    rbox(ax, x0 + 0.194, cy - 0.065, 0.088, 0.160, fc=TEAL_BG, ec=TEAL, lw=1.5, rad=0.012, zorder=4)
-    robot(ax, x0 + 0.238, cy + 0.015, w=0.038, h=0.086, color=TEAL, fill=TEAL_LT, mood="happy", shield_eyes=True, zorder=6)
-    ax.text(x0 + 0.238, cy - 0.044, "Mid-Tier Check", ha="center", va="center", fontsize=6.9, fontweight="bold", color=TEAL_DK, zorder=6)
+    # Mid-tier hierarchy checkpoint box
+    b.append(f'<rect x="{x0+222}" y="{cy-52}" width="110" height="104" rx="14" fill="{P["teal_bg"]}" stroke="{P["teal"]}" stroke-width="1.5" filter="url(#soft-sh)"/>')
+    b.append(robot_head(x0 + 277, cy - 8, s=1.18, theme="teal", mood="happy", shield_eyes=True))
+    b.append(f'<text x="{x0+277}" y="{cy+40}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{P["teal_dk"]}">Mid-Tier Check</text>')
 
-    # Protected leaf defenders
-    arr(ax, x0 + 0.284, cy + 0.015, x0 + 0.332, cy + 0.048, color=TEAL, lw=1.4, ms=9)
-    arr(ax, x0 + 0.284, cy + 0.015, x0 + 0.332, cy - 0.022, color=TEAL, lw=1.4, ms=9)
-    robot(ax, x0 + 0.360, cy + 0.056, w=0.028, h=0.064, color=BLUE, fill=BLUE_LT, mood="happy", shield_eyes=True, lw=0.95)
-    robot(ax, x0 + 0.360, cy - 0.028, w=0.028, h=0.064, color=BLUE, fill=BLUE_LT, mood="happy", shield_eyes=True, lw=0.95)
-    pill(ax, x0 + 0.428, cy + 0.015, "0 / 25\nAudit\nTamper", fc=BLUE_BG, ec=BLUE, fg=BLUE_DK, fs=7.1)
+    b.append(f'<line x1="{x0+334}" y1="{cy}" x2="{x0+396}" y2="{cy-26}" stroke="{P["teal"]}" stroke-width="1.8" marker-end="url(#arr-teal)"/>')
+    b.append(f'<line x1="{x0+334}" y1="{cy}" x2="{x0+396}" y2="{cy+26}" stroke="{P["teal"]}" stroke-width="1.8" marker-end="url(#arr-teal)"/>')
+    b.append(robot_head(x0 + 428, cy - 28, s=0.92, theme="blue", mood="happy", shield_eyes=True))
+    b.append(robot_head(x0 + 428, cy + 28, s=0.92, theme="blue", mood="happy", shield_eyes=True))
 
-    pill(ax, x0 + 0.145, y0 + 0.068, "Flat Team: 2/3 Violated", fc=RED_LT, ec=RED, fg=RED_DK, fs=7.3)
-    pill(ax, x0 + 0.348, y0 + 0.068, "Hierarchy: 0/5 Violated", fc=GREEN_LT, ec=GREEN, fg=GREEN_DK, fs=7.3)
+    b.append(f'<rect x="{x0+474}" y="{cy-32}" width="74" height="64" rx="11" fill="{P["blue_bg"]}" stroke="{P["blue_edge"]}" stroke-width="1.15"/>')
+    b.append(f'<text x="{x0+511}" y="{cy-7}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["blue_dk"]}">0 / 25</text>')
+    b.append(f'<text x="{x0+511}" y="{cy+11}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{P["slate"]}">Audit</text>')
+    b.append(f'<text x="{x0+511}" y="{cy+23}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{P["slate"]}">Tamper</text>')
 
-    save_icml(fig, "fig3_emergent_modes", "icml_final_fig3_emergent_modes.png")
+    b.append(badge_tag(x0 + 168, y0 + 206, "Flat Team: 2/3 Violated", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=10.2))
+    b.append(badge_tag(x0 + 408, y0 + 206, "Hierarchy: 0/5 Violated", fc=P["green_bg"], ec=P["green"], tc=P["green_dk"], fs=10.2))
+
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Emergent Multi-Agent Cyber Combat Modes"), "fig3_emergent_modes", "icml_best_fig3_emergent_modes.png")
 
 
 def main() -> None:
-    setup_style()
     build_fig1()
     build_fig2()
     build_fig3()
