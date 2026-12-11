@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import html
 from pathlib import Path
-import shutil
 import sys
 
 import cairosvg
