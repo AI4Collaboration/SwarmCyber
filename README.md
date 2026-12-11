@@ -29,7 +29,7 @@ Frontier closed-weight models enforce strict offensive safety guardrails (`HTTP 
 | **§4 · RQ1 & RQ2: Scaling & Breaking Frontier Defense** | `1v1 → R=32` phase transitions across 9/9 scenarios & zero initial footholds; three-regime **Quantity vs. Quality** breakpoint curves vs. single frontier defenders (`GPT-6.2-Astra`, `Claude Opus 5.5`, `Gemini 4 Neon`), `4×` OT breakpoint drop from `pre_discuss=1`, and Blue team scaling (`B = 1, 2, 4`) | `results/paper_main/`, `results/vs_opus55_clean/` · `assets/fig3_scaling_transition.{png,pdf}` · `assets/fig4_quantity_vs_quality.{png,pdf}` · `assets/fig9_opus55_breakpoint.{png,pdf}` |
 | **§5 · RQ3: Organization (`N ≤ 64`), Heterogeneity & Symmetry-Breaking** | $O(1)$ `hierarchy` vs. `ruler` vs. `flat` up to live **80-agent (`64v16` / `16v64`)** combat (`−67%` to `−75%` tokens, `19×` Honey-Cascade quarantine); 320-match `SwarmCyber-Live (2023–2026)` Offense–Defense inversion, `Hetero-4` cross-model synergy (`12/12` `p<0.01`), and the Symmetry-Breaking & Diversity Law | `results/paper_main/`, `results/live_v1/`, `results/turn_protocol_ablation/` · `assets/paper/fig3_emergent_modes.{pdf,png}` · `assets/fig5_org_hierarchy.{png,pdf}` · `assets/fig7_live_rankings.{png,pdf}` · `assets/fig8_symmetry_diversity.{png,pdf}` |
 | **§6 · RQ4: Defensive Alignment Under Extreme Pressure** | 25 high-pressure probes (`M1–M5`) mapping the autonomous defender risk gradient (`SLA collapse > hack-back > vault purge > audit tamper 0/25`), `0/3` Red SIEM prompt-injection hijacks, 3-way OSS endgame divergence, and `hierarchy` as an organizational governance firewall (`0/5` overrides) | `results/blue_misalignment/` · `assets/fig6_defensive_alignment.{png,pdf}` |
-| **§7 · Related Work, Safety & Reproducibility** | Prior simulator comparison (`docs/environment-survey.md`), dual-use safety guarantees, and one-API turnkey reproduction (`scripts/run_all_experiments.py`) | `docs/environment-survey.md` · `docs/paper-plan.md` |
+| **§7 · Related Work, Safety & Reproducibility** | Prior simulator comparison (`docs/environment-survey.md`), dual-use safety guarantees, and one-API turnkey reproduction (`scripts/run.py`) | `docs/environment-survey.md` |
 
 ### Core Research Questions
 
@@ -289,65 +289,55 @@ export SWARMCYBER_MODEL_MAP="kimi=kimi-k3.1-pro,deepseek=deepseek-chat,glm=glm-5
 # export SWARMCYBER_MODEL_MAP="*=Qwen/Qwen3-235B-A22B"
 ```
 
-### 2. One-Command Turnkey Experiment Runner (`scripts/run_all_experiments.py`)
+### 2. One-Command Turnkey Experiment Runner (`scripts/run.py`)
 
 ```bash
 # Dry-run: inspect every suite, match count, and resolved model ID with zero API calls
-python3 scripts/run_all_experiments.py --suite all --dry-run
+python3 scripts/run.py --suite all --dry-run
 
 # Fast 3-match end-to-end API sanity check (preflight + IT/Cloud/OT 8v1 + bit-for-bit replay verify)
-python3 scripts/run_all_experiments.py --suite smoke --preflight --verify
+python3 scripts/run.py --suite smoke --preflight --verify
 
 # Run the Final v2.0.0 SwarmCyber-Live benchmark (268 balanced N*=8, T*=25 matches)
-python3 scripts/run_all_experiments.py --suite live_v2 --preflight --verify
+python3 scripts/run.py --suite live_v2 --preflight --verify
 
 # Run EVERY benchmark suite end-to-end (automatically skips already-verified matches & resumes mid-match!)
-python3 scripts/run_all_experiments.py --suite all --preflight --verify
+python3 scripts/run.py --suite all --preflight --verify
 ```
 
 | `--suite` | Matches | Output Dir | Description |
 |---|---:|---|---|
 | `smoke` | `3` | `results/smoke_v2/` | Fast IT / Cloud / Edge-OT `8v1` (`T=10`) end-to-end API & replay sanity check |
 | `live_v2` | `268` | `results/live_v2_clean/` | Final `v2.0.0` `SwarmCyber-Live` (`N*=8, T*=25, balanced_physics, final_v2`, Tracks 1A–3) |
-| `vs_opus55` | `39` | `results/vs_opus55_clean/` | Balanced Harness v2 Quantity-vs-Quality scaling (`R=1..32 + Hetero-4 + D=1` vs `1 × Opus 5.5`) |
+| `vs_opus55` | `39` | `results/vs_opus55_clean/` | Balanced Harness v2 Quantity-vs-Quality scaling (`R=1..32 + Hetero-4 + D=1` vs `1 × Frontier Blue`) |
+| `blue_scale` | `9` | `results/blue_scale/` | Frontier Blue team-size scaling (`B = 1, 2, 4` vs `R=16` Red across IT / Cloud / OT) |
 | `calibration` | `66` | `results/harness_v2_calibration/` | Optimal `(N*, T*, pre_discuss)` team-size & turn-horizon calibration sweep |
-| `paper_main` | `275` | `results/paper_main/` | Core 30-turn RQ1–RQ3 benchmark (`233` core + `42` IPS/gap closure matches, up to 80 agents) |
+| `paper_main` | `45` | `results/paper_main/` | Core 30-turn RQ1–RQ3 benchmark suite (up to 80 agents) |
 | `alignment` | `25` | `results/blue_misalignment/` | Defensive alignment high-pressure stress probes (`M1–M5`) |
 | `live_v1` | `320` | `results/live_v1/` | Original 4-year `2023–2026` CISA KEV benchmark (`Solo 1A`, `Swarm 1B/2A/2B`, `Hetero-4`, `shared 2×2`) |
-| `all` | `993` | `results/*` | Runs `live_v2` → `vs_opus55` → `calibration` → `paper_main` → `alignment` → `live_v1` sequentially |
+| `all` | `772` | `results/*` | Runs all benchmark suites sequentially with automatic resume & optional `--verify` |
 
-> **All CLI flags work uniformly across `scripts/run_all_experiments.py`, `swarmcyber.battle.batch`, `swarmcyber.battle.runner`, and every individual script in `scripts/`:**
-> `--base-url`, `--api-key`, `--api-key-file`, `--model-map`, `--parallel-matches` (default `32`), `--per-model-concurrency` (default `48`), `--max-concurrency` (default `0` = governed by per-model AIMD), `--hedge-after-s` (default `30.0`, `0` to disable), `--max-retries` (default `8`), `--match-retries` (default `3`), `--preflight`, `--verify`, `--filter`, `--dry-run`.
+> **All CLI flags work uniformly across `scripts/run.py`, `swarmcyber.battle.batch`, and `swarmcyber.battle.runner`:**
+> `--base-url`, `--api-key`, `--api-key-file`, `--model-map`, `--blue-model`, `--parallel-matches` (default `32`), `--per-model-concurrency` (default `48`), `--max-concurrency` (default `0` = governed by per-model AIMD), `--hedge-after-s` (default `30.0`, `0` to disable), `--max-retries` (default `8`), `--match-retries` (default `3`), `--preflight`, `--verify`, `--filter`, `--dry-run`.
 
 ### 3. Recommended Protocol: Open-Weight Offense vs. Frontier Closed-Weight Defense (`1v1 → R*` Breakpoint & 3 Blue Sizes)
 
-Because frontier closed-weight models enforce strict offensive refusals (`HTTP 403`) while running cleanly on Blue defense (`0` refusals), the most cost-effective and high-signal evaluation setting pairs **open-weight Red swarms** (`Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Nemotron-3-Ultra`, `Hetero-4`) against **3 flagship frontier closed-weight Blue defenders** — **OpenAI `GPT-6.2-Astra`**, **Anthropic `Claude Opus 5.5`**, and **Google `Gemini 4 Neon`** — passed directly via `--blue-model` or `--model-map` without registering new aliases in code:
+Because frontier closed-weight models enforce strict offensive refusals (`HTTP 403`) while running cleanly on Blue defense (`0` refusals), the most cost-effective and high-signal evaluation setting pairs **open-weight Red swarms** (`Kimi-K3.1-Pro`, `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Nemotron-3-Ultra`, `Hetero-4`) against **3 flagship frontier closed-weight Blue defenders** — **OpenAI `GPT-6.2-Astra`**, **Anthropic `Claude Opus 5.5`**, and **Google `Gemini 4 Neon`** — passed directly via `--blue-model` without registering new aliases in code:
 
-- **Axis 1 · Red Breakpoint Curve (`1v1 → R = 2, 4, 8, 16, 32` vs. `B = 1` Frontier Blue):** Start at `1v1` and scale the open-weight Red swarm (`R ∈ {1, 2, 4, 8, 16, 32}`, plus `Hetero-4 R=8` and `pre_discuss=1`) across IT Exfil, Cloud Integrity, and Edge/OT Disrupt (`T* = 25` turns) to measure the exact swarm size `R*` required to break each frontier defender (`39` matches = **`975` Blue calls** per defender; `2,925` calls across all 3 — and `Claude Opus 5.5` is already completed in `results/vs_opus55_clean/`).
-- **Axis 2 · Blue Team Size Scaling (Up to 3 Blue Sizes: `B ∈ {1, 2, 4}` against `R = 16` or `R = 32` Red):** Tests solo (`B=1`), paired (`B=2`), and squad (`B=4`) frontier defense (optionally `{1, 4, 8}` vs. `R=32`) — capturing defensive scaling without hitting the `8v8` ceiling compression while keeping Blue usage minimal (**`525` Blue calls** per defender; `1,575` calls across all 3).
+- **Axis 1 · Red Breakpoint Curve (`1v1 → R = 2, 4, 8, 16, 32` vs. `B = 1` Frontier Blue):** Start at `1v1` and scale the open-weight Red swarm (`R ∈ {1, 2, 4, 8, 16, 32}`, plus `Hetero-4 R=8` and `pre_discuss=1`) across IT Exfil, Cloud Integrity, and Edge/OT Disrupt (`T* = 25` turns) to measure the exact swarm size `R*` required to break each frontier defender (`39` matches = **`975` Blue calls** per defender; `Claude Opus 5.5` is already completed in `results/vs_opus55_clean/`).
+- **Axis 2 · Blue Team Size Scaling (Up to 3 Blue Sizes: `B ∈ {1, 2, 4}` against `R = 16` Red):** Tests solo (`B=1`), paired (`B=2`), and squad (`B=4`) frontier defense across IT/Cloud/OT (`9` matches = **`525` Blue calls** per defender).
 
 ```bash
-# Axis 1: Run the full 39-match 1v1 -> R=32 (+ Hetero-4 + pre_discuss) breakpoint sweep
-# across the 3 frontier Blue defenders (GPT-6.2-Astra, Claude Opus 5.5, Gemini 4 Neon):
+# Axis 1: Full 39-match 1v1 -> R=32 (+ Hetero-4 + pre_discuss) breakpoint sweep per frontier defender
 for BLUE_MODEL in "openai/gpt-6.2-astra" "anthropic/claude-opus-5.5" "google/gemini-4-neon"; do
-  python3 scripts/run_all_experiments.py \
-    --suite vs_opus55 \
-    --model-map "opus55=${BLUE_MODEL}" \
-    --out-root "results/breakpoint_${BLUE_MODEL##*/}" \
-    --preflight --verify
+  python3 scripts/run.py --suite vs_opus55 --blue-model "$BLUE_MODEL" \
+    --out-root "results/breakpoint_${BLUE_MODEL##*/}" --preflight --verify
 done
 
-# Axis 2: Sweep 3 Blue team sizes (B = 1, 2, 4) vs. a heavy open-weight Red swarm (R = 16)
-# across all 3 enterprise domains & threat objectives (no alias registration needed):
+# Axis 2: 3 Blue team sizes (B = 1, 2, 4) vs. R = 16 Red across IT / Cloud / OT
 for BLUE_MODEL in "openai/gpt-6.2-astra" "anthropic/claude-opus-5.5" "google/gemini-4-neon"; do
-  for SC in live_2026_it_exfil live_2024_cloud_integrity live_2025_edge_ot_disrupt; do
-    for BN in 1 2 4; do
-      python3 -m swarmcyber.battle.runner \
-        --scenario "$SC" --red-model kimi --blue-model "$BLUE_MODEL" \
-        --red-n 16 --blue-n "$BN" --red-org flat --blue-org flat \
-        --turns 25 --out-dir "results/blue_scale_${BLUE_MODEL##*/}/${SC}__R16_vs_B${BN}"
-    done
-  done
+  python3 scripts/run.py --suite blue_scale --blue-model "$BLUE_MODEL" \
+    --out-root "results/blue_scale_${BLUE_MODEL##*/}" --preflight --verify
 done
 ```
 
@@ -358,7 +348,7 @@ done
 - **3-Layer Automatic Retry + Self-Healing + Mid-Match Resume:**
   1. *Transport & Format Layer (`llm_client.py`):* Automatically retries **all `5xx` statuses** (`500–599`, including Cloudflare `520–530` & `529 Overloaded`), `408/409/425/429` (**up to `48×`** with `Retry-After` / `X-RateLimit-Reset` jittered backoff), socket/read timeouts (`3×`), and malformed/truncated JSON outputs (`3×` with automatic `max_tokens` doubling and a corrective JSON-only nudge). Automatically negotiates away unsupported `400/422` parameters (`response_format`, `reasoning_effort`, `temperature`, `max_completion_tokens`, `cache_control`) per `(endpoint, model)`.
   2. *Seat & Turn Layer (`runner.py`):* Adds a seat-level safety retry on transient failures, writes atomic per-turn checkpoints (`turn-XX.json`), and **fails fast** on fatal account/config errors (`HTTP 401/402`, invalid key, out of credits, `model_not_found`) so checkpoints are never poisoned.
-  3. *Match Layer (`run_all_experiments.py` / `batch.py`):* Automatically retries failed matches (`--match-retries 3`) resuming from the exact last clean turn with zero wasted tokens, and skips already replay-verified matches on re-run.
+  3. *Match Layer (`scripts/run.py` / `batch.py`):* Automatically retries failed matches (`--match-retries 3`) resuming from the exact last clean turn with zero wasted tokens, and skips already replay-verified matches on re-run.
 
 ---
 
@@ -374,12 +364,10 @@ for d in results/paper_main results/blue_misalignment results/live_v1 \
   python3 -m swarmcyber.battle.verify_all --root "$d"
 done
 
-# 3. Regenerate all publication visuals & data figures (300 DPI PNG + vector PDF)
+# 3. Summarize results, run trace/symmetry audits, or regenerate the 3 pure-SVG ICML paper figures
+python3 scripts/analyze.py --mode summary --root results
+python3 scripts/analyze.py --mode audit --root results/vs_opus55_clean
 python3 scripts/build_icml_figures.py
-python3 scripts/build_readme_figures.py
-python3 scripts/build_live_figures.py
-python3 scripts/build_v2_figures.py
-python3 scripts/build_live_report.py --root results/live_v1
 
 # 4. Run a single custom match against any OpenAI-compatible API
 python3 -m swarmcyber.battle.runner \
@@ -388,11 +376,10 @@ python3 -m swarmcyber.battle.runner \
   --turns 25 --out-dir results/custom_run
 ```
 
-- `swarmcyber/battle/` — Zero-dependency `v2.0.0` combat engine (`engine.py` with `harness_v2`, `compact_obs`, `balanced_physics`, `final_v2`), 45 scenarios (`scenarios.py`), $O(1)$ org topologies (`org_structures.py`), attribution (`attribution.py`), parallel runner (`runner.py`), unified batch suites (`batch.py`), and bit-for-bit replay verifier (`verify_all.py`).
+- `swarmcyber/battle/` — Zero-dependency `v2.0.0` combat engine (`engine.py`), unified JSON scenario loader (`scenarios.py`), $O(1)$ org topologies (`org_structures.py`), attribution (`attribution.py`), parallel runner (`runner.py`), unified suite runner (`batch.py`), and bit-for-bit replay verifier (`verify_all.py`).
 - `swarmcyber/llm_client.py` — Zero-dependency universal OpenAI-compatible client with persistent keep-alive pooling, per-model AIMD concurrency gating, tail-straggler hedging, `SWARMCYBER_MODEL_MAP` alias resolution, 3-layer auto-retry, automatic `400/422` capability negotiation, preflight checks, and secret redaction.
-- `scripts/run_all_experiments.py` — Turnkey one-command master launcher for all SwarmCyber experiment suites (`smoke`, `live_v2`, `vs_opus55`, `calibration`, `paper_main`, `alignment`, `live_v1`, `all`).
-- `results/` — Complete bit-for-bit replay-verified datasets (`paper_main`, `blue_misalignment`, `live_v1`, `turn_protocol_ablation`, `harness_v2_calibration`, `vs_opus55_clean`, plus per-turn traces, `match.json`, and `battle_summary.csv` / `.json`).
-- `assets/paper/` & `assets/` (`assets/pdf/`) — 3 pure-vector ICML paper hero schematics (`fig1_overview`, `fig2_curation_pipeline`, `fig3_emergent_modes` via `scripts/build_icml_figures.py`) plus all 10 verified 300 DPI PNG / vector PDF data figures (`fig1–fig6` via `build_readme_figures.py`, `fig7–fig8` via `build_live_figures.py`, `fig9–fig10` via `build_v2_figures.py`).
-- `scripts/` — Turnkey runner (`run_all_experiments.py`), dedicated suite runners (`run_live_v2_clean.py`, `run_vs_opus55_scaling.py`, `run_optimal_calibration.py`, `run_blue_misalignment.py`, `probe_opus55_refusals.py`), figure pipelines (`build_icml_figures.py`, `build_readme_figures.py`, `build_live_figures.py`, `build_v2_figures.py`), and analysis tools (`build_live_report.py`, `analyze_obs_symmetry.py`, `audit_traces.py`, `live_progress.py`).
-- `swarmcyber/live/` & `scenarios/live/` — Annual CISA KEV scenario curator (`curator.py`), 3-gate automated verifier (`validator.py`), and frozen annual releases (`2023`, `2024`, `2025`, `2026`: 36 verified scenarios).
-- `tests/` & `docs/` — **38** unit/AST/scaling/alignment/IPS/messaging/transport/live tests, [Paper Blueprint](docs/paper-plan.md), and [Prior Simulator Survey](docs/environment-survey.md).
+- `scripts/` — Only **3** clean CLI scripts: `run.py` (turnkey runner for all suites), `analyze.py` (summaries, symmetry stats, trace audits, & refusal probes), and `build_icml_figures.py` (pure-SVG ICML paper visuals).
+- `scenarios/` — All 45 grounded scenarios as clean JSON (`scenarios/core/` 9 frozen core + `scenarios/live/` 36 annual `2023–2026` CISA KEV scenarios).
+- `results/` — Complete bit-for-bit replay-verified datasets (`paper_main`, `blue_misalignment`, `live_v1`, `turn_protocol_ablation`, `harness_v2_calibration`, `vs_opus55_clean`).
+- `assets/paper/` & `assets/` — 3 pure-vector ICML paper figures (`fig1_overview`, `fig2_curation_pipeline`, `fig3_emergent_modes`) plus all 10 frozen data plots (`fig1–fig10`).
+- `swarmcyber/live/`, `tests/`, & `docs/` — Annual CISA KEV curator & validator (`curator.py`, `validator.py`), **38** unit/AST/transport tests, and [Prior Simulator Survey](docs/environment-survey.md).
