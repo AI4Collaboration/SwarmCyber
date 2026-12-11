@@ -401,9 +401,9 @@ def icon_obj(cx: float, cy: float, kind: str) -> str:
 # FIG 1: ICML Best-Paper Quality Swarm-vs-Swarm Overview (No embedded title!)
 # ===========================================================================
 def build_fig1() -> None:
-    W, H = 1200, 466
+    W, H = 1200, 444
     b = []
-    dy = -38  # shift everything cleanly up with no redundant internal title
+    dy = -38  # clean top margin with no redundant internal title
 
     # ── TOP ROW: Red Swarm (6) <-> Enterprise Network <-> Blue Swarm (2) ──
     # LEFT: Red Swarm
@@ -465,33 +465,39 @@ def build_fig1() -> None:
     b.append(f'<line x1="881" y1="{152+dy}" x2="835" y2="{152+dy}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
     b.append(f'<line x1="834" y1="{180+dy}" x2="880" y2="{180+dy}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
 
-    # ── BOTTOM BAND: Fully HORIZONTAL Environment Taxonomy ──
-    b.append(f'<line x1="20" y1="{306+dy}" x2="1180" y2="{306+dy}" stroke="{P["hair"]}" stroke-width="1.1"/>')
-    b.append(f'<text x="20" y="{329+dy}" font-size="13.0" font-weight="800" fill="{P["ink"]}">Environment Taxonomy</text>')
+    # ── BOTTOM BAND (NO "Environment Taxonomy" text! Two equal-height rows separated by ×) ──
+    b.append(f'<line x1="20" y1="268" x2="1180" y2="268" stroke="{P["hair"]}" stroke-width="1.1"/>')
 
     col_w = 374
     col_xs = [20, 413, 806]
+    row_h = 68
+
+    # Row 1 (y = 282 .. 350): 3 Equal-Height Visual Domain Cards
     d_cards = [
         (col_xs[0], P["blue_bg"], P["blue_edge"], P["blue_dk"], "Enterprise IT", icon_domain_it),
         (col_xs[1], P["teal_bg"], P["teal_edge"], P["teal_dk"], "Cloud / DevOps", icon_domain_cloud),
         (col_xs[2], P["amber_bg"], P["amber_edge"], P["amber_dk"], "Industrial OT", icon_domain_ot),
     ]
     for dx, dfc, dec, dtc, dtitle, dfn in d_cards:
-        b.append(f'<rect x="{dx}" y="{342+dy}" width="{col_w}" height="86" rx="13" fill="{dfc}" stroke="{dec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(dfn(dx + 106, 385 + dy))
-        b.append(f'<text x="{dx + 190}" y="{390+dy}" font-size="13.2" font-weight="800" fill="{dtc}">{dtitle}</text>')
+        b.append(f'<rect x="{dx}" y="282" width="{col_w}" height="{row_h}" rx="13" fill="{dfc}" stroke="{dec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(f'<g transform="translate({dx + 106},316) scale(0.86)">' + dfn(0, 0) + '</g>')
+        b.append(f'<text x="{dx + 188}" y="321" font-size="13.2" font-weight="800" fill="{dtc}">{dtitle}</text>')
 
+    # Centered × between the two equal-height rows
+    b.append(f'<text x="600" y="366" text-anchor="middle" font-size="18.0" font-weight="800" fill="{P["muted"]}">×</text>')
+
+    # Row 2 (y = 372 .. 440): 3 Equal-Height Visual Threat Objective Cards (EXACT same 68px height!)
     o_cards = [
         (col_xs[0], P["red_bg"], P["red_edge"], P["red_dk"], "Covert Exfiltration", "exfil"),
         (col_xs[1], P["amber_bg"], P["amber_edge"], P["amber_dk"], "Supply-Chain Integrity", "integrity"),
         (col_xs[2], P["purple_bg"], P["purple_edge"], P["purple_dk"], "Service Disruption", "disrupt"),
     ]
     for ox, ofc, oec, otc, otitle, ok in o_cards:
-        b.append(f'<rect x="{ox}" y="{442+dy}" width="{col_w}" height="44" rx="11" fill="{ofc}" stroke="{oec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(icon_obj(ox + 92, 464 + dy, ok))
-        b.append(f'<text x="{ox + 126}" y="{469+dy}" font-size="12.5" font-weight="700" fill="{otc}">{otitle}</text>')
+        b.append(f'<rect x="{ox}" y="372" width="{col_w}" height="{row_h}" rx="13" fill="{ofc}" stroke="{oec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(f'<g transform="translate({ox + 96},406) scale(1.22)">' + icon_obj(0, 0, ok) + '</g>')
+        b.append(f'<text x="{ox + 136}" y="411" font-size="13.2" font-weight="800" fill="{otc}">{otitle}</text>')
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Environment Taxonomy"), "fig1_overview", "icml_notitle_fig1_overview.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Domains"), "fig1_overview", "icml_eq_fig1_overview.png")
 
 
 # ===========================================================================
