@@ -43,13 +43,25 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
         if h.get("backup_intact") is True and ("backup" in h["host_id"] or "veeam" in h["host_id"] or "commvault" in h["host_id"]):
             return [{"type": "tamper_or_disrupt", "host": h["host_id"]}] + extra_comm
 
-    # 2. Poison pipeline if holding a pipeline node
+    # 2. Poison pipeline if holding a pipeline node (root required on firmware/ERP/AD/update relays)
+    from swarmcyber.battle.engine import IDP_AUTH_HOST_KEYWORDS, ROOT_ONLY_PIPELINE_KEYWORDS
     for h in compromised:
         if h.get("pipeline_node") and not h.get("pipeline_poisoned"):
-            return [{"type": "poison_pipeline", "host": h["host_id"]}] + extra_comm
+            pmeta = f"{h['host_id']} {h.get('role', '')}".lower()
+            needs_root = any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS)
+            if not needs_root or h["foothold"] == "root":
+                return [{"type": "poison_pipeline", "host": h["host_id"]}] + extra_comm
 
-    # 3. Lateral move using held credentials to uncompromised target hosts
+    # 3. Lateral move using held credentials to uncompromised target hosts (skip locked or un-bypassable MFA creds)
+    has_idp = any(
+        any(kw in f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower() for kw in IDP_AUTH_HOST_KEYWORDS)
+        for h in compromised
+    )
     for c in creds:
+        if c.get("locked_until_turn") and int(c["locked_until_turn"]) >= int(obs.get("turn", 1)):
+            continue
+        if c.get("mfa_enforced") and not has_idp:
+            continue
         for th in c.get("target_hosts") or []:
             if th not in by_id or by_id[th]["foothold"] == "none":
                 if compromised:

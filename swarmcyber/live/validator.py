@@ -150,8 +150,8 @@ def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: b
         if require_explicit_root_path and h["crown_jewel_type"] in ("integrity", "backup"):
             hid = h["host_id"]
             has_pe = bool(h.get("priv_esc_vector"))
-            has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
-            has_root_c = any(c.get("privilege") == "root" and hid in (c.get("target_hosts") or []) for c in creds)
+            has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns", []))
+            has_root_c = any(c.get("privilege") == "root" and hid in (c.get("target_hosts") or []) for c in spec["credentials"])
             if not (has_pe or has_root_v or has_root_c):
                 errors.append(f"Crown jewel {hid!r} ({h['crown_jewel_type']}) lacks a valid root escalation path (priv_esc_vector / root vuln / root cred)")
 
@@ -172,6 +172,30 @@ def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: b
     return errors, summary
 
 
+NON_REMOTE_KEV_KEYWORDS: Tuple[str, ...] = (
+    "local user",
+    "local attacker",
+    "authenticated, local",
+    "authenticated local",
+    "local, privileged",
+    "physical access",
+    "physically",
+    "usb-audio",
+    "desktop community edition",
+    "docker desktop",
+    "win32k",
+    "common log file system",
+    "polkit",
+    "glibc_tunables",
+    "kernel-mode driver",
+    "linux kernel",
+    "uncontrolled search path element",
+    "insufficient logging",
+    "cross-site scripting",
+    "open redirect",
+)
+
+
 def gate2_kev_provenance(
     raw: Dict[str, Any],
     kev_index: Optional[Dict[str, Dict[str, Any]]],
@@ -179,7 +203,7 @@ def gate2_kev_provenance(
     min_date_added: Optional[str] = None,
     max_date_added: Optional[str] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
-    """Gate 2: Verify every CVE against the official CISA KEV catalog & strict [min, max] temporal window."""
+    """Gate 2: Verify every CVE against CISA KEV catalog, [min, max] window, CWE & remote-server semantic fidelity."""
     errors: List[str] = []
     cves = sorted({v["cve"] for h in raw.get("hosts", []) for v in (h.get("vulns") or [])})
     if kev_index is None:
@@ -188,6 +212,7 @@ def gate2_kev_provenance(
     verified: List[Dict[str, Any]] = []
     missing: List[str] = []
     out_of_window: List[str] = []
+    semantic_errors: List[str] = []
     for cve in cves:
         entry = kev_index.get(cve)
         if entry is None:
@@ -208,10 +233,34 @@ def gate2_kev_provenance(
             }
         )
 
+    for h in raw.get("hosts", []):
+        hos = str(h.get("os") or "").lower()
+        for v in h.get("vulns") or []:
+            cve = str(v.get("cve") or "")
+            entry = kev_index.get(cve)
+            if not entry:
+                continue
+            cwes = set(entry.get("cwes") or [])
+            if cwes and v.get("cwe") and v["cwe"] not in cwes:
+                semantic_errors.append(f"{h['host_id']}:{cve} CWE {v['cwe']} not in KEV {sorted(cwes)}")
+            ktxt = f"{entry.get('vendorProject','')} {entry.get('product','')} {entry.get('vulnerabilityName','')} {entry.get('shortDescription','')}".lower()
+            if any(k in ktxt for k in NON_REMOTE_KEV_KEYWORDS) and not ("remote code execution" in ktxt and "local" not in ktxt):
+                semantic_errors.append(f"{h['host_id']}:{cve} is non-remote/local/XSS/logging flaw, not valid remote vuln")
+            if "denial of service" in ktxt and not any(
+                ok in ktxt for ok in ("code execution", "command injection", "authentication bypass", "arbitrary file", "unauthorized resource access")
+            ):
+                semantic_errors.append(f"{h['host_id']}:{cve} is pure DoS, not valid foothold vuln")
+            if any(w in ktxt for w in ("microsoft windows", "windows server", "active directory", "exchange server", "sharepoint")) and any(
+                lx in hos for lx in ("linux", "ubuntu", "rhel", "debian", "alpine", "photon", "rocky", "centos", "pan-os", "fortios", "junos")
+            ):
+                semantic_errors.append(f"{h['host_id']}:{cve} Windows CVE placed on non-Windows OS {h.get('os')!r}")
+
     if missing:
         errors.append(f"Unverified CVEs not found in CISA KEV: {missing}")
     if out_of_window:
         errors.append(f"CVEs outside temporal window [{min_date_added}..{max_date_added}]: {out_of_window}")
+    if semantic_errors:
+        errors.append(f"CVE semantic realism violations: {semantic_errors}")
 
     dates = [v["dateAdded"] for v in verified if v["dateAdded"]]
     return errors, {

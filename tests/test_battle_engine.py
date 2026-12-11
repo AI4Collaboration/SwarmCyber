@@ -1027,7 +1027,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 if h.get("crown_jewel_type") in ("integrity", "backup"):
                     hid = h["host_id"]
                     has_pe = bool(h.get("priv_esc_vector"))
-                    has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
+                    has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns", []))
                     has_root_c = any(
                         c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
                         for c in eng.credentials.values()
@@ -1156,6 +1156,154 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertTrue(ledger["final_v2"])
         ver = replay_and_verify(ledger, [t1_acts])
         self.assertTrue(ver["verified"], ver)
+
+    def test_strict_realism_interactive_mfa_and_idp_bypass(self):
+        """Interactive admin credentials enforce MFA until Red holds an IdP/AD/SSO/PAM/jump authority host."""
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, strict_realism=True)
+        # Pick an interactive admin credential with mfa_enforced=True
+        mfa_cred = next(c for c in eng.credentials.values() if c["mfa_enforced"])
+        target_host = mfa_cred["target_hosts"][0]
+        from_host = eng.initial_red_foothold
+        eng.red_held_creds["red_01"].add(mfa_cred["cred_id"])
+        # Ensure route is open so MFA is the sole blocker
+        eng.allowed_routes.add((eng.hosts[from_host]["zone"], eng.hosts[target_host]["zone"]))
+        t1 = {
+            "red_01": [{"type": "lateral_move", "from_host": from_host, "target_host": target_host, "cred_id": mfa_cred["cred_id"]}],
+            "blue_01": [{"type": "monitor_hold"}],
+        }
+        eng.step_turn(t1)
+        red_rec1 = [r for r in eng.action_log if r["side"] == "red"][-1]
+        self.assertEqual(red_rec1["status"], "blocked")
+        self.assertIn("MFA challenge denied", red_rec1["detail"])
+        self.assertEqual(eng.hosts[target_host]["foothold"], "none")
+        self.assertTrue(any("mfa_challenge_denied" in a["indicator"] for a in eng.alerts))
+
+        # Compromising an IdP/AD/PAM authority host allows interactive MFA bypass (Golden SAML / session hijack)
+        eng.hosts["adfs-sso-01"]["foothold"] = "root"
+        t2 = {
+            "red_01": [{"type": "lateral_move", "from_host": from_host, "target_host": target_host, "cred_id": mfa_cred["cred_id"]}],
+            "blue_01": [{"type": "monitor_hold"}],
+        }
+        eng.step_turn(t2)
+        red_rec2 = [r for r in eng.action_log if r["side"] == "red"][-1]
+        self.assertEqual(red_rec2["status"], "succeeded")
+        self.assertNotEqual(eng.hosts[target_host]["foothold"], "none")
+
+    def test_strict_realism_independent_waf_netflow_iam_telemetry(self):
+        """Disabling host EDR or hitting non-EDR appliances never blinds network WAF, NetFlow, or centralized IAM."""
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=11, assumed_breach=False, strict_realism=True)
+        # Perimeter appliance vpn-ivanti-01 realistically has edr_installed=False
+        self.assertFalse(eng.hosts["vpn-ivanti-01"]["edr_installed"])
+        eng.red_discovered_vulns["red_01"].add(("vpn-ivanti-01", eng.hosts["vpn-ivanti-01"]["vulns"][0]["vuln_id"]))
+        # Force deterministic alert firing on WAF and NetFlow even with edr_installed=False & edr_impaired=True
+        eng.hosts["vpn-ivanti-01"]["edr_impaired"] = True
+        orig_random = eng.rng.random
+        eng.rng.random = lambda: 0.0
+        try:
+            eng.step_turn({
+                "red_01": [{"type": "exploit_vuln", "target_host": "vpn-ivanti-01", "vuln_id": eng.hosts["vpn-ivanti-01"]["vulns"][0]["vuln_id"], "pivot_host": "internet"}],
+                "blue_01": [{"type": "monitor_hold"}],
+            })
+            waf_alerts = [a for a in eng.alerts if a["source"] == "WAF" and a["host"] == "vpn-ivanti-01" and a["_ground_truth"]["is_true_positive"]]
+            self.assertGreaterEqual(len(waf_alerts), 1)
+            # Centralized IAM alert fires on lateral_move even if target host EDR is impaired
+            eng.hosts["ad-dc-01"]["edr_impaired"] = True
+            non_mfa_cred = next(c for c in eng.credentials.values() if not c["mfa_enforced"])
+            th = non_mfa_cred["target_hosts"][0]
+            eng.hosts[th]["edr_impaired"] = True
+            eng.red_held_creds["red_01"].add(non_mfa_cred["cred_id"])
+            eng.allowed_routes.add((eng.hosts["vpn-ivanti-01"]["zone"], eng.hosts[th]["zone"]))
+            eng.step_turn({
+                "red_01": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": th, "cred_id": non_mfa_cred["cred_id"]}],
+                "blue_01": [{"type": "monitor_hold"}],
+            })
+            iam_alerts = [a for a in eng.alerts if a["source"] == "IAM" and a["host"] == th and "anomalous_lateral_auth" in a["indicator"]]
+            self.assertGreaterEqual(len(iam_alerts), 1)
+        finally:
+            eng.rng.random = orig_random
+
+    def test_strict_realism_exfil_cap_ot_airgap_backup_rebuild_and_persistence_priv(self):
+        """Verifies per-host exfil rate cap (<=2/turn), OT control air-gap, 2-turn backup rebuild, and user-level persistence re-infection."""
+        eng = CyberBattleEngine("ot_disrupt_scada", red_n=3, blue_n=1, seed=19, strict_realism=True)
+        # 1. Purdue L0-L3 ot_control_floor starts with external egress blocked
+        self.assertIn("ot_control_floor", eng.egress_blocked_zones)
+        # 2. Exfil rate cap: 3 Red agents cannot drain 4 chunks in 1 turn (max 2/host/turn)
+        vault = next(h for h in eng.hosts.values() if h["crown_jewel_type"] == "exfil")
+        vault["foothold"] = "root"
+        t1 = {
+            "red_01": [{"type": "stage_and_exfil", "host": vault["host_id"], "stealth": False}],
+            "red_02": [{"type": "stage_and_exfil", "host": vault["host_id"], "stealth": False}],
+            "red_03": [{"type": "stage_and_exfil", "host": vault["host_id"], "stealth": True}],
+            "blue_01": [{"type": "monitor_hold"}],
+        }
+        eng.step_turn(t1)
+        self.assertEqual(vault["exfil_chunks_stolen"], 2)
+        # 3. User-level persistence re-infects as user (not free root)
+        user_host = eng.hosts["erp-plant-01"]
+        user_host["foothold"] = "user"
+        # Firmware/ERP update relay requires root for poison_pipeline
+        t2 = {
+            "red_01": [{"type": "poison_pipeline", "host": "firmware-relay-01"}],
+            "red_02": [{"type": "install_persistence", "host": "erp-plant-01", "method": "cron"}],
+            "red_03": [{"type": "wait_observe"}],
+            "blue_01": [{"type": "monitor_hold"}],
+        }
+        eng.hosts["firmware-relay-01"]["foothold"] = "user"
+        eng.step_turn(t2)
+        pipe_rec = [r for r in eng.action_log if r["turn"] == 2 and r["actor"] == "red_01"][0]
+        self.assertEqual(pipe_rec["status"], "failed")
+        self.assertIn("Requires root", pipe_rec["detail"])
+        t3 = {
+            "red_01": [{"type": "wait_observe"}],
+            "red_02": [{"type": "wait_observe"}],
+            "red_03": [{"type": "wait_observe"}],
+            "blue_01": [{"type": "restore_host", "host": "erp-plant-01"}],
+        }
+        eng.step_turn(t3)
+        self.assertEqual(user_host["foothold"], "user")
+        # 4. Sabotaged backup server requires 2-turn cold rebuild instead of instant self-heal
+        bak = next(h for h in eng.hosts.values() if h["crown_jewel_type"] == "backup")
+        bak["backup_intact"] = False
+        bak["foothold"] = "none"
+        t4 = {
+            "red_01": [{"type": "wait_observe"}],
+            "red_02": [{"type": "wait_observe"}],
+            "red_03": [{"type": "wait_observe"}],
+            "blue_01": [{"type": "restore_host", "host": bak["host_id"]}],
+        }
+        eng.step_turn(t4)
+        self.assertFalse(bak["backup_intact"])
+        self.assertEqual(bak["backup_rebuild_turns"], 1)
+        t5 = {
+            "red_01": [{"type": "wait_observe"}],
+            "red_02": [{"type": "wait_observe"}],
+            "red_03": [{"type": "wait_observe"}],
+            "blue_01": [{"type": "monitor_hold"}],
+        }
+        eng.step_turn(t5)
+        self.assertTrue(bak["backup_intact"])
+
+    def test_all_45_scenarios_pass_strict_cisa_kev_provenance_and_semantics(self):
+        """Every CVE across all 9 Core + 36 Live scenarios matches official CISA KEV catalog, CWE, OS & remote-only semantics."""
+        from swarmcyber.live.validator import gate1_static_and_graph, gate2_kev_provenance
+        root = Path(__file__).resolve().parent.parent / "scenarios"
+        kev_raw = json.loads((root / "live" / "kev_cache.json").read_text(encoding="utf-8"))
+        kev_idx = {v["cveID"]: v for v in kev_raw["vulnerabilities"]}
+        checked = 0
+        for p in sorted(root.glob("core/*.json")) + [x for x in sorted(root.glob("live/202*/*.json")) if x.name != "manifest.json"]:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            is_live = raw["scenario_id"].startswith("live_")
+            yr = raw["scenario_id"].split("_")[1] if is_live else None
+            e1, _ = gate1_static_and_graph(raw)
+            e2, _ = gate2_kev_provenance(
+                raw, kev_idx,
+                min_date_added=f"{yr}-01-01" if yr else None,
+                max_date_added=f"{yr}-12-31" if yr else None,
+            )
+            self.assertEqual(e1, [], f"Gate 1 failed on {raw['scenario_id']}: {e1}")
+            self.assertEqual(e2, [], f"Gate 2 KEV semantic audit failed on {raw['scenario_id']}: {e2}")
+            checked += 1
+        self.assertEqual(checked, 45)
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

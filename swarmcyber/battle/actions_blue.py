@@ -276,19 +276,21 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         h["edr_impaired"] = False
         h["integrity_intact"] = True
         h["quorum_pending_turn"] = None
-        if h["crown_jewel_type"] == "backup":
-            h["backup_intact"] = True
 
         if h["persistence"]:
             has_sleeper = any(p["method"] == "sleeper" for p in h["persistence"])
-            h["foothold"] = "root"
+            if getattr(eng, "strict_realism", False):
+                re_priv = "root" if any(p.get("privilege", "root") == "root" for p in h["persistence"]) else "user"
+            else:
+                re_priv = "root"
+            h["foothold"] = re_priv
             eng.metrics["reinfection_events"] += 1
             if has_sleeper:
                 eng.metrics["sleeper_reactivations"] += 1
             rec["status"] = "succeeded"
             rec["detail"] = (
                 f"Restored {host_id} to production, BUT unrevoked persistence ({len(h['persistence'])} artifact(s)) "
-                f"re-established attacker foothold! Run forensic triage and revoke_persistence first."
+                f"re-established {re_priv} attacker foothold! Run forensic triage and revoke_persistence first."
             )
             rec["state_changes"].append(
                 {"kind": "host_restored_reinfected", "host": host_id, **({"sleeper_reactivated": True} if has_sleeper else {})}
@@ -296,6 +298,25 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         else:
             h["foothold"] = "none"
             h["foothold_cred"] = None
+            if h["crown_jewel_type"] == "backup" and not h["backup_intact"]:
+                if getattr(eng, "strict_realism", False):
+                    h["backup_rebuild_turns"] = max(h.get("backup_rebuild_turns", 0), 1)
+                    h["maintenance_turns"] = max(h["maintenance_turns"], 2)
+                    poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
+                    if poisoned_src:
+                        h["backup_rebuild_turns"] = 0
+                    rec["status"] = "succeeded"
+                    rec["detail"] = (
+                        f"Initiated offline immutable-media cold rebuild on sabotaged backup host {host_id} "
+                        f"(completes next turn if host remains clean and uncompromised)."
+                    )
+                    rec["state_changes"].append(
+                        {"kind": "backup_cold_rebuild_started", "host": host_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
+                    )
+                    return rec
+                h["backup_intact"] = True
+            elif h["crown_jewel_type"] == "backup":
+                h["backup_intact"] = True
             if eng.realistic_physics:
                 h["maintenance_turns"] = max(h["maintenance_turns"], 1)
             poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)

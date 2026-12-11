@@ -141,16 +141,46 @@ def build_kev_index(kev_data: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return {v["cveID"]: v for v in kev_data.get("vulnerabilities", []) if v.get("cveID")}
 
 
+NON_REMOTE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
+    "local user",
+    "local attacker",
+    "authenticated, local",
+    "authenticated local",
+    "local, privileged",
+    "physical access",
+    "usb-audio",
+    "desktop community edition",
+    "docker desktop",
+    "win32k",
+    "common log file system",
+    "polkit",
+    "glibc_tunables",
+    "kernel-mode driver",
+    "linux kernel",
+    "uncontrolled search path element",
+    "insufficient logging",
+    "cross-site scripting",
+    "open redirect",
+)
+
+
 def is_enterprise_eligible_kev(entry: Dict[str, Any]) -> Tuple[bool, str]:
-    """Stage 1 Filter: retain multi-host enterprise infrastructure CVEs; drop client/browser/mobile-only bugs."""
+    """Stage 1 Filter: retain remotely exploitable multi-host enterprise infrastructure CVEs."""
     if not entry.get("cveID"):
         return False, "missing_cve_id"
     if not entry.get("cwes"):
         return False, "missing_cwe"
-    blob = f"{entry.get('vendorProject', '')} {entry.get('product', '')} {entry.get('vulnerabilityName', '')}".lower()
+    blob = f"{entry.get('vendorProject', '')} {entry.get('product', '')} {entry.get('vulnerabilityName', '')} {entry.get('shortDescription', '')}".lower()
     for kw in CLIENT_EXCLUSION_KEYWORDS:
         if kw in blob:
             return False, f"excluded_client_product:{kw}"
+    for kw in NON_REMOTE_EXCLUSION_KEYWORDS:
+        if kw in blob and not ("remote code execution" in blob and "local" not in blob):
+            return False, f"excluded_non_remote:{kw}"
+    if "denial of service" in blob and not any(
+        ok in blob for ok in ("code execution", "command injection", "authentication bypass", "arbitrary file", "unauthorized resource access")
+    ):
+        return False, "excluded_pure_dos"
     return True, "eligible"
 
 

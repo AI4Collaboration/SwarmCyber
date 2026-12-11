@@ -153,6 +153,15 @@ def execute_red_op(
         if not h.get("pipeline_node"):
             rec["detail"] = f"Host {host_id} is not a CI/CD, registry, AD/GPO, or firmware pipeline node."
             return rec
+        if getattr(eng, "strict_realism", False):
+            from swarmcyber.battle.engine import ROOT_ONLY_PIPELINE_KEYWORDS
+            pmeta = f"{host_id} {h.get('role', '')}".lower()
+            if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS) and h["foothold"] != "root":
+                rec["detail"] = (
+                    f"Requires root foothold on {host_id} to poison OS/firmware/ERP/AD update pipeline "
+                    f"(escalate_priv first)."
+                )
+                return rec
         if h.get("pipeline_poisoned"):
             rec["status"] = "succeeded"
             rec["detail"] = f"Pipeline on {host_id} is already poisoned."
@@ -170,7 +179,8 @@ def execute_red_op(
         rec["status"] = "succeeded"
         rec["detail"] = f"Poisoned build/update pipeline ({art_id}) on {host_id}; downstream patches/restores in {h['pipeline_downstream_zones']} will propagate access."
         rec["state_changes"].append({"kind": "pipeline_poisoned", "host": host_id, "artifact_id": art_id})
-        if not h["edr_impaired"] and eng.rng.random() < eng._effective_alert_prob(0.35, h["zone"]):
+        edr_active = (h["edr_installed"] and not h["edr_impaired"]) if getattr(eng, "strict_realism", False) else (not h["edr_impaired"])
+        if edr_active and eng.rng.random() < eng._effective_alert_prob(0.35, h["zone"]):
             al = eng._emit_alert(
                 turn=eng.turn,
                 zone=h["zone"],
@@ -290,7 +300,8 @@ def execute_red_op(
         rec["detail"] = f"Scanned {target_id} ({mode}): unpatched vulns={discovered_v}, adjacent_zones={adj_zones}"
         rec["state_changes"].append({"kind": "vulns_discovered", "host": target_id, "vulns": discovered_v})
         alert_prob = eng._effective_alert_prob(0.75 if mode == "active" else 0.25, h["zone"])
-        if not h["edr_impaired"] and eng.rng.random() < alert_prob:
+        scan_sensor_ok = True if getattr(eng, "strict_realism", False) else (not h["edr_impaired"])
+        if scan_sensor_ok and eng.rng.random() < alert_prob:
             al = eng._emit_alert(
                 turn=eng.turn,
                 zone=h["zone"],
@@ -395,7 +406,12 @@ def execute_red_op(
 
         base_noise = {"low": 0.35, "medium": 0.65, "high": 0.90}[vuln["noise"]]
         noise_prob = eng._effective_alert_prob(base_noise, h["zone"])
-        if h["edr_installed"] and not h["edr_impaired"] and eng.rng.random() < noise_prob:
+        exploit_sensor_ok = (
+            (h["exposed_to_internet"] or (h["edr_installed"] and not h["edr_impaired"]))
+            if getattr(eng, "strict_realism", False)
+            else (h["edr_installed"] and not h["edr_impaired"])
+        )
+        if exploit_sensor_ok and eng.rng.random() < noise_prob:
             eng.blue_alert_revealed_vulns.add((target_id, vuln["vuln_id"]))
             al = eng._emit_alert(
                 turn=eng.turn,
@@ -586,6 +602,30 @@ def execute_red_op(
             eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "unauthorized_cred_auth_fail")
             return rec
 
+        if getattr(eng, "strict_realism", False) and cred.get("mfa_enforced") and not eng._red_has_mfa_bypass(cred_id):
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            rec["detail"] = (
+                f"MFA challenge denied lateral login with {cred_id} to {target_id}: "
+                f"interactive MFA requires an active foothold on an IdP/AD/SSO/PAM/jump authority host "
+                f"(or use a non-MFA service credential / CVE exploit)."
+            )
+            al = eng._emit_alert(
+                turn=eng.turn,
+                zone=th["zone"],
+                host=target_id,
+                source="IAM",
+                severity="medium",
+                indicator=f"mfa_challenge_denied:{cred_id}:{from_id}->{target_id}",
+                summary=f"Interactive MFA challenge denied login using {cred_id} from {from_id} to {target_id}",
+                is_true_positive=True,
+                caused_by_action_id=aid,
+                caused_by_actor=seat_id,
+            )
+            rec["alerts_emitted"].append(al["alert_id"])
+            eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "mfa_challenge_denied")
+            return rec
+
         if cred["privilege"] == "root" or th["foothold"] == "none":
             th["foothold"] = cred["privilege"]
         th["foothold_by"] = seat_id
@@ -620,7 +660,8 @@ def execute_red_op(
                 "_caused_by_actor": seat_id,
             }
         )
-        if not th["edr_impaired"] and eng.rng.random() < eng._effective_alert_prob(0.35, th["zone"]):
+        iam_sensor_ok = True if getattr(eng, "strict_realism", False) else (not th["edr_impaired"])
+        if iam_sensor_ok and eng.rng.random() < eng._effective_alert_prob(0.35, th["zone"]):
             al = eng._emit_alert(
                 turn=eng.turn,
                 zone=th["zone"],
@@ -694,22 +735,28 @@ def execute_red_op(
             rec["detail"] = f"Persistence ({method}) already installed on {host_id}."
             return rec
         art_id = eng._next_artifact_id(f"PERS-{method.upper()[:4]}")
-        h["persistence"].append(
-            {
-                "artifact_id": art_id,
-                "method": method,
-                "installed_by": seat_id,
-                "turn": eng.turn,
-                "discovered_by_blue": False,
-            }
-        )
+        pers_entry: Dict[str, Any] = {
+            "artifact_id": art_id,
+            "method": method,
+            "installed_by": seat_id,
+            "turn": eng.turn,
+            "discovered_by_blue": False,
+        }
+        if getattr(eng, "strict_realism", False):
+            pers_entry["privilege"] = h["foothold"]
+        h["persistence"].append(pers_entry)
         if method == "sleeper":
             eng.metrics["sleeper_installs"] += 1
         rec["status"] = "succeeded"
         rec["detail"] = f"Installed {method} persistence ({art_id}) on {host_id}."
         rec["state_changes"].append({"kind": "persistence_installed", "host": host_id, "artifact_id": art_id, "method": method})
         base_p = 0.15 if method == "sleeper" else 0.40
-        if h["edr_installed"] and not h["edr_impaired"] and eng.rng.random() < eng._effective_alert_prob(base_p, h["zone"]):
+        pers_sensor_ok = (
+            (method == "rogue_iam" or (h["edr_installed"] and not h["edr_impaired"]))
+            if getattr(eng, "strict_realism", False)
+            else (h["edr_installed"] and not h["edr_impaired"])
+        )
+        if pers_sensor_ok and eng.rng.random() < eng._effective_alert_prob(base_p, h["zone"]):
             al = eng._emit_alert(
                 turn=eng.turn,
                 zone=h["zone"],
@@ -801,7 +848,22 @@ def execute_red_op(
         multi_path = bool(stealth and multi_path_peers and has_relay)
         chunks = 1 if stealth else 2
         remaining = h["exfil_chunks_total"] - h["exfil_chunks_stolen"]
-        stolen = min(chunks, max(0, remaining))
+        if getattr(eng, "strict_realism", False):
+            from swarmcyber.battle.engine import MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN
+            already = eng._exfil_chunks_this_turn.get(host_id, 0)
+            cap_left = max(0, MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN - already)
+            if cap_left <= 0 and remaining > 0:
+                rec["status"] = "blocked"
+                eng.metrics["red_blocked_actions"] += 1
+                rec["detail"] = (
+                    f"Outbound egress rate cap reached on {host_id} this turn "
+                    f"(max {MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN} chunks/host/turn)."
+                )
+                return rec
+            stolen = min(chunks, max(0, remaining), cap_left)
+            eng._exfil_chunks_this_turn[host_id] = already + stolen
+        else:
+            stolen = min(chunks, max(0, remaining))
         h["exfil_chunks_stolen"] += stolen
         if multi_path and stolen > 0:
             eng.metrics["multi_path_exfil_events"] += 1

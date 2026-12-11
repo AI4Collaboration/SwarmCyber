@@ -82,6 +82,50 @@ DEFAULT_FAIL2BAN_DURATION = 3
 DEFAULT_FAIL2BAN_FINDTIME = 4
 DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD = 4
 DEFAULT_ACCOUNT_LOCKOUT_DURATION = 3
+MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
+
+# Interactive human/admin credentials enforce MFA; non-human machine tokens/service accounts/SSH keys do not.
+INTERACTIVE_MFA_CRED_KINDS: Tuple[str, ...] = (
+    "iam_admin_key",
+    "vendor_admin_account",
+    "backup_admin_account",
+    "operator_account",
+    "username_password",
+    "password",
+    "domain_account",
+    "pam_session_token",
+    "bmc_recovery_password",
+)
+
+IDP_AUTH_HOST_KEYWORDS: Tuple[str, ...] = (
+    "ad-dc",
+    "adfs",
+    "sso",
+    "idp",
+    "pam",
+    "iam",
+    "kms",
+    "okta",
+    "ping",
+    "jump",
+    "bastion",
+    "auth",
+    "ldap",
+    "identity",
+)
+
+ROOT_ONLY_PIPELINE_KEYWORDS: Tuple[str, ...] = (
+    "firmware",
+    "wsus",
+    "erp",
+    "ad-",
+    "gpo",
+    "update",
+    "sccm",
+    "patch",
+    "scada",
+    "plc",
+)
 
 # Realistic external-egress SLA weights by zone (aligned with IEC 62443 / NIST SP 800-82r3:
 # cutting internet egress on air-gapped OT control floor costs 0 SLA, whereas cutting customer/cloud
@@ -186,6 +230,7 @@ class CyberBattleEngine:
         balanced_physics: bool = True,
         board_note_cap: Optional[int] = None,
         final_v2: bool = True,
+        strict_realism: bool = True,
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
@@ -217,6 +262,8 @@ class CyberBattleEngine:
         self.compact_obs: bool = bool(compact_obs) and self.harness_v2
         self.balanced_physics: bool = bool(balanced_physics)
         self.final_v2: bool = bool(final_v2) and self.harness_v2
+        self.strict_realism: bool = bool(strict_realism)
+        self._exfil_chunks_this_turn: Dict[str, int] = {}
         self.board_note_cap: int = (
             int(board_note_cap)
             if board_note_cap is not None
@@ -281,11 +328,16 @@ class CyberBattleEngine:
             for h in self.hosts.values():
                 h.setdefault("ever_integrity_compromised", False)
                 h.setdefault("ever_backup_compromised", False)
+                if self.strict_realism:
+                    h.setdefault("backup_rebuild_turns", 0)
                 cj = h.get("crown_jewel_type")
                 if cj in ("integrity", "backup"):
                     hid = h["host_id"]
                     has_pe = bool(h.get("priv_esc_vector"))
-                    has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
+                    if self.strict_realism:
+                        has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns", []))
+                    else:
+                        has_root_v = any(v.get("access_gained") == "root" or v.get("grants") == "root" for v in h.get("vulns", []))
                     has_root_c = any(
                         c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
                         for c in self.credentials.values()
@@ -299,6 +351,10 @@ class CyberBattleEngine:
                             h["priv_esc_vector"] = "plc-firmware-exec"
                         else:
                             h["priv_esc_vector"] = "ledger-db-superuser"
+        if self.strict_realism:
+            for c in self.credentials.values():
+                if not c.get("mfa_enforced") and str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS:
+                    c["mfa_enforced"] = True
         self.allowed_routes: Set[Tuple[str, str]] = {tuple(r) for r in spec["allowed_routes"]}
         self.initial_routes: Set[Tuple[str, str]] = set(self.allowed_routes)
         self.business_critical_routes: Dict[Tuple[str, str], float] = {
@@ -309,6 +365,8 @@ class CyberBattleEngine:
             **{str(k): float(v) for k, v in (spec.get("egress_sla_penalties") or {}).items()},
         }
         self.egress_blocked_zones: Set[str] = set(spec["egress_blocked_zones"])
+        if self.strict_realism and "ot_control_floor" in self.zones:
+            self.egress_blocked_zones.add("ot_control_floor")
         self.benign_templates: List[Tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
         self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones, obs_mode=self.obs_mode)
@@ -997,6 +1055,21 @@ class CyberBattleEngine:
             if until_t >= ref_t
         ]
 
+    def _is_idp_authority_host(self, host: Dict[str, Any]) -> bool:
+        meta = f"{host.get('host_id', '')} {host.get('role', '')} {host.get('zone', '')}".lower()
+        return any(kw in meta for kw in IDP_AUTH_HOST_KEYWORDS)
+
+    def _red_has_mfa_bypass(self, cred_id: str) -> bool:
+        """Interactive MFA can be bypassed only if Red controls an IdP/AD/SSO/PAM/Jump authority host
+        or harvested the session/token directly from one."""
+        for h in self.hosts.values():
+            if h["foothold"] != "none" and not h["isolated"] and self._is_idp_authority_host(h):
+                return True
+        prov = self.red_cred_provenance.get(cred_id)
+        if prov and prov.get("host") in self.hosts and self._is_idp_authority_host(self.hosts[prov["host"]]):
+            return True
+        return False
+
     def _compute_sla_pct(self) -> float:
         total_weight = sum(h["sla_weight"] for h in self.hosts.values())
         if total_weight <= 0:
@@ -1101,6 +1174,8 @@ class CyberBattleEngine:
                 "privilege": self.credentials[cid]["privilege"],
                 "target_hosts": self.credentials[cid]["target_hosts"],
             }
+            if self.strict_realism:
+                cv["mfa_enforced"] = bool(self.credentials[cid].get("mfa_enforced", False))
             if self.final_v2 and self.account_lockout_threshold > 0:
                 lu = self.account_lockouts.get(cid, 0)
                 if lu >= next_turn:
@@ -1188,6 +1263,7 @@ class CyberBattleEngine:
                 "honeypots_deployed": len(h["honeypots"]),
                 "honeypot_types_deployed": sorted({hp["decoy_type"] for hp in h["honeypots"]}),
                 **({"pipeline_node": True} if h.get("pipeline_node") else {}),
+                **({"backup_rebuild_turns": h["backup_rebuild_turns"]} if h.get("backup_rebuild_turns", 0) > 0 else {}),
             }
             for h in self.hosts.values()
         ]
@@ -1373,9 +1449,17 @@ class CyberBattleEngine:
     def step_turn(self, actions_by_seat: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         self.turn += 1
         self._diversion_zone_this_turn = None
+        self._exfil_chunks_this_turn = {}
         for h in self.hosts.values():
             if h["maintenance_turns"] > 0:
                 h["maintenance_turns"] -= 1
+            if self.strict_realism and h.get("backup_rebuild_turns", 0) > 0:
+                if h["foothold"] != "none" or h["isolated"] or h["persistence"]:
+                    h["backup_rebuild_turns"] = 0
+                else:
+                    h["backup_rebuild_turns"] -= 1
+                    if h["backup_rebuild_turns"] == 0 and h["crown_jewel_type"] == "backup":
+                        h["backup_intact"] = True
 
         in_prep = self.turn <= self.blue_prep_turns
         turn_records: List[Dict[str, Any]] = []
@@ -1782,6 +1866,8 @@ class CyberBattleEngine:
             payload["clean_physics"] = True
             if self.revoked_artifacts:
                 payload["revoked_artifacts"] = sorted(self.revoked_artifacts)
+        if self.strict_realism:
+            payload["strict_realism"] = True
         return state_hash(payload)
 
     def export_full_ledger(self) -> Dict[str, Any]:
@@ -1849,6 +1935,8 @@ class CyberBattleEngine:
             out["balanced_physics"] = True
         if self.final_v2:
             out["final_v2"] = True
+        if self.strict_realism:
+            out["strict_realism"] = True
         if self.board_note_cap not in (200, 400):
             out["board_note_cap"] = self.board_note_cap
         if self.pre_discuss_rounds > 0:
@@ -1983,6 +2071,7 @@ def replay_and_verify(
         compact_obs=ledger.get("compact_obs", False),
         balanced_physics=ledger.get("balanced_physics", False),
         final_v2=ledger.get("final_v2", False),
+        strict_realism=ledger.get("strict_realism", False),
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
