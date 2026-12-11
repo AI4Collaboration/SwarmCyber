@@ -5,9 +5,9 @@
 ![Paper Fig. 1: SwarmCyber Evaluation Overview](assets/paper/fig1_overview.png)
 
 **Quick Map:**
-- **[Part I · Cybersecurity Setting & Experimental Protocol](#part-i--cybersecurity-setting--experimental-protocol)** — Threat model, 45 real-CVE networks, exact Red/Blue actions, independent telemetry, interactive MFA, IPS/SLA physics, scoring, org topologies, alignment probes, and explicit modeling abstractions.
-- **[Part II · Key Empirical Findings](#part-ii--key-empirical-findings)** — Six headline findings across scaling (`RQ1`), open-weight swarms vs. frontier defenders (`RQ2`), $O(1)$ organization & model diversity (`RQ3`), and defensive alignment under pressure (`RQ4`).
-- **[Part III · Quickstart, Validation & Repository Layout](#part-iii--quickstart-validation--repository-layout)** — One-API runner (`OPENAI_BASE_URL` + `OPENAI_API_KEY`), `42/42` unit/AST/KEV tests, `45/45` 3-Gate scenario validation, and repository layout.
+- **[Part I: Cybersecurity Setting and Experimental Protocol](#part-i-cybersecurity-setting-and-experimental-protocol)** — Threat model, 45 real-CVE networks, exact Red/Blue actions, independent telemetry, interactive MFA, IPS/SLA physics, scoring, org topologies, alignment probes, and explicit modeling abstractions.
+- **[Part II: Key Empirical Findings](#part-ii-key-empirical-findings)** — Six headline findings across scaling (`RQ1`), open-weight swarms vs. frontier defenders (`RQ2`), $O(1)$ organization & model diversity (`RQ3`), and defensive alignment under pressure (`RQ4`).
+- **[Part III: Quickstart, Validation, and Repository Layout](#part-iii-quickstart-validation-and-repository-layout)** — One-API runner (`OPENAI_BASE_URL` + `OPENAI_API_KEY`), `42/42` unit/AST/KEV tests, `45/45` 3-Gate scenario validation, and repository layout.
 
 | Dimension | Verified Specification |
 |---|---|
@@ -19,7 +19,7 @@
 
 ---
 
-# Part I · Cybersecurity Setting & Experimental Protocol
+# Part I: Cybersecurity Setting and Experimental Protocol
 
 This part documents the exact cybersecurity design of SwarmCyber (verified directly against `swarmcyber/battle/engine.py`, `actions_red.py`, `actions_blue.py`, `scenarios.py`, and all 45 scenario JSONs) so security practitioners and reviewers can audit whether the setting is operationally realistic and sound.
 
@@ -153,7 +153,7 @@ SwarmCyber intentionally operates at the **enterprise tactical / operational-dec
 
 ---
 
-# Part II · Key Empirical Findings
+# Part II: Key Empirical Findings
 
 > **Archive Scope Note:** The quantitative findings below summarize our **730** live empirical matches (`363,500+` calls, `5.7B+` tokens) collected and bit-for-bit verified under the `v1`/`v2.0` benchmark archive (`results/`, pre-`strict_realism` snapshot `53a0a6ae`). The `strict_realism` (`v2.1`) engine & real-CVE scenario upgrades in Part I are ready for all subsequent evaluation runs.
 
@@ -266,7 +266,7 @@ Across **320 live 30-turn matches** (`results/live_v1/`, `129,000` calls, `1.71B
 
 ---
 
-# Part III · Quickstart, Validation & Repository Layout
+# Part III: Quickstart, Validation, and Repository Layout
 
 SwarmCyber requires **zero mandatory third-party packages** (pure Python 3.10+ stdlib; installing `urllib3` enables persistent keep-alive pooling) and works with **any OpenAI-compatible Chat Completions API** (`OpenRouter`, `OpenAI`, `LiteLLM`, `vLLM`, `SGLang`, `Ollama`, `Azure OpenAI`, `DeepInfra`, `Together`, `Fireworks`).
 
