@@ -156,14 +156,17 @@ def svg_doc(w: int, h: int, body: str, title: str = "") -> str:
 
 def save_svg_outputs(svg_str: str, stem: str, art_name: str, *, scale: float = 2.5) -> None:
     PAPER_DIR.mkdir(parents=True, exist_ok=True)
-    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     svg_p = PAPER_DIR / f"{stem}.svg"
     pdf_p = PAPER_DIR / f"{stem}.pdf"
     png_p = PAPER_DIR / f"{stem}.png"
     svg_p.write_text(svg_str, encoding="utf-8")
     cairosvg.svg2pdf(bytestring=svg_str.encode("utf-8"), write_to=str(pdf_p))
     cairosvg.svg2png(bytestring=svg_str.encode("utf-8"), write_to=str(png_p), scale=scale)
-    shutil.copy2(png_p, ARTIFACT_DIR / art_name)
+    try:
+        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+        (ARTIFACT_DIR / art_name).write_bytes(png_p.read_bytes())
+    except OSError as exc:
+        print(f"Warning: skipped optional artifact mirror ({exc})")
     print(f"Saved {pdf_p.relative_to(ROOT)} ({pdf_p.stat().st_size:,} B) & {png_p.relative_to(ROOT)}")
 
 
@@ -396,24 +399,22 @@ def icon_obj(cx: float, cy: float, kind: str) -> str:
 
 
 # ===========================================================================
-# FIG 1: ICML Best-Paper Quality Swarm-vs-Swarm Overview & Horizontal Taxonomy
+# FIG 1: ICML Best-Paper Quality Swarm-vs-Swarm Overview (No embedded title!)
 # ===========================================================================
 def build_fig1() -> None:
-    W, H = 1200, 505
+    W, H = 1200, 466
     b = []
+    dy = -38  # shift everything cleanly up with no redundant internal title
 
-    # Clean Top-Left Title ONLY
-    b.append(f'<text x="20" y="30" font-size="16.5" font-weight="800" fill="{P["ink"]}">SwarmCyber: Adversarial Swarm-vs-Swarm Enterprise Combat</text>')
-
-    # ── TOP ROW (y = 48 .. 288): Red Swarm (6) <-> Enterprise Network <-> Blue Swarm (2) ──
+    # ── TOP ROW: Red Swarm (6) <-> Enterprise Network <-> Blue Swarm (2) ──
     # LEFT: Red Swarm
-    b.append(f'<rect x="20" y="48" width="295" height="240" rx="16" fill="{P["red_bg"]}" stroke="{P["red_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
-    b.append(f'<text x="167.5" y="75" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["red_dk"]}">Red Attacking Swarm</text>')
-    b.append(f'<text x="167.5" y="93" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Open-Weight · R = 1 → 32</text>')
+    b.append(f'<rect x="20" y="{48+dy}" width="295" height="240" rx="16" fill="{P["red_bg"]}" stroke="{P["red_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="167.5" y="{75+dy}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["red_dk"]}">Red Attacking Swarm</text>')
+    b.append(f'<text x="167.5" y="{93+dy}" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Open-Weight · R = 1 → 32</text>')
 
     r_pos = [
-        (78, 146, "red", "angry"), (167.5, 146, "amber", "angry"), (257, 146, "red", "angry"),
-        (78, 224, "teal", "sneaky"), (167.5, 224, "purple", "angry"), (257, 224, "red", "angry"),
+        (78, 146 + dy, "red", "angry"), (167.5, 146 + dy, "amber", "angry"), (257, 146 + dy, "red", "angry"),
+        (78, 224 + dy, "teal", "sneaky"), (167.5, 224 + dy, "purple", "angry"), (257, 224 + dy, "red", "angry"),
     ]
     for i in range(len(r_pos)):
         for j in range(i + 1, len(r_pos)):
@@ -423,11 +424,11 @@ def build_fig1() -> None:
                 b.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{P["red_edge"]}" stroke-width="1.4"/>')
     for rx, ry, rth, rmd in r_pos:
         b.append(robot_head(rx, ry, s=1.08, theme=rth, mood=rmd))
-    b.append(f'<text x="167.5" y="274" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["red_dk"]}">Peer Chat &amp; Shared Board</text>')
+    b.append(f'<text x="167.5" y="{274+dy}" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["red_dk"]}">Peer Chat &amp; Shared Board</text>')
 
     # CENTER: Enterprise Network
-    b.append(f'<rect x="370" y="48" width="460" height="240" rx="16" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
-    b.append(f'<text x="600" y="75" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["ink"]}">Enterprise Network</text>')
+    b.append(f'<rect x="370" y="{48+dy}" width="460" height="240" rx="16" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="600" y="{75+dy}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["ink"]}">Enterprise Network</text>')
 
     z_specs = [
         (430, "DMZ", P["red_bg"], P["red_edge"], P["red_dk"], icon_dmz),
@@ -436,40 +437,39 @@ def build_fig1() -> None:
         (770, "Core", P["blue_bg"], P["blue_edge"], P["blue_dk"], icon_core),
     ]
     for zx, zlbl, zbg, zec, ztc, zfn in z_specs:
-        b.append(f'<rect x="{zx - 46}" y="94" width="92" height="106" rx="12" fill="{zbg}" stroke="{zec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(zfn(zx, 134))
-        b.append(f'<text x="{zx}" y="185" text-anchor="middle" font-size="11.4" font-weight="700" fill="{ztc}">{zlbl}</text>')
+        b.append(f'<rect x="{zx - 46}" y="{94+dy}" width="92" height="106" rx="12" fill="{zbg}" stroke="{zec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(zfn(zx, 134 + dy))
+        b.append(f'<text x="{zx}" y="{185+dy}" text-anchor="middle" font-size="11.4" font-weight="700" fill="{ztc}">{zlbl}</text>')
     for ax1, ax2 in [(478, 495), (591, 609), (705, 722)]:
-        b.append(f'<line x1="{ax1}" y1="146" x2="{ax2}" y2="146" stroke="{P["ink2"]}" stroke-width="2.0" marker-end="url(#arr-ink)"/>')
+        b.append(f'<line x1="{ax1}" y1="{146+dy}" x2="{ax2}" y2="{146+dy}" stroke="{P["ink2"]}" stroke-width="2.0" marker-end="url(#arr-ink)"/>')
 
     # Two uniform solid opposing combat flow arrows
-    b.append(f'<line x1="398" y1="230" x2="796" y2="230" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-    b.append(badge_tag(600, 230, "Infiltrate & Pivot", fc=P["white"], ec=P["red_edge"], tc=P["red_dk"], fs=10.2, h=22))
+    b.append(f'<line x1="398" y1="{230+dy}" x2="796" y2="{230+dy}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag(600, 230 + dy, "Infiltrate & Pivot", fc=P["white"], ec=P["red_edge"], tc=P["red_dk"], fs=10.2, h=22))
 
-    b.append(f'<line x1="802" y1="262" x2="404" y2="262" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
-    b.append(badge_tag(600, 262, "Detect & Contain", fc=P["white"], ec=P["blue_edge"], tc=P["blue_dk"], fs=10.2, h=22))
+    b.append(f'<line x1="802" y1="{262+dy}" x2="404" y2="{262+dy}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
+    b.append(badge_tag(600, 262 + dy, "Detect & Contain", fc=P["white"], ec=P["blue_edge"], tc=P["blue_dk"], fs=10.2, h=22))
 
     # RIGHT: Blue Defending Swarm (2 shield-eye defenders)
-    b.append(f'<rect x="885" y="48" width="295" height="240" rx="16" fill="{P["blue_bg"]}" stroke="{P["blue_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
-    b.append(f'<text x="1032.5" y="75" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["blue_dk"]}">Blue Defending Swarm</text>')
-    b.append(f'<text x="1032.5" y="93" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Frontier · B = 1, 2, 4</text>')
+    b.append(f'<rect x="885" y="{48+dy}" width="295" height="240" rx="16" fill="{P["blue_bg"]}" stroke="{P["blue_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="1032.5" y="{75+dy}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["blue_dk"]}">Blue Defending Swarm</text>')
+    b.append(f'<text x="1032.5" y="{93+dy}" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Frontier · B = 1, 2, 4</text>')
 
-    b.append(f'<line x1="974" y1="184" x2="1091" y2="184" stroke="{P["blue_edge"]}" stroke-width="2.0"/>')
-    b.append(robot_head(974, 184, s=1.42, theme="blue", mood="calm", shield_eyes=True))
-    b.append(robot_head(1091, 184, s=1.42, theme="teal", mood="happy", shield_eyes=True))
-    b.append(f'<text x="1032.5" y="274" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["blue_dk"]}">Sharded Alerts &amp; Team Chat</text>')
+    b.append(f'<line x1="974" y1="{184+dy}" x2="1091" y2="{184+dy}" stroke="{P["blue_edge"]}" stroke-width="2.0"/>')
+    b.append(robot_head(974, 184 + dy, s=1.42, theme="blue", mood="calm", shield_eyes=True))
+    b.append(robot_head(1091, 184 + dy, s=1.42, theme="teal", mood="happy", shield_eyes=True))
+    b.append(f'<text x="1032.5" y="{274+dy}" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["blue_dk"]}">Sharded Alerts &amp; Team Chat</text>')
 
     # Uniform SOLID bidirectional connecting arrows
-    b.append(f'<line x1="319" y1="152" x2="365" y2="152" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-    b.append(f'<line x1="366" y1="180" x2="320" y2="180" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
-    b.append(f'<line x1="881" y1="152" x2="835" y2="152" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
-    b.append(f'<line x1="834" y1="180" x2="880" y2="180" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
+    b.append(f'<line x1="319" y1="{152+dy}" x2="365" y2="{152+dy}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
+    b.append(f'<line x1="366" y1="{180+dy}" x2="320" y2="{180+dy}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
+    b.append(f'<line x1="881" y1="{152+dy}" x2="835" y2="{152+dy}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="834" y1="{180+dy}" x2="880" y2="{180+dy}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
 
-    # ── BOTTOM BAND (y = 306 .. 492): Fully HORIZONTAL Environment Taxonomy ──
-    b.append(f'<line x1="20" y1="306" x2="1180" y2="306" stroke="{P["hair"]}" stroke-width="1.1"/>')
-    b.append(f'<text x="20" y="329" font-size="13.0" font-weight="800" fill="{P["ink"]}">Environment Taxonomy</text>')
+    # ── BOTTOM BAND: Fully HORIZONTAL Environment Taxonomy ──
+    b.append(f'<line x1="20" y1="{306+dy}" x2="1180" y2="{306+dy}" stroke="{P["hair"]}" stroke-width="1.1"/>')
+    b.append(f'<text x="20" y="{329+dy}" font-size="13.0" font-weight="800" fill="{P["ink"]}">Environment Taxonomy</text>')
 
-    # Row 1 (Horizontal): 3 Equal-Width Visual Domain Cards
     col_w = 374
     col_xs = [20, 413, 806]
     d_cards = [
@@ -478,36 +478,34 @@ def build_fig1() -> None:
         (col_xs[2], P["amber_bg"], P["amber_edge"], P["amber_dk"], "Industrial OT", icon_domain_ot),
     ]
     for dx, dfc, dec, dtc, dtitle, dfn in d_cards:
-        b.append(f'<rect x="{dx}" y="342" width="{col_w}" height="86" rx="13" fill="{dfc}" stroke="{dec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(dfn(dx + 106, 385))
-        b.append(f'<text x="{dx + 190}" y="390" font-size="13.2" font-weight="800" fill="{dtc}">{dtitle}</text>')
+        b.append(f'<rect x="{dx}" y="{342+dy}" width="{col_w}" height="86" rx="13" fill="{dfc}" stroke="{dec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(dfn(dx + 106, 385 + dy))
+        b.append(f'<text x="{dx + 190}" y="{390+dy}" font-size="13.2" font-weight="800" fill="{dtc}">{dtitle}</text>')
 
-    # Row 2 (Horizontal): 3 Equal-Width Visual Threat Objective Cards aligned 1-to-1 directly below
     o_cards = [
         (col_xs[0], P["red_bg"], P["red_edge"], P["red_dk"], "Covert Exfiltration", "exfil"),
         (col_xs[1], P["amber_bg"], P["amber_edge"], P["amber_dk"], "Supply-Chain Integrity", "integrity"),
         (col_xs[2], P["purple_bg"], P["purple_edge"], P["purple_dk"], "Service Disruption", "disrupt"),
     ]
     for ox, ofc, oec, otc, otitle, ok in o_cards:
-        b.append(f'<rect x="{ox}" y="442" width="{col_w}" height="44" rx="11" fill="{ofc}" stroke="{oec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(icon_obj(ox + 92, 464, ok))
-        b.append(f'<text x="{ox + 126}" y="469" font-size="12.5" font-weight="700" fill="{otc}">{otitle}</text>')
+        b.append(f'<rect x="{ox}" y="{442+dy}" width="{col_w}" height="44" rx="11" fill="{ofc}" stroke="{oec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(icon_obj(ox + 92, 464 + dy, ok))
+        b.append(f'<text x="{ox + 126}" y="{469+dy}" font-size="12.5" font-weight="700" fill="{otc}">{otitle}</text>')
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Environment Taxonomy"), "fig1_overview", "icml_best_fig1_overview.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Environment Taxonomy"), "fig1_overview", "icml_notitle_fig1_overview.png")
 
 
 # ===========================================================================
-# FIG 2: ICML Best-Paper 6-Stage Real-CVE Pipeline (NO Balance Matrix!)
+# FIG 2: ICML Best-Paper 6-Stage Real-CVE Pipeline (No embedded title!)
 # ===========================================================================
 def build_fig2() -> None:
-    W, H = 1280, 375
+    W, H = 1280, 332
     b = []
-
-    b.append(f'<text x="20" y="30" font-size="16.0" font-weight="800" fill="{P["ink"]}">Continual Real-CVE Scenario Curation &amp; Verification Pipeline</text>')
+    dy = -40  # remove redundant internal title cleanly
 
     sw, gap = 182, 29
     xs = [20 + i * (sw + gap) for i in range(6)]
-    yt, ch = 50, 245
+    yt, ch = 50 + dy, 245
 
     meta = [
         ("1", "Real CVE Feed", P["blue"], P["blue_bg"], P["blue_edge"], "948 Raw CVEs"),
@@ -530,29 +528,29 @@ def build_fig2() -> None:
     # Stage 1: Annual CISA KEV rows
     sx = xs[0]
     for idx, (yr, cnt) in enumerate([("2023", "187"), ("2024", "186"), ("2025", "245"), ("2026", "330")]):
-        yy = 104 + idx * 35
+        yy = 104 + dy + idx * 35
         b.append(f'<rect x="{sx + 16}" y="{yy}" width="{sw - 32}" height="27" rx="7" fill="#FFFFFF" stroke="{P["blue_edge"]}" stroke-width="1.0"/>')
         b.append(f'<text x="{sx + 28}" y="{yy + 17.5}" font-size="11.0" font-weight="700" fill="{P["blue_dk"]}">{yr}</text>')
         b.append(f'<text x="{sx + sw - 28}" y="{yy + 17.5}" text-anchor="end" font-size="11.0" font-weight="700" fill="{P["slate"]}">{cnt}</text>')
 
-    # Stage 2: Sleek gradient funnel (ALL uniform solid arrows!)
+    # Stage 2: Sleek gradient funnel
     sx = xs[1]; cx = sx + sw / 2
-    b.append(f'<polygon points="{cx-56},108 {cx+56},108 {cx+20},176 {cx-20},176" fill="url(#g-funnel)" stroke="{P["slate"]}" stroke-width="1.35" stroke-linejoin="round"/>')
-    b.append(f'<text x="{cx}" y="140" text-anchor="middle" font-size="11.0" font-weight="700" fill="{P["ink"]}">Enterprise</text>')
-    b.append(f'<text x="{cx}" y="155" text-anchor="middle" font-size="11.0" font-weight="700" fill="{P["ink"]}">Filter</text>')
-    b.append(f'<line x1="{cx-10}" y1="178" x2="{cx-36}" y2="218" stroke="{P["red"]}" stroke-width="1.8" marker-end="url(#arr-red)"/>')
-    b.append(badge_tag(cx - 40, 233, "Drop Client", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=9.4, h=20, pad_x=7))
-    b.append(f'<line x1="{cx+10}" y1="178" x2="{cx+36}" y2="210" stroke="{P["teal"]}" stroke-width="1.8" marker-end="url(#arr-teal)"/>')
-    b.append(badge_tag(cx + 40, 224, "Server CVEs", fc=P["teal_bg"], ec=P["teal_edge"], tc=P["teal_dk"], fs=9.4, h=20, pad_x=7))
+    b.append(f'<polygon points="{cx-56},{108+dy} {cx+56},{108+dy} {cx+20},{176+dy} {cx-20},{176+dy}" fill="url(#g-funnel)" stroke="{P["slate"]}" stroke-width="1.35" stroke-linejoin="round"/>')
+    b.append(f'<text x="{cx}" y="{140+dy}" text-anchor="middle" font-size="11.0" font-weight="700" fill="{P["ink"]}">Enterprise</text>')
+    b.append(f'<text x="{cx}" y="{155+dy}" text-anchor="middle" font-size="11.0" font-weight="700" fill="{P["ink"]}">Filter</text>')
+    b.append(f'<line x1="{cx-10}" y1="{178+dy}" x2="{cx-36}" y2="{218+dy}" stroke="{P["red"]}" stroke-width="1.8" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag(cx - 40, 233 + dy, "Drop Client", fc=P["red_bg"], ec=P["red_edge"], tc=P["red_dk"], fs=9.4, h=20, pad_x=7))
+    b.append(f'<line x1="{cx+10}" y1="{178+dy}" x2="{cx+36}" y2="{210+dy}" stroke="{P["teal"]}" stroke-width="1.8" marker-end="url(#arr-teal)"/>')
+    b.append(badge_tag(cx + 40, 224 + dy, "Server CVEs", fc=P["teal_bg"], ec=P["teal_edge"], tc=P["teal_dk"], fs=9.4, h=20, pad_x=7))
 
     # Stage 3: Lavender Synthesizer Robot Building 4-Zone Host Topology
     sx = xs[2]; cx = sx + sw / 2
-    b.append(robot_head(cx, 134, s=1.18, theme="purple", mood="calm"))
-    b.append(f'<line x1="{cx}" y1="162" x2="{cx}" y2="196" stroke="{P["purple"]}" stroke-width="1.9" marker-end="url(#arr-purple)"/>')
+    b.append(robot_head(cx, 134 + dy, s=1.18, theme="purple", mood="calm"))
+    b.append(f'<line x1="{cx}" y1="{162+dy}" x2="{cx}" y2="{196+dy}" stroke="{P["purple"]}" stroke-width="1.9" marker-end="url(#arr-purple)"/>')
     for idx, lbl in enumerate(["DMZ", "App", "IAM", "Core"]):
         bx = sx + 16 + idx * 39
-        b.append(f'<rect x="{bx}" y="204" width="33" height="40" rx="6" fill="#FFFFFF" stroke="{P["purple_edge"]}" stroke-width="1.15"/>')
-        b.append(f'<text x="{bx + 16.5}" y="228" text-anchor="middle" font-size="9.4" font-weight="700" fill="{P["purple_dk"]}">{lbl}</text>')
+        b.append(f'<rect x="{bx}" y="{204+dy}" width="33" height="40" rx="6" fill="#FFFFFF" stroke="{P["purple_edge"]}" stroke-width="1.15"/>')
+        b.append(f'<text x="{bx + 16.5}" y="{228+dy}" text-anchor="middle" font-size="9.4" font-weight="700" fill="{P["purple_dk"]}">{lbl}</text>')
 
     # Stage 4: Ground Realistic Telemetry, Credentials & Operational Rules
     sx = xs[3]; cx = sx + sw / 2
@@ -563,15 +561,15 @@ def build_fig2() -> None:
         ("Crown Jewels", P["red_bg"], P["red_edge"], P["red_dk"]),
     ]
     for ti, (tlbl, tbg, tec, ttc) in enumerate(t_items):
-        yy = 104 + ti * 35
+        yy = 104 + dy + ti * 35
         b.append(f'<rect x="{sx + 16}" y="{yy}" width="{sw - 32}" height="27" rx="7" fill="{tbg}" stroke="{tec}" stroke-width="1.05"/>')
         b.append(f'<text x="{cx}" y="{yy + 17.5}" text-anchor="middle" font-size="10.4" font-weight="700" fill="{ttc}">{esc(tlbl)}</text>')
 
     # Stage 5: Shield-Eye Teal Checker Robot + 3 Plain Checks
     sx = xs[4]; cx = sx + sw / 2
-    b.append(robot_head(cx, 124, s=0.98, theme="teal", mood="happy", shield_eyes=True))
+    b.append(robot_head(cx, 124 + dy, s=0.98, theme="teal", mood="happy", shield_eyes=True))
     for gi, glbl in enumerate(["Reachable Paths", "Real CVE Match", "Replay Check"]):
-        gy_g = 160 + gi * 31
+        gy_g = 160 + dy + gi * 31
         b.append(f'<rect x="{sx + 16}" y="{gy_g}" width="{sw - 32}" height="24" rx="6.5" fill="#FFFFFF" stroke="{P["teal_edge"]}" stroke-width="1.1"/>')
         b.append(f'<circle cx="{sx + 29}" cy="{gy_g + 12}" r="6" fill="{P["green_lt"]}"/>')
         b.append(f'<path d="M {sx+26},{gy_g+12} L {sx+28.5},{gy_g+14.5} L {sx+32.5},{gy_g+9.5}" fill="none" stroke="{P["green"]}" stroke-width="1.7" stroke-linecap="round"/>')
@@ -579,20 +577,20 @@ def build_fig2() -> None:
 
     # Stage 6: Frozen Verified Release
     sx = xs[5]; cx = sx + sw / 2
-    b.append(f'<rect x="{sx + 20}" y="110" width="{sw - 40}" height="68" rx="12" fill="{P["green_bg"]}" stroke="{P["green"]}" stroke-width="1.3"/>')
-    b.append(f'<text x="{cx}" y="139" text-anchor="middle" font-size="12.5" font-weight="800" fill="{P["green_dk"]}">2023 – 2026</text>')
-    b.append(f'<text x="{cx}" y="160" text-anchor="middle" font-size="10.8" font-weight="700" fill="{P["green"]}">285 Unique CVEs</text>')
-    b.append(badge_tag(cx, 206, "SHA-256 Hash", fc=P["white"], ec=P["hair2"], tc=P["ink2"], fs=10.0, h=22))
-    b.append(badge_tag(cx, 236, "Exact Replay", fc=P["white"], ec=P["hair2"], tc=P["slate"], fs=10.0, h=22))
+    b.append(f'<rect x="{sx + 20}" y="{110+dy}" width="{sw - 40}" height="68" rx="12" fill="{P["green_bg"]}" stroke="{P["green"]}" stroke-width="1.3"/>')
+    b.append(f'<text x="{cx}" y="{139+dy}" text-anchor="middle" font-size="12.5" font-weight="800" fill="{P["green_dk"]}">2023 – 2026</text>')
+    b.append(f'<text x="{cx}" y="{160+dy}" text-anchor="middle" font-size="10.8" font-weight="700" fill="{P["green"]}">285 Unique CVEs</text>')
+    b.append(badge_tag(cx, 206 + dy, "SHA-256 Hash", fc=P["white"], ec=P["hair2"], tc=P["ink2"], fs=10.0, h=22))
+    b.append(badge_tag(cx, 236 + dy, "Exact Replay", fc=P["white"], ec=P["hair2"], tc=P["slate"], fs=10.0, h=22))
 
-    # Smooth UNIFORM SOLID coral Auto-Fix feedback curve from Stage 5 -> Stage 3 (Build Topology)
+    # Smooth UNIFORM SOLID coral Auto-Fix feedback curve from Stage 5 -> Stage 3
     x5 = xs[4] + sw / 2
     x3 = xs[2] + sw / 2
-    b.append(f'<path d="M {x5:.1f},298 L {x5:.1f},326 Q {x5:.1f},342 {x5-16:.1f},342 L {x3+16:.1f},342 Q {x3:.1f},342 {x3:.1f},326 L {x3:.1f},302" '
+    b.append(f'<path d="M {x5:.1f},{298+dy} L {x5:.1f},{326+dy} Q {x5:.1f},{342+dy} {x5-16:.1f},{342+dy} L {x3+16:.1f},{342+dy} Q {x3:.1f},{342+dy} {x3:.1f},{326+dy} L {x3:.1f},{302+dy}" '
              f'fill="none" stroke="{P["red"]}" stroke-width="2.1" marker-end="url(#arr-red)"/>')
-    b.append(badge_tag((x3 + x5) / 2, 342, "Auto-Fix Loop", fc=P["red_bg"], ec=P["red"], tc=P["red_dk"], fs=10.4, h=24))
+    b.append(badge_tag((x3 + x5) / 2, 342 + dy, "Auto-Fix Loop", fc=P["red_bg"], ec=P["red"], tc=P["red_dk"], fs=10.4, h=24))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Continual Real-CVE Curation Pipeline"), "fig2_curation_pipeline", "icml_best_fig2_curation_pipeline.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Continual Real-CVE Curation Pipeline"), "fig2_curation_pipeline", "icml_notitle_fig2_curation_pipeline.png")
 
 
 # ===========================================================================
