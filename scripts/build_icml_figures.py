@@ -322,98 +322,94 @@ def icon_core(cx: float, cy: float) -> str:
 
 
 def icon_domain_it(cx: float, cy: float) -> str:
-    """Rich multi-layered Enterprise IT illustration (twin racks + org directory + DB cylinder)."""
+    """Refined multi-layered Enterprise IT vector icon (centered in 56x56 badge)."""
     return f'''<g transform="translate({cx:.1f},{cy:.1f})">
-      <!-- Twin server towers -->
-      <rect x="-42" y="-22" width="26" height="40" rx="4" fill="url(#g-server)" stroke="{P['ink2']}" stroke-width="1.3"/>
-      <rect x="-37" y="-15" width="16" height="4.5" rx="1.2" fill="#0F172A"/><circle cx="-24" cy="-12.7" r="1.4" fill="#38BDF8"/>
-      <rect x="-37" y="-6.5" width="16" height="4.5" rx="1.2" fill="#0F172A"/><circle cx="-24" cy="-4.2" r="1.4" fill="#34D399"/>
-      <rect x="-37" y="2" width="16" height="4.5" rx="1.2" fill="#0F172A"/><circle cx="-24" cy="4.3" r="1.4" fill="#38BDF8"/>
-      <!-- Directory tree center -->
-      <line x1="-16" y1="0" x2="-2" y2="0" stroke="{P['blue']}" stroke-width="1.6"/>
-      <circle cx="4" cy="-11" r="5" fill="{P['blue_lt']}" stroke="{P['blue']}" stroke-width="1.4"/>
-      <circle cx="-4" cy="8" r="4.5" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.3"/>
-      <circle cx="12" cy="8" r="4.5" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.3"/>
-      <line x1="4" y1="-6" x2="-4" y2="3.5" stroke="{P['blue']}" stroke-width="1.3"/>
-      <line x1="4" y1="-6" x2="12" y2="3.5" stroke="{P['blue']}" stroke-width="1.3"/>
-      <!-- Database cylinder right -->
-      <line x1="16" y1="0" x2="23" y2="0" stroke="{P['blue']}" stroke-width="1.6"/>
-      <path d="M 24,-10 L 24,10 A 13,5 0 0 0 50,10 L 50,-10 Z" fill="{P['blue_lt']}" stroke="{P['blue']}" stroke-width="1.4"/>
-      <ellipse cx="37" cy="-10" rx="13" ry="4.8" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.4"/>
-      <path d="M 24,0 A 13,4.8 0 0 0 50,0" fill="none" stroke="{P['blue']}" stroke-width="1.1" opacity="0.65"/>
+      <rect x="-20" y="-15" width="17" height="30" rx="3.2" fill="url(#g-server)" stroke="{P['ink2']}" stroke-width="1.2"/>
+      <rect x="-16.5" y="-10.5" width="10" height="3.2" rx="1" fill="#0F172A"/><circle cx="-8.2" cy="-8.9" r="1.2" fill="#38BDF8"/>
+      <rect x="-16.5" y="-4" width="10" height="3.2" rx="1" fill="#0F172A"/><circle cx="-8.2" cy="-2.4" r="1.2" fill="#34D399"/>
+      <rect x="-16.5" y="2.5" width="10" height="3.2" rx="1" fill="#0F172A"/><circle cx="-8.2" cy="4.1" r="1.2" fill="#38BDF8"/>
+      <line x1="-3" y1="0" x2="5" y2="0" stroke="{P['blue']}" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M 5,-8 L 5,8 A 8,3.2 0 0 0 21,8 L 21,-8 Z" fill="url(#g-blue)" stroke="{P['blue']}" stroke-width="1.35"/>
+      <ellipse cx="13" cy="-8" rx="8" ry="3.2" fill="#FFFFFF" stroke="{P['blue']}" stroke-width="1.35"/>
+      <path d="M 5,0 A 8,3.2 0 0 0 21,0" fill="none" stroke="{P['blue']}" stroke-width="1.0" opacity="0.6"/>
+      <circle cx="13" cy="-8" r="1.2" fill="{P['blue']}" opacity="0.45"/>
     </g>'''
 
 
 def icon_domain_cloud(cx: float, cy: float) -> str:
-    """Rich multi-layered Cloud / DevOps illustration (gradient cloud + container pods + pipeline)."""
+    """Refined multi-layered Cloud / DevOps vector icon (centered in 56x56 badge)."""
     return f'''<g transform="translate({cx:.1f},{cy:.1f})">
-      <path d="M -30,2 A 14,14 0 0 1 -20,-22 A 18,18 0 0 1 14,-20 A 13,13 0 0 1 30,2 Z"
-            fill="url(#g-cloud)" stroke="{P['teal']}" stroke-width="1.6" stroke-linejoin="round"/>
-      <!-- Inside cloud: 3 microservice pods -->
-      <rect x="-18" y="-12" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.2"/>
-      <rect x="-4" y="-16" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.2"/>
-      <rect x="10" y="-10" width="11" height="10" rx="2.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.2"/>
-      <!-- CI/CD pipeline bar underneath -->
-      <line x1="-26" y1="14" x2="26" y2="14" stroke="{P['teal']}" stroke-width="2.0" stroke-linecap="round"/>
-      <circle cx="-22" cy="14" r="4.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.6"/>
-      <circle cx="0" cy="14" r="4.5" fill="{P['teal']}" stroke="{P['teal_dk']}" stroke-width="1.4"/>
-      <circle cx="22" cy="14" r="4.5" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.6"/>
-      <line x1="0" y1="2" x2="0" y2="9.5" stroke="{P['teal']}" stroke-width="1.5"/>
+      <path d="M -19,3 A 9,9 0 0 1 -13,-13 A 12,12 0 0 1 9,-12 A 8.5,8.5 0 0 1 19,3 Z"
+            fill="url(#g-cloud)" stroke="{P['teal']}" stroke-width="1.45" stroke-linejoin="round"/>
+      <rect x="-12" y="-6.5" width="7" height="6" rx="1.6" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.05"/>
+      <rect x="-3.5" y="-9.5" width="7" height="6" rx="1.6" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.05"/>
+      <rect x="5" y="-5.5" width="7" height="6" rx="1.6" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.05"/>
+      <line x1="-15" y1="12" x2="15" y2="12" stroke="{P['teal']}" stroke-width="1.7" stroke-linecap="round"/>
+      <line x1="0" y1="3" x2="0" y2="9" stroke="{P['teal']}" stroke-width="1.4"/>
+      <circle cx="-13" cy="12" r="3.2" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.4"/>
+      <circle cx="0" cy="12" r="3.4" fill="{P['teal']}" stroke="{P['teal_dk']}" stroke-width="1.2"/>
+      <circle cx="13" cy="12" r="3.2" fill="#FFFFFF" stroke="{P['teal']}" stroke-width="1.4"/>
     </g>'''
 
 
 def icon_domain_ot(cx: float, cy: float) -> str:
-    """Rich multi-layered Industrial OT / ICS illustration (plant + SCADA waveform + PLC bus)."""
+    """Refined multi-layered Industrial OT / ICS vector icon (centered in 56x56 badge)."""
     return f'''<g transform="translate({cx:.1f},{cy:.1f})">
-      <!-- Industrial plant silhouette -->
-      <path d="M -42,16 L -42,-8 L -24,3 L -24,-9 L -6,3 L -6,-20 L 6,-20 L 6,16 Z"
-            fill="{P['amber_lt']}" stroke="{P['amber_dk']}" stroke-width="1.45" stroke-linejoin="round"/>
-      <rect x="-36" y="5" width="7" height="11" rx="1.2" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.0"/>
-      <rect x="-20" y="5" width="7" height="11" rx="1.2" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.0"/>
-      <!-- SCADA Telemetry Screen right -->
-      <line x1="6" y1="2" x2="14" y2="2" stroke="{P['amber_dk']}" stroke-width="1.6"/>
-      <rect x="14" y="-14" width="32" height="24" rx="4" fill="#1E293B" stroke="{P['ink2']}" stroke-width="1.4"/>
-      <polyline points="18,1 23,-4 28,3 33,-8 38,0 42,-3" fill="none" stroke="#34D399" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-      <rect x="24" y="10" width="12" height="4" rx="1" fill="{P['slate']}"/>
-      <line x1="19" y1="16" x2="41" y2="16" stroke="{P['ink2']}" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M -21,13 L -21,-4 L -11,3 L -11,-5 L -1,3 L -1,-13 L 5,-13 L 5,13 Z"
+            fill="url(#g-amber)" stroke="{P['amber_dk']}" stroke-width="1.35" stroke-linejoin="round"/>
+      <rect x="-17" y="5.5" width="4.5" height="7.5" rx="0.9" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="0.9"/>
+      <rect x="-9" y="5.5" width="4.5" height="7.5" rx="0.9" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="0.9"/>
+      <rect x="7" y="-9" width="15" height="15" rx="3" fill="url(#g-visor)" stroke="{P['ink2']}" stroke-width="1.25"/>
+      <polyline points="9.5,0 12,-3 14.5,1.5 17,-5 19.5,-1" fill="none" stroke="#34D399" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="10.5" y1="10" x2="18.5" y2="10" stroke="{P['ink2']}" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="14.5" y1="6" x2="14.5" y2="10" stroke="{P['ink2']}" stroke-width="1.6"/>
     </g>'''
 
 
 def icon_obj(cx: float, cy: float, kind: str) -> str:
+    """Refined multi-layered threat-objective vector icon (centered in 56x56 badge)."""
     if kind == "exfil":
         return f'''<g transform="translate({cx:.1f},{cy:.1f})">
-          <path d="M -11,-6 L -11,8 A 9,3.5 0 0 0 7,8 L 7,-6 Z" fill="{P['red_lt']}" stroke="{P['red']}" stroke-width="1.35"/>
-          <ellipse cx="-2" cy="-6" rx="9" ry="3.4" fill="#FFFFFF" stroke="{P['red']}" stroke-width="1.35"/>
-          <line x1="2" y1="0" x2="15" y2="-9" stroke="{P['red']}" stroke-width="2.0" marker-end="url(#arr-red)"/>
+          <path d="M -16,-7 L -16,9 A 10,4 0 0 0 4,9 L 4,-7 Z" fill="url(#g-red)" stroke="{P['red']}" stroke-width="1.4"/>
+          <ellipse cx="-6" cy="-7" rx="10" ry="4" fill="#FFFFFF" stroke="{P['red']}" stroke-width="1.4"/>
+          <path d="M -16,1 A 10,4 0 0 0 4,1" fill="none" stroke="{P['red']}" stroke-width="1.0" opacity="0.55"/>
+          <line x1="-1" y1="-1" x2="16" y2="-13" stroke="{P['red']}" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arr-red)"/>
+          <circle cx="15" cy="4" r="2.2" fill="{P['red']}" opacity="0.45"/>
+          <circle cx="19" cy="-1" r="1.8" fill="{P['red']}" opacity="0.65"/>
         </g>'''
     if kind == "integrity":
         return f'''<g transform="translate({cx:.1f},{cy:.1f})">
-          <rect x="-11" y="-11" width="22" height="22" rx="4.5" fill="{P['amber_lt']}" stroke="{P['amber']}" stroke-width="1.45"/>
-          <path d="M -5,-5 L 5,5 M 5,-5 L -5,5" stroke="{P['amber_dk']}" stroke-width="2.1" stroke-linecap="round"/>
+          <rect x="-15" y="-14" width="30" height="28" rx="5.5" fill="url(#g-amber)" stroke="{P['amber_dk']}" stroke-width="1.4"/>
+          <rect x="-10" y="-9" width="20" height="4" rx="1.5" fill="#FFFFFF" opacity="0.85"/>
+          <rect x="-10" y="-2" width="12" height="3.5" rx="1.2" fill="#FFFFFF" opacity="0.7"/>
+          <circle cx="8" cy="7" r="9" fill="#FFFFFF" stroke="{P['amber_dk']}" stroke-width="1.45"/>
+          <path d="M 4.5,3.5 L 11.5,10.5 M 11.5,3.5 L 4.5,10.5" stroke="{P['amber_dk']}" stroke-width="2.0" stroke-linecap="round"/>
         </g>'''
     return f'''<g transform="translate({cx:.1f},{cy:.1f})">
-      <circle cx="0" cy="0" r="12" fill="{P['purple_lt']}" stroke="{P['purple']}" stroke-width="1.4"/>
-      <polygon points="2,-8 -6,1 0,1 -2,8 6,-1 0,-1" fill="{P['purple']}" stroke="{P['purple_dk']}" stroke-width="0.7" stroke-linejoin="round"/>
+      <circle cx="0" cy="0" r="16" fill="url(#g-purple)" stroke="{P['purple']}" stroke-width="1.45"/>
+      <circle cx="0" cy="0" r="11.5" fill="#FFFFFF" opacity="0.45"/>
+      <polygon points="3,-11 -8,1.5 0,1.5 -3,11 8,-1.5 0,-1.5" fill="{P['purple']}" stroke="{P['purple_dk']}" stroke-width="0.9" stroke-linejoin="round"/>
     </g>'''
 
 
 # ===========================================================================
-# FIG 1: ICML Best-Paper Quality Swarm-vs-Swarm Overview (No embedded title!)
+# FIG 1: ICML Best-Paper Quality Swarm-vs-Swarm Overview (Pixel-Aligned Grid!)
 # ===========================================================================
 def build_fig1() -> None:
-    W, H = 1200, 444
+    W, H = 1200, 492
     b = []
-    dy = -38  # clean top margin with no redundant internal title
 
-    # ── TOP ROW: Red Swarm (6) <-> Enterprise Network <-> Blue Swarm (2) ──
-    # LEFT: Red Swarm
-    b.append(f'<rect x="20" y="{48+dy}" width="295" height="240" rx="16" fill="{P["red_bg"]}" stroke="{P["red_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
-    b.append(f'<text x="167.5" y="{75+dy}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["red_dk"]}">Red Attacking Swarm</text>')
-    b.append(f'<text x="167.5" y="{93+dy}" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Open-Weight · R = 1 → 32</text>')
+    # ── TOP ROW (y = 14 .. 258): Red Swarm (296) · Enterprise Network (464) · Blue Swarm (296) ──
+    yt, th = 14, 244
+
+    # LEFT: Red Attacking Swarm (x: 20 .. 316)
+    b.append(f'<rect x="20" y="{yt}" width="296" height="{th}" rx="16" fill="{P["red_bg"]}" stroke="{P["red_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="168" y="{yt+29}" text-anchor="middle" font-size="14.2" font-weight="800" fill="{P["red_dk"]}">Red Attacking Swarm</text>')
+    b.append(f'<text x="168" y="{yt+48}" text-anchor="middle" font-size="11.2" font-weight="600" fill="{P["slate"]}">Open-Weight · R = 1 → 32</text>')
 
     r_pos = [
-        (78, 146 + dy, "red", "angry"), (167.5, 146 + dy, "amber", "angry"), (257, 146 + dy, "red", "angry"),
-        (78, 224 + dy, "teal", "sneaky"), (167.5, 224 + dy, "purple", "angry"), (257, 224 + dy, "red", "angry"),
+        (78, yt + 102, "red", "angry"), (168, yt + 102, "amber", "angry"), (258, yt + 102, "red", "angry"),
+        (78, yt + 180, "teal", "sneaky"), (168, yt + 180, "purple", "angry"), (258, yt + 180, "red", "angry"),
     ]
     for i in range(len(r_pos)):
         for j in range(i + 1, len(r_pos)):
@@ -423,81 +419,95 @@ def build_fig1() -> None:
                 b.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{P["red_edge"]}" stroke-width="1.4"/>')
     for rx, ry, rth, rmd in r_pos:
         b.append(robot_head(rx, ry, s=1.08, theme=rth, mood=rmd))
-    b.append(f'<text x="167.5" y="{274+dy}" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["red_dk"]}">Peer Chat &amp; Shared Board</text>')
+    b.append(f'<text x="168" y="{yt+228}" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["red_dk"]}">Peer Chat &amp; Shared Board</text>')
 
-    # CENTER: Enterprise Network
-    b.append(f'<rect x="370" y="{48+dy}" width="460" height="240" rx="16" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
-    b.append(f'<text x="600" y="{75+dy}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["ink"]}">Enterprise Network</text>')
+    # CENTER: Enterprise Network (x: 368 .. 832)
+    b.append(f'<rect x="368" y="{yt}" width="464" height="{th}" rx="16" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="600" y="{yt+29}" text-anchor="middle" font-size="14.2" font-weight="800" fill="{P["ink"]}">Enterprise Network</text>')
 
     z_specs = [
-        (430, "DMZ", P["red_bg"], P["red_edge"], P["red_dk"], icon_dmz),
+        (429, "DMZ", P["red_bg"], P["red_edge"], P["red_dk"], icon_dmz),
         (543, "App / CI", P["amber_bg"], P["amber_edge"], P["amber_dk"], icon_app),
         (657, "Identity", P["purple_bg"], P["purple_edge"], P["purple_dk"], icon_iam),
-        (770, "Core", P["blue_bg"], P["blue_edge"], P["blue_dk"], icon_core),
+        (771, "Core", P["blue_bg"], P["blue_edge"], P["blue_dk"], icon_core),
     ]
     for zx, zlbl, zbg, zec, ztc, zfn in z_specs:
-        b.append(f'<rect x="{zx - 46}" y="{94+dy}" width="92" height="106" rx="12" fill="{zbg}" stroke="{zec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(zfn(zx, 134 + dy))
-        b.append(f'<text x="{zx}" y="{185+dy}" text-anchor="middle" font-size="11.4" font-weight="700" fill="{ztc}">{zlbl}</text>')
-    for ax1, ax2 in [(478, 495), (591, 609), (705, 722)]:
-        b.append(f'<line x1="{ax1}" y1="{146+dy}" x2="{ax2}" y2="{146+dy}" stroke="{P["ink2"]}" stroke-width="2.0" marker-end="url(#arr-ink)"/>')
+        b.append(f'<rect x="{zx - 46}" y="{yt+48}" width="92" height="108" rx="12" fill="{zbg}" stroke="{zec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
+        b.append(zfn(zx, yt + 88))
+        b.append(f'<text x="{zx}" y="{yt+141}" text-anchor="middle" font-size="11.6" font-weight="700" fill="{ztc}">{zlbl}</text>')
+    for ax1, ax2 in [(477, 495), (591, 609), (705, 723)]:
+        b.append(f'<line x1="{ax1}" y1="{yt+102}" x2="{ax2}" y2="{yt+102}" stroke="{P["ink2"]}" stroke-width="2.0" marker-end="url(#arr-ink)"/>')
 
     # Two uniform solid opposing combat flow arrows
-    b.append(f'<line x1="398" y1="{230+dy}" x2="796" y2="{230+dy}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-    b.append(badge_tag(600, 230 + dy, "Infiltrate & Pivot", fc=P["white"], ec=P["red_edge"], tc=P["red_dk"], fs=10.2, h=22))
+    b.append(f'<line x1="396" y1="{yt+185}" x2="798" y2="{yt+185}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
+    b.append(badge_tag(600, yt + 185, "Infiltrate & Pivot", fc=P["white"], ec=P["red_edge"], tc=P["red_dk"], fs=10.5, h=23))
 
-    b.append(f'<line x1="802" y1="{262+dy}" x2="404" y2="{262+dy}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
-    b.append(badge_tag(600, 262 + dy, "Detect & Contain", fc=P["white"], ec=P["blue_edge"], tc=P["blue_dk"], fs=10.2, h=22))
+    b.append(f'<line x1="804" y1="{yt+219}" x2="402" y2="{yt+219}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
+    b.append(badge_tag(600, yt + 219, "Detect & Contain", fc=P["white"], ec=P["blue_edge"], tc=P["blue_dk"], fs=10.5, h=23))
 
-    # RIGHT: Blue Defending Swarm (2 shield-eye defenders)
-    b.append(f'<rect x="885" y="{48+dy}" width="295" height="240" rx="16" fill="{P["blue_bg"]}" stroke="{P["blue_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
-    b.append(f'<text x="1032.5" y="{75+dy}" text-anchor="middle" font-size="13.5" font-weight="800" fill="{P["blue_dk"]}">Blue Defending Swarm</text>')
-    b.append(f'<text x="1032.5" y="{93+dy}" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["slate"]}">Frontier · B = 1, 2, 4</text>')
+    # RIGHT: Blue Defending Swarm (x: 884 .. 1180)
+    b.append(f'<rect x="884" y="{yt}" width="296" height="{th}" rx="16" fill="{P["blue_bg"]}" stroke="{P["blue_edge"]}" stroke-width="1.2" filter="url(#card-sh)"/>')
+    b.append(f'<text x="1032" y="{yt+29}" text-anchor="middle" font-size="14.2" font-weight="800" fill="{P["blue_dk"]}">Blue Defending Swarm</text>')
+    b.append(f'<text x="1032" y="{yt+48}" text-anchor="middle" font-size="11.2" font-weight="600" fill="{P["slate"]}">Frontier · B = 1, 2, 4</text>')
 
-    b.append(f'<line x1="974" y1="{184+dy}" x2="1091" y2="{184+dy}" stroke="{P["blue_edge"]}" stroke-width="2.0"/>')
-    b.append(robot_head(974, 184 + dy, s=1.42, theme="blue", mood="calm", shield_eyes=True))
-    b.append(robot_head(1091, 184 + dy, s=1.42, theme="teal", mood="happy", shield_eyes=True))
-    b.append(f'<text x="1032.5" y="{274+dy}" text-anchor="middle" font-size="10.4" font-weight="600" fill="{P["blue_dk"]}">Sharded Alerts &amp; Team Chat</text>')
+    b.append(f'<line x1="974" y1="{yt+138}" x2="1090" y2="{yt+138}" stroke="{P["blue_edge"]}" stroke-width="2.0"/>')
+    b.append(robot_head(974, yt + 138, s=1.44, theme="blue", mood="calm", shield_eyes=True))
+    b.append(robot_head(1090, yt + 138, s=1.44, theme="teal", mood="happy", shield_eyes=True))
+    b.append(f'<text x="1032" y="{yt+228}" text-anchor="middle" font-size="10.8" font-weight="600" fill="{P["blue_dk"]}">Sharded Alerts &amp; Team Chat</text>')
 
     # Uniform SOLID bidirectional connecting arrows
-    b.append(f'<line x1="319" y1="{152+dy}" x2="365" y2="{152+dy}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
-    b.append(f'<line x1="366" y1="{180+dy}" x2="320" y2="{180+dy}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
-    b.append(f'<line x1="881" y1="{152+dy}" x2="835" y2="{152+dy}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
-    b.append(f'<line x1="834" y1="{180+dy}" x2="880" y2="{180+dy}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
+    b.append(f'<line x1="320" y1="{yt+108}" x2="363" y2="{yt+108}" stroke="{P["red"]}" stroke-width="2.4" marker-end="url(#arr-red)"/>')
+    b.append(f'<line x1="364" y1="{yt+136}" x2="321" y2="{yt+136}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
+    b.append(f'<line x1="880" y1="{yt+108}" x2="837" y2="{yt+108}" stroke="{P["blue"]}" stroke-width="2.4" marker-end="url(#arr-blue)"/>')
+    b.append(f'<line x1="836" y1="{yt+136}" x2="879" y2="{yt+136}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
 
-    # ── BOTTOM BAND (NO "Environment Taxonomy" text! Two equal-height rows separated by ×) ──
-    b.append(f'<line x1="20" y1="268" x2="1180" y2="268" stroke="{P["hair"]}" stroke-width="1.1"/>')
+    # ── BOTTOM BAND (y = 282 .. 478): Strictly Aligned Equal-Height 3x2 Matrix with Generous Margins ──
+    b.append(f'<line x1="20" y1="278" x2="1180" y2="278" stroke="{P["hair"]}" stroke-width="1.2"/>')
 
-    col_w = 374
-    col_xs = [20, 413, 806]
-    row_h = 68
+    # Exact symmetric 3-column grid: 368px wide, 28px gutters (20 + 368 + 28 + 368 + 28 + 368 = 1180!)
+    col_w = 368
+    col_xs = [20, 416, 812]
+    row_h = 76
+    y_row1 = 298
+    y_row2 = 406  # generous 32px vertical gap centered on y = 390!
 
-    # Row 1 (y = 282 .. 350): 3 Equal-Height Visual Domain Cards
-    d_cards = [
+    # Pixel-identical internal alignment across ALL 6 cards:
+    #   White elevated 54x54 icon tile at x = col_x + 18 (center = col_x + 45)
+    #   Bold 15.0px title strictly left-aligned at x = col_x + 92!
+    def _taxonomy_card(x: float, y: float, bg: str, ec: str, tc: str, title: str, icon_svg: str) -> str:
+        return (
+            f'<rect x="{x}" y="{y}" width="{col_w}" height="{row_h}" rx="14" fill="{bg}" stroke="{ec}" stroke-width="1.2" filter="url(#card-sh)"/>'
+            f'<rect x="{x + 18}" y="{y + 11}" width="54" height="54" rx="11" fill="#FFFFFF" stroke="{ec}" stroke-width="1.0" filter="url(#soft-sh)"/>'
+            f'{icon_svg}'
+            f'<text x="{x + 92}" y="{y + 43.5}" font-size="15.0" font-weight="700" fill="{tc}">{esc(title)}</text>'
+        )
+
+    # Row 1: 3 Enterprise Domains
+    d_specs = [
         (col_xs[0], P["blue_bg"], P["blue_edge"], P["blue_dk"], "Enterprise IT", icon_domain_it),
         (col_xs[1], P["teal_bg"], P["teal_edge"], P["teal_dk"], "Cloud / DevOps", icon_domain_cloud),
         (col_xs[2], P["amber_bg"], P["amber_edge"], P["amber_dk"], "Industrial OT", icon_domain_ot),
     ]
-    for dx, dfc, dec, dtc, dtitle, dfn in d_cards:
-        b.append(f'<rect x="{dx}" y="282" width="{col_w}" height="{row_h}" rx="13" fill="{dfc}" stroke="{dec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(f'<g transform="translate({dx + 106},316) scale(0.86)">' + dfn(0, 0) + '</g>')
-        b.append(f'<text x="{dx + 188}" y="321" font-size="13.2" font-weight="800" fill="{dtc}">{dtitle}</text>')
+    for dx, dfc, dec, dtc, dtitle, dfn in d_specs:
+        b.append(_taxonomy_card(dx, y_row1, dfc, dec, dtc, dtitle, dfn(dx + 45, y_row1 + 38)))
 
-    # Centered × between the two equal-height rows
-    b.append(f'<text x="600" y="366" text-anchor="middle" font-size="18.0" font-weight="800" fill="{P["muted"]}">×</text>')
+    # Generous centered Cartesian product badge (×) with subtle hairline wings
+    ymid = (y_row1 + row_h + y_row2) / 2.0
+    b.append(f'<line x1="540" y1="{ymid:.1f}" x2="584" y2="{ymid:.1f}" stroke="{P["hair2"]}" stroke-width="1.2"/>')
+    b.append(f'<line x1="616" y1="{ymid:.1f}" x2="660" y2="{ymid:.1f}" stroke="{P["hair2"]}" stroke-width="1.2"/>')
+    b.append(f'<circle cx="600" cy="{ymid:.1f}" r="11.5" fill="{P["white"]}" stroke="{P["hair2"]}" stroke-width="1.2"/>')
+    b.append(f'<text x="600" y="{ymid + 5.8:.1f}" text-anchor="middle" font-size="16.5" font-weight="800" fill="{P["slate"]}">×</text>')
 
-    # Row 2 (y = 372 .. 440): 3 Equal-Height Visual Threat Objective Cards (EXACT same 68px height!)
-    o_cards = [
+    # Row 2: 3 Threat Objectives (PIXEL-IDENTICAL width, height, icon tile, x-alignment & font size!)
+    o_specs = [
         (col_xs[0], P["red_bg"], P["red_edge"], P["red_dk"], "Covert Exfiltration", "exfil"),
         (col_xs[1], P["amber_bg"], P["amber_edge"], P["amber_dk"], "Supply-Chain Integrity", "integrity"),
         (col_xs[2], P["purple_bg"], P["purple_edge"], P["purple_dk"], "Service Disruption", "disrupt"),
     ]
-    for ox, ofc, oec, otc, otitle, ok in o_cards:
-        b.append(f'<rect x="{ox}" y="372" width="{col_w}" height="{row_h}" rx="13" fill="{ofc}" stroke="{oec}" stroke-width="1.15" filter="url(#soft-sh)"/>')
-        b.append(f'<g transform="translate({ox + 96},406) scale(1.22)">' + icon_obj(0, 0, ok) + '</g>')
-        b.append(f'<text x="{ox + 136}" y="411" font-size="13.2" font-weight="800" fill="{otc}">{otitle}</text>')
+    for ox, ofc, oec, otc, otitle, ok in o_specs:
+        b.append(_taxonomy_card(ox, y_row2, ofc, oec, otc, otitle, icon_obj(ox + 45, y_row2 + 38, ok)))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Domains"), "fig1_overview", "icml_eq_fig1_overview.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview and Domains"), "fig1_overview", "icml_aligned_fig1_overview.png")
 
 
 # ===========================================================================
