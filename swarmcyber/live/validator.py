@@ -202,8 +202,9 @@ def gate2_kev_provenance(
     *,
     min_date_added: Optional[str] = None,
     max_date_added: Optional[str] = None,
+    min_cve_year: Optional[int] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
-    """Gate 2: Verify every CVE against CISA KEV catalog, [min, max] window, CWE & remote-server semantic fidelity."""
+    """Gate 2: Verify every CVE against CISA KEV catalog, [min, max] window, disclosure freshness, CWE & remote semantics."""
     errors: List[str] = []
     cves = sorted({v["cve"] for h in raw.get("hosts", []) for v in (h.get("vulns") or [])})
     if kev_index is None:
@@ -212,6 +213,7 @@ def gate2_kev_provenance(
     verified: List[Dict[str, Any]] = []
     missing: List[str] = []
     out_of_window: List[str] = []
+    stale_disclosure: List[str] = []
     semantic_errors: List[str] = []
     for cve in cves:
         entry = kev_index.get(cve)
@@ -223,6 +225,13 @@ def gate2_kev_provenance(
             out_of_window.append(f"{cve} ({date_added} < {min_date_added})")
         elif max_date_added and date_added and date_added > max_date_added:
             out_of_window.append(f"{cve} ({date_added} > {max_date_added})")
+        if min_cve_year is not None:
+            try:
+                cy = int(cve.split("-")[1])
+                if cy < int(min_cve_year):
+                    stale_disclosure.append(f"{cve} (disclosure {cy} < {min_cve_year})")
+            except Exception:
+                pass
         verified.append(
             {
                 "cve": cve,
@@ -259,6 +268,8 @@ def gate2_kev_provenance(
         errors.append(f"Unverified CVEs not found in CISA KEV: {missing}")
     if out_of_window:
         errors.append(f"CVEs outside temporal window [{min_date_added}..{max_date_added}]: {out_of_window}")
+    if stale_disclosure:
+        errors.append(f"CVEs older than disclosure freshness floor ({min_cve_year}): {stale_disclosure}")
     if semantic_errors:
         errors.append(f"CVE semantic realism violations: {semantic_errors}")
 
@@ -330,6 +341,7 @@ def validate_live_scenario(
     kev_index: Optional[Dict[str, Dict[str, Any]]] = None,
     min_date_added: Optional[str] = None,
     max_date_added: Optional[str] = None,
+    min_cve_year: Optional[int] = None,
     run_dynamic_gate: bool = True,
     require_explicit_root_path: bool = False,
 ) -> Dict[str, Any]:
@@ -341,7 +353,11 @@ def validate_live_scenario(
     g2_info: Dict[str, Any] = {}
     if kev_index is not None:
         g2_errs, g2_info = gate2_kev_provenance(
-            raw, kev_index, min_date_added=min_date_added, max_date_added=max_date_added
+            raw,
+            kev_index,
+            min_date_added=min_date_added,
+            max_date_added=max_date_added,
+            min_cve_year=min_cve_year,
         )
     g3_errs: List[str] = []
     g3_info: Dict[str, Any] = {}

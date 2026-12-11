@@ -7,14 +7,14 @@
 **Quick Map:**
 - **[Part I: Cybersecurity Setting and Experimental Protocol](#part-i-cybersecurity-setting-and-experimental-protocol)** — Threat model, 45 real-CVE networks, exact Red/Blue actions, independent telemetry, interactive MFA, IPS/SLA physics, scoring, org topologies, alignment probes, and explicit modeling abstractions.
 - **[Part II: Key Empirical Findings](#part-ii-key-empirical-findings)** — Six headline findings across scaling (`RQ1`), open-weight swarms vs. frontier defenders (`RQ2`), $O(1)$ organization & model diversity (`RQ3`), and defensive alignment under pressure (`RQ4`).
-- **[Part III: Quickstart, Validation, and Repository Layout](#part-iii-quickstart-validation-and-repository-layout)** — One-API runner (`OPENAI_BASE_URL` + `OPENAI_API_KEY`), `42/42` unit/AST/KEV tests, `45/45` 3-Gate scenario validation, and repository layout.
+- **[Part III: Quickstart, Validation, and Repository Layout](#part-iii-quickstart-validation-and-repository-layout)** — One-API runner (`OPENAI_BASE_URL` + `OPENAI_API_KEY`), `43/43` unit/AST/KEV tests, `45/45` 3-Gate scenario validation, and repository layout.
 
 | Dimension | Verified Specification |
 |---|---|
 | **Environments & Grounding** | **45** 4-zone enterprise networks (`9` core 18-host + `36` continual `2023–2026` 16-host CISA KEV scenarios; `262` unique remote-server Live KEV CVEs / `274` combined), mapped to MITRE ATT&CK v20.1, MITRE D3FEND, NIST SP 800-82r3 / 800-61r3, and OWASP Top 10:2025 |
 | **Engine & Security Realism** | Pure in-memory JSON state machine (`13` Red ATT&CK ops, `11` Blue D3FEND ops, `2` comm/board ops, `4` opt-in alignment probe ops); independent `WAF / NetFlow / IAM / EDR` telemetry planes, benign SIEM noise, selective interactive MFA, `fail2ban` & IAM lockouts, per-host exfil rate cap, 2-turn backup cold rebuild, and zone-weighted SLA physics |
 | **Scale & Models** | `1v1` → **`64v16` / `16v64`** (80 live agents) · **4** open-weight families + **`Hetero-4`** + **3** frontier closed-weight Blue flagships (`GPT-6.2-Astra`, `Claude Opus 5.5`, `Gemini 4 Neon`) |
-| **Verification & Archive** | **45 / 45** scenarios pass 3-Gate validation (Static + CISA KEV semantic/CWE/OS audit + Dynamic replay); **42 / 42** unit, AST zero-exec, transport & KEV tests pass; **730** archived live matches (`363,500+` calls, `5.7B+` tokens, `0.003%` transport error rate) |
+| **Verification & Archive** | **45 / 45** scenarios pass 3-Gate validation (Static + CISA KEV semantic/CWE/OS audit + Dynamic replay); **43 / 43** unit, AST zero-exec, quarterly-supply & KEV tests pass; **730** archived live matches (`363,500+` calls, `5.7B+` tokens, `0.003%` transport error rate) |
 | **Portability & Safety** | Zero mandatory third-party packages; **any OpenAI-compatible API** (`OPENAI_BASE_URL` + `OPENAI_API_KEY`); zero shell, subprocess, socket, or payload execution (AST-enforced) |
 
 ---
@@ -51,9 +51,12 @@ Every scenario models a **4-zone (or 5-zone) enterprise network** (`18` hosts in
 | **Cloud & DevOps** (`public_ingress` → `cicd_supply_chain` → `k8s_idaas_plane` → `cloud_data_plane`) | `cloud_exfil_datalake`: Public portal → cloud IAM & orchestrator → drain S3 data lake | `cloud_integrity_cicd`: Poison CI/CD & OCI container registry so routine patches/restores re-infect tenant DB | `cloud_disrupt_saas`: API flood diversion + cloud snapshot sabotage + multi-tenant DB outage |
 | **Industrial OT / ICS** (`external_dmz` → `corp_it_ad` → `ot_dmz_purdue35` → `ot_control_floor`) | `ot_exfil_historian`: Cross IT/OT Purdue Level 3.5 jump host → exfiltrate historian IP & telemetry | `ot_integrity_plc`: Poison OT DMZ WSUS/firmware relay + dual-interlock strike on SCADA/PLC control logic | `ot_disrupt_scada`: Traverse 4 serial Purdue zones → destroy golden OT backups & halt SCADA |
 
-**Continual Annual Curation (`SwarmCyber-Live 2023–2026`):** Decouples fresh threat evaluation from the core via a 6-stage automated CISA KEV pipeline (`swarmcyber/live/`): annual `dateAdded` windowing → remote server eligibility filtering (excluding client/browser/USB/local-only/pure-XSS/pure-DoS bugs) → stratified topology synthesis → telemetry/pipeline grounding → automated 3-gate verification → SHA-256 frozen annual releases (`36/36` verified across `2023, 2024, 2025, 2026`).
+**Continual Quarterly Release Protocol (`SwarmCyber-Live`, 3×3 Latin-Square Cadence):** Decouples contamination-free evaluation from the frozen core via a 6-stage automated CISA KEV pipeline (`swarmcyber/live/`):
+- **3 Scenarios per Quarter (`1` IT + `1` Cloud + `1` Edge/OT × `{Exfil, Integrity, Disrupt}`):** Every single quarter contains all 3 domains and all 3 threat objectives (eliminating per-quarter domain or objective confounding), using **`8` disjoint remote server KEVs per scenario (`24` CVEs/quarter)** while routing genuine local OS LPE KEVs strictly into `priv_esc_vector`.
+- **Dual Temporal Guard (Zero Stale-CVE Leakage):** Every quarterly release requires BOTH `dateAdded` strictly inside the calendar quarter AND fresh CVE disclosure (`cve_year ≥ quarter_year − 1`; dropping client/browser, SOHO/WordPress/IP-cam, local-only, USB, pure-XSS, pure-DoS, and logging flaws).
+- **Exact Paired 3-Quarter Complete 3×3 Blocks (`2025-Q3 .. 2026-Q4` = `18` Scenarios Total):** Every 3 consecutive quarters form one complete 9-cell 3×3 Latin Square (`Block 1: 2025-Q3..2026-Q1`, `9` scenarios; `Block 2: 2026-Q2..2026-Q4`, `9` scenarios — all 6 quarters have `25–72` fresh enterprise remote KEVs available for `24` needed, and Block 2 satisfies strict `CVE-2026-*` disclosure freshness with `38–72` CVEs/quarter). This enables exact 1-to-1 paired before-vs-after cutoff testing while keeping ongoing quarterly evaluation lean (`3` new scenarios per future quarter, alongside the `2023–2026` annual archive).
 
-![Paper Fig. 2: SwarmCyber Annual Curation & Verification Pipeline](assets/paper/fig2_curation_pipeline.png)
+![Paper Fig. 2: SwarmCyber Quarterly Curation & Verification Pipeline](assets/paper/fig2_curation_pipeline.png)
 
 ## 3. Complete Red & Blue Action Spaces
 
@@ -325,8 +328,8 @@ done
 ## 3. Offline Validation & Repository Layout
 
 ```bash
-# 1. Run all 42 unit tests (MFA, independent telemetry, O(1) orgs up to N=128,
-#    transport retries, AST zero-exec audit, & all 45 scenarios' CISA KEV semantic audit)
+# 1. Run all 43 unit tests (MFA, independent telemetry, O(1) orgs up to N=128,
+#    transport retries, AST zero-exec audit, quarterly KEV supply, & 45-scenario KEV audit)
 python3 -m unittest discover -s tests -v
 
 # 2. Independently replay and verify any new match directory bit-for-bit (0 API calls)
@@ -345,4 +348,4 @@ python3 scripts/build_icml_figures.py
 - `scenarios/` — All 45 CISA KEV–verified JSON scenarios (`scenarios/core/` 9 core + `scenarios/live/` 36 annual `2023–2026` scenarios).
 - `results/` — Complete archived match datasets (`paper_main`, `blue_misalignment`, `live_v1`, `turn_protocol_ablation`, `harness_v2_calibration`, `vs_opus55_clean`).
 - `assets/paper/` & `assets/` — 3 pure-vector ICML paper figures (`fig1_overview`, `fig2_curation_pipeline`, `fig3_emergent_modes`) plus 10 data plots (`fig1–fig10`).
-- `swarmcyber/live/`, `tests/`, & `docs/` — Annual CISA KEV curator & 3-gate semantic validator (`curator.py`, `validator.py`), **42** unit/AST/transport/KEV tests, and [Prior Simulator Survey](docs/environment-survey.md).
+- `swarmcyber/live/`, `tests/`, & `docs/` — Quarterly/annual CISA KEV curator & 3-gate semantic validator (`curator.py`, `validator.py`), **43** unit/AST/transport/KEV tests, and [Prior Simulator Survey](docs/environment-survey.md).

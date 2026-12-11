@@ -1305,6 +1305,31 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             checked += 1
         self.assertEqual(checked, 45)
 
+    def test_quarterly_latin_square_protocol_supply_and_freshness(self):
+        """Verifies 2 paired 3-quarter Latin-Square blocks (2025-Q3..2026-Q4): 3 domains x 3 objectives per quarter & >=24 fresh enterprise KEVs/quarter."""
+        from swarmcyber.live.curator import partition_quarter_kevs, quarterly_latin_cells
+        root = Path(__file__).resolve().parent.parent / "scenarios"
+        kev_data = json.loads((root / "live" / "kev_cache.json").read_text(encoding="utf-8"))
+        block1 = [(2025, 3), (2025, 4), (2026, 1)]
+        block2 = [(2026, 2), (2026, 3), (2026, 4)]
+        for blk in (block1, block2):
+            cells_in_block = set()
+            for yr, q in blk:
+                cells = quarterly_latin_cells(yr, q)
+                self.assertEqual({d for d, _ in cells}, {"enterprise_it", "cloud_devops", "edge_ot_infra"})
+                self.assertEqual({t for _, t in cells}, {"exfil", "integrity", "disrupt"})
+                cells_in_block.update(cells)
+                funnel, _ = partition_quarter_kevs(kev_data, yr, q, max_cve_age_years=1, exclude_soho=True)
+                self.assertGreaterEqual(
+                    funnel["eligible_fresh_enterprise_kevs"], 24,
+                    f"Insufficient fresh enterprise KEVs in {yr}-Q{q}: {funnel}",
+                )
+            self.assertEqual(len(cells_in_block), 9)
+        # Block 2 (2026-Q2..Q4) must even satisfy strict same-year CVE-2026-* freshness (>=24/quarter)
+        for yr, q in block2:
+            funnel_strict, _ = partition_quarter_kevs(kev_data, yr, q, max_cve_age_years=0, exclude_soho=True)
+            self.assertGreaterEqual(funnel_strict["eligible_fresh_enterprise_kevs"], 24)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

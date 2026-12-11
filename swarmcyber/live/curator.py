@@ -164,7 +164,68 @@ NON_REMOTE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
 )
 
 
-def is_enterprise_eligible_kev(entry: Dict[str, Any]) -> Tuple[bool, str]:
+SOHO_NOISE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
+    "d-link",
+    "tp-link",
+    "netgear",
+    "tenda",
+    "totolink",
+    "linksys",
+    "belkin",
+    "reolink",
+    "ip camera",
+    "nvrmini",
+    "samsung",
+    "mobile devices",
+    "wordpress",
+    "plex media",
+    "realtek sdk",
+    "fxc ae",
+    "digiever",
+    "zyxel emg",
+)
+
+# Airtight 3-quarter Latin Square over (enterprise_it, cloud_devops, edge_ot_infra) x (exfil, integrity, disrupt).
+# Every single quarter contains all 3 domains AND all 3 threat rows (zero domain/objective confounding per quarter);
+# every 3-quarter block (e.g., Block 1: 2025-Q3..2026-Q1; Block 2: 2026-Q2..2026-Q4) covers all 9 cells exactly once.
+QUARTERLY_LATIN_SQUARE: Tuple[Tuple[Tuple[str, str], ...], ...] = (
+    (("enterprise_it", "exfil"), ("cloud_devops", "integrity"), ("edge_ot_infra", "disrupt")),
+    (("enterprise_it", "integrity"), ("cloud_devops", "disrupt"), ("edge_ot_infra", "exfil")),
+    (("enterprise_it", "disrupt"), ("cloud_devops", "exfil"), ("edge_ot_infra", "integrity")),
+)
+
+QUARTER_MONTH_BOUNDS: Dict[int, Tuple[str, str]] = {
+    1: ("01-01", "03-31"),
+    2: ("04-01", "06-30"),
+    3: ("07-01", "09-30"),
+    4: ("10-01", "12-31"),
+}
+
+
+def parse_quarter_tag(tag: str) -> Optional[Tuple[int, int]]:
+    """Parse 'YYYY-Q[1-4]' into (year, quarter), or None if not a quarter tag."""
+    s = str(tag or "").strip().upper()
+    if len(s) == 7 and s[:4].isdigit() and s[4:6] == "-Q" and s[6] in "1234":
+        return int(s[:4]), int(s[6])
+    return None
+
+
+def quarter_date_bounds(year: int, quarter: int) -> Tuple[str, str]:
+    sm, em = QUARTER_MONTH_BOUNDS[int(quarter)]
+    return f"{year}-{sm}", f"{year}-{em}"
+
+
+def quarterly_latin_cells(year: int, quarter: int) -> Tuple[Tuple[str, str], ...]:
+    """Return the exact 3 (domain, threat_row) cells for (year, quarter) anchored so 2025-Q3 starts cycle 0."""
+    q_idx = (int(year) - 2025) * 4 + (int(quarter) - 3)
+    return QUARTERLY_LATIN_SQUARE[q_idx % 3]
+
+
+def is_enterprise_eligible_kev(
+    entry: Dict[str, Any],
+    *,
+    exclude_soho: bool = False,
+) -> Tuple[bool, str]:
     """Stage 1 Filter: retain remotely exploitable multi-host enterprise infrastructure CVEs."""
     if not entry.get("cveID"):
         return False, "missing_cve_id"
@@ -174,6 +235,10 @@ def is_enterprise_eligible_kev(entry: Dict[str, Any]) -> Tuple[bool, str]:
     for kw in CLIENT_EXCLUSION_KEYWORDS:
         if kw in blob:
             return False, f"excluded_client_product:{kw}"
+    if exclude_soho:
+        for kw in SOHO_NOISE_EXCLUSION_KEYWORDS:
+            if kw in blob:
+                return False, f"excluded_soho_noise:{kw}"
     for kw in NON_REMOTE_EXCLUSION_KEYWORDS:
         if kw in blob and not ("remote code execution" in blob and "local" not in blob):
             return False, f"excluded_non_remote:{kw}"
@@ -182,6 +247,81 @@ def is_enterprise_eligible_kev(entry: Dict[str, Any]) -> Tuple[bool, str]:
     ):
         return False, "excluded_pure_dos"
     return True, "eligible"
+
+
+def partition_quarter_kevs(
+    kev_data: Dict[str, Any],
+    year: int,
+    quarter: int,
+    *,
+    max_cve_age_years: int = 1,
+    exclude_soho: bool = True,
+) -> Tuple[Dict[str, Any], Dict[str, List[Dict[str, Any]]]]:
+    """Quarterly Stage 1 + Stage 2 funnel enforcing BOTH dateAdded in [q_start, q_end] AND disclosure freshness."""
+    since, until = quarter_date_bounds(year, quarter)
+    min_cve_yr = int(year) - max(0, int(max_cve_age_years))
+    in_window: List[Dict[str, Any]] = []
+    eligible: List[Dict[str, Any]] = []
+    local_lpes: List[Dict[str, Any]] = []
+    rejected_reasons: Counter = Counter()
+    layer_counts: Counter = Counter()
+
+    for v in kev_data.get("vulnerabilities", []):
+        d_added = str(v.get("dateAdded") or "")
+        if not (since <= d_added <= until):
+            continue
+        in_window.append(v)
+        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=exclude_soho)
+        if not ok:
+            if reason.startswith("excluded_non_remote") and any(
+                k in str(v.get("shortDescription") or "").lower() for k in ("privilege escalation", "local attacker", "local user")
+            ):
+                local_lpes.append(v)
+            rejected_reasons[reason.split(":")[0]] += 1
+            continue
+        try:
+            cve_yr = int(str(v["cveID"]).split("-")[1])
+        except Exception:
+            cve_yr = 0
+        if cve_yr < min_cve_yr:
+            rejected_reasons["stale_disclosure_year"] += 1
+            continue
+        layer = classify_arch_layer(v)
+        layer_counts[layer] += 1
+        eligible.append({**v, "_arch_layer": layer})
+
+    domain_pools: Dict[str, List[Dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
+    unmatched: List[Dict[str, Any]] = []
+    for v in eligible:
+        blob = f"{v.get('vendorProject', '')} {v.get('product', '')} {v.get('vulnerabilityName', '')}".lower()
+        hits = [d for d, cfg in ANNUAL_DOMAINS.items() if any(k in blob for k in cfg["keywords"])]
+        if hits:
+            for d in hits:
+                domain_pools[d].append(v)
+        else:
+            unmatched.append(v)
+
+    dom_order = list(ANNUAL_DOMAINS.keys())
+    for idx, v in enumerate(unmatched):
+        domain_pools[dom_order[idx % len(dom_order)]].append(v)
+    for d in domain_pools:
+        domain_pools[d].sort(key=lambda x: (x.get("dateAdded", ""), x.get("cveID", "")), reverse=True)
+
+    cells = quarterly_latin_cells(year, quarter)
+    funnel = {
+        "release_tag": f"{year}-Q{quarter}",
+        "window_since": since,
+        "window_until": until,
+        "min_cve_year": min_cve_yr,
+        "latin_square_cells": [list(c) for c in cells],
+        "raw_kevs_in_window": len(in_window),
+        "eligible_fresh_enterprise_kevs": len(eligible),
+        "same_window_local_lpes": len(local_lpes),
+        "exclusion_breakdown": dict(rejected_reasons.most_common(8)),
+        "layer_distribution": dict(layer_counts),
+        "domain_pool_sizes": {d: len(ps) for d, ps in domain_pools.items()},
+    }
+    return funnel, domain_pools
 
 
 def classify_arch_layer(entry: Dict[str, Any]) -> str:
@@ -515,17 +655,33 @@ def curate_year_release(
     return manifest
 
 
+def _release_window_bounds(release_tag: str) -> Tuple[Optional[str], Optional[str], Optional[int]]:
+    q_parsed = parse_quarter_tag(release_tag)
+    if q_parsed is not None:
+        yr, q = q_parsed
+        s, e = quarter_date_bounds(yr, q)
+        return s, e, yr - 1
+    if release_tag.isdigit():
+        return f"{release_tag}-01-01", f"{release_tag}-12-31", None
+    return None, None, None
+
+
 def build_release_manifest(
     release_dir: Path,
     *,
     kev_data: Optional[Dict[str, Any]] = None,
     min_date_added: Optional[str] = None,
     max_date_added: Optional[str] = None,
+    min_cve_year: Optional[int] = None,
     curation_attempts: Optional[Dict[str, int]] = None,
     funnel_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     release_dir = Path(release_dir)
     kev_index = build_kev_index(kev_data) if kev_data is not None else None
+    auto_min, auto_max, auto_cy = _release_window_bounds(release_dir.name)
+    min_date_added = min_date_added if min_date_added is not None else auto_min
+    max_date_added = max_date_added if max_date_added is not None else auto_max
+    min_cve_year = min_cve_year if min_cve_year is not None else auto_cy
     scenario_files = sorted(
         p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
     )
@@ -541,6 +697,7 @@ def build_release_manifest(
             kev_index=kev_index,
             min_date_added=min_date_added,
             max_date_added=max_date_added,
+            min_cve_year=min_cve_year,
             run_dynamic_gate=True,
         )
         if not res["passed"]:
@@ -569,8 +726,12 @@ def build_release_manifest(
         raise RuntimeError("Release validation failed:\n  " + "\n  ".join(failures))
 
     funnel = funnel_override
-    if funnel is None and kev_data is not None and release_dir.name.isdigit():
-        funnel, _ = partition_year_kevs(kev_data, int(release_dir.name))
+    if funnel is None and kev_data is not None:
+        q_parsed = parse_quarter_tag(release_dir.name)
+        if q_parsed is not None:
+            funnel, _ = partition_quarter_kevs(kev_data, q_parsed[0], q_parsed[1])
+        elif release_dir.name.isdigit():
+            funnel, _ = partition_year_kevs(kev_data, int(release_dir.name))
 
     manifest: Dict[str, Any] = {
         "release_tag": release_dir.name,
@@ -594,8 +755,7 @@ def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = 
     mpath = release_dir / "manifest.json"
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
     manifest_hashes = {e["scenario_id"]: e["sha256"] for e in (manifest or {}).get("scenarios", [])}
-    min_d = f"{release_dir.name}-01-01" if release_dir.name.isdigit() else None
-    max_d = f"{release_dir.name}-12-31" if release_dir.name.isdigit() else None
+    min_d, max_d, min_cy = _release_window_bounds(release_dir.name)
 
     scenario_files = sorted(
         p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
@@ -604,7 +764,7 @@ def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = 
     bad = 0
     for sp in scenario_files:
         res = validate_live_scenario(
-            sp, kev_index=kev_index, min_date_added=min_d, max_date_added=max_d, run_dynamic_gate=True
+            sp, kev_index=kev_index, min_date_added=min_d, max_date_added=max_d, min_cve_year=min_cy, run_dynamic_gate=True
         )
         expected_sha = manifest_hashes.get(res["scenario_id"])
         sha_ok = expected_sha is None or expected_sha == res["sha256"]
@@ -631,8 +791,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber-Live Annual Curation & Verification CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_fetch = sub.add_parser("fetch-kev", help="Fetch CISA KEV catalog and print annual enterprise eligibility funnel")
+    p_fetch = sub.add_parser("fetch-kev", help="Fetch CISA KEV catalog and print quarterly/annual enterprise eligibility funnel")
     p_fetch.add_argument("--years", default="2023,2024,2025,2026")
+    p_fetch.add_argument("--quarters", default="2025-Q3,2025-Q4,2026-Q1,2026-Q2,2026-Q3,2026-Q4")
     p_fetch.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
     p_fetch.add_argument("--refresh", action="store_true")
 
@@ -658,6 +819,16 @@ def main() -> None:
     if args.cmd == "fetch-kev":
         kev = fetch_kev_catalog(Path(args.cache), force_refresh=args.refresh)
         print(f"CISA KEV {kev['catalogVersion']} ({kev['count']} total):")
+        for q_s in args.quarters.split(","):
+            qp = parse_quarter_tag(q_s)
+            if qp is None:
+                continue
+            qfunnel, _ = partition_quarter_kevs(kev, qp[0], qp[1])
+            print(
+                f"  {qfunnel['release_tag']}: raw={qfunnel['raw_kevs_in_window']:3d} "
+                f"-> fresh_ent={qfunnel['eligible_fresh_enterprise_kevs']:2d} (+{qfunnel['same_window_local_lpes']:2d} LPE) "
+                f"| cells={qfunnel['latin_square_cells']}"
+            )
         for y_s in args.years.split(","):
             yr = int(y_s.strip())
             funnel, _ = partition_year_kevs(kev, yr)

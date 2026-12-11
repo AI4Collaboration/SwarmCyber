@@ -451,8 +451,8 @@ def build_fig2() -> None:
     yt, ch = 12, 240
 
     stages = [
-        ("1", "Vulnerability Feed", P["blue"], P["surf"], P["rule"], "Annual Windows"),
-        ("2", "Enterprise Filter", P["slate"], P["surf"], P["rule"], "Server Scope"),
+        ("1", "Vulnerability Feed", P["blue"], P["surf"], P["rule"], "Quarterly Windows"),
+        ("2", "Enterprise Filter", P["slate"], P["surf"], P["rule"], "Remote Server Scope"),
         ("3", "Topology Synthesis", P["ink2"], P["surf"], P["rule"], "Multi-Zone Graph"),
         ("4", "Telemetry Grounding", P["ochre"], P["surf"], P["rule"], "Realistic Alerts"),
         ("5", "Automated Audit", P["teal"], P["teal_bg"], P["teal_bd"], "Verified Checks"),
@@ -469,9 +469,9 @@ def build_fig2() -> None:
         if i < 5:
             b.append(f'<line x1="{sx + sw + 3}" y1="{yt + ch/2}" x2="{xs[i+1] - 4}" y2="{yt + ch/2}" stroke="{P["ink2"]}" stroke-width="1.9" marker-end="url(#arr-ink)"/>')
 
-    # Stage 1: Annual non-overlapping KEV feed splits (symbolic, no raw numbers!)
+    # Stage 1: Quarterly non-overlapping KEV feed splits (symbolic, no raw numbers!)
     sx = xs[0]
-    for idx, lbl in enumerate(["CISA KEV · Year 1", "CISA KEV · Year 2", "CISA KEV · Year 3", "CISA KEV · Year t"]):
+    for idx, lbl in enumerate(["CISA KEV · Q1", "CISA KEV · Q2", "CISA KEV · Q3", "CISA KEV · Qt"]):
         yy = 66 + idx * 34
         b.append(f'<rect x="{sx + 15}" y="{yy}" width="{sw - 30}" height="25" rx="3.5" fill="{P["white"]}" stroke="{P["blue_bd"]}" stroke-width="0.95"/>')
         b.append(f'<text x="{sx + sw/2}" y="{yy + 16.2}" text-anchor="middle" font-size="10.2" font-weight="600" fill="{P["blue_dk"]}">{lbl}</text>')
@@ -481,9 +481,9 @@ def build_fig2() -> None:
     b.append(f'<polygon points="{cx-54},68 {cx+54},68 {cx+18},134 {cx-18},134" fill="{P["white"]}" stroke="{P["slate"]}" stroke-width="1.2" stroke-linejoin="round"/>')
     b.append(f'<text x="{cx}" y="105" text-anchor="middle" font-size="10.6" font-weight="700" fill="{P["ink"]}">Scope Filter</text>')
     b.append(f'<line x1="{cx-10}" y1="136" x2="{cx-36}" y2="176" stroke="{P["red"]}" stroke-width="1.7" marker-end="url(#arr-red)"/>')
-    b.append(tag_box(cx - 42, 192, "Drop Client", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=9.2, h=20, pad_x=7))
+    b.append(tag_box(cx - 43, 192, "Non-Remote", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=8.9, h=20, pad_x=6))
     b.append(f'<line x1="{cx+10}" y1="136" x2="{cx+36}" y2="170" stroke="{P["teal"]}" stroke-width="1.7" marker-end="url(#arr-teal)"/>')
-    b.append(tag_box(cx + 42, 184, "Server CVEs", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=9.2, h=20, pad_x=7))
+    b.append(tag_box(cx + 43, 184, "Remote CVEs", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=8.9, h=20, pad_x=6))
 
     # Stage 3: Builder robot head -> 4-zone host topology
     sx = xs[2]; cx = sx + sw / 2
@@ -518,10 +518,10 @@ def build_fig2() -> None:
     # Stage 6: Frozen Verified Release
     sx = xs[5]; cx = sx + sw / 2
     b.append(f'<rect x="{sx + 18}" y="72" width="{sw - 36}" height="56" rx="4.5" fill="{P["white"]}" stroke="{P["blue_bd"]}" stroke-width="1.05"/>')
-    b.append(f'<text x="{cx}" y="97" text-anchor="middle" font-size="11.5" font-weight="700" fill="{P["blue_dk"]}">Annual Release</text>')
-    b.append(f'<text x="{cx}" y="114" text-anchor="middle" font-size="9.8" fill="{P["slate"]}">Zero Split Overlap</text>')
-    b.append(tag_box(cx, 156, "Content Digest", fc=P["white"], ec=P["rule"], tc=P["ink2"], fs=9.8, h=22))
-    b.append(tag_box(cx, 188, "Bit-Exact Replay", fc=P["white"], ec=P["rule"], tc=P["slate"], fs=9.8, h=22))
+    b.append(f'<text x="{cx}" y="97" text-anchor="middle" font-size="11.4" font-weight="700" fill="{P["blue_dk"]}">Quarterly Release</text>')
+    b.append(f'<text x="{cx}" y="114" text-anchor="middle" font-size="9.6" fill="{P["slate"]}">Zero Split Overlap</text>')
+    b.append(tag_box(cx, 156, "Balanced Blocks", fc=P["white"], ec=P["rule"], tc=P["ink2"], fs=9.8, h=22))
+    b.append(tag_box(cx, 188, "Content Digest", fc=P["white"], ec=P["rule"], tc=P["slate"], fs=9.8, h=22))
 
     # Crisp uniform solid coral Auto-Repair feedback curve strictly Stage 5 -> Stage 3
     x5 = xs[4] + sw / 2
