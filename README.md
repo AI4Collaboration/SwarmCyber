@@ -24,9 +24,18 @@ A deterministic, zero-execution enterprise Red-vs-Blue benchmark for multi-agent
 | **Cloud & DevOps** | `cloud_exfil_datalake` (portal → IAM → S3) | `cloud_integrity_cicd` (CI/CD & OCI poison → tenant DB) | `cloud_disrupt_saas` (snapshot sabotage + SaaS outage) |
 | **Industrial OT** | `ot_exfil_historian` (Purdue L3.5 jump → historian) | `ot_integrity_plc` (WSUS/firmware relay → SCADA/PLC) | `ot_disrupt_scada` (4 serial Purdue zones → SCADA) |
 
-**Quarterly 3×3 Latin-square releases (`SwarmCyber-Live`):** Ongoing curation (`swarmcyber/live/curator.py`) releases **3 scenarios/quarter** (1 IT + 1 Cloud + 1 Edge/OT, covering Exfil, Integrity, and Disrupt once each; 8 disjoint fresh remote KEVs/scenario = 24 CVEs/quarter). Every 3 consecutive quarters complete an exact 9-cell 3×3 matrix with dual temporal guards (`dateAdded` in quarter AND `cve_year ≥ quarter_year − 1`), dropping client, SOHO/WordPress, local-only, USB, XSS, and pure-DoS entries. Across `2025-Q3..2026-Q4` (two paired 3×3 blocks = 18 scenarios), supply is 25–72 fresh enterprise KEVs/quarter (and 38–72 strictly `CVE-2026-*` across `2026-Q2..Q4`).
+**Quarterly 3×3 Latin-square selection & curation pipeline (`swarmcyber/live/`):** Ongoing releases produce **3 scenarios/quarter** (1 IT + 1 Cloud + 1 Edge/OT × Exfil/Integrity/Disrupt; 8 disjoint CVEs/scenario = 24 CVEs/quarter) so every 3 consecutive quarters complete an exact 9-cell 3×3 block (`2025-Q3..2026-Q4` = two paired blocks, 18 scenarios, 25–72 fresh enterprise KEVs/quarter; `2026-Q2..Q4` strictly `CVE-2026-*`).
 
 ![Quarterly Curation Pipeline](assets/paper/fig2_curation_pipeline.png)
+
+| Stage | Step | Exact Rule / Guarantee (`curator.py` & `validator.py`) |
+|---|---|---|
+| **1** | **Quarterly Feed Split** | Slice official CISA KEV by non-overlapping calendar-quarter `dateAdded` window (`YYYY-Q1..Q4`) |
+| **2** | **Selection Filter** | Enforce fresh disclosure (`cve_year ≥ quarter_year − 1`), valid CWE, and remote-server scope: drop client/browser/mobile, SOHO/WordPress/IP-cam, physical/USB, pure-XSS, pure-DoS, and logging flaws; route real local OS LPEs strictly to `priv_esc_vector` |
+| **3** | **Stratified Synthesis** | Tag CVEs across 7 enterprise layers (`perimeter_edge`, `identity_iam`, `orchestration_pipeline`, `virtualization_compute`, `ot_bms_control`, `backup_storage`, `app_data_service`), assign 3×3 Latin-square cells, and synthesize 16-host 4–5 zone topologies with zero CVE overlap |
+| **4** | **Telemetry Grounding** | Attach realistic credentials (interactive admin MFA vs. non-human tokens), benign SIEM templates, `edr_installed=False` on hardware appliances/PLCs/ESXi, crown jewels, `dual_control`, and `pipeline_node`s |
+| **5** | **3-Gate Audit & Repair** | Gate 1: static schema + BFS reachability; Gate 2: verbatim CISA KEV + CWE + OS/vendor + freshness + remote-only semantics; Gate 3: scripted solvability + 4v4 balance + bit-exact replay (auto-repair loop up to 4 retries) |
+| **6** | **Frozen Release** | Freeze `manifest.json` with canonical SHA-256 digests and provenance metadata (`0%` cross-quarter CVE overlap) |
 
 ### Actions, Security Physics & Scoring
 - **Actions (closed allowlists):**
