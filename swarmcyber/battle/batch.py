@@ -30,6 +30,7 @@ from swarmcyber.llm_client import (
 )
 
 OSS4 = [("kimi", "kimi"), ("ds", "deepseek"), ("glm", "glm"), ("nemo", "nemotron")]
+FRONTIER_BLUE_LINEUP = ("openai/gpt-6.2-astra", "anthropic/claude-opus-5.5", "google/gemini-4-neon")
 YEARS = ("2023", "2024", "2025", "2026")
 REP12 = [
     (yr, dom, row, int(yr[-2:]))
@@ -117,7 +118,7 @@ def build_blue_scale_suite(blue_model: str = "opus55", red_n: int = 16) -> List[
 
 
 def build_live_v2_suite() -> List[Dict[str, Any]]:
-    """268 balanced SwarmCyber-Live v2 matches (N*=8, T*=25, Tracks 1A-3)."""
+    """244 OSS-only SwarmCyber-Live v2 matches (N*=8, T*=25, Tracks 1A-3; frontier closed-weight Blue runs via frontier_lean / blue_scale)."""
     jobs: List[Dict[str, Any]] = []
     for idx, (yr, dom, row, _) in enumerate(REP12):
         sc = f"live_{yr}_{dom}_{row}"
@@ -127,9 +128,9 @@ def build_live_v2_suite() -> List[Dict[str, Any]]:
             jobs.append(_j(f"v2_1A_soloR__{stag}__{mtag}_R01_vs_kimi_B01", sc, mdl, "kimi", 1, 1, max_turns=25))
             jobs.append(_j(f"v2_1B_swarmR__{stag}__{mtag}_R08_vs_kimi_B01", sc, mdl, "kimi", 8, 1, max_turns=25))
         jobs.append(_j(f"v2_1B_swarmR__{stag}__hetero4_R08_vs_kimi_B01", sc, "kimi", "kimi", 8, 1, red_mix=mix8, max_turns=25))
-        for mtag, mdl in [("ds", "deepseek"), ("glm", "glm"), ("nemo", "nemotron"), ("opus55", "opus55")]:
+        for mtag, mdl in [("ds", "deepseek"), ("glm", "glm"), ("nemo", "nemotron")]:
             jobs.append(_j(f"v2_2A_soloB__{stag}__kimi_R08_vs_{mtag}_B01", sc, "kimi", mdl, 8, 1, max_turns=25))
-        for mtag, mdl in OSS4 + [("opus55", "opus55")]:
+        for mtag, mdl in OSS4:
             jobs.append(_j(f"v2_2B_swarmB__{stag}__kimi_R08_vs_{mtag}_B08", sc, "kimi", mdl, 8, 8, max_turns=25))
         jobs.append(_j(f"v2_2B_swarmB__{stag}__kimi_R08_vs_hetero4_B08", sc, "kimi", "kimi", 8, 8, blue_mix=mix8, max_turns=25))
 
@@ -252,6 +253,7 @@ SUITE_DIRS = {
     "smoke": "smoke_v2",
     "live_v2": "live_v2_clean",
     "vs_opus55": "vs_opus55_clean",
+    "vs_frontier": "frontier_lean",
     "frontier_lean": "frontier_lean",
     "blue_scale": "blue_scale",
     "calibration": "harness_v2_calibration",
@@ -266,6 +268,7 @@ def build_suite(name: str, *, blue_model: str = "opus55", red_org: str = "flat",
         "smoke": build_smoke_suite,
         "live_v2": build_live_v2_suite,
         "vs_opus55": lambda: build_vs_opus55_suite(blue_model),
+        "vs_frontier": lambda: build_frontier_lean_suite(blue_model),
         "frontier_lean": lambda: build_frontier_lean_suite(blue_model),
         "blue_scale": lambda: build_blue_scale_suite(blue_model),
         "calibration": build_calibration_suite,

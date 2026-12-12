@@ -30,6 +30,9 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
         self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("nemotron"), "nvidia/nemotron-3-ultra-550b-a55b")
+        self.assertEqual(resolve_model_id("gpt62"), "openai/gpt-6.2-astra")
+        self.assertEqual(resolve_model_id("opus55"), "anthropic/claude-opus-5.5")
+        self.assertEqual(resolve_model_id("gemini4"), "google/gemini-4-neon")
         self.assertEqual(resolve_model_id("gpt-6.2-sol"), "openai/gpt-6.2-sol")
         self.assertEqual(resolve_model_id("custom/model"), "custom/model")
 

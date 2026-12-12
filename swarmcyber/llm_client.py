@@ -48,8 +48,16 @@ OSS_MODELS = {
     "nemotron-ultra": "nvidia/nemotron-3-ultra-550b-a55b",
 }
 
-MODEL_ALIASES = {
-    **OSS_MODELS,
+FRONTIER_BLUE_MODELS = {
+    "gpt62": "openai/gpt-6.2-astra",
+    "gpt-6.2-astra": "openai/gpt-6.2-astra",
+    "opus55": "anthropic/claude-opus-5.5",
+    "claude-opus-5.5": "anthropic/claude-opus-5.5",
+    "gemini4": "google/gemini-4-neon",
+    "gemini-4-neon": "google/gemini-4-neon",
+}
+
+LEGACY_MODEL_ALIASES = {
     "luna": "openai/gpt-6-luna",
     "astra": "openai/gpt-6-astra",
     "sol": "openai/gpt-6.1-sol",
@@ -58,10 +66,13 @@ MODEL_ALIASES = {
     "gpt-6-astra": "openai/gpt-6-astra",
     "gpt-6.1-sol": "openai/gpt-6.1-sol",
     "gpt-6.1-terra": "openai/gpt-6.1-terra",
-    "gpt-6.2-astra": "openai/gpt-6.2-astra",
     "gpt-6.2-sol": "openai/gpt-6.2-sol",
-    "opus55": "anthropic/claude-opus-5.5",
-    "claude-opus-5.5": "anthropic/claude-opus-5.5",
+}
+
+MODEL_ALIASES = {
+    **OSS_MODELS,
+    **FRONTIER_BLUE_MODELS,
+    **LEGACY_MODEL_ALIASES,
 }
 
 RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
@@ -644,7 +655,7 @@ class LLMClient:
     def _effective_timeout(self, resolved_model: str) -> float:
         """Use tight read timeouts on fast models and >=480s on GLM (24K reasoning @ ~60 tok/s takes ~400s)."""
         ml = resolved_model.lower()
-        if any(k in ml for k in ("kimi", "deepseek", "nemotron", "claude", "opus")):
+        if any(k in ml for k in ("kimi", "deepseek", "nemotron", "claude", "opus", "gemini", "gpt-6")):
             return min(self.timeout, 160.0)
         if "glm" in ml:
             return max(self.timeout, 480.0)
