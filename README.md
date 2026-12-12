@@ -141,7 +141,10 @@ Python 3.10+. Preview the full-run request count by model **without an API key o
 ```bash
 python3 scripts/run.py --suite smoke --dry-run
 python3 -m unittest discover -s tests -q
+python3 scripts/analyze.py --mode summary --root results
 ```
+
+**Offline reports:** `summary` and `symmetry` recompute only changed matches. Use `--refresh` to rebuild from source or `--workers 1` to run serially. Report caches live under `$XDG_CACHE_HOME/swarmcyber` (default `~/.cache/swarmcyber`) and never replace replay verification.
 
 Two catalog checks require `scenarios/live/kev_cache.json` and are marked skipped if absent. To include them, run `python3 -m swarmcyber.live.curator fetch-kev` once with network access, then rerun the tests.
 
