@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import time
 from typing import TypeVar
 
 Row = TypeVar("Row")
@@ -64,6 +66,10 @@ class MatchReport:
         self._rows: dict[str, list] = {}
         self._dirs: dict[str, list] = {}
         self.changed = refresh
+        # Even nanosecond stat fields can have coarse resolution. Do not trust
+        # timestamps in the current filesystem clock tick (a racy clean file).
+        self._stable_before = time.time_ns() - 2_000_000_000
+        self._restamped = False
 
     def _matches(self) -> Iterator[str]:
         # Directory metadata guards membership, not file contents. Recheck each
@@ -86,7 +92,8 @@ class MatchReport:
                             children.append(entry.path)
                         elif entry.name == "match.json":
                             has_match = True
-            self._dirs[folder] = [stamp, children, has_match]
+            stable = stamp[-1] < self._stable_before
+            self._dirs[folder] = [stamp if stable else None, children, has_match]
             pending.extend(children)
             if has_match:
                 yield os.path.join(folder, "match.json")
@@ -97,30 +104,38 @@ class MatchReport:
         self.changed |= len(prior) != len(paths)
         for key in paths:
             entry = prior.get(key)
-            if entry is None or entry[0] != _stamp(os.stat(key)):
+            if entry is None or len(entry) == 3 or entry[0] != _stamp(os.stat(key)):
                 # Bind the row to the file we actually read, even if a concurrent
                 # writer atomically replaces the path during projection.
                 with open(key, "rb") as stream:
                     stamp = _stamp(os.fstat(stream.fileno()))
-                    row = project(json.load(stream))
-                entry = [stamp, row]
-                self.changed = True
+                    recent = stamp[-1] >= self._stable_before
+                    recheck = entry is not None and len(entry) == 3
+                    data = stream.read() if recent or recheck else None
+                    digest = hashlib.sha256(data).hexdigest() if data is not None else None
+                    if recheck and entry[2] == digest:
+                        row = entry[1]
+                        self._restamped |= not recent or entry[0] != stamp
+                    else:
+                        row = project(json.load(stream if data is None else io.BytesIO(data)))
+                        self.changed = True
+                entry = [stamp, row, digest] if recent else [stamp, row]
             self._rows[key] = entry
             yield key, entry[1]
 
     def outputs_unchanged(self, *paths: Path) -> bool:
         """Only recognize files written by our previous export."""
         try:
-            return self._prior.get("outputs") == [_stamp(p.stat()) for p in paths]
+            return self._prior.get("outputs") == [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
         except OSError:
             return False
 
     def save(self, *outputs: Path) -> None:
-        if not self.changed and not outputs and self._prior.get("dirs") == self._dirs:
+        if not self.changed and not self._restamped and not outputs and self._prior.get("dirs") == self._dirs:
             return
         try:
             _write_index(self.path, {"dirs": self._dirs, "rows": self._rows,
-                                     "outputs": [_stamp(p.stat()) for p in outputs]})
+                                     "outputs": [hashlib.sha256(p.read_bytes()).hexdigest() for p in outputs]})
         except OSError:
             # Read-only homes and full cache volumes must not prevent analysis.
             pass
