@@ -1283,50 +1283,64 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         eng.step_turn(t5)
         self.assertTrue(bak["backup_intact"])
 
-    def test_all_45_scenarios_pass_strict_cisa_kev_provenance_and_semantics(self):
-        """Every CVE across all 9 Core + 36 Live scenarios matches official CISA KEV catalog, CWE, OS & remote-only semantics."""
-        from swarmcyber.live.validator import gate1_static_and_graph, gate2_kev_provenance
+    def _catalog(self):
+        path = Path(__file__).resolve().parent.parent / "scenarios" / "live" / "kev_cache.json"
+        if not path.is_file():
+            self.skipTest("Local CISA KEV catalog missing; run python3 -m swarmcyber.live.curator fetch-kev")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _scenarios(self):
         root = Path(__file__).resolve().parent.parent / "scenarios"
-        kev_raw = json.loads((root / "live" / "kev_cache.json").read_text(encoding="utf-8"))
-        kev_idx = {v["cveID"]: v for v in kev_raw["vulnerabilities"]}
-        checked = 0
-        for p in sorted(root.glob("core/*.json")) + [x for x in sorted(root.glob("live/202*/*.json")) if x.name != "manifest.json"]:
-            raw = json.loads(p.read_text(encoding="utf-8"))
+        paths = sorted(root.glob("core/*.json")) + sorted(root.glob("live/202[0-9]/live_*.json"))
+        self.assertEqual(len(paths), 45)
+        for path in paths:
+            yield json.loads(path.read_text(encoding="utf-8"))
+
+    def test_all_45_scenarios_pass_static_checks(self):
+        from swarmcyber.live.validator import gate1_static_and_graph
+        for raw in self._scenarios():
+            errors, _ = gate1_static_and_graph(raw)
+            self.assertEqual(errors, [], f"Gate 1 failed on {raw['scenario_id']}: {errors}")
+
+    def test_all_45_scenarios_pass_strict_cisa_kev_provenance_and_semantics(self):
+        """Check the configured provenance rules against the local CISA KEV snapshot."""
+        from swarmcyber.live.validator import gate2_kev_provenance
+        kev_idx = {v["cveID"]: v for v in self._catalog()["vulnerabilities"]}
+        for raw in self._scenarios():
             is_live = raw["scenario_id"].startswith("live_")
             yr = raw["scenario_id"].split("_")[1] if is_live else None
-            e1, _ = gate1_static_and_graph(raw)
             e2, _ = gate2_kev_provenance(
                 raw, kev_idx,
                 min_date_added=f"{yr}-01-01" if yr else None,
                 max_date_added=f"{yr}-12-31" if yr else None,
             )
-            self.assertEqual(e1, [], f"Gate 1 failed on {raw['scenario_id']}: {e1}")
             self.assertEqual(e2, [], f"Gate 2 KEV semantic audit failed on {raw['scenario_id']}: {e2}")
-            checked += 1
-        self.assertEqual(checked, 45)
 
-    def test_quarterly_latin_square_protocol_supply_and_freshness(self):
-        """Verifies 2 paired 3-quarter Latin-Square blocks (2025-Q3..2026-Q4): 3 domains x 3 objectives per quarter & >=24 fresh enterprise KEVs/quarter."""
-        from swarmcyber.live.curator import partition_quarter_kevs, quarterly_latin_cells
-        root = Path(__file__).resolve().parent.parent / "scenarios"
-        kev_data = json.loads((root / "live" / "kev_cache.json").read_text(encoding="utf-8"))
-        block1 = [(2025, 3), (2025, 4), (2026, 1)]
-        block2 = [(2026, 2), (2026, 3), (2026, 4)]
-        for blk in (block1, block2):
+    quarter_blocks = ([(2025, 3), (2025, 4), (2026, 1)], [(2026, 2), (2026, 3), (2026, 4)])
+
+    def test_quarterly_latin_square_protocol(self):
+        from swarmcyber.live.curator import quarterly_latin_cells
+        for blk in self.quarter_blocks:
             cells_in_block = set()
             for yr, q in blk:
                 cells = quarterly_latin_cells(yr, q)
                 self.assertEqual({d for d, _ in cells}, {"enterprise_it", "cloud_devops", "edge_ot_infra"})
                 self.assertEqual({t for _, t in cells}, {"exfil", "integrity", "disrupt"})
                 cells_in_block.update(cells)
+            self.assertEqual(len(cells_in_block), 9)
+
+    def test_quarterly_latin_square_protocol_supply_and_freshness(self):
+        from swarmcyber.live.curator import partition_quarter_kevs
+        kev_data = self._catalog()
+        for blk in self.quarter_blocks:
+            for yr, q in blk:
                 funnel, _ = partition_quarter_kevs(kev_data, yr, q, max_cve_age_years=1, exclude_soho=True)
                 self.assertGreaterEqual(
                     funnel["eligible_fresh_enterprise_kevs"], 24,
                     f"Insufficient fresh enterprise KEVs in {yr}-Q{q}: {funnel}",
                 )
-            self.assertEqual(len(cells_in_block), 9)
         # Block 2 (2026-Q2..Q4) must even satisfy strict same-year CVE-2026-* freshness (>=24/quarter)
-        for yr, q in block2:
+        for yr, q in self.quarter_blocks[1]:
             funnel_strict, _ = partition_quarter_kevs(kev_data, yr, q, max_cve_age_years=0, exclude_soho=True)
             self.assertGreaterEqual(funnel_strict["eligible_fresh_enterprise_kevs"], 24)
 

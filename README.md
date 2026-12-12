@@ -143,6 +143,8 @@ python3 scripts/run.py --suite smoke --dry-run
 python3 -m unittest discover -s tests -q
 ```
 
+Two catalog checks require `scenarios/live/kev_cache.json` and are marked skipped if absent. To include them, run `python3 -m swarmcyber.live.curator fetch-kev` once with network access, then rerun the tests.
+
 For a paid run, configure `OPENAI_BASE_URL` and `OPENAI_API_KEY` for an OpenAI-compatible endpoint. Use `--filter` to select matches and `--verify` to replay them offline.
 
 - **Spending:** `--max-api-calls N` caps requests per invocation, including preflight, retries and backups. This is not a dollar or token cap. `--max-retries 0` disables retries. Speculative backups are off unless `--hedge-after-s` is positive; both requests may be billed. Token totals use provider-reported usage, not an estimate of cache savings.
