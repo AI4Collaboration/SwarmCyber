@@ -1,0 +1,126 @@
+"""Incremental, local-only projections of match.json for offline reports.
+
+This cache is not used to decide whether to run or verify a match. Never put
+requests, responses, or full ledgers here. Bump the view version when its
+projection or statistical parameters change.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import TypeVar
+
+Row = TypeVar("Row")
+
+
+def _stamp(stat: os.stat_result) -> list[int]:
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def _cache_path(root: Path, view: str) -> Path:
+    cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    key = hashlib.sha256(os.fsencode(root)).hexdigest()
+    return Path(cache_home) / "swarmcyber" / f"{view}-{key}.cache"
+
+
+def _read_index(path: Path) -> dict:
+    try:
+        digest, payload = path.read_bytes().split(b"\n", 1)
+        if digest == hashlib.sha256(payload).hexdigest().encode():
+            data = json.loads(payload)
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _write_index(path: Path, data: dict) -> None:
+    from tempfile import NamedTemporaryFile
+
+    payload = json.dumps(data, separators=(",", ":")).encode()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(hashlib.sha256(payload).hexdigest().encode() + b"\n")
+            tmp.write(payload)
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+class MatchReport:
+    """Keep one small JSON-compatible row per input file, not one ledger per match."""
+
+    def __init__(self, root: Path, view: str, *, refresh: bool = False):
+        self.root = root.resolve()
+        self.path = _cache_path(self.root, view)
+        self._prior = {} if refresh else _read_index(self.path)
+        self._rows: dict[str, list] = {}
+        self._dirs: dict[str, list] = {}
+        self.changed = refresh
+
+    def _matches(self) -> Iterator[str]:
+        # Directory metadata guards membership, not file contents. Recheck each
+        # match below even when no files have been added, replaced or removed.
+        if not self.root.is_dir():
+            return
+        pending = [str(self.root)]
+        prior = self._prior.get("dirs", {})
+        while pending:
+            folder = pending.pop()
+            stamp = _stamp(os.stat(folder))
+            cached = prior.get(folder)
+            if cached and cached[0] == stamp:
+                _, children, has_match = cached
+            else:
+                children, has_match = [], False
+                with os.scandir(folder) as entries:
+                    for entry in entries:
+                        if entry.is_dir(follow_symlinks=False):
+                            children.append(entry.path)
+                        elif entry.name == "match.json":
+                            has_match = True
+            self._dirs[folder] = [stamp, children, has_match]
+            pending.extend(children)
+            if has_match:
+                yield os.path.join(folder, "match.json")
+
+    def rows(self, project: Callable[[dict], Row]) -> Iterator[tuple[str, Row]]:
+        paths = sorted(self._matches(), key=lambda name: name.split(os.sep))
+        prior = self._prior.get("rows", {})
+        self.changed |= len(prior) != len(paths)
+        for key in paths:
+            entry = prior.get(key)
+            if entry is None or entry[0] != _stamp(os.stat(key)):
+                # Bind the row to the file we actually read, even if a concurrent
+                # writer atomically replaces the path during projection.
+                with open(key, "rb") as stream:
+                    stamp = _stamp(os.fstat(stream.fileno()))
+                    row = project(json.load(stream))
+                entry = [stamp, row]
+                self.changed = True
+            self._rows[key] = entry
+            yield key, entry[1]
+
+    def outputs_unchanged(self, *paths: Path) -> bool:
+        """Only recognize files written by our previous export."""
+        try:
+            return self._prior.get("outputs") == [_stamp(p.stat()) for p in paths]
+        except OSError:
+            return False
+
+    def save(self, *outputs: Path) -> None:
+        if not self.changed and not outputs and self._prior.get("dirs") == self._dirs:
+            return
+        try:
+            _write_index(self.path, {"dirs": self._dirs, "rows": self._rows,
+                                     "outputs": [_stamp(p.stat()) for p in outputs]})
+        except OSError:
+            # Read-only homes and full cache volumes must not prevent analysis.
+            pass

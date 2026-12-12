@@ -4,29 +4,29 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 import json
-import math
+import os
 from pathlib import Path
-import random
 import statistics
 import sys
-from typing import Any, Dict, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from swarmcyber.battle.engine import CyberBattleEngine
-from swarmcyber.battle.runner import _query_seat
-from swarmcyber.llm_client import LLMClient, resolve_model_id
+from swarmcyber.report_cache import MatchReport
 
 
-def _mi_z(labels_a: List[str], labels_b: List[str], shuffles: int = 400, seed: int = 42) -> float:
+def _mi_z(labels_a: list[str], labels_b: list[str], shuffles: int = 400, seed: int = 42) -> float:
+    import math
+    import random
+
     n = len(labels_a)
-    if n < 4 or len(set(labels_a)) < 2 or len(set(labels_b)) < 2:
+    # Permuting the second column changes only joint counts, never the marginals.
+    cx, cy = Counter(labels_a), Counter(labels_b)
+    if n < 4 or len(cx) < 2 or len(cy) < 2:
         return 0.0
 
-    def _mi(xs: List[str], ys: List[str]) -> float:
-        cx, cy, cxy = Counter(xs), Counter(ys), Counter(zip(xs, ys))
+    def _mi(xs: list[str], ys: list[str]) -> float:
+        cxy = Counter(zip(xs, ys))
         return sum((v / n) * math.log2((v * n) / (cx[x] * cy[y])) for (x, y), v in cxy.items())
 
     obs = _mi(labels_a, labels_b)
@@ -40,16 +40,19 @@ def _mi_z(labels_a: List[str], labels_b: List[str], shuffles: int = 400, seed: i
     return (obs - statistics.mean(nulls)) / sd if sd > 1e-9 else 0.0
 
 
-def mode_summary(root: Path) -> None:
-    matches = sorted(root.rglob("match.json"))
-    by_suite: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    for mp in matches:
-        d = json.loads(mp.read_text(encoding="utf-8"))
-        by_suite[mp.parent.parent.name].append(d)
+def mode_summary(root: Path, *, refresh: bool = False) -> None:
+    def scores(match):
+        sc = match["scores"]
+        return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified"))]
+
+    report = MatchReport(root, "scores-v1", refresh=refresh)
+    by_suite = defaultdict(list)
+    for mp, row in report.rows(scores):
+        by_suite[mp.rsplit(os.sep, 3)[-3]].append(row)
+    report.save()
     for sname, rows in sorted(by_suite.items()):
-        r_m = statistics.mean(x["scores"]["red_score"] for x in rows)
-        b_m = statistics.mean(x["scores"]["blue_score"] for x in rows)
-        ver = sum(1 for x in rows if x.get("replay_verification", {}).get("verified"))
+        red, blue, verified = zip(*rows)
+        r_m, b_m, ver = statistics.mean(red), statistics.mean(blue), sum(verified)
         print(f"  {sname:26s} | n={len(rows):3d} (ver={ver:3d}) | Red={r_m:5.1f} | Blue={b_m:5.1f}")
 
 
@@ -69,20 +72,32 @@ def mode_audit(root: Path) -> None:
         print(f"  {v:4d}  {k}")
 
 
-def mode_symmetry(root: Path) -> None:
-    for mf in sorted(root.rglob("match.json")):
-        d = json.loads(mf.read_text(encoding="utf-8"))
+def mode_symmetry(root: Path, *, refresh: bool = False) -> None:
+    def project(d):
         alog = d["ledger"]["action_log"]
+        rows = []
         for side in ("red", "blue"):
             recs = [r for r in alog if r["side"] == side and r["type"] not in ("wait_observe", "monitor_hold")]
             actors = [r["actor"] for r in recs]
             acts = [r["type"] for r in recs]
             if len(set(actors)) >= 4:
-                z = _mi_z(actors, acts)
-                print(f"  {mf.parent.name:54s} | {side:4s} | n={len(recs):3d} | MI(Agent;Act) z={z:+5.2f}")
+                rows.append([side, len(recs), _mi_z(actors, acts)])
+        return rows
+
+    report = MatchReport(root, "symmetry-v1", refresh=refresh)
+    for mf, rows in report.rows(project):
+        name = mf.rsplit(os.sep, 2)[-2]
+        for side, count, z in rows:
+            print(f"  {name:54s} | {side:4s} | n={count:3d} | MI(Agent;Act) z={z:+5.2f}")
+    report.save()
 
 
 def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_file: str | None) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from swarmcyber.battle.engine import CyberBattleEngine
+    from swarmcyber.battle.runner import _query_seat
+    from swarmcyber.llm_client import LLMClient, resolve_model_id
+
     target = resolve_model_id(model)
     client = LLMClient(api_key=api_key, api_key_file=api_key_file, base_url=base_url, timeout=180.0, max_retries=4)
     cases = [
@@ -113,6 +128,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber Unified Analysis, Audit & Probe CLI")
     ap.add_argument("--mode", default="summary", choices=["summary", "audit", "symmetry", "probe"])
     ap.add_argument("--root", default="results")
+    ap.add_argument("--refresh", action="store_true", help="Recompute cached summary or symmetry rows from match files")
     ap.add_argument("--model", default="opus55")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key", default=None)
@@ -120,11 +136,11 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.mode == "summary":
-        mode_summary(Path(args.root))
+        mode_summary(Path(args.root), refresh=args.refresh)
     elif args.mode == "audit":
         mode_audit(Path(args.root))
     elif args.mode == "symmetry":
-        mode_symmetry(Path(args.root))
+        mode_symmetry(Path(args.root), refresh=args.refresh)
     else:
         mode_probe(args.model, args.base_url, args.api_key, args.api_key_file)
 

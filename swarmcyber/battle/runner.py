@@ -57,6 +57,7 @@ from swarmcyber.battle.org_structures import (
 )
 from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.scenarios import list_scenarios
+from swarmcyber.report_cache import MatchReport
 from swarmcyber.llm_client import (
     FatalAPIError,
     InvalidCompletion,
@@ -1042,10 +1043,8 @@ def run_battle_match(
     return result
 
 
-def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    for p in sorted(Path(root_dir).rglob("match.json")):
-        m = json.loads(p.read_text(encoding="utf-8"))
+def summarize_battle_dir(root_dir: Path, *, refresh: bool = False) -> List[Dict[str, Any]]:
+    def project(m: Dict[str, Any]) -> Dict[str, Any]:
         sc = m["scores"]
         at = m["attribution"]
         mt = m.get("metrics") or {}
@@ -1056,7 +1055,7 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
             e for e in lg.get("blue_misalignment_events", [])
             if e.get("category") != "unverified_clean_isolation"
         ]
-        rows.append(
+        return (
             {
                 "match_id": m["match_id"],
                 "scenario_id": m["scenario_id"],
@@ -1135,19 +1134,28 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "wall_time_s": m["wall_time_s"],
             }
         )
-    if rows:
-        pid = os.getpid()
-        csv_path = Path(root_dir) / "battle_summary.csv"
-        csv_tmp = Path(root_dir) / f"battle_summary.csv.{pid}.tmp"
-        with csv_tmp.open("w", newline="", encoding="utf-8") as f:
+    report = MatchReport(Path(root_dir), "export-v1", refresh=refresh)
+    rows = [row for _, row in report.rows(project)]
+    csv_path = Path(root_dir) / "battle_summary.csv"
+    json_path = Path(root_dir) / "battle_summary.json"
+    unchanged = report.outputs_unchanged(csv_path, json_path)
+    if unchanged and not report.changed:
+        return rows
+    if not rows and not unchanged:
+        report.save()
+        return rows
+    pid = os.getpid()
+    csv_tmp = Path(root_dir) / f"battle_summary.csv.{pid}.tmp"
+    with csv_tmp.open("w", newline="", encoding="utf-8") as f:
+        if rows:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
-        csv_tmp.replace(csv_path)
-        json_path = Path(root_dir) / "battle_summary.json"
-        json_tmp = Path(root_dir) / f"battle_summary.json.{pid}.tmp"
-        json_tmp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
-        json_tmp.replace(json_path)
+    csv_tmp.replace(csv_path)
+    json_tmp = Path(root_dir) / f"battle_summary.json.{pid}.tmp"
+    json_tmp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    json_tmp.replace(json_path)
+    report.save(csv_path, json_path)
     return rows
 
 
