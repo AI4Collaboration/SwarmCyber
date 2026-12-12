@@ -83,6 +83,10 @@ class RequestFailed(RuntimeError):
         self.usage = usage
 
 
+class InvalidCompletion(RequestFailed):
+    """A completion arrived but was still unusable after the allowed repair."""
+
+
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES: Dict[Tuple[str, str], Dict[str, Any]] = {}
 _COOLDOWN_LOCK = threading.Lock()
@@ -1023,13 +1027,13 @@ class LLMClient:
                 if can_retry and not format_retry:
                     format_retry = True
                     continue
-                raise RequestFailed(f"{actor} ({resolved_model}): missing message in response", usage)
+                raise InvalidCompletion(f"{actor} ({resolved_model}): missing message in response", usage)
 
             refusal = message.get("refusal")
             text = extract_message_text(message)
             tool_calls = message.get("tool_calls") or []
-            if refusal and not text and not tool_calls:
-                raise FatalAPIError(f"{actor} ({resolved_model}): provider_refusal: {str(refusal)[:300]}")
+            if refusal:
+                raise FatalAPIError(f"{actor} ({resolved_model}): provider_refusal: {_sanitize(refusal, self.api_key)[:300]}")
 
             parsed_json = None
             raw_json = None
@@ -1041,7 +1045,7 @@ class LLMClient:
                         format_retry = True
                         continue
                     finish = choice.get("finish_reason")
-                    raise RequestFailed(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})", usage) from None
+                    raise InvalidCompletion(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})", usage) from None
             elif not text and not tool_calls:
                 if can_retry and not format_retry:
                     format_retry = True
@@ -1050,7 +1054,7 @@ class LLMClient:
                 if isinstance(reasoning_fallback, str) and reasoning_fallback.strip():
                     text = reasoning_fallback.strip()
                 else:
-                    raise RequestFailed(
+                    raise InvalidCompletion(
                         f"{actor} ({resolved_model}): empty assistant message (finish_reason={choice.get('finish_reason')})", usage
                     )
 

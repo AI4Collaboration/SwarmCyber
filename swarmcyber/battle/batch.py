@@ -23,6 +23,7 @@ from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
+    RequestFailed,
     parse_model_map,
     resolve_model_id,
     set_model_map,
@@ -357,13 +358,14 @@ def run_suite_jobs(
     seat_pool = ThreadPoolExecutor(max_workers=min(512, sum(seats[:parallel_matches])))
     completed, failed = [], []
     stop = Event()
+    abort_reason = []
     t0_all = time.monotonic()
 
     def _exec(j: Dict[str, Any]) -> Tuple[str, Dict[str, Any], float]:
         t0 = time.monotonic()
         for attempt in range(1, max(1, match_retries) + 1):
             if stop.is_set():
-                raise FatalAPIError("Suite cancelled")
+                raise FatalAPIError(abort_reason[0])
             try:
                 options = {k: v for k, v in j.items() if k != "match_id"}
                 res = run_battle_match(
@@ -378,10 +380,12 @@ def run_suite_jobs(
                     verbose=False,
                 )
                 # Futures live until the suite ends; do not retain every full ledger.
-                summary = {k: res[k] for k in ("scores", "replay_verification", "turns_completed", "max_turns", "stopped_early")}
+                summary = {k: res[k] for k in ("scores", "replay_verification", "turns_completed",
+                                                "max_turns", "stopped_early", "failed_responses")}
                 return j["match_id"], summary, time.monotonic() - t0
             except Exception as exc:
-                if isinstance(exc, FatalAPIError) or fail_fast:
+                if isinstance(exc, (FatalAPIError, RequestFailed)) or fail_fast:
+                    abort_reason.append(str(exc))
                     stop.set()
                     if client is not None:
                         client.stop_requests(str(exc))
@@ -403,17 +407,19 @@ def run_suite_jobs(
                 except Exception as exc:
                     failed.append(f"{j['match_id']}: {exc}")
                     print(f"[FAIL] {j['match_id']}: {exc}", flush=True)
-                    if fail_fast or isinstance(exc, FatalAPIError):
+                    if fail_fast or isinstance(exc, (FatalAPIError, RequestFailed)):
                         for pending in futs:
                             pending.cancel()
                         raise
                     continue
                 completed.append(mid)
                 sc = res["scores"]
+                errors = sum(res["failed_responses"].values())
                 print(
                     f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
                     f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
                     f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
+                    + (f" Failed responses={errors}" if errors else "")
                     + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
                     flush=True,
                 )

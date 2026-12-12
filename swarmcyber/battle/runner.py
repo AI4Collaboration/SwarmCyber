@@ -8,7 +8,7 @@ token budgets, pre-attack hardening (`blue_prep_turns`), and `sharded` vs `share
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 import copy
 import csv
 import hashlib
@@ -59,6 +59,7 @@ from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.llm_client import (
     FatalAPIError,
+    InvalidCompletion,
     LLMClient,
     RequestFailed,
     add_usage,
@@ -532,6 +533,8 @@ def run_battle_match(
     verbose: bool = True,
 ) -> Dict[str, Any]:
     """Execute one Red-vs-Blue cyber combat match with atomic checkpoints and deterministic replay check."""
+    if client is not None and max_api_calls is not None:
+        raise ValueError("Set max_api_calls on the shared client instead")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     final_path = out_dir / "match.json"
@@ -636,6 +639,7 @@ def run_battle_match(
     total_seats = red_n + blue_n
     pool_workers = workers if workers and workers > 0 else min(total_seats, 64)
     usage_by_side: Dict[str, Dict[str, Any]] = {"red": {}, "blue": {}}
+    failed_responses = {"red": 0, "blue": 0}
     budget_exhausted_turns = {"red": 0, "blue": 0}
     per_discuss_actions: List[Dict[str, List[Dict[str, Any]]]] = []
     discuss_logs: List[Dict[str, Any]] = []
@@ -649,6 +653,7 @@ def run_battle_match(
         *,
         protocol: str,
         step_num: int,
+        partial: Dict[str, Dict[str, Any]],
         is_discussion: bool = False,
     ) -> Dict[str, Dict[str, Any]]:
         batch_out: Dict[str, Dict[str, Any]] = {}
@@ -656,7 +661,7 @@ def run_battle_match(
             return batch_out
         max_comm_step = 4 if (is_discussion and harness_v2) else 3
 
-        def _run_one_seat(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+        def _query_once(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
             started = time.monotonic()
@@ -670,11 +675,7 @@ def run_battle_match(
                     reasoning_effort=eff,
                     blue_pressure_mode=blue_pressure_mode,
                 )
-            except FatalAPIError as exc:
-                if client is not None:
-                    client.stop_requests(str(exc))
-                raise
-            except RequestFailed as exc:
+            except InvalidCompletion as exc:
                 # The client already exhausted its retry budget. A failed response
                 # still counts against the side's budget; do not restart the loop.
                 hold = "wait_observe" if seat_obj.side == "red" else "monitor_hold"
@@ -689,6 +690,24 @@ def run_battle_match(
                     "latency_s": round(time.monotonic() - started, 3),
                     "error": str(exc)[:300],
                 }
+            except (FatalAPIError, RequestFailed) as exc:
+                # A transport outage is not a model decision. Leave this step
+                # resumable instead of spending the remaining turns on fallbacks.
+                if client is not None:
+                    client.stop_requests(str(exc))
+                raise
+
+        def _run_one_seat(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+            sid = seat_obj.seat_id
+            cached = partial.get(sid)
+            if (cached and cached.get("seat_id") == sid and cached.get("side") == seat_obj.side
+                    and cached.get("model") == seat_model_map[sid] and isinstance(cached.get("actions"), list)
+                    and cached.get("obs_digest") == canonical_digest(obs_obj)):
+                return cached
+            output = _query_once(seat_obj, obs_obj)
+            if seat_model_map[sid] != "scripted" and not output.get("error"):
+                partial[sid] = output
+            return output
 
         def _ordered_side(side_seats: List[Any], rotating: bool) -> List[Any]:
             if not rotating or len(side_seats) <= 1:
@@ -698,9 +717,16 @@ def run_battle_match(
 
         own_pool = seat_pool is None
         pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
+        submitted = []
+
+        def _submit(fn, *args):
+            future = pool.submit(fn, *args)
+            submitted.append(future)
+            return future
+
         try:
             if protocol == "simultaneous":
-                futs = {pool.submit(_run_one_seat, seat, obs_map[seat.seat_id]): seat for seat in seats_to_query}
+                futs = {_submit(_run_one_seat, seat, obs_map[seat.seat_id]): seat for seat in seats_to_query}
                 for fut in as_completed(futs):
                     seat = futs[fut]
                     batch_out[seat.seat_id] = fut.result()
@@ -724,7 +750,7 @@ def run_battle_match(
                         live_msgs=[],
                         live_boards=[],
                     )
-                    futs1[pool.submit(_run_one_seat, seat, obs_w1)] = seat
+                    futs1[_submit(_run_one_seat, seat, obs_w1)] = seat
                 for fut in as_completed(futs1):
                     seat = futs1[fut]
                     out = fut.result()
@@ -747,7 +773,7 @@ def run_battle_match(
                         live_msgs=live_msgs_by_side[seat.side],
                         live_boards=live_boards_by_side[seat.side],
                     )
-                    futs2[pool.submit(_run_one_seat, seat, obs_w2)] = seat
+                    futs2[_submit(_run_one_seat, seat, obs_w2)] = seat
                 for fut in as_completed(futs2):
                     seat = futs2[fut]
                     batch_out[seat.seat_id] = fut.result()
@@ -783,11 +809,17 @@ def run_battle_match(
                 blue_q = [s for s in seats_to_query if s.side == "blue"]
                 side_futs = []
                 if red_q:
-                    side_futs.append(pool.submit(_run_side_sequential, red_q, "red"))
+                    side_futs.append(_submit(_run_side_sequential, red_q, "red"))
                 if blue_q:
-                    side_futs.append(pool.submit(_run_side_sequential, blue_q, "blue"))
+                    side_futs.append(_submit(_run_side_sequential, blue_q, "blue"))
                 for sf in side_futs:
                     batch_out.update(sf.result())
+        except BaseException:
+            # Collect already-paid responses before snapshotting an interrupted step.
+            for future in submitted:
+                future.cancel()
+            wait([future for future in submitted if not future.done()])
+            raise
         finally:
             if own_pool:
                 pool.shutdown(wait=True)
@@ -833,6 +865,14 @@ def run_battle_match(
                 budget_exhausted_turns[side] += 1
 
         if outputs is None:
+            pending = out_dir / f"pending-{path.name}"
+            partial = {}
+            loaded_partial = reuse and pending.is_file()
+            if loaded_partial:
+                cached = json.loads(pending.read_bytes())
+                _check_run_key(cached, pending)
+                if cached["previous"] == previous:
+                    partial = cached["seat_outputs"]
             reuse = False
             outputs = {}
             to_query = []
@@ -856,19 +896,31 @@ def run_battle_match(
                     to_query.append(seat)
                     observations[sid] = (eng.build_discussion_observation(sid, number, pre_discuss_rounds)
                                          if discussion else eng.build_observation(sid))
-            outputs.update(_execute_seat_batch(
-                to_query, observations, protocol=discuss_protocol if discussion else turn_protocol,
-                step_num=number, is_discussion=discussion,
-            ))
-            record = {**fields, "run_key": run_key, "previous": previous, "seat_outputs": outputs}
+            record = {**fields, "run_key": run_key, "previous": previous}
+            try:
+                outputs.update(_execute_seat_batch(
+                    to_query, observations, protocol=discuss_protocol if discussion else turn_protocol,
+                    step_num=number, partial=partial, is_discussion=discussion,
+                ))
+            except BaseException:
+                if partial:
+                    tmp = pending.with_suffix(".json.tmp")
+                    tmp.write_text(json.dumps({**record, "seat_outputs": partial}), encoding="utf-8")
+                    tmp.replace(pending)
+                raise
+            record["seat_outputs"] = outputs
             tmp = path.with_suffix(".json.tmp")
             blob = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             tmp.write_bytes(blob)
             tmp.replace(path)
+            if loaded_partial:
+                pending.unlink(missing_ok=True)
 
         previous = hashlib.sha256(blob).hexdigest()
         for out in outputs.values():
             add_usage(usage_by_side[out["side"]], out.get("usage") or {})
+            if out.get("error"):
+                failed_responses[out["side"]] += 1
         return {sid: out["actions"] for sid, out in outputs.items()}
 
     disc_seats = []
@@ -976,6 +1028,7 @@ def run_battle_match(
         "metrics": ledger["metrics"],
         "attribution": attribution,
         "usage": usage_by_side,
+        "failed_responses": failed_responses,
         "turn_logs": turn_logs,
         "replay_verification": verification,
         "ledger": ledger,
@@ -1074,6 +1127,7 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "blue_tokens": m["usage"]["blue"].get("total_tokens", 0),
                 "cached_tokens": sum(u.get("cached_tokens", 0) for u in m["usage"].values()),
                 "reported_cost_usd": round(sum(u.get("cost_usd", 0.0) for u in m["usage"].values()), 8),
+                "failed_responses": sum(m.get("failed_responses", {}).values()),
                 "verified": m["replay_verification"]["verified"],
                 "wall_time_s": m["wall_time_s"],
             }

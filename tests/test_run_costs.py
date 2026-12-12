@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from swarmcyber.battle import batch, runner
 from swarmcyber.battle.verify_all import verify_battle_directory
-from swarmcyber.llm_client import FatalAPIError, LLMClient
+from swarmcyber.llm_client import FatalAPIError, LLMClient, RequestFailed
 
 
 def response(content='{"actions": []}', reason="stop"):
@@ -39,6 +39,7 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(result["usage"]["blue"]["calls"], 2)
         self.assertEqual(result["usage"]["red"]["calls"], 0)
         self.assertEqual(result["budget_exhausted_turns"]["blue"], 2)
+        self.assertEqual(result["failed_responses"]["blue"], 1)
         self.assertTrue(result["replay_verification"]["verified"])
 
     def test_no_simultaneous_warmup_wait(self):
@@ -197,3 +198,32 @@ class TestRunCosts(unittest.TestCase):
             record["seat_outputs"]["blue_01"]["usage"]["total_tokens"] = 0
             p.write_text(json.dumps(record))
             self.assertEqual(verify_battle_directory(self.root), 1)
+
+    def test_resume_partway_through_a_turn_reuses_only_matching_responses(self):
+        for protocol in ("simultaneous", "sequential", "leader_first"):
+            with self.subTest(protocol=protocol):
+                out = self.root / protocol
+                limited = LLMClient(api_key="mock", base_url=self.client.endpoint, max_api_calls=2)
+                limited._post_raw = Mock(return_value=response())
+                options = {**self.options, "blue_n": 4, "max_turns": 1, "turn_protocol": protocol, "out_dir": out}
+                with self.assertRaisesRegex(FatalAPIError, "API call limit"):
+                    runner.run_battle_match(**{**options, "client": limited})
+                self.assertEqual(limited.calls_started, 2)
+                self.assertFalse((out / "turn-01.json").exists())
+                pending = out / "pending-turn-01.json"
+                self.assertEqual(len(json.loads(pending.read_bytes())["seat_outputs"]), 2)
+                self.client._post_raw.reset_mock()
+                result = runner.run_battle_match(**options)
+                self.assertEqual(self.client._post_raw.call_count, 2)
+                self.assertFalse(pending.exists())
+                self.assertEqual(result["usage"]["blue"]["calls"], 4)
+                self.assertEqual(result["usage"]["blue"]["total_tokens"], 600)
+                self.assertTrue(result["replay_verification"]["verified"])
+
+    def test_outage_does_not_become_a_verified_match(self):
+        self.client.max_retries = 1
+        self.client._post_raw.return_value = (503, {}, "unavailable")
+        with self.assertRaisesRegex(RequestFailed, "503"):
+            runner.run_battle_match(**self.options)
+        self.assertEqual(self.client.calls_started, 2)
+        self.assertFalse((self.root / "match.json").exists())
