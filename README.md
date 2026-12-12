@@ -136,21 +136,17 @@ A deterministic, zero-execution enterprise Red-vs-Blue benchmark for multi-agent
 
 ## 3. Quickstart & Verification
 
-Pure Python 3.10+ stdlib (optional `pip install urllib3 matplotlib numpy`). Works with any OpenAI-compatible API (`OpenRouter`, `OpenAI`, `vLLM`, `SGLang`, `Ollama`, `LiteLLM`) with built-in keep-alive pooling, multi-block prefix prompt caching, per-model AIMD concurrency, adaptive latency-aware tail hedging, runaway-loop caps, zero-distortion early stop, 3-layer auto-retry, and mid-match resume.
+Python 3.10+. Preview the full-run request count by model **without an API key or network calls**:
 
 ```bash
-export OPENAI_BASE_URL="https://openrouter.ai/api/v1"   # or http://localhost:8000/v1
-export OPENAI_API_KEY="sk-..."                          # OPENROUTER_API_KEY also supported
-# Optional alias remap: export SWARMCYBER_MODEL_MAP="kimi=...,deepseek=...,glm=...,nemotron=..."
-
-# Offline tests (45/45: MFA, independent telemetry, prefix caching, early stop, AST zero-exec, & 45-scenario KEV audit)
-python3 -m unittest discover -s tests -v
-python3 -m swarmcyber.live.curator fetch-kev
-
-# Run smoke test (3 matches), lean frontier sweep (21 matches), or Blue team-size sweep (9 matches)
-python3 scripts/run.py --suite smoke --preflight --verify
-python3 scripts/run.py --suite frontier_lean --blue-model "openai/gpt-6.2-astra" --out-root results/breakpoint_gpt62 --preflight --verify
-python3 scripts/run.py --suite blue_scale --blue-model "google/gemini-4-neon" --out-root results/blue_scale_gemini4 --preflight --verify
+python3 scripts/run.py --suite smoke --dry-run
+python3 -m unittest discover -s tests -q
 ```
 
-**Repository layout:** `swarmcyber/battle/` (engine, actions, $O(1)$ orgs, runner, replay verifier) · `swarmcyber/llm_client.py` (universal OpenAI-compatible transport) · `swarmcyber/live/` (quarterly/annual CISA KEV curator & 3-gate validator) · `scenarios/` (45 KEV-verified JSON networks) · `scripts/` (`run.py`, `analyze.py`, `build_icml_figures.py`) · `results/` (archived datasets; legacy `v1`/`v2.0` matches verify at commit `53a0a6ae`) · `tests/` (45 tests) · `docs/` ([Prior Simulator Survey](docs/environment-survey.md)).
+For a paid run, configure `OPENAI_BASE_URL` and `OPENAI_API_KEY` for an OpenAI-compatible endpoint. Use `--filter` to select matches and `--verify` to replay them offline.
+
+- **Spending:** `--max-api-calls N` caps requests per invocation, including preflight, retries and backups. This is not a dollar or token cap. `--max-retries 0` disables retries. Speculative backups are off unless `--hedge-after-s` is positive; both requests may be billed. Token totals use provider-reported usage, not an estimate of cache savings.
+- **Resume:** Repeat the command with the same output path. After a handled interruption, matching responses from an unfinished turn can be reused. Use a new `--out-root` for changed settings or legacy archives.
+- **Comparability:** The default runs the full horizon. `--early-stop` is for exploratory runs only. Check `turns_completed`, `stopped_early` and `failed_responses` before comparing scores. Replay verifies recorded actions, not model availability.
+
+**Repository:** [Engine and replay](swarmcyber/battle/) · [API client](swarmcyber/llm_client.py) · [Curation](swarmcyber/live/) · [Scenarios](scenarios/) · [Scripts](scripts/) · [Archived results](results/) · [Tests](tests/) · [Prior simulator survey](docs/environment-survey.md)
