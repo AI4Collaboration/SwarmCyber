@@ -138,8 +138,10 @@ class MatchReport:
         if workers > 1 and len(misses) >= 16:
             from concurrent.futures import ProcessPoolExecutor
             from itertools import repeat
+            from multiprocessing import get_context
 
-            with ProcessPoolExecutor(max_workers=min(workers, len(misses))) as pool:
+            # Avoid forking a caller with live threads or inherited client state.
+            with ProcessPoolExecutor(max_workers=min(workers, len(misses)), mp_context=get_context("spawn")) as pool:
                 results = pool.map(_project, misses, repeat(project), repeat(self._stable_before),
                                    map(prior.get, misses), chunksize=4)
                 for key, result in zip(misses, results):
