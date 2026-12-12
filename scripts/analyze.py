@@ -60,13 +60,24 @@ def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None
 def mode_audit(root: Path) -> None:
     calls = errs = 0
     err_kinds: Counter[str] = Counter()
-    for tf in root.rglob("turn-*.json"):
-        td = json.loads(tf.read_text(encoding="utf-8"))
-        for so in (td.get("seat_outputs") or {}).values():
-            calls += 1
-            if so.get("error"):
-                errs += 1
-                err_kinds[str(so["error"])[:70]] += 1
+    for folder, _, files in os.walk(root):
+        for fname in files:
+            if not (fname.startswith("turn-") and fname.endswith(".json")):
+                continue
+            fpath = os.path.join(folder, fname)
+            with open(fpath, "rb") as fh:
+                raw = fh.read()
+            if b'"error"' not in raw:
+                # Fast path: no errors in this turn file; count seat_outputs without full error dict scan
+                td = json.loads(raw)
+                calls += len(td.get("seat_outputs") or ())
+                continue
+            td = json.loads(raw)
+            for so in (td.get("seat_outputs") or {}).values():
+                calls += 1
+                if so.get("error"):
+                    errs += 1
+                    err_kinds[str(so["error"])[:70]] += 1
     pct = 100.0 * errs / max(1, calls)
     print(f"Audit ({root}): {calls:,} LLM calls | {errs} errors ({pct:.4f}%)")
     for k, v in err_kinds.most_common(10):

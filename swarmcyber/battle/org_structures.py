@@ -335,9 +335,9 @@ def filter_inbox_for_org(
         def _slice_with_latest(mlist: List[Dict[str, Any]], win: int) -> List[Dict[str, Any]]:
             if not mlist or win <= 0:
                 return []
+            latest_t = int(mlist[-1].get("turn", 0))
             if compact_obs:
                 # Lightweight compact_obs: keep 100% of latest turn + recent 2-turn window (zero 10-turn-old stale chatter)
-                latest_t = max(int(x.get("turn", 0)) for x in mlist)
                 min_keep_t = max(0, latest_t - 1) if latest_t >= 2 else 0
                 recent = [x for x in mlist if int(x.get("turn", 0)) >= min_keep_t]
                 tail = recent[-win:]
@@ -349,7 +349,6 @@ def filter_inbox_for_org(
             tail = mlist[-win:]
             if not guarantee_latest_turn:
                 return tail
-            latest_t = max(int(x.get("turn", 0)) for x in mlist)
             tail_ids = {x["msg_id"] for x in tail}
             extra = [x for x in mlist if int(x.get("turn", 0)) == latest_t and x["msg_id"] not in tail_ids]
             return sorted(extra + tail, key=lambda x: x["msg_id"]) if extra else tail

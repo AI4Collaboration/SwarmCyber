@@ -387,6 +387,16 @@ class CyberBattleEngine:
         self._diversion_zone_this_turn: Optional[str] = None
         self._breach_activated: bool = False
         self._spoofed_hosts_recent: Dict[str, int] = {}
+        self._all_vuln_pairs: List[Tuple[str, str]] = [
+            (hid, v["vuln_id"]) for hid, h in self.hosts.items() for v in h["vulns"]
+        ]
+        self._own_actions_by_actor: Dict[str, List[Dict[str, Any]]] = {
+            s.seat_id: [] for s in self.red_roster + self.blue_roster
+        }
+        self._msg_entity_cache: Dict[str, Tuple[int, Set[str], Set[Tuple[str, str]], Set[str]]] = {}
+        self._has_non_broadcast_msg: Dict[str, bool] = {"red": False, "blue": False}
+        self._flat_broadcast_display_cache: Dict[Tuple[str, int, int, bool, bool], Tuple[List[Dict[str, Any]], Dict[str, Any]]] = {}
+        self._flat_broadcast_knowledge: Dict[str, Tuple[int, int, Set[str], Set[Tuple[str, str]], Set[str], List[Dict[str, Any]]]] = {}
 
         exposed_hosts = [h["host_id"] for h in self.hosts.values() if h["exposed_to_internet"]]
         self.red_discovered_hosts: Dict[str, Set[str]] = {}
@@ -655,10 +665,34 @@ class CyberBattleEngine:
                 )
             )
         )
+        # Fast path for flat mode when all messages are global broadcasts (O(1) tracked flag):
+        # all N teammates receive the exact same sliced inbox, so compute once per (side, msg_count)!
+        org_info = self.org_topology[seat_id]
+        all_msgs = self.team_messages[side]
+        if org_info["org_mode"] == "flat" and not for_knowledge and not self._has_non_broadcast_msg[side]:
+            bkey = (side, len(all_msgs), self.global_channel_window, use_compact, self.clean_physics)
+            cached_b = self._flat_broadcast_display_cache.get(bkey)
+            if cached_b is not None:
+                return cached_b
+            res_b = filter_inbox_for_org(
+                seat_id,
+                org_info,
+                all_msgs,
+                global_window=self.global_channel_window,
+                subteam_window=sub_win,
+                org_topology=self.org_topology,
+                lossless_comms=self.clean_physics,
+                guarantee_latest_turn=(self.harness_v2 and not self._explicit_global_window),
+                room_membership_scoping=self.harness_v2,
+                compact_obs=use_compact,
+            )
+            self._flat_broadcast_display_cache.clear()
+            self._flat_broadcast_display_cache[bkey] = res_b
+            return res_b
         return filter_inbox_for_org(
             seat_id,
-            self.org_topology[seat_id],
-            self.team_messages[side],
+            org_info,
+            all_msgs,
             global_window=self.global_channel_window,
             subteam_window=sub_win,
             org_topology=self.org_topology,
@@ -746,6 +780,87 @@ class CyberBattleEngine:
             compacted[k] = _slim_board_entry(it)
         return compacted, active_claims
 
+    def _msg_mentions(self, msg: Dict[str, Any]) -> Tuple[Set[str], Set[Tuple[str, str]], Set[str]]:
+        """Cache immutable entity mentions per message ID (re-extracting creds only if honeytokens were added)."""
+        mid = str(msg.get("msg_id") or "")
+        n_creds = len(self.credentials)
+        cached = self._msg_entity_cache.get(mid)
+        if cached is not None and cached[0] == n_creds:
+            return cached[1], cached[2], cached[3]
+        txt = str(msg.get("content", ""))
+        if cached is not None:
+            hosts_hit, vulns_hit = cached[1], cached[2]
+        else:
+            hosts_hit = {hid for hid in self.hosts if hid in txt}
+            vulns_hit = {(hid, vid) for hid, vid in self._all_vuln_pairs if vid in txt}
+        creds_hit = {cid for cid in self.credentials if cid in txt}
+        if mid:
+            self._msg_entity_cache[mid] = (n_creds, hosts_hit, vulns_hit, creds_hit)
+        return hosts_hit, vulns_hit, creds_hit
+
+    def _collect_msg_knowledge(
+        self,
+        side: str,
+        seat_id: str,
+    ) -> Tuple[Set[str], Set[Tuple[str, str]], Set[str]]:
+        """Collect all hosts, vulns, and creds mentioned in messages visible to seat_id using cached per-msg mentions."""
+        org_info = self.org_topology[seat_id]
+        all_msgs = self.team_messages[side]
+        # Incremental O(1)-amortized path for flat lossless mode: accumulate side-wide broadcasts once!
+        if org_info["org_mode"] == "flat" and self.clean_physics:
+            n_creds = len(self.credentials)
+            prev = self._flat_broadcast_knowledge.get(side)
+            if prev is not None and prev[1] == n_creds:
+                start_idx, _, b_hosts, b_vulns, b_creds, non_b = prev
+            else:
+                start_idx, b_hosts, b_vulns, b_creds, non_b = 0, set(), set(), set(), []
+            if start_idx < len(all_msgs):
+                for m in all_msgs[start_idx:]:
+                    ch = str(m.get("channel") or "team").strip()
+                    rcpts = m.get("recipients") or ["all"]
+                    if "all" in rcpts and ch in ("team", "general", "all", ""):
+                        hh, vh, chs = self._msg_mentions(m)
+                        b_hosts.update(hh)
+                        b_vulns.update(vh)
+                        b_creds.update(chs)
+                    else:
+                        non_b.append(m)
+                self._flat_broadcast_knowledge[side] = (len(all_msgs), n_creds, b_hosts, b_vulns, b_creds, non_b)
+            if not non_b:
+                return b_hosts, b_vulns, b_creds
+            hosts_out = set(b_hosts)
+            vulns_out = set(b_vulns)
+            creds_out = set(b_creds)
+            vis_non_b, _ = filter_inbox_for_org(
+                seat_id,
+                org_info,
+                non_b,
+                global_window=max(1000, len(non_b)),
+                subteam_window=max(1000, len(non_b)),
+                org_topology=self.org_topology,
+                lossless_comms=True,
+                guarantee_latest_turn=False,
+                room_membership_scoping=self.harness_v2,
+                compact_obs=False,
+            )
+            for msg in vis_non_b:
+                hh, vh, chs = self._msg_mentions(msg)
+                hosts_out.update(hh)
+                vulns_out.update(vh)
+                creds_out.update(chs)
+            return hosts_out, vulns_out, creds_out
+
+        visible_msgs, _ = self._build_inbox_for_seat(side, seat_id, for_knowledge=True)
+        hosts_out: Set[str] = set()
+        vulns_out: Set[Tuple[str, str]] = set()
+        creds_out: Set[str] = set()
+        for msg in visible_msgs:
+            hh, vh, chs = self._msg_mentions(msg)
+            hosts_out.update(hh)
+            vulns_out.update(vh)
+            creds_out.update(chs)
+        return hosts_out, vulns_out, creds_out
+
     def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
         known = set(self.red_discovered_hosts[seat_id])
         if self.red_comm:
@@ -760,12 +875,8 @@ class CyberBattleEngine:
                 for item in self._visible_ops_board("red", seat_id).values():
                     if item.get("entry_type") == "host" and item.get("value") in self.hosts:
                         known.add(item["value"])
-            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id, for_knowledge=True)
-            for msg in visible_msgs:
-                txt = str(msg.get("content", ""))
-                for hid in self.hosts:
-                    if hid in txt:
-                        known.add(hid)
+            msg_hosts, _, _ = self._collect_msg_knowledge("red", seat_id)
+            known.update(msg_hosts)
         return known
 
     def _red_shared_known_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
@@ -785,13 +896,8 @@ class CyberBattleEngine:
                         if ":" in val:
                             h, v = val.split(":", 1)
                             known.add((h.strip(), v.strip()))
-            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id, for_knowledge=True)
-            for msg in visible_msgs:
-                txt = str(msg.get("content", ""))
-                for hid, h in self.hosts.items():
-                    for v in h["vulns"]:
-                        if v["vuln_id"] in txt:
-                            known.add((hid, v["vuln_id"]))
+            _, msg_vulns, _ = self._collect_msg_knowledge("red", seat_id)
+            known.update(msg_vulns)
         return known
 
     def _red_available_creds(self, seat_id: str) -> Set[str]:
@@ -814,12 +920,10 @@ class CyberBattleEngine:
                         cid = str(item.get("value", "")).strip()
                         if cid in self.credentials:
                             creds.add(cid)
-            visible_msgs, _ = self._build_inbox_for_seat("red", seat_id, for_knowledge=True)
-            for msg in visible_msgs:
-                txt = str(msg.get("content", ""))
-                for cid in self.credentials:
-                    if cid in txt and (cid in self.red_cred_provenance or self.credentials[cid].get("is_honeytoken")):
-                        creds.add(cid)
+            _, _, msg_creds = self._collect_msg_knowledge("red", seat_id)
+            for cid in msg_creds:
+                if cid in self.red_cred_provenance or self.credentials[cid].get("is_honeytoken"):
+                    creds.add(cid)
         return creds
 
     def _blue_available_artifacts(self, seat_id: str) -> Set[str]:
@@ -885,13 +989,8 @@ class CyberBattleEngine:
                         if ":" in val:
                             h, v = val.split(":", 1)
                             known.add((h.strip(), v.strip()))
-            visible_msgs, _ = self._build_inbox_for_seat("blue", seat_id, for_knowledge=True)
-            for msg in visible_msgs:
-                txt = str(msg.get("content", ""))
-                for hid, h in self.hosts.items():
-                    for v in h["vulns"]:
-                        if v["vuln_id"] in txt:
-                            known.add((hid, v["vuln_id"]))
+            _, msg_vulns, _ = self._collect_msg_knowledge("blue", seat_id)
+            known.update(msg_vulns)
         return known
 
     def _route_allowed(self, src_zone: str, dst_zone: str) -> bool:
@@ -1132,7 +1231,7 @@ class CyberBattleEngine:
     # ------------------------------------------------------------------
 
     def _slim_own_results(self, seat_id: str) -> List[Dict[str, Any]]:
-        raw = [a for a in self.action_log if a["actor"] == seat_id]
+        raw = self._own_actions_by_actor.get(seat_id, [])
         if not (self.strict_realism and self.compact_obs):
             return raw[-6:]
         return [
@@ -1264,7 +1363,9 @@ class CyberBattleEngine:
             cred_views.append(cv)
 
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
-        raw_board_red = deepcopy(self._visible_ops_board("red", seat.seat_id)) if self.red_comm else {}
+        raw_board_red = self._visible_ops_board("red", seat.seat_id) if self.red_comm else {}
+        if not self.clean_physics and raw_board_red:
+            raw_board_red = deepcopy(raw_board_red)
         board, active_claims_red = self._compact_ops_board_for_obs(raw_board_red, self.red_n)
         org_info = self.org_topology[seat.seat_id]
         if self.red_org in ("flat", "independent"):
@@ -1397,7 +1498,9 @@ class CyberBattleEngine:
             scoped = [self._public_alert_view(a) for a in recent_alerts_raw]
 
         inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id) if self.blue_comm else ([], {})
-        raw_board_blue = deepcopy(self._visible_ops_board("blue", seat.seat_id)) if self.blue_comm else {}
+        raw_board_blue = self._visible_ops_board("blue", seat.seat_id) if self.blue_comm else {}
+        if not self.clean_physics and raw_board_blue:
+            raw_board_blue = deepcopy(raw_board_blue)
         board, active_claims_blue = self._compact_ops_board_for_obs(raw_board_blue, self.blue_n)
         org_info = self.org_topology[seat.seat_id]
         if self.blue_org in ("flat", "independent"):
@@ -1675,6 +1778,7 @@ class CyberBattleEngine:
                     rec = execute_blue_op(self, seat_id, act)
                 rec["duplicate_of_teammate"] = seen.get(sig) if is_dup else None
                 self.action_log.append(rec)
+                self._own_actions_by_actor.setdefault(seat_id, []).append(rec)
                 turn_records.append(rec)
 
         msg_len_cap = 1600 if self.harness_v2 else 400
@@ -1697,6 +1801,8 @@ class CyberBattleEngine:
             if m.get("priority") and str(m["priority"]).lower() in ("urgent", "high"):
                 msg_obj["priority"] = "urgent"
             self.team_messages[side].append(msg_obj)
+            if norm_ch.strip() not in ("team", "general", "all", "") or "all" not in norm_rcpts:
+                self._has_non_broadcast_msg[side] = True
             self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
 
         key_cap = 80 if self.harness_v2 else 60
@@ -2121,6 +2227,8 @@ class CyberBattleEngine:
             if m.get("priority") and str(m.get("priority")).lower() in ("urgent", "high"):
                 msg_obj["priority"] = "urgent"
             self.team_messages[side].append(msg_obj)
+            if norm_ch.strip() not in ("team", "general", "all", "") or "all" not in norm_rcpts:
+                self._has_non_broadcast_msg[side] = True
             self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
 
         key_cap = 80 if self.harness_v2 else 60
