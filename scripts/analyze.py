@@ -40,14 +40,15 @@ def _mi_z(labels_a: list[str], labels_b: list[str], shuffles: int = 400, seed: i
     return (obs - statistics.mean(nulls)) / sd if sd > 1e-9 else 0.0
 
 
-def mode_summary(root: Path, *, refresh: bool = False) -> None:
-    def scores(match):
-        sc = match["scores"]
-        return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified"))]
+def _scores(match: dict) -> list:
+    sc = match["scores"]
+    return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified"))]
 
+
+def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
     report = MatchReport(root, "scores-v1", refresh=refresh)
     by_suite = defaultdict(list)
-    for mp, row in report.rows(scores):
+    for mp, row in report.rows(_scores, workers=workers):
         by_suite[mp.rsplit(os.sep, 3)[-3]].append(row)
     report.save()
     for sname, rows in sorted(by_suite.items()):
@@ -72,20 +73,21 @@ def mode_audit(root: Path) -> None:
         print(f"  {v:4d}  {k}")
 
 
-def mode_symmetry(root: Path, *, refresh: bool = False) -> None:
-    def project(d):
-        alog = d["ledger"]["action_log"]
-        rows = []
-        for side in ("red", "blue"):
-            recs = [r for r in alog if r["side"] == side and r["type"] not in ("wait_observe", "monitor_hold")]
-            actors = [r["actor"] for r in recs]
-            acts = [r["type"] for r in recs]
-            if len(set(actors)) >= 4:
-                rows.append([side, len(recs), _mi_z(actors, acts)])
-        return rows
+def _symmetry_rows(match: dict) -> list:
+    alog = match["ledger"]["action_log"]
+    rows = []
+    for side in ("red", "blue"):
+        recs = [r for r in alog if r["side"] == side and r["type"] not in ("wait_observe", "monitor_hold")]
+        actors = [r["actor"] for r in recs]
+        acts = [r["type"] for r in recs]
+        if len(set(actors)) >= 4:
+            rows.append([side, len(recs), _mi_z(actors, acts)])
+    return rows
 
+
+def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
     report = MatchReport(root, "symmetry-v1", refresh=refresh)
-    for mf, rows in report.rows(project):
+    for mf, rows in report.rows(_symmetry_rows, workers=workers):
         name = mf.rsplit(os.sep, 2)[-2]
         for side, count, z in rows:
             print(f"  {name:54s} | {side:4s} | n={count:3d} | MI(Agent;Act) z={z:+5.2f}")
@@ -129,6 +131,8 @@ def main() -> None:
     ap.add_argument("--mode", default="summary", choices=["summary", "audit", "symmetry", "probe"])
     ap.add_argument("--root", default="results")
     ap.add_argument("--refresh", action="store_true", help="Recompute cached summary or symmetry rows from match files")
+    ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
+                    help="Local processes for uncached summary or symmetry rows (1 disables parallelism)")
     ap.add_argument("--model", default="opus55")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key", default=None)
@@ -136,11 +140,11 @@ def main() -> None:
     args = ap.parse_args()
 
     if args.mode == "summary":
-        mode_summary(Path(args.root), refresh=args.refresh)
+        mode_summary(Path(args.root), refresh=args.refresh, workers=args.workers)
     elif args.mode == "audit":
         mode_audit(Path(args.root))
     elif args.mode == "symmetry":
-        mode_symmetry(Path(args.root), refresh=args.refresh)
+        mode_symmetry(Path(args.root), refresh=args.refresh, workers=args.workers)
     else:
         mode_probe(args.model, args.base_url, args.api_key, args.api_key_file)
 

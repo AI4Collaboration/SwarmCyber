@@ -56,6 +56,22 @@ def _write_index(path: Path, data: dict) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def _project(key: str, project: Callable[[dict], Row], stable_before: int, old: list | None) -> tuple[list, bool]:
+    # Stat the open file so an atomic replacement cannot bind the old row
+    # to a newer file. Only recent writes need an additional digest.
+    with open(key, "rb") as stream:
+        stamp = _stamp(os.fstat(stream.fileno()))
+        recent = stamp[-1] >= stable_before
+        recheck = old is not None and len(old) == 3
+        data = stream.read() if recent or recheck else None
+        digest = hashlib.sha256(data).hexdigest() if data is not None else None
+        if recheck and old[2] == digest:
+            row, changed = old[1], False
+        else:
+            row, changed = project(json.load(stream if data is None else io.BytesIO(data))), True
+    return ([stamp, row, digest] if recent else [stamp, row]), changed
+
+
 class MatchReport:
     """Keep one small JSON-compatible row per input file, not one ledger per match."""
 
@@ -99,30 +115,40 @@ class MatchReport:
             if has_match:
                 yield os.path.join(folder, "match.json")
 
-    def rows(self, project: Callable[[dict], Row]) -> Iterator[tuple[str, Row]]:
+    def rows(self, project: Callable[[dict], Row], *, workers: int = 1) -> Iterator[tuple[str, Row]]:
         paths = sorted(self._matches(), key=lambda name: name.split(os.sep))
         prior = self._prior.get("rows", {})
         self.changed |= len(prior) != len(paths)
+        misses = []
         for key in paths:
             entry = prior.get(key)
             if entry is None or len(entry) == 3 or entry[0] != _stamp(os.stat(key)):
-                # Bind the row to the file we actually read, even if a concurrent
-                # writer atomically replaces the path during projection.
-                with open(key, "rb") as stream:
-                    stamp = _stamp(os.fstat(stream.fileno()))
-                    recent = stamp[-1] >= self._stable_before
-                    recheck = entry is not None and len(entry) == 3
-                    data = stream.read() if recent or recheck else None
-                    digest = hashlib.sha256(data).hexdigest() if data is not None else None
-                    if recheck and entry[2] == digest:
-                        row = entry[1]
-                        self._restamped |= not recent or entry[0] != stamp
-                    else:
-                        row = project(json.load(stream if data is None else io.BytesIO(data)))
-                        self.changed = True
-                entry = [stamp, row, digest] if recent else [stamp, row]
+                misses.append(key)
+            else:
+                self._rows[key] = entry
+
+        def store(key, result):
+            entry, changed = result
+            self.changed |= changed
+            self._restamped |= not changed and entry != prior[key]
             self._rows[key] = entry
-            yield key, entry[1]
+
+        # Have workers open just their own files and return small rows. Keep
+        # small updates in process and preserve sorted output in either case.
+        if workers > 1 and len(misses) >= 16:
+            from concurrent.futures import ProcessPoolExecutor
+            from itertools import repeat
+
+            with ProcessPoolExecutor(max_workers=min(workers, len(misses))) as pool:
+                results = pool.map(_project, misses, repeat(project), repeat(self._stable_before),
+                                   map(prior.get, misses), chunksize=4)
+                for key, result in zip(misses, results):
+                    store(key, result)
+        else:
+            for key in misses:
+                store(key, _project(key, project, self._stable_before, prior.get(key)))
+        for key in paths:
+            yield key, self._rows[key][1]
 
     def outputs_unchanged(self, *paths: Path) -> bool:
         """Only recognize files written by our previous export."""

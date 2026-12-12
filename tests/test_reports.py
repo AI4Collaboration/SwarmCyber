@@ -123,3 +123,12 @@ class TestReports(unittest.TestCase):
         self.write_match("a", 8)
         self.assertNotEqual(original, self.capture())
         self.assertEqual(len(list(self.cache.rglob("*.cache"))), 2)
+
+    def test_parallel_and_serial_output_match_including_order(self):
+        for i in reversed(range(18)):
+            self.write_match(f"row-{i}", i)
+        for mode in (analyze.mode_summary, analyze.mode_symmetry):
+            serial = self.capture(mode, workers=1)
+            parallel = self.capture(mode, workers=2, refresh=True)
+            self.assertEqual(serial, parallel)
+            self.assertEqual(self.capture(mode, workers=2), serial)
