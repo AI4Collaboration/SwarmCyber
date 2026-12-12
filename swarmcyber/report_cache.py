@@ -67,7 +67,8 @@ class MatchReport:
         self._dirs: dict[str, list] = {}
         self.changed = refresh
         # Even nanosecond stat fields can have coarse resolution. Do not trust
-        # timestamps in the current filesystem clock tick (a racy clean file).
+        # timestamps alone for recent writes. Drop the extra digest after a
+        # successful recheck outside the two-second safety window.
         self._stable_before = time.time_ns() - 2_000_000_000
         self._restamped = False
 
@@ -134,8 +135,9 @@ class MatchReport:
         if not self.changed and not self._restamped and not outputs and self._prior.get("dirs") == self._dirs:
             return
         try:
-            _write_index(self.path, {"dirs": self._dirs, "rows": self._rows,
-                                     "outputs": [hashlib.sha256(p.read_bytes()).hexdigest() for p in outputs]})
+            digests = ([hashlib.sha256(p.read_bytes()).hexdigest() for p in outputs]
+                       if outputs else self._prior.get("outputs", []))
+            _write_index(self.path, {"dirs": self._dirs, "rows": self._rows, "outputs": digests})
         except OSError:
             # Read-only homes and full cache volumes must not prevent analysis.
             pass

@@ -1139,9 +1139,7 @@ def summarize_battle_dir(root_dir: Path, *, refresh: bool = False) -> List[Dict[
     csv_path = Path(root_dir) / "battle_summary.csv"
     json_path = Path(root_dir) / "battle_summary.json"
     unchanged = report.outputs_unchanged(csv_path, json_path)
-    if unchanged and not report.changed:
-        return rows
-    if not rows and not unchanged:
+    if (unchanged and not report.changed) or (not rows and not unchanged):
         report.save()
         return rows
     pid = os.getpid()

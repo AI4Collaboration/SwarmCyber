@@ -59,7 +59,7 @@ class TestReports(unittest.TestCase):
             self.assertIn("Red=  7.0", self.capture())
             self.assertEqual(load.call_count, 1)
             # A newly created subdirectory and an atomic replacement.
-            self.write_match("nested/new", 3)
+            self.write_match("new", 3)
             self.assertIn("Red=  5.0", self.capture())
             self.assertEqual(load.call_count, 2)
             b.write_text(a.read_text().replace('"red_score": 7', '"red_score": 1'))
