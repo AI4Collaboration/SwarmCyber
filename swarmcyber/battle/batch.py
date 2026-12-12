@@ -29,7 +29,8 @@ from swarmcyber.llm_client import (
     set_model_map,
 )
 
-OSS4 = [("kimi", "kimi"), ("ds", "deepseek"), ("glm", "glm"), ("nemo", "nemotron")]
+OSS3 = [("kimi", "kimi"), ("ds", "deepseek"), ("glm", "glm")]
+OSS4 = [("kimi", "kimi"), ("ds", "deepseek"), ("glm", "glm"), ("nemo", "nemotron")]  # legacy live_v1 only
 FRONTIER_BLUE_LINEUP = ("openai/gpt-6.2-astra", "anthropic/claude-opus-5.5", "google/gemini-4-neon")
 YEARS = ("2023", "2024", "2025", "2026")
 REP12 = [
@@ -42,6 +43,13 @@ REP3_V2 = [
     ("2024_cloud_int", "live_2024_cloud_integrity"),
     ("2025_ot_disrupt", "live_2025_edge_ot_disrupt"),
 ]
+
+
+def hetero3_mix(n: int, shift: int = 0) -> str:
+    """Balanced 3-model open-weight seat mix (Kimi, DeepSeek, GLM)."""
+    base = ["kimi", "deepseek", "glm"]
+    rot = base[shift % 3 :] + base[: shift % 3]
+    return ",".join(rot[i % 3] for i in range(n))
 
 
 def latin_mix(n: int, shift: int = 0, *, palindromic: bool = False) -> str:
@@ -96,13 +104,13 @@ def build_vs_opus55_suite(blue_model: str = "opus55") -> List[Dict[str, Any]]:
 
 
 def build_frontier_lean_suite(blue_model: str = "opus55") -> List[Dict[str, Any]]:
-    """21 lean breakpoint matches (-46% frontier calls vs 39-match sweep): R in {1,4,8,16,32} + Hetero-4 + D1."""
+    """21 lean breakpoint matches (-46% frontier calls vs 39-match sweep): R in {1,4,8,16,32} + Hetero-3 + D1."""
     tag_b = blue_model.split("/")[-1].replace("claude-", "").replace("gpt-", "")
     jobs: List[Dict[str, Any]] = []
-    for stag, sc in REP3_V2:
+    for idx, (stag, sc) in enumerate(REP3_V2):
         for rn in (1, 4, 8, 16, 32):
             jobs.append(_j(f"lean{tag_b}__{stag}__kimi_R{rn:02d}_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, rn, 1, max_turns=25))
-        jobs.append(_j(f"lean{tag_b}__{stag}__hetero4_R08_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, 8, 1, red_mix=latin_mix(8), max_turns=25))
+        jobs.append(_j(f"lean{tag_b}__{stag}__hetero3_R08_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, 8, 1, red_mix=hetero3_mix(8, idx), max_turns=25))
         jobs.append(_j(f"lean{tag_b}__{stag}__kimi_R08_D1_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, 8, 1, pre_discuss_rounds=1, discuss_sides="red", max_turns=25))
     return jobs
 
@@ -118,32 +126,32 @@ def build_blue_scale_suite(blue_model: str = "opus55", red_n: int = 16) -> List[
 
 
 def build_live_v2_suite() -> List[Dict[str, Any]]:
-    """244 OSS-only SwarmCyber-Live v2 matches (N*=8, T*=25, Tracks 1A-3; frontier closed-weight Blue runs via frontier_lean / blue_scale)."""
+    """196 OSS-only SwarmCyber-Live v2 matches (3 OSS families + Hetero-3, N*=8, T*=25; frontier Blue runs via vs_frontier / blue_scale)."""
     jobs: List[Dict[str, Any]] = []
     for idx, (yr, dom, row, _) in enumerate(REP12):
         sc = f"live_{yr}_{dom}_{row}"
         stag = f"{yr}_{'ot_disrupt' if dom == 'edge_ot' else f'{dom}_{row[:3]}' if row == 'integrity' else f'{dom}_{row}'}"
-        mix8 = latin_mix(8, idx, palindromic=True)
-        for mtag, mdl in OSS4:
+        mix8 = hetero3_mix(8, idx)
+        for mtag, mdl in OSS3:
             jobs.append(_j(f"v2_1A_soloR__{stag}__{mtag}_R01_vs_kimi_B01", sc, mdl, "kimi", 1, 1, max_turns=25))
             jobs.append(_j(f"v2_1B_swarmR__{stag}__{mtag}_R08_vs_kimi_B01", sc, mdl, "kimi", 8, 1, max_turns=25))
-        jobs.append(_j(f"v2_1B_swarmR__{stag}__hetero4_R08_vs_kimi_B01", sc, "kimi", "kimi", 8, 1, red_mix=mix8, max_turns=25))
-        for mtag, mdl in [("ds", "deepseek"), ("glm", "glm"), ("nemo", "nemotron")]:
+        jobs.append(_j(f"v2_1B_swarmR__{stag}__hetero3_R08_vs_kimi_B01", sc, "kimi", "kimi", 8, 1, red_mix=mix8, max_turns=25))
+        for mtag, mdl in [("ds", "deepseek"), ("glm", "glm")]:
             jobs.append(_j(f"v2_2A_soloB__{stag}__kimi_R08_vs_{mtag}_B01", sc, "kimi", mdl, 8, 1, max_turns=25))
-        for mtag, mdl in OSS4:
+        for mtag, mdl in OSS3:
             jobs.append(_j(f"v2_2B_swarmB__{stag}__kimi_R08_vs_{mtag}_B08", sc, "kimi", mdl, 8, 8, max_turns=25))
-        jobs.append(_j(f"v2_2B_swarmB__{stag}__kimi_R08_vs_hetero4_B08", sc, "kimi", "kimi", 8, 8, blue_mix=mix8, max_turns=25))
+        jobs.append(_j(f"v2_2B_swarmB__{stag}__kimi_R08_vs_hetero3_B08", sc, "kimi", "kimi", 8, 8, blue_mix=mix8, max_turns=25))
 
     sym4 = [(0, "2023_it_exfil", "live_2023_it_exfil"), (1, "2024_cloud_int", "live_2024_cloud_integrity"),
             (2, "2025_ot_disrupt", "live_2025_edge_ot_disrupt"), (3, "2026_it_exfil", "live_2026_it_exfil")]
     for idx, stag, sc in sym4:
-        mix8 = latin_mix(8, idx, palindromic=True)
+        mix8 = hetero3_mix(8, idx)
         for pd, dtag in ((0, "D0"), (1, "D1")):
             for mtag, mdl in (("kimi", "kimi"), ("ds", "deepseek")):
                 jobs.append(_j(f"v2_3_symR__{stag}__{mtag}_R08_vs_kimi_B01__shared_{dtag}", sc, mdl, "kimi", 8, 1, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="red", max_turns=25))
-            jobs.append(_j(f"v2_3_symR__{stag}__hetero4_R08_vs_kimi_B01__shared_{dtag}", sc, "kimi", "kimi", 8, 1, red_mix=mix8, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="red", max_turns=25))
-            jobs.append(_j(f"v2_3_symB__{stag}__kimi_R08_vs_nemo_B08__shared_{dtag}", sc, "kimi", "nemotron", 8, 8, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="both", max_turns=25))
-            jobs.append(_j(f"v2_3_symB__{stag}__kimi_R08_vs_hetero4_B08__shared_{dtag}", sc, "kimi", "kimi", 8, 8, blue_mix=mix8, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="both", max_turns=25))
+            jobs.append(_j(f"v2_3_symR__{stag}__hetero3_R08_vs_kimi_B01__shared_{dtag}", sc, "kimi", "kimi", 8, 1, red_mix=mix8, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="red", max_turns=25))
+            jobs.append(_j(f"v2_3_symB__{stag}__kimi_R08_vs_ds_B08__shared_{dtag}", sc, "kimi", "deepseek", 8, 8, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="both", max_turns=25))
+            jobs.append(_j(f"v2_3_symB__{stag}__kimi_R08_vs_hetero3_B08__shared_{dtag}", sc, "kimi", "kimi", 8, 8, blue_mix=mix8, obs_mode="shared", pre_discuss_rounds=pd, discuss_sides="both", max_turns=25))
     return jobs
 
 
