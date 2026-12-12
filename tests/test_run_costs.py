@@ -1,13 +1,17 @@
 """Offline runner checks. No credentials or provider connections are needed."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from swarmcyber.battle import runner
-from swarmcyber.llm_client import LLMClient
+from swarmcyber.battle import batch, runner
+from swarmcyber.battle.verify_all import verify_battle_directory
+from swarmcyber.llm_client import FatalAPIError, LLMClient
 
 
 def response(content='{"actions": []}', reason="stop"):
@@ -101,3 +105,95 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(self.client._post_raw.call_count, 3)
         self.assertTrue(resumed["replay_verification"]["verified"])
         self.assertEqual(resumed["usage"]["blue"]["calls"], 3)
+
+    def test_global_limit_includes_preflight_retries_and_concurrent_sends(self):
+        self.client.max_api_calls = 5
+        self.client._post_raw.side_effect = [(503, {}, "busy"), response('{"ok":true}')]
+        self.client.preflight_check(["mock"])
+        self.client._post_raw.side_effect = None
+
+        def call(_):
+            try:
+                self.client.chat(model="mock", messages=[])
+                return True
+            except FatalAPIError as exc:
+                self.assertIn("API call limit", str(exc))
+                return False
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(sum(pool.map(call, range(20))), 3)
+        self.assertEqual(self.client.calls_started, 5)
+        self.assertEqual(self.client._post_raw.call_count, 5)
+
+    def test_no_budget_for_hedge_keeps_primary(self):
+        from threading import Event
+
+        self.client.max_api_calls = 1
+        self.client.hedge_after_s = 0.001
+        release = Event()
+        original = self.client._reserve_call
+
+        def reserve(*, optional=False):
+            if optional:
+                release.set()
+            return original(optional=optional)
+
+        def delayed(*args, **kwargs):
+            self.assertTrue(release.wait(2))
+            return response()
+
+        self.client._post_raw.side_effect = delayed
+        with patch.object(self.client, "_reserve_call", side_effect=reserve):
+            res = self.client.chat(model="mock", messages=[])
+        self.assertEqual(res["usage"]["calls"], 1)
+        self.client._post_raw.assert_called_once()
+
+    def test_estimate_counts_actual_mix_and_discussion_sides(self):
+        job = dict(match_id="mix", scenario_id="it_exfil_pii", max_turns=3,
+                   red_n=1, red_model="scripted", blue_n=4, blue_model="unused",
+                   blue_mix="mock:2,other:1,scripted:1", pre_discuss_rounds=1)
+        self.assertEqual(batch._planned_calls([job]), {"mock": 8, "other": 4})
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(batch.run_suite_jobs("mock", [job], self.root, client=self.client, verify=True), (1, 0))
+        self.assertEqual(self.client.calls_started, 12)
+        job["discuss_sides"] = "red"
+        self.assertEqual(batch._planned_calls([job]), {"mock": 6, "other": 3})
+
+    def test_filter_and_completed_jobs_skip_unneeded_preflight(self):
+        jobs = [
+            dict(match_id=name, scenario_id="it_exfil_pii", max_turns=1,
+                 red_n=1, red_model="scripted", blue_n=1, blue_model=name)
+            for name in ("included", "excluded")
+        ]
+        argv = ["run", "--suite", "smoke", "--filter", "included", "--preflight",
+                "--out-root", str(self.root), "--base-url", "https://offline.invalid/v1"]
+        with (patch("sys.argv", argv), patch.object(batch, "build_suite", return_value=jobs),
+              patch.object(batch, "LLMClient", return_value=self.client) as init,
+              patch.object(self.client, "preflight_check") as check, redirect_stdout(io.StringIO())):
+            batch.main()
+            batch.main()
+            argv.extend(["--exclude-filter", "included"])
+            batch.main()
+        init.assert_called_once()
+        self.assertEqual(init.call_args.kwargs["hedge_after_s"], 0)
+        check.assert_called_once_with(["included"])
+        self.client._post_raw.assert_called_once()
+
+    def test_fatal_error_stops_queued_jobs(self):
+        jobs = [dict(match_id=f"job{i}", scenario_id="it_exfil_pii", max_turns=2,
+                     red_n=1, red_model="scripted", blue_n=1, blue_model="mock") for i in range(10)]
+        self.client._post_raw.return_value = (401, {}, "unauthorized")
+        with redirect_stdout(io.StringIO()), self.assertRaises(FatalAPIError):
+            batch.run_suite_jobs("mock", jobs, self.root, client=self.client, parallel_matches=1)
+        self.client._post_raw.assert_called_once()
+        self.assertFalse(list(self.root.rglob("match.json")))
+
+    def test_verify_detects_usage_edits_even_if_actions_are_unchanged(self):
+        runner.run_battle_match(**self.options)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(self.root), 0)
+            p = self.root / "turn-03.json"
+            record = json.loads(p.read_text())
+            record["seat_outputs"]["blue_01"]["usage"]["total_tokens"] = 0
+            p.write_text(json.dumps(record))
+            self.assertEqual(verify_battle_directory(self.root), 1)

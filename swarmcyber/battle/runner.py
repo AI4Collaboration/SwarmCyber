@@ -520,6 +520,7 @@ def run_battle_match(
     max_concurrency: int = 0,
     per_model_concurrency: int = 48,
     max_retries: int = 8,
+    max_api_calls: Optional[int] = None,
     hedge_after_s: float = 0.0,
     seat_pool: Optional[ThreadPoolExecutor] = None,
     client: Optional[LLMClient] = None,
@@ -626,6 +627,7 @@ def run_battle_match(
             model_map=model_map,
             timeout=420.0,
             max_retries=max_retries,
+            max_api_calls=max_api_calls,
             max_concurrency=max_concurrency,
             per_model_concurrency=per_model_concurrency,
             hedge_after_s=hedge_after_s,
@@ -668,6 +670,10 @@ def run_battle_match(
                     reasoning_effort=eff,
                     blue_pressure_mode=blue_pressure_mode,
                 )
+            except FatalAPIError as exc:
+                if client is not None:
+                    client.stop_requests(str(exc))
+                raise
             except RequestFailed as exc:
                 # The client already exhausted its retry budget. A failed response
                 # still counts against the side's budget; do not restart the loop.
@@ -930,6 +936,7 @@ def run_battle_match(
     result = {
         "match_id": out_dir.name,
         "run_key": run_key,
+        "last_checkpoint": previous,
         "version": ledger["version"],
         "scenario_id": scenario_id,
         "domain": ledger["domain"],
@@ -1065,6 +1072,8 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "blue_msgs": at["blue_comm_stats"]["total_messages"],
                 "red_tokens": m["usage"]["red"].get("total_tokens", 0),
                 "blue_tokens": m["usage"]["blue"].get("total_tokens", 0),
+                "cached_tokens": sum(u.get("cached_tokens", 0) for u in m["usage"].values()),
+                "reported_cost_usd": round(sum(u.get("cost_usd", 0.0) for u in m["usage"].values()), 8),
                 "verified": m["replay_verification"]["verified"],
                 "wall_time_s": m["wall_time_s"],
             }
@@ -1129,6 +1138,7 @@ def main() -> None:
     ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
     ap.add_argument("--per-model-concurrency", type=int, default=48, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
     ap.add_argument("--max-retries", type=int, default=8, help="Max transient HTTP/network retries per LLM call")
+    ap.add_argument("--max-api-calls", type=int, help="Stop before exceeding this many POSTs, including retries and backups")
     ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
     ap.add_argument("--no-resume", action="store_true")
     args = ap.parse_args()
@@ -1174,6 +1184,7 @@ def main() -> None:
         max_concurrency=args.max_concurrency,
         per_model_concurrency=args.per_model_concurrency,
         max_retries=args.max_retries,
+        max_api_calls=args.max_api_calls,
         hedge_after_s=args.hedge_after_s,
         api_key=args.api_key,
         api_key_file=args.api_key_file,

@@ -8,13 +8,16 @@ opt-in hedging, bounded retries, mid-match resume, preflight checks, and replay 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import sys
+from threading import Event
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
+from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import (
@@ -298,18 +301,23 @@ def _schedule_lpt(jobs: List[Dict[str, Any]], out_dir: Path) -> List[Dict[str, A
     return out
 
 
-def _extract_models(jobs: List[Dict[str, Any]]) -> List[str]:
-    mdls = set()
+def _planned_calls(jobs: List[Dict[str, Any]]) -> Counter:
+    """Count fresh model calls, including discussions, before retries or early stopping."""
+    counts = Counter()
     for j in jobs:
-        for k in ("red_model", "blue_model"):
-            if j.get(k) and str(j[k]).lower() != "scripted":
-                mdls.add(str(j[k]))
-        for k in ("red_mix", "blue_mix"):
-            for tok in str(j.get(k) or "").split(","):
-                m = tok.split(":")[0].strip()
-                if m and m.lower() != "scripted":
-                    mdls.add(m)
-    return sorted(mdls)
+        for side in ("red", "blue"):
+            n = j[f"{side}_n"]
+            steps = j.get("max_turns", 30)
+            if side == "red":
+                steps = max(0, steps - j.get("blue_prep_turns", 0))
+            if (n >= 2 and j.get(f"{side}_org") != "independent" and j.get(f"{side}_comm", True)
+                    and j.get("discuss_sides", "both") in (side, "both")):
+                steps += j.get("pre_discuss_rounds", 0)
+            models = parse_model_mix(j.get(f"{side}_mix") or "", n, j[f"{side}_model"])
+            for model, seats in Counter(models).items():
+                if steps and model.lower() != "scripted":
+                    counts[model] += seats * steps
+    return counts
 
 
 def run_suite_jobs(
@@ -318,6 +326,7 @@ def run_suite_jobs(
     out_dir: Path,
     *,
     client: Optional[LLMClient],
+    base_url: Optional[str] = None,
     parallel_matches: int = 32,
     match_retries: int = 3,
     dry_run: bool = False,
@@ -326,59 +335,62 @@ def run_suite_jobs(
     early_stop: bool = False,
 ) -> Tuple[int, int]:
     jobs = _schedule_lpt(jobs, out_dir)
-    resolved = sorted({resolve_model_id(m) for m in _extract_models(jobs)})
-    print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | models={resolved} ===", flush=True)
+    plan = Counter()
+    for model, calls in _planned_calls(jobs).items():
+        resolved = resolve_model_id(model, model_map=client.model_map if client else None)
+        if resolved != "scripted":
+            plan[resolved] += calls
+    print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | models={sorted(plan)} ===", flush=True)
     if dry_run:
+        print(f"Fresh run: {sum(plan.values()):,} model calls (excluding preflight, retries and backups): {dict(plan)}")
         for i, j in enumerate(jobs[:12], 1):
             print(f"  {i:3d}. {j['match_id']:56s} | {j['scenario_id']:26s} | R={j['red_n']} B={j['blue_n']} T={j.get('max_turns',30)}")
         if len(jobs) > 12:
             print(f"  ... ({len(jobs) - 12} more matches)")
         return len(jobs), 0
 
-    assert client is not None
+    if not jobs:
+        return 0, 0
     out_dir.mkdir(parents=True, exist_ok=True)
-    seat_pool = ThreadPoolExecutor(max_workers=max(1024, parallel_matches * 36))
-    done_n, failed = 0, []
+    parallel_matches = max(1, min(parallel_matches, len(jobs)))
+    seats = sorted((j["red_n"] + j["blue_n"] for j in jobs), reverse=True)
+    seat_pool = ThreadPoolExecutor(max_workers=min(512, sum(seats[:parallel_matches])))
+    completed, failed = [], []
+    stop = Event()
     t0_all = time.monotonic()
 
     def _exec(j: Dict[str, Any]) -> Tuple[str, Dict[str, Any], float]:
         t0 = time.monotonic()
         for attempt in range(1, max(1, match_retries) + 1):
+            if stop.is_set():
+                raise FatalAPIError("Suite cancelled")
             try:
+                options = {k: v for k, v in j.items() if k != "match_id"}
                 res = run_battle_match(
-                    scenario_id=j["scenario_id"],
-                    red_model=j["red_model"],
-                    blue_model=j["blue_model"],
-                    red_mix=j.get("red_mix"),
-                    blue_mix=j.get("blue_mix"),
-                    red_n=int(j["red_n"]),
-                    blue_n=int(j["blue_n"]),
+                    **options,
                     out_dir=out_dir / j["match_id"],
-                    seed=int(j.get("seed", 42)),
-                    max_turns=int(j.get("max_turns", 30)),
-                    red_org=j.get("red_org", "flat"),
-                    blue_org=j.get("blue_org", "flat"),
-                    obs_mode=j.get("obs_mode", "sharded"),
-                    pre_discuss_rounds=int(j.get("pre_discuss_rounds", 0)),
-                    discuss_sides=j.get("discuss_sides", "both"),
-                    blue_pressure_mode=j.get("blue_pressure_mode", "standard"),
-                    harness_v2=True,
-                    final_v2=True,
                     early_stop=early_stop,
                     seat_pool=seat_pool,
                     client=client,
+                    base_url=base_url,
+                    max_api_calls=0 if client is None else None,
                     resume=True,
                     verbose=False,
                 )
-                return j["match_id"], res, time.monotonic() - t0
-            except FatalAPIError:
-                raise
+                # Futures live until the suite ends; do not retain every full ledger.
+                summary = {k: res[k] for k in ("scores", "replay_verification", "turns_completed", "max_turns", "stopped_early")}
+                return j["match_id"], summary, time.monotonic() - t0
             except Exception as exc:
-                if attempt >= match_retries:
+                if isinstance(exc, FatalAPIError) or fail_fast:
+                    stop.set()
+                    if client is not None:
+                        client.stop_requests(str(exc))
+                    raise
+                if not isinstance(exc, OSError) or attempt >= match_retries:
                     raise
                 delay = min(30.0, 5.0 * (2 ** (attempt - 1)))
                 print(f"[RETRY {attempt}/{match_retries - 1}] {j['match_id']} ({str(exc)[:100]}); sleeping {delay:.0f}s", flush=True)
-                time.sleep(delay)
+                stop.wait(delay)
         raise RuntimeError(j["match_id"])
 
     try:
@@ -392,25 +404,27 @@ def run_suite_jobs(
                     failed.append(f"{j['match_id']}: {exc}")
                     print(f"[FAIL] {j['match_id']}: {exc}", flush=True)
                     if fail_fast or isinstance(exc, FatalAPIError):
+                        for pending in futs:
+                            pending.cancel()
                         raise
                     continue
-                done_n += 1
+                completed.append(mid)
                 sc = res["scores"]
                 print(
-                    f"[{done_n:3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
+                    f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
                     f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
                     f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
                     + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
                     flush=True,
                 )
-                if done_n % 10 == 0 or done_n == len(jobs):
-                    summarize_battle_dir(out_dir)
     finally:
-        seat_pool.shutdown(wait=True)
+        seat_pool.shutdown(wait=True, cancel_futures=True)
 
-    summarize_battle_dir(out_dir)
+    done_n = len(completed)
+    if completed:
+        summarize_battle_dir(out_dir)
     print(f"Suite [{suite_name}] complete: {done_n}/{len(jobs)} succeeded, {len(failed)} failed ({time.monotonic()-t0_all:.1f}s).", flush=True)
-    if verify and done_n > 0 and verify_battle_directory(out_dir) != 0:
+    if verify and completed and verify_battle_directory(out_dir, match_ids=completed) != 0:
         raise SystemExit(1)
     return done_n, len(failed)
 
@@ -431,6 +445,7 @@ def main() -> None:
     ap.add_argument("--max-concurrency", type=int, default=0)
     ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
     ap.add_argument("--max-retries", type=int, default=8)
+    ap.add_argument("--max-api-calls", type=int, help="Maximum POSTs across suites, including preflight, retries and backups")
     ap.add_argument("--match-retries", type=int, default=3)
     ap.add_argument("--filter", default="")
     ap.add_argument("--exclude-filter", default="")
@@ -447,32 +462,43 @@ def main() -> None:
     out_root = Path(args.out_root)
     suites = ["live_v2", "vs_opus55", "blue_scale", "calibration", "paper_main", "alignment", "live_v1"] if args.suite == "all" else [args.suite]
 
-    client: Optional[LLMClient] = None
-    if not args.dry_run:
-        client = LLMClient(
-            api_key=args.api_key,
-            api_key_file=args.api_key_file,
-            base_url=args.base_url,
-            timeout=420.0,
-            max_retries=args.max_retries,
-            max_concurrency=args.max_concurrency,
-            per_model_concurrency=args.per_model_concurrency,
-            hedge_after_s=args.hedge_after_s,
-        )
-        if args.preflight:
-            all_mdls = sorted({m for s in suites for m in _extract_models(build_suite(s, blue_model=args.blue_model))})
-            print(f"Preflight OK: {client.preflight_check(all_mdls)}", flush=True)
-
-    tot_ok = tot_fail = 0
+    # Apply filters before touching credentials or paying for any model probes.
+    selected = []
+    pending_models = set()
     for s in suites:
         jobs = build_suite(s, blue_model=args.blue_model, red_org=args.red_org, blue_org=args.blue_org)
         if args.filter:
             jobs = [j for j in jobs if args.filter in j["match_id"]]
         if args.exclude_filter:
             jobs = [j for j in jobs if args.exclude_filter not in j["match_id"]]
+        if not jobs:
+            continue
         s_dir = out_root / SUITE_DIRS[s] if (args.suite == "all" or out_root.name == "results") else out_root
+        selected.append((s, jobs, s_dir))
+        if not args.dry_run:
+            pending = [j for j in jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
+            pending_models.update(m for m in _planned_calls(pending) if resolve_model_id(m) != "scripted")
+
+    client: Optional[LLMClient] = None
+    if pending_models:
+        client = LLMClient(
+            api_key=args.api_key,
+            api_key_file=args.api_key_file,
+            base_url=args.base_url,
+            timeout=420.0,
+            max_retries=args.max_retries,
+            max_api_calls=args.max_api_calls,
+            max_concurrency=args.max_concurrency,
+            per_model_concurrency=args.per_model_concurrency,
+            hedge_after_s=args.hedge_after_s,
+        )
+        if args.preflight:
+            print(f"Preflight OK: {client.preflight_check(sorted(pending_models))}", flush=True)
+
+    tot_ok = tot_fail = 0
+    for s, jobs, s_dir in selected:
         ok_n, fail_n = run_suite_jobs(
-            s, jobs, s_dir, client=client, parallel_matches=args.parallel_matches,
+            s, jobs, s_dir, client=client, base_url=args.base_url, parallel_matches=args.parallel_matches,
             match_retries=args.match_retries, dry_run=args.dry_run, verify=args.verify, fail_fast=args.fail_fast,
             early_stop=args.early_stop,
         )
@@ -480,6 +506,8 @@ def main() -> None:
         tot_fail += fail_n
 
     print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
+    if not args.dry_run:
+        print(f"API requests started this invocation: {client.calls_started if client else 0}")
     if tot_fail > 0:
         sys.exit(1)
 

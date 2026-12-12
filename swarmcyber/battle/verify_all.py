@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -11,8 +12,9 @@ from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
 
 
-def verify_battle_directory(root_dir: Path) -> int:
-    matches = sorted(root_dir.rglob("match.json"))
+def verify_battle_directory(root_dir: Path, *, match_ids: list[str] | None = None) -> int:
+    matches = (sorted(root_dir.rglob("match.json")) if match_ids is None else
+               [root_dir / mid / "match.json" for mid in sorted(match_ids)])
     if not matches:
         print(f"No match.json files found under {root_dir}")
         return 1
@@ -20,19 +22,30 @@ def verify_battle_directory(root_dir: Path) -> int:
     ok_count = 0
     fail_count = 0
     for mp in matches:
-        m = json.loads(mp.read_text(encoding="utf-8"))
         match_dir = mp.parent
-        discuss_files = sorted(match_dir.glob("discuss-*.json"))
-        per_discuss_actions = []
-        for df in discuss_files:
-            dd = json.loads(df.read_text(encoding="utf-8"))
-            per_discuss_actions.append({sid: out["actions"] for sid, out in dd["seat_outputs"].items()})
-
-        turn_files = sorted(match_dir.glob("turn-*.json"))
-        per_turn_actions = []
-        for tf in turn_files:
-            td = json.loads(tf.read_text(encoding="utf-8"))
-            per_turn_actions.append({sid: out["actions"] for sid, out in td["seat_outputs"].items()})
+        try:
+            m = json.loads(mp.read_text(encoding="utf-8"))
+            previous = m.get("run_key")
+            per_discuss_actions, per_turn_actions = [], []
+            for kind, count, steps in (
+                ("discuss", m["ledger"].get("pre_discuss_rounds", 0), per_discuss_actions),
+                ("turn", m["ledger"]["turns_completed"], per_turn_actions),
+            ):
+                for number in range(1, count + 1):
+                    path = match_dir / f"{kind}-{number:02d}.json"
+                    blob = path.read_bytes()
+                    record = json.loads(blob)
+                    if previous is not None:
+                        if record.get("run_key") != m["run_key"] or record.get("previous") != previous:
+                            raise ValueError(f"checkpoint chain mismatch at {path.name}")
+                        previous = hashlib.sha256(blob).hexdigest()
+                    steps.append({sid: out["actions"] for sid, out in record["seat_outputs"].items()})
+            if previous != m.get("last_checkpoint"):
+                raise ValueError("final checkpoint digest mismatch")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            fail_count += 1
+            print(f"FAIL {match_dir.name}: {exc}")
+            continue
 
         ver = replay_and_verify(m["ledger"], per_turn_actions, per_discuss_actions=per_discuss_actions)
         attr_re = analyze_battle_attribution(m["ledger"])

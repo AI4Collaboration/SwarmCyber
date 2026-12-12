@@ -560,6 +560,7 @@ class LLMClient:
         model_map: Optional[Dict[str, str]] = None,
         timeout: float = 180.0,
         max_retries: int = 8,
+        max_api_calls: Optional[int] = None,
         max_concurrency: int = 0,
         per_model_concurrency: int = 0,
         hedge_after_s: float = 0.0,
@@ -577,6 +578,11 @@ class LLMClient:
         self._model_gates: Dict[str, _AdaptiveModelGate] = {}
         self._model_latencies: Dict[str, List[float]] = {}
         self._gates_lock = threading.Lock()
+        if max_api_calls is not None and max_api_calls < 0:
+            raise ValueError("max_api_calls must be non-negative")
+        self.max_api_calls = max_api_calls
+        self.calls_started = 0
+        self._stop_reason: Optional[str] = None
         # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
         if urllib3 is not None:
             pool_size = max(512, max_concurrency + 128 if max_concurrency else max(512, self._per_model_max * 8))
@@ -588,6 +594,23 @@ class LLMClient:
             )
         else:
             self._http_pool = None
+
+    def stop_requests(self, reason: str) -> None:
+        """Stop queued sends on this shared client without interrupting in-flight requests."""
+        with self._gates_lock:
+            self._stop_reason = self._stop_reason or reason
+
+    def _reserve_call(self, *, optional: bool = False) -> bool:
+        """Reserve one POST, including preflight, retries and optional hedges."""
+        with self._gates_lock:
+            if self.max_api_calls is not None and self.calls_started >= self.max_api_calls:
+                self._stop_reason = self._stop_reason or f"API call limit reached ({self.max_api_calls})"
+            if self._stop_reason:
+                if optional:
+                    return False
+                raise FatalAPIError(self._stop_reason)
+            self.calls_started += 1
+            return True
 
     def _get_model_gate(self, resolved_model: str) -> Optional[_AdaptiveModelGate]:
         if self._per_model_max <= 0:
@@ -669,7 +692,8 @@ class LLMClient:
                 require_json_key="ok",
                 actor="preflight",
             )
-            return mdl, {"ok": True, "latency_s": round(time.monotonic() - t0, 2), "response_model": resp.get("response_model")}
+            return mdl, {"ok": True, "latency_s": round(time.monotonic() - t0, 2),
+                         "response_model": resp.get("response_model"), "usage": resp["usage"]}
 
         with ThreadPoolExecutor(max_workers=min(16, len(unique))) as ex:
             for mdl, info in ex.map(_ping, unique):
@@ -686,6 +710,9 @@ class LLMClient:
         usage: Optional[Dict[str, Any]] = None,
     ) -> Tuple[int, Dict[str, str], str]:
         """Fire a single hedged backup POST if the primary request exceeds hedge_delay; return first winner."""
+        self._reserve_call()
+        if usage is not None:
+            usage["calls"] += 1
         if hedge_delay <= 0.0 or hedge_delay >= read_timeout:
             return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
         out_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue()
@@ -706,7 +733,12 @@ class LLMClient:
         except queue.Empty:
             pass
 
-        # Primary is a tail straggler: race 1 backup request and return the first successful 2xx response
+        # Do not discard a paid, in-flight primary when no budget remains for a backup.
+        if not self._reserve_call(optional=True):
+            ok, val = out_q.get()
+            if ok:
+                return val
+            raise val
         t2 = threading.Thread(target=_worker, daemon=True)
         t2.start()
         if usage is not None:
@@ -886,7 +918,6 @@ class LLMClient:
                 # busy model never hold global slots and starve other models!
                 with m_ctx, global_gate:
                     hedge_d = self._effective_hedge_delay(resolved_model)
-                    usage["calls"] += 1
                     t0 = time.monotonic()
                     status_code, resp_headers, raw_response = self._post_raw_hedged(
                         body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d, usage=usage
