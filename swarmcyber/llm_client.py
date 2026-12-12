@@ -3,7 +3,7 @@
 Supports:
 - Structured JSON completions (json_schema -> json_object -> plain JSON negotiation)
 - Multi-turn native tool-calling loops
-- 3-layer retry with per-(endpoint, model) 429 cooldown
+- Bounded retries with per-(endpoint, model) 429 cooldown
 - Hard wall-clock request timeouts
 - Secret redaction in all logs and errors
 - Usage & reasoning token accounting
@@ -73,6 +73,14 @@ THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
 
 class FatalAPIError(RuntimeError):
     """Non-retriable API error (auth, missing model, credit limit, policy refusal, invalid schema)."""
+
+
+class RequestFailed(RuntimeError):
+    """All retries spent. Preserve any provider-reported usage for the caller."""
+
+    def __init__(self, message: str, usage: Dict[str, Any]) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 _CAP_LOCK = threading.Lock()
@@ -435,7 +443,7 @@ def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[
 
 def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(usage, dict):
-        return {"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+        usage = {}
     comp_details = usage.get("completion_tokens_details") or {}
     prompt_details = usage.get("prompt_tokens_details") or {}
     cached_tokens = 0
@@ -445,14 +453,19 @@ def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
         cached_tokens = int(usage.get("cache_read_input_tokens") or 0)
     cost_details = usage.get("cost_details") or {}
     cost = usage.get("cost")
-    if not cost and isinstance(cost_details, dict):
+    if cost is None and isinstance(cost_details, dict):
         cost = cost_details.get("upstream_inference_cost", 0.0)
+    prompt = int(usage.get("prompt_tokens") or 0)
+    if "prompt_tokens" not in usage and "input_tokens" in usage:
+        # Native Anthropic input_tokens excludes cache reads and writes.
+        prompt = int(usage["input_tokens"] or 0) + cached_tokens + int(usage.get("cache_creation_input_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
     return {
-        "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+        "prompt_tokens": prompt,
         "cached_tokens": cached_tokens,
-        "completion_tokens": int(usage.get("completion_tokens") or 0),
+        "completion_tokens": completion,
         "reasoning_tokens": int(comp_details.get("reasoning_tokens") or 0) if isinstance(comp_details, dict) else 0,
-        "total_tokens": int(usage.get("total_tokens") or 0),
+        "total_tokens": int(usage.get("total_tokens") or prompt + completion),
         "cost_usd": float(cost or 0.0),
     }
 
@@ -461,7 +474,8 @@ def add_usage(acc: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
     for k in ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
         acc[k] = int(acc.get(k, 0)) + int(delta.get(k, 0))
     acc["cost_usd"] = round(float(acc.get("cost_usd", 0.0)) + float(delta.get("cost_usd", 0.0)), 8)
-    acc["calls"] = int(acc.get("calls", 0)) + 1
+    # Old per-response records have no count. Scripted and budget holds have no usage.
+    acc["calls"] = int(acc.get("calls", 0)) + int(delta.get("calls", bool(delta)))
     return acc
 
 
@@ -555,7 +569,7 @@ class LLMClient:
         self.api_key = resolve_api_key(api_key, api_key_file, base_url=base_url)
         self.model_map = dict(model_map) if model_map else None
         self.timeout = float(timeout)
-        self.max_retries = max(1, int(max_retries))
+        self.max_retries = max(0, int(max_retries))
         self.hedge_after_s = max(0.0, float(hedge_after_s))
         self.sleep_fn = sleep_fn
         self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
@@ -669,6 +683,7 @@ class LLMClient:
         *,
         read_timeout: float,
         hedge_delay: float,
+        usage: Optional[Dict[str, Any]] = None,
     ) -> Tuple[int, Dict[str, str], str]:
         """Fire a single hedged backup POST if the primary request exceeds hedge_delay; return first winner."""
         if hedge_delay <= 0.0 or hedge_delay >= read_timeout:
@@ -694,6 +709,8 @@ class LLMClient:
         # Primary is a tail straggler: race 1 backup request and return the first successful 2xx response
         t2 = threading.Thread(target=_worker, daemon=True)
         t2.start()
+        if usage is not None:
+            usage["calls"] += 1  # The losing request may also be billed, but its usage is unknown.
         first_err: Optional[Exception] = None
         first_bad_http: Optional[Tuple[int, Dict[str, str], str]] = None
         for _ in range(2):
@@ -774,19 +791,21 @@ class LLMClient:
             "User-Agent": "swarmcyber/2.0.0",
         }
 
-        negotiation_attempts = 0
-        transient_attempt = 0
-        timeout_attempt = 0
-        format_attempt = 0
-        max_format_retries = min(3, self.max_retries)
-        max_timeout_retries = min(3, self.max_retries)
+        usage = summarize_usage({})
+        usage["calls"] = 0
+        format_retry = False
+        timeouts = 0
         req_timeout = self._effective_timeout(resolved_model)
+        started = time.monotonic()
 
-        while True:
+        # One retry budget covers transport, parameter negotiation and response repair.
+        # Never silently increase the caller's completion limit.
+        for attempt in range(self.max_retries + 1):
+            can_retry = attempt < self.max_retries
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
             caps = _get_caps(self.endpoint, resolved_model)
             wire_messages = list(messages)
-            if format_attempt >= 1 and (require_json_key is not None or response_format is not None):
+            if format_retry and (require_json_key is not None or response_format is not None):
                 key_hint = f' containing top-level key "{require_json_key}"' if require_json_key else ""
                 wire_messages = wire_messages + [
                     {
@@ -861,84 +880,88 @@ class LLMClient:
             global_gate = self._limiter if self._limiter is not None else nullcontext()
             model_gate = self._get_model_gate(resolved_model)
             m_ctx = model_gate if model_gate is not None else nullcontext()
-            t0 = time.monotonic()
 
             try:
                 # Acquire per-model gate BEFORE global gate so threads queued on a single
                 # busy model never hold global slots and starve other models!
                 with m_ctx, global_gate:
                     hedge_d = self._effective_hedge_delay(resolved_model)
+                    usage["calls"] += 1
+                    t0 = time.monotonic()
                     status_code, resp_headers, raw_response = self._post_raw_hedged(
-                        body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d
+                        body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d, usage=usage
                     )
+                    request_latency = time.monotonic() - t0
             except (TimeoutError, socket.timeout) as exc:
-                if timeout_attempt < max_timeout_retries:
-                    self.sleep_fn(_retry_delay(timeout_attempt, None, self.timeout))
-                    timeout_attempt += 1
+                if can_retry and timeouts < 3:
+                    self.sleep_fn(_retry_delay(attempt, None, self.timeout))
+                    timeouts += 1
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
-                raise RuntimeError(f"{actor} ({resolved_model}): request timeout: {_sanitize(exc, self.api_key)}") from None
+                raise RequestFailed(f"{actor} ({resolved_model}): request timeout: {_sanitize(exc, self.api_key)}", usage) from None
             except (urllib.error.URLError, http.client.HTTPException, ConnectionError, OSError) as exc:
-                if transient_attempt < self.max_retries:
-                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
-                    transient_attempt += 1
+                if can_retry:
+                    self.sleep_fn(_retry_delay(attempt, None, self.timeout))
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
-                raise RuntimeError(f"{actor} ({resolved_model}): network failure: {_sanitize(exc, self.api_key)}") from None
+                raise RequestFailed(f"{actor} ({resolved_model}): network failure: {_sanitize(exc, self.api_key)}", usage) from None
 
             if status_code >= 400:
                 err_clean = _sanitize(raw_response, self.api_key)
                 err_lower = err_clean.lower()
-                if status_code in (400, 404, 422) and negotiation_attempts < 5:
+                if _is_fatal_err(err_lower):
+                    raise FatalAPIError(f"{actor} ({resolved_model}): HTTP {status_code} {err_clean[-350:]}")
+                if status_code in (400, 404, 422) and can_retry:
                     if status_code == 404 and "response_format" in payload and any(
                         t in err_lower for t in ("filter by parameters", "add byok endpoints", "no endpoints found")
                     ):
                         _update_caps(self.endpoint, resolved_model, response_format="none")
-                        negotiation_attempts += 1
                         continue
                     if status_code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
-                        negotiation_attempts += 1
                         continue
                 is_rl = status_code in (429, 529)
                 if is_rl and model_gate is not None:
                     model_gate.on_rate_limit()
                 is_retriable_http = status_code in RETRIABLE_STATUSES or (500 <= status_code < 600)
-                max_allowed = max(48, self.max_retries + 40) if is_rl else self.max_retries
-                if is_retriable_http and transient_attempt < max_allowed:
+                if is_retriable_http and can_retry:
                     hdr_ci = {k.lower(): v for k, v in resp_headers.items()}
                     retry_after = hdr_ci.get("retry-after")
                     reset_hdr = hdr_ci.get("x-ratelimit-reset-tokens") or hdr_ci.get("x-ratelimit-reset-requests")
-                    delay = _retry_delay(transient_attempt, retry_after, self.timeout, reset_header=reset_hdr)
+                    delay = _retry_delay(attempt, retry_after, self.timeout, reset_header=reset_hdr)
                     if is_rl:
                         _record_cooldown(self.endpoint, resolved_model, delay)
                     self.sleep_fn(delay)
-                    transient_attempt += 1
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
-                err_cls = FatalAPIError if status_code in FATAL_STATUSES else RuntimeError
-                raise err_cls(f"{actor} ({resolved_model}): HTTP {status_code} {err_clean[-350:]}") from None
-
-            latency_s = round(time.monotonic() - t0, 3)
+                error = f"{actor} ({resolved_model}): HTTP {status_code} {err_clean[-350:]}"
+                if not is_retriable_http:
+                    raise FatalAPIError(error)
+                raise RequestFailed(error, usage)
 
             try:
                 data = json.loads(raw_response)
             except ValueError:
-                if transient_attempt < self.max_retries:
-                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
-                    transient_attempt += 1
+                if can_retry:
+                    self.sleep_fn(_retry_delay(attempt, None, self.timeout))
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
-                raise RuntimeError(f"{actor} ({resolved_model}): non-JSON HTTP response") from None
+                raise RequestFailed(f"{actor} ({resolved_model}): non-JSON HTTP response", usage) from None
+
+            if isinstance(data, dict) and data.get("usage"):
+                # Count billed completions even if the content cannot be parsed.
+                add_usage(usage, {**summarize_usage(data["usage"]), "calls": 0})
 
             if isinstance(data, dict) and "error" in data and not data.get("choices"):
                 err_obj = data["error"]
                 err_str = _sanitize(json.dumps(err_obj, ensure_ascii=False), self.api_key)
                 code = err_obj.get("code") if isinstance(err_obj, dict) else None
-                is_429 = code == 429 or str(code) == "429" or "rate limit" in err_str.lower()
+                if _is_fatal_err(err_str.lower()) or str(code) in {str(c) for c in FATAL_STATUSES}:
+                    raise FatalAPIError(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
+                is_429 = str(code) in ("429", "529") or "rate limit" in err_str.lower()
                 retriable = (
                     is_429
                     or code in RETRIABLE_STATUSES
@@ -947,39 +970,29 @@ class LLMClient:
                 )
                 if is_429 and model_gate is not None:
                     model_gate.on_rate_limit()
-                max_allowed_body = max(48, self.max_retries + 40) if is_429 else self.max_retries
-                if retriable and transient_attempt < max_allowed_body:
-                    delay = _retry_delay(transient_attempt, None, self.timeout)
+                if retriable and can_retry:
+                    delay = _retry_delay(attempt, None, self.timeout)
                     if is_429:
                         _record_cooldown(self.endpoint, resolved_model, delay)
                     self.sleep_fn(delay)
-                    transient_attempt += 1
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
-                err_cls = RuntimeError if retriable else FatalAPIError
-                raise err_cls(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
-
-            if model_gate is not None:
-                model_gate.on_success()
-            self._record_latency(resolved_model, time.monotonic() - t0)
+                error = f"{actor} ({resolved_model}): provider error {err_str[-350:]}"
+                if not retriable:
+                    raise FatalAPIError(error)
+                raise RequestFailed(error, usage)
 
             choices = data.get("choices") if isinstance(data, dict) else None
-            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-                if transient_attempt < self.max_retries:
-                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
-                    transient_attempt += 1
-                    continue
-                raise RuntimeError(f"{actor} ({resolved_model}): missing choices in response")
-
-            choice = choices[0]
+            choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+            if choice.get("finish_reason") == "content_filter":
+                raise FatalAPIError(f"{actor} ({resolved_model}): provider content filter")
             message = choice.get("message")
             if not isinstance(message, dict):
-                if transient_attempt < self.max_retries:
-                    self.sleep_fn(_retry_delay(transient_attempt, None, self.timeout))
-                    transient_attempt += 1
+                if can_retry and not format_retry:
+                    format_retry = True
                     continue
-                raise RuntimeError(f"{actor} ({resolved_model}): missing message in response")
+                raise RequestFailed(f"{actor} ({resolved_model}): missing message in response", usage)
 
             refusal = message.get("refusal")
             text = extract_message_text(message)
@@ -993,27 +1006,26 @@ class LLMClient:
                 try:
                     raw_json, parsed_json = extract_json_object(text, required_key=require_json_key)
                 except ValueError as exc:
-                    if format_attempt < max_format_retries:
-                        if choice.get("finish_reason") == "length" and max_tokens is not None:
-                            max_tokens = min(32768, int(max_tokens) * 2)
-                        format_attempt += 1
+                    if can_retry and not format_retry:
+                        format_retry = True
                         continue
                     finish = choice.get("finish_reason")
-                    raise RuntimeError(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})") from None
+                    raise RequestFailed(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})", usage) from None
             elif not text and not tool_calls:
-                if format_attempt < max_format_retries:
-                    if choice.get("finish_reason") == "length" and max_tokens is not None:
-                        max_tokens = min(24576, int(max_tokens) * 2)
-                    format_attempt += 1
+                if can_retry and not format_retry:
+                    format_retry = True
                     continue
                 reasoning_fallback = message.get("reasoning")
                 if isinstance(reasoning_fallback, str) and reasoning_fallback.strip():
                     text = reasoning_fallback.strip()
                 else:
-                    raise RuntimeError(
-                        f"{actor} ({resolved_model}): empty assistant message (finish_reason={choice.get('finish_reason')})"
+                    raise RequestFailed(
+                        f"{actor} ({resolved_model}): empty assistant message (finish_reason={choice.get('finish_reason')})", usage
                     )
 
+            if model_gate is not None:
+                model_gate.on_success()
+            self._record_latency(resolved_model, request_latency)
             resp_id = data.get("id")
             unique = uuid.uuid4().hex[:12]
             thread_id = f"{resp_id.strip()}:{unique}" if isinstance(resp_id, str) and resp_id.strip() else f"chat:{unique}"
@@ -1026,7 +1038,7 @@ class LLMClient:
                 "parsed_json": parsed_json,
                 "raw_json": raw_json,
                 "finish_reason": choice.get("finish_reason"),
-                "usage": summarize_usage(data.get("usage") or {}),
-                "latency_s": latency_s,
+                "usage": usage,
+                "latency_s": round(time.monotonic() - started, 3),
                 "thread_id": thread_id,
             }

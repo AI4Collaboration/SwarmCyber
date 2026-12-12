@@ -59,6 +59,7 @@ from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
+    RequestFailed,
     add_usage,
     canonical_digest,
     parse_model_map,
@@ -282,7 +283,7 @@ def _query_seat(
             "thread_id": "scripted",
         }
     assert client is not None
-    # Safe runaway-reasoning ceiling (99%+ of turns sit well below 6K/10K; eliminates 32K infinite loops)
+    # Keep the per-request limit fixed, including any format repair.
     if max_tokens is not None:
         effective_max_tokens: Optional[int] = int(max_tokens)
     else:
@@ -313,38 +314,16 @@ def _query_seat(
     if isinstance(org_info, dict):
         sys_prompt = sys_prompt + format_org_prompt_addendum(side, org_info)
     messages = _build_cache_aligned_messages(sys_prompt, obs)
-    try:
-        resp = client.chat(
-            model=model,
-            messages=messages,
-            response_format={"type": "json_object"},
-            temperature=temperature,
-            max_tokens=effective_max_tokens,
-            reasoning_effort=reasoning_effort,
-            require_json_key="actions",
-            actor=seat_id,
-        )
-    except Exception as exc:
-        if "finish_reason=length" in str(exc):
-            retry_msgs = [
-                {
-                    "role": "system",
-                    "content": messages[0]["content"] + "\n\nIMPORTANT: Keep internal reasoning brief and immediately output the valid JSON object with key `actions`.",
-                },
-                messages[1],
-            ]
-            resp = client.chat(
-                model=model,
-                messages=retry_msgs,
-                response_format={"type": "json_object"},
-                temperature=temperature,
-                max_tokens=min(16384, int(effective_max_tokens) * 2) if effective_max_tokens else None,
-                reasoning_effort=reasoning_effort,
-                require_json_key="actions",
-                actor=seat_id,
-            )
-        else:
-            raise
+    resp = client.chat(
+        model=model,
+        messages=messages,
+        response_format={"type": "json_object"},
+        temperature=temperature,
+        max_tokens=effective_max_tokens,
+        reasoning_effort=reasoning_effort,
+        require_json_key="actions",
+        actor=seat_id,
+    )
     parsed = resp["parsed_json"] or {}
     actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
     return {
@@ -659,55 +638,32 @@ def run_battle_match(
         def _run_one_seat(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
-            last_exc: Optional[Exception] = None
-            for seat_try in range(2):
-                try:
-                    return _query_seat(
-                        client,
-                        seat_obj.seat_id,
-                        seat_obj.side,
-                        mdl,
-                        obs_obj,
-                        reasoning_effort=eff,
-                        blue_pressure_mode=blue_pressure_mode,
-                    )
-                except Exception as exc:
-                    err_lo = str(exc).lower()
-                    if any(
-                        tok in err_lo
-                        for tok in (
-                            "http 401",
-                            "http 402",
-                            "user not found",
-                            "invalid_api_key",
-                            "incorrect api key",
-                            "insufficient_credits",
-                            "insufficient_quota",
-                            "credit balance",
-                            "model_not_found",
-                            "invalid model",
-                            "authentication",
-                        )
-                    ):
-                        raise
-                    if isinstance(exc, FatalAPIError):
-                        last_exc = exc
-                        break
-                    last_exc = exc
-                    if seat_try == 0:
-                        time.sleep(1.5)
-            fallback_acts: List[Dict[str, Any]] = [] if is_discussion else [{"type": "wait_observe" if seat_obj.side == "red" else "monitor_hold"}]
-            return {
-                "seat_id": seat_obj.seat_id,
-                "side": seat_obj.side,
-                "model": mdl,
-                "obs_digest": canonical_digest(obs_obj),
-                "reasoning_summary": f"ERROR fallback: {str(last_exc)[:200]}",
-                "actions": fallback_acts,
-                "usage": {},
-                "latency_s": 0.0,
-                "error": str(last_exc)[:300],
-            }
+            started = time.monotonic()
+            try:
+                return _query_seat(
+                    client,
+                    seat_obj.seat_id,
+                    seat_obj.side,
+                    mdl,
+                    obs_obj,
+                    reasoning_effort=eff,
+                    blue_pressure_mode=blue_pressure_mode,
+                )
+            except RequestFailed as exc:
+                # The client already exhausted its retry budget. A failed response
+                # still counts against the side's budget; do not restart the loop.
+                hold = "wait_observe" if seat_obj.side == "red" else "monitor_hold"
+                return {
+                    "seat_id": seat_obj.seat_id,
+                    "side": seat_obj.side,
+                    "model": mdl,
+                    "obs_digest": canonical_digest(obs_obj),
+                    "reasoning_summary": f"ERROR fallback: {str(exc)[:200]}",
+                    "actions": [] if is_discussion else [{"type": hold}],
+                    "usage": exc.usage,
+                    "latency_s": round(time.monotonic() - started, 3),
+                    "error": str(exc)[:300],
+                }
 
         def _ordered_side(side_seats: List[Any], rotating: bool) -> List[Any]:
             if not rotating or len(side_seats) <= 1:
@@ -719,21 +675,7 @@ def run_battle_match(
         pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
         try:
             if protocol == "simultaneous":
-                # Micro-stagger first live seat per large side (>=4) by 0.35s to warm provider prefix cache for teammates
-                futs = {}
-                warmer_ids = set()
-                for side_name in ("red", "blue"):
-                    side_live = [s for s in seats_to_query if s.side == side_name and seat_model_map[s.seat_id].lower() != "scripted"]
-                    if len(side_live) >= 4:
-                        warmer_ids.add(side_live[0].seat_id)
-                for seat in seats_to_query:
-                    if seat.seat_id in warmer_ids:
-                        futs[pool.submit(_run_one_seat, seat, obs_map[seat.seat_id])] = seat
-                if warmer_ids:
-                    time.sleep(0.35)
-                for seat in seats_to_query:
-                    if seat.seat_id not in warmer_ids:
-                        futs[pool.submit(_run_one_seat, seat, obs_map[seat.seat_id])] = seat
+                futs = {pool.submit(_run_one_seat, seat, obs_map[seat.seat_id]): seat for seat in seats_to_query}
                 for fut in as_completed(futs):
                     seat = futs[fut]
                     batch_out[seat.seat_id] = fut.result()
@@ -1186,7 +1128,7 @@ def main() -> None:
     ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
     ap.add_argument("--per-model-concurrency", type=int, default=48, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
     ap.add_argument("--max-retries", type=int, default=8, help="Max transient HTTP/network retries per LLM call")
-    ap.add_argument("--hedge-after-s", type=float, default=30.0, help="Speculative backup request delay for tail-straggler hedging (0 = off)")
+    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
     ap.add_argument("--no-resume", action="store_true")
     args = ap.parse_args()
     if args.model_map:

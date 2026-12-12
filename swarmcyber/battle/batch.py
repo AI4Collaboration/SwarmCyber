@@ -2,7 +2,7 @@
 
 Supports all core & continual suites (`smoke`, `live_v2`, `vs_opus55`, `calibration`, `paper_main`,
 `alignment`, `live_v1`, `all`) with LPT interleaved scheduling, per-model AIMD concurrency gating,
-tail-straggler hedging, 3-layer auto-retry, mid-match resume, preflight checks, and replay verification.
+opt-in hedging, bounded retries, mid-match resume, preflight checks, and replay verification.
 """
 
 from __future__ import annotations
@@ -426,7 +426,7 @@ def main() -> None:
     ap.add_argument("--parallel-matches", type=int, default=32)
     ap.add_argument("--per-model-concurrency", type=int, default=48)
     ap.add_argument("--max-concurrency", type=int, default=0)
-    ap.add_argument("--hedge-after-s", type=float, default=30.0)
+    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
     ap.add_argument("--max-retries", type=int, default=8)
     ap.add_argument("--match-retries", type=int, default=3)
     ap.add_argument("--filter", default="")

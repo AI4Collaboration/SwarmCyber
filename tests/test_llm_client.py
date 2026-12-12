@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+from unittest.mock import Mock
 
 from swarmcyber.llm_client import (
+    FatalAPIError,
+    LLMClient,
+    RequestFailed,
     _AdaptiveModelGate,
     _is_fatal_err,
     _parse_reset_duration,
@@ -65,6 +70,51 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(_is_fatal_err("Error: model_not_found"))
         self.assertTrue(_is_fatal_err("insufficient_credits on account"))
         self.assertFalse(_is_fatal_err("unsupported parameter: reasoning_effort"))
+
+    def test_retry_budget_is_shared_and_can_be_zero(self):
+        for n in (0, 2):
+            client = LLMClient(api_key="mock", base_url="https://retry.invalid/v1",
+                               max_retries=n, sleep_fn=lambda _: None)
+            client._post_raw = Mock(side_effect=[(429, {}, "busy"), TimeoutError(), (503, {}, "busy")])
+            with self.assertRaises(RequestFailed) as err:
+                client.chat(model="test", messages=[])
+            self.assertEqual(client._post_raw.call_count, n + 1)
+            self.assertEqual(err.exception.usage["calls"], n + 1)
+
+    def test_quota_and_refusal_are_never_retried(self):
+        for status, body in (
+            (429, {"error": {"code": "insufficient_quota"}}),
+            (200, {"error": {"code": 429, "message": "insufficient_credits"}}),
+            (200, {"choices": [{"finish_reason": "content_filter", "message": {}}]}),
+        ):
+            client = LLMClient(api_key="mock", base_url="https://quota.invalid/v1", sleep_fn=lambda _: None)
+            client._post_raw = Mock(return_value=(status, {}, json.dumps(body)))
+            with self.assertRaises(FatalAPIError):
+                client.chat(model="test", messages=[], require_json_key="ok")
+            client._post_raw.assert_called_once()
+
+    def test_repair_preserves_limit_and_counts_both_responses(self):
+        def reply(content, reason):
+            return 200, {}, json.dumps({
+                "choices": [{"message": {"content": content}, "finish_reason": reason}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 50, "cost": 0.01,
+                          "prompt_tokens_details": {"cached_tokens": 80}},
+            })
+
+        client = LLMClient(api_key="mock", base_url="https://repair.invalid/v1")
+        client._post_raw = Mock(side_effect=[reply("{", "length"), reply('{"ok":true}', "stop")])
+        result = client.chat(model="test", messages=[], require_json_key="ok", max_tokens=50)
+        self.assertEqual([json.loads(c.args[0])["max_tokens"] for c in client._post_raw.call_args_list], [50, 50])
+        acc = {}
+        for delta in ({}, result["usage"], {}):
+            add_usage(acc, delta)
+        self.assertEqual(acc["calls"], 2)
+        self.assertEqual(acc["total_tokens"], 300)
+        self.assertEqual(acc["cached_tokens"], 160)
+        self.assertEqual(acc["cost_usd"], 0.02)
+        native = summarize_usage({"input_tokens": 5, "cache_creation_input_tokens": 10,
+                                  "cache_read_input_tokens": 30, "output_tokens": 3})
+        self.assertEqual(native["total_tokens"], 48)
 
     def test_ratelimit_reset_parsing(self):
         self.assertAlmostEqual(_parse_reset_duration("1m1s"), 61.0)

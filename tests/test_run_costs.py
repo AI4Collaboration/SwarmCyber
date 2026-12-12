@@ -1,0 +1,45 @@
+"""Offline runner checks. No credentials or provider connections are needed."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from swarmcyber.battle import runner
+from swarmcyber.llm_client import LLMClient
+
+
+def response(content='{"actions": []}', reason="stop"):
+    return 200, {}, json.dumps({
+        "choices": [{"message": {"content": content}, "finish_reason": reason}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 50},
+    })
+
+
+class TestRunCosts(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", sleep_fn=lambda _: None)
+        self.client._post_raw = Mock(return_value=response())
+        self.options = dict(scenario_id="it_exfil_pii", red_model="scripted", blue_model="mock",
+                            red_n=1, blue_n=1, max_turns=3, out_dir=self.root, client=self.client, verbose=False)
+
+    def test_truncated_response_is_repaired_only_once_and_charged_to_budget(self):
+        self.client._post_raw.return_value = response("{", "length")
+        result = runner.run_battle_match(**self.options, blue_token_budget=250)
+        self.assertEqual(self.client._post_raw.call_count, 2)
+        self.assertEqual(result["usage"]["blue"]["total_tokens"], 300)
+        self.assertEqual(result["usage"]["blue"]["calls"], 2)
+        self.assertEqual(result["usage"]["red"]["calls"], 0)
+        self.assertEqual(result["budget_exhausted_turns"]["blue"], 2)
+        self.assertTrue(result["replay_verification"]["verified"])
+
+    def test_no_simultaneous_warmup_wait(self):
+        with patch.object(runner.time, "sleep") as pause:
+            result = runner.run_battle_match(**{**self.options, "blue_n": 4})
+        pause.assert_not_called()
+        self.assertEqual(result["usage"]["blue"]["calls"], 12)
+        self.assertTrue(result["replay_verification"]["verified"])
