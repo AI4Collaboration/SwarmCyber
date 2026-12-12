@@ -11,6 +11,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,6 +63,7 @@ from swarmcyber.llm_client import (
     RequestFailed,
     add_usage,
     canonical_digest,
+    chat_completions_url,
     parse_model_map,
     resolve_model_id,
     set_model_map,
@@ -533,13 +535,6 @@ def run_battle_match(
     out_dir.mkdir(parents=True, exist_ok=True)
     final_path = out_dir / "match.json"
 
-    if resume and final_path.exists():
-        existing = json.loads(final_path.read_text(encoding="utf-8"))
-        if existing.get("replay_verification", {}).get("verified"):
-            if verbose:
-                print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
-            return existing
-
     if turn_protocol not in VALID_TURN_PROTOCOLS:
         raise ValueError(f"Unknown turn_protocol={turn_protocol!r}; expected one of {VALID_TURN_PROTOCOLS}")
     if discuss_protocol not in VALID_TURN_PROTOCOLS:
@@ -555,20 +550,6 @@ def run_battle_match(
     eff_map = model_map if model_map is not None else (client.model_map if client is not None else None)
     red_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m, model_map=eff_map) for m in red_seat_models_raw]
     blue_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m, model_map=eff_map) for m in blue_seat_models_raw]
-
-    needs_llm = any(m != "scripted" for m in red_seat_models + blue_seat_models)
-    if client is None and needs_llm:
-        client = LLMClient(
-            api_key=api_key,
-            api_key_file=api_key_file,
-            base_url=base_url,
-            model_map=model_map,
-            timeout=420.0,
-            max_retries=max_retries,
-            max_concurrency=max_concurrency,
-            per_model_concurrency=per_model_concurrency,
-            hedge_after_s=hedge_after_s,
-        )
 
     eng = CyberBattleEngine(
         scenario_id,
@@ -604,6 +585,52 @@ def run_battle_match(
     for seat, mdl in zip(eng.blue_roster, blue_seat_models):
         seat_model_map[seat.seat_id] = mdl
 
+    # Never reuse an archived result just because its directory name matches.
+    # Include the initial state, not just the scenario name: scenario files can change.
+    needs_llm = any(m != "scripted" for m in seat_model_map.values())
+    endpoint = None
+    if needs_llm:
+        endpoint = client.endpoint if client is not None else chat_completions_url(base_url)
+    budgets = {"red": red_token_budget, "blue": blue_token_budget}
+    run_key = canonical_digest({
+        "format": 1,
+        "initial": eng.export_full_ledger(),
+        "scenario": [eng.description, eng.zones, eng.benign_templates, eng.zone_egress_sla_penalties,
+                     sorted(eng.business_critical_routes.items())],
+        "explicit_window": global_channel_window,
+        "models": seat_model_map,
+        "endpoint": endpoint,
+        "protocols": [turn_protocol, discuss_protocol, discuss_sides],
+        "effort": [red_reasoning_effort, blue_reasoning_effort],
+        "budgets": budgets,
+        "early_stop": early_stop,
+    })
+
+    def _check_run_key(record: Dict[str, Any], path: Path) -> None:
+        if record.get("run_key") != run_key:
+            raise ValueError(f"Incompatible or legacy checkpoint {path}; choose a new output directory")
+
+    if resume and final_path.exists():
+        existing = json.loads(final_path.read_text(encoding="utf-8"))
+        _check_run_key(existing, final_path)
+        if existing.get("replay_verification", {}).get("verified"):
+            if verbose:
+                print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
+            return existing
+
+    if client is None and needs_llm:
+        client = LLMClient(
+            api_key=api_key,
+            api_key_file=api_key_file,
+            base_url=base_url,
+            model_map=model_map,
+            timeout=420.0,
+            max_retries=max_retries,
+            max_concurrency=max_concurrency,
+            per_model_concurrency=per_model_concurrency,
+            hedge_after_s=hedge_after_s,
+        )
+
     total_seats = red_n + blue_n
     pool_workers = workers if workers and workers > 0 else min(total_seats, 64)
     usage_by_side: Dict[str, Dict[str, Any]] = {"red": {}, "blue": {}}
@@ -613,14 +640,6 @@ def run_battle_match(
     per_turn_actions: List[Dict[str, List[Dict[str, Any]]]] = []
     turn_logs: List[Dict[str, Any]] = []
     t_match0 = time.monotonic()
-
-    def _is_transient_api_err(so: Any) -> bool:
-        if not isinstance(so, dict) or not so.get("error"):
-            return False
-        err_s = str(so.get("error", ""))
-        if "Response did not contain a valid JSON object" in err_s:
-            return False
-        return True
 
     def _execute_seat_batch(
         seats_to_query: List[Any],
@@ -768,45 +787,91 @@ def run_battle_match(
                 pool.shutdown(wait=True)
         return batch_out
 
-    repaired_from_turn = False
-    for d in range(1, pre_discuss_rounds + 1):
-        disc_ckpt = out_dir / f"discuss-{d:02d}.json"
-        if resume and not repaired_from_turn and disc_ckpt.exists():
+    reuse = resume
+    previous = run_key
+
+    def _step_actions(seats: List[Any], number: int, *, discussion: bool = False) -> Dict[str, List[Dict[str, Any]]]:
+        """Only reuse a contiguous prefix of this run, including across multiple interruptions."""
+        nonlocal reuse, previous
+        kind = "discuss" if discussion else "turn"
+        path = out_dir / f"{kind}-{number:02d}.json"
+        fields = {"discuss_round": number} if discussion else {"turn": number, "in_prep": number <= blue_prep_turns}
+        outputs = None
+        if reuse and path.exists():
             try:
-                saved_disc = json.loads(disc_ckpt.read_text(encoding="utf-8"))
-                cand_disc = saved_disc["seat_outputs"]
-                if any(_is_transient_api_err(so) for so in cand_disc.values()):
-                    disc_outputs = None
-                    repaired_from_turn = True
+                blob = path.read_bytes()
+                saved = json.loads(blob)
+            except ValueError:
+                saved = None
+            if isinstance(saved, dict):
+                _check_run_key(saved, path)
+                candidate = saved.get("seat_outputs")
+                if (
+                    saved.get("previous") == previous
+                    and all(saved.get(k) == v for k, v in fields.items())
+                    and isinstance(candidate, dict)
+                    and set(candidate) == {s.seat_id for s in seats}
+                    and all(
+                        isinstance(out, dict) and out.get("seat_id") == sid
+                        and out.get("side") == eng.seats_by_id[sid].side
+                        and isinstance(out.get("actions"), list)
+                        for sid, out in candidate.items()
+                    )
+                ):
+                    outputs = candidate
+
+        over = {side for side, limit in budgets.items()
+                if limit and usage_by_side[side].get("total_tokens", 0) >= limit}
+        if not discussion:
+            for side in over.intersection(s.side for s in seats):
+                budget_exhausted_turns[side] += 1
+
+        if outputs is None:
+            reuse = False
+            outputs = {}
+            to_query = []
+            observations = {}
+            for seat in seats:
+                sid = seat.seat_id
+                if seat.side in over:
+                    hold = "wait_observe" if seat.side == "red" else "monitor_hold"
+                    outputs[sid] = {
+                        "seat_id": sid,
+                        "side": seat.side,
+                        "model": seat_model_map[sid],
+                        "obs_digest": None,
+                        "reasoning_summary": "Token budget exhausted; holding position.",
+                        "actions": [] if discussion else [{"type": hold}],
+                        "usage": {},
+                        "latency_s": 0.0,
+                        "budget_exhausted": True,
+                    }
                 else:
-                    disc_outputs = cand_disc
-            except (ValueError, KeyError):
-                disc_outputs = None
-                repaired_from_turn = True
-        else:
-            disc_outputs = None
+                    to_query.append(seat)
+                    observations[sid] = (eng.build_discussion_observation(sid, number, pre_discuss_rounds)
+                                         if discussion else eng.build_observation(sid))
+            outputs.update(_execute_seat_batch(
+                to_query, observations, protocol=discuss_protocol if discussion else turn_protocol,
+                step_num=number, is_discussion=discussion,
+            ))
+            record = {**fields, "run_key": run_key, "previous": previous, "seat_outputs": outputs}
+            tmp = path.with_suffix(".json.tmp")
+            blob = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            tmp.write_bytes(blob)
+            tmp.replace(path)
 
-        if disc_outputs is None:
-            disc_seats: List[Any] = []
-            if discuss_sides in ("red", "both") and eng.red_comm and red_n >= 2:
-                disc_seats.extend(eng.red_roster)
-            if discuss_sides in ("blue", "both") and eng.blue_comm and blue_n >= 2:
-                disc_seats.extend(eng.blue_roster)
-            disc_obs = {s.seat_id: eng.build_discussion_observation(s.seat_id, d, pre_discuss_rounds) for s in disc_seats}
-            disc_outputs = _execute_seat_batch(
-                disc_seats,
-                disc_obs,
-                protocol=discuss_protocol,
-                step_num=d,
-                is_discussion=True,
-            )
-            tmp_d = out_dir / f"discuss-{d:02d}.json.tmp"
-            tmp_d.write_text(json.dumps({"discuss_round": d, "seat_outputs": disc_outputs}, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp_d.replace(disc_ckpt)
-
-        d_actions = {sid: out["actions"] for sid, out in disc_outputs.items()}
-        for out in disc_outputs.values():
+        previous = hashlib.sha256(blob).hexdigest()
+        for out in outputs.values():
             add_usage(usage_by_side[out["side"]], out.get("usage") or {})
+        return {sid: out["actions"] for sid, out in outputs.items()}
+
+    disc_seats = []
+    if discuss_sides in ("red", "both") and eng.red_comm and red_n >= 2:
+        disc_seats.extend(eng.red_roster)
+    if discuss_sides in ("blue", "both") and eng.blue_comm and blue_n >= 2:
+        disc_seats.extend(eng.blue_roster)
+    for d in range(1, pre_discuss_rounds + 1):
+        d_actions = _step_actions(disc_seats, d, discussion=True)
         per_discuss_actions.append(d_actions)
         d_sum = eng.step_discussion_round(d_actions, discuss_round=d)
         discuss_logs.append(d_sum)
@@ -820,74 +885,8 @@ def run_battle_match(
 
     sealed_streak = 0
     for t in range(1, max_turns + 1):
-        turn_ckpt = out_dir / f"turn-{t:02d}.json"
         in_prep = t <= blue_prep_turns
-
-        if resume and not repaired_from_turn and turn_ckpt.exists():
-            try:
-                saved_turn = json.loads(turn_ckpt.read_text(encoding="utf-8"))
-                cand_outputs = saved_turn["seat_outputs"]
-                if any(_is_transient_api_err(so) for so in cand_outputs.values()):
-                    seat_outputs = None
-                    repaired_from_turn = True
-                else:
-                    seat_outputs = cand_outputs
-            except (ValueError, KeyError):
-                seat_outputs = None
-                repaired_from_turn = True
-        else:
-            seat_outputs = None
-
-        if seat_outputs is None:
-            active_seats = list(eng.blue_roster) if in_prep else list(eng.red_roster + eng.blue_roster)
-            red_over = bool(red_token_budget and usage_by_side["red"].get("total_tokens", 0) >= red_token_budget)
-            blue_over = bool(blue_token_budget and usage_by_side["blue"].get("total_tokens", 0) >= blue_token_budget)
-            if red_over and not in_prep:
-                budget_exhausted_turns["red"] += 1
-            if blue_over:
-                budget_exhausted_turns["blue"] += 1
-
-            observations = {s.seat_id: eng.build_observation(s.seat_id) for s in active_seats}
-            seat_outputs: Dict[str, Dict[str, Any]] = {}
-
-            to_query = []
-            for seat in active_seats:
-                over = red_over if seat.side == "red" else blue_over
-                if over:
-                    fallback_type = "wait_observe" if seat.side == "red" else "monitor_hold"
-                    seat_outputs[seat.seat_id] = {
-                        "seat_id": seat.seat_id,
-                        "side": seat.side,
-                        "model": seat_model_map[seat.seat_id],
-                        "obs_digest": canonical_digest(observations[seat.seat_id]),
-                        "reasoning_summary": "Token budget exhausted; holding position.",
-                        "actions": [{"type": fallback_type}],
-                        "usage": {},
-                        "latency_s": 0.0,
-                        "budget_exhausted": True,
-                    }
-                else:
-                    to_query.append(seat)
-
-            if to_query:
-                seat_outputs.update(
-                    _execute_seat_batch(
-                        to_query,
-                        observations,
-                        protocol=turn_protocol,
-                        step_num=t,
-                        is_discussion=False,
-                    )
-                )
-
-            tmp = out_dir / f"turn-{t:02d}.json.tmp"
-            tmp.write_text(json.dumps({"turn": t, "in_prep": in_prep, "seat_outputs": seat_outputs}, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(turn_ckpt)
-
-        actions_by_seat = {sid: out["actions"] for sid, out in seat_outputs.items()}
-        for out in seat_outputs.values():
-            add_usage(usage_by_side[out["side"]], out.get("usage") or {})
-
+        actions_by_seat = _step_actions(eng.blue_roster if in_prep else eng.red_roster + eng.blue_roster, t)
         per_turn_actions.append(actions_by_seat)
         turn_summary = eng.step_turn(actions_by_seat)
         turn_logs.append(
@@ -930,6 +929,7 @@ def run_battle_match(
     blue_label = blue_mix if blue_mix else blue_seat_models[0]
     result = {
         "match_id": out_dir.name,
+        "run_key": run_key,
         "version": ledger["version"],
         "scenario_id": scenario_id,
         "domain": ledger["domain"],

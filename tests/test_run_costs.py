@@ -62,3 +62,42 @@ class TestRunCosts(unittest.TestCase):
         self.assertTrue(short["stopped_early"])
         self.assertTrue(short["replay_verification"]["verified"])
         self.assertFalse((self.root / "short" / "turn-05.json").exists())
+
+    def test_budget_includes_discussion_and_survives_resume(self):
+        options = {**self.options, "blue_n": 2, "pre_discuss_rounds": 2, "blue_token_budget": 250}
+        first = runner.run_battle_match(**options)
+        self.assertEqual(self.client._post_raw.call_count, 2)
+        self.assertEqual(first["budget_exhausted_turns"]["blue"], 3)
+        (self.root / "match.json").unlink()
+        resumed = runner.run_battle_match(**options)
+        self.assertEqual(self.client._post_raw.call_count, 2)
+        self.assertEqual(resumed["budget_exhausted_turns"], first["budget_exhausted_turns"])
+        self.assertEqual(resumed["usage"], first["usage"])
+        self.assertEqual(resumed["ledger"], first["ledger"])
+
+    def test_mismatched_results_and_checkpoints_are_not_reused_or_overwritten(self):
+        runner.run_battle_match(**self.options)
+        self.client._post_raw.reset_mock()
+        for overwrite in ({"seed": 7}, {"model_map": {"mock": "other"}}, {"early_stop": True},
+                          {"blue_token_budget": 100}, {"max_turns": 2}):
+            with self.assertRaisesRegex(ValueError, "new output directory"):
+                runner.run_battle_match(**{**self.options, **overwrite})
+        (self.root / "match.json").unlink()
+        with self.assertRaisesRegex(ValueError, "turn-01"):
+            runner.run_battle_match(**{**self.options, "seed": 7})
+        self.client._post_raw.assert_not_called()
+
+    def test_missing_checkpoint_invalidates_later_outputs_even_after_another_interruption(self):
+        runner.run_battle_match(**self.options)
+        (self.root / "match.json").unlink()
+        (self.root / "turn-02.json").unlink()
+        self.client._post_raw.reset_mock()
+        self.client._post_raw.side_effect = [response(), KeyboardInterrupt()]
+        with self.assertRaises(KeyboardInterrupt):
+            runner.run_battle_match(**self.options)
+        self.assertEqual(self.client._post_raw.call_count, 2)
+        self.client._post_raw.side_effect = None
+        resumed = runner.run_battle_match(**self.options)
+        self.assertEqual(self.client._post_raw.call_count, 3)
+        self.assertTrue(resumed["replay_verification"]["verified"])
+        self.assertEqual(resumed["usage"]["blue"]["calls"], 3)
