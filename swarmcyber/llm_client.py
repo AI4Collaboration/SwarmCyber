@@ -146,6 +146,9 @@ def resolve_model_id(name: str, *, model_map: Optional[Dict[str, str]] = None) -
         overrides.update({k.strip().lower(): v.strip() for k, v in model_map.items() if k and v})
     if key in overrides:
         return overrides[key]
+    # A resolved seat/preflight ID must not be remapped by a wildcard on send.
+    if raw in overrides.values():
+        return raw
     default_resolved = MODEL_ALIASES.get(key, raw)
     if default_resolved.lower() in overrides:
         return overrides[default_resolved.lower()]
@@ -681,7 +684,7 @@ class LLMClient:
         """Verify endpoint connectivity, auth, and model readiness in parallel before a sweep."""
         from concurrent.futures import ThreadPoolExecutor
 
-        unique = sorted({resolve_model_id(m, model_map=self.model_map) for m in models if m and m.lower() != "scripted"})
+        unique = sorted({resolve_model_id(m, model_map=self.model_map) for m in models if m} - {"scripted"})
         results: Dict[str, Dict[str, Any]] = {}
         if not unique:
             return results

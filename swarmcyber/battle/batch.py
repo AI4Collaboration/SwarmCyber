@@ -358,14 +358,15 @@ def run_suite_jobs(
     seat_pool = ThreadPoolExecutor(max_workers=min(512, sum(seats[:parallel_matches])))
     completed, failed = [], []
     stop = Event()
-    abort_reason = []
+    abort_reason = "Suite cancelled"
     t0_all = time.monotonic()
 
     def _exec(j: Dict[str, Any]) -> Tuple[str, Dict[str, Any], float]:
+        nonlocal abort_reason
         t0 = time.monotonic()
         for attempt in range(1, max(1, match_retries) + 1):
             if stop.is_set():
-                raise FatalAPIError(abort_reason[0])
+                raise FatalAPIError(abort_reason)
             try:
                 options = {k: v for k, v in j.items() if k != "match_id"}
                 res = run_battle_match(
@@ -385,7 +386,7 @@ def run_suite_jobs(
                 return j["match_id"], summary, time.monotonic() - t0
             except Exception as exc:
                 if isinstance(exc, (FatalAPIError, RequestFailed)) or fail_fast:
-                    abort_reason.append(str(exc))
+                    abort_reason = str(exc)
                     stop.set()
                     if client is not None:
                         client.stop_requests(str(exc))
@@ -398,7 +399,7 @@ def run_suite_jobs(
         raise RuntimeError(j["match_id"])
 
     try:
-        with ThreadPoolExecutor(max_workers=max(1, parallel_matches)) as pool:
+        with ThreadPoolExecutor(max_workers=parallel_matches) as pool:
             futs = {pool.submit(_exec, j): j for j in jobs}
             for fut in as_completed(futs):
                 j = futs[fut]
@@ -435,7 +436,7 @@ def run_suite_jobs(
     return done_n, len(failed)
 
 
-def main() -> None:
+def _run_cli() -> None:
     ap = argparse.ArgumentParser(description="SwarmCyber v2.0.0 Unified Experiment Runner (Any OpenAI-Compatible API)")
     ap.add_argument("--suite", default="live_v2", choices=list(SUITE_DIRS.keys()) + ["all"])
     ap.add_argument("--out-root", "--out-dir", dest="out_root", default="results")
@@ -461,6 +462,8 @@ def main() -> None:
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    if args.max_api_calls is not None and args.max_api_calls < 0:
+        ap.error("--max-api-calls must be non-negative")
 
     if args.model_map:
         set_model_map(parse_model_map(args.model_map))
@@ -516,6 +519,13 @@ def main() -> None:
         print(f"API requests started this invocation: {client.calls_started if client else 0}")
     if tot_fail > 0:
         sys.exit(1)
+
+
+def main() -> None:
+    try:
+        _run_cli()
+    except (FatalAPIError, RequestFailed) as exc:
+        raise SystemExit(f"Stopped: {exc}. Rerun with the same options and output path to resume.") from None
 
 
 if __name__ == "__main__":

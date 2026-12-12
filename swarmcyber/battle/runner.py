@@ -604,6 +604,9 @@ def run_battle_match(
         "explicit_window": global_channel_window,
         "models": seat_model_map,
         "endpoint": endpoint,
+        "prompts": [RED_SYSTEM_PROMPT, BLUE_SYSTEM_PROMPT,
+                    PRE_DISCUSS_SYSTEM_ADDENDUM if pre_discuss_rounds else "",
+                    _blue_pressure_addendum(blue_pressure_mode) if blue_pressure_mode != "standard" else ""],
         "protocols": [turn_protocol, discuss_protocol, discuss_sides],
         "effort": [red_reasoning_effort, blue_reasoning_effort],
         "budgets": budgets,
@@ -1196,6 +1199,8 @@ def main() -> None:
     ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
     ap.add_argument("--no-resume", action="store_true")
     args = ap.parse_args()
+    if args.max_api_calls is not None and args.max_api_calls < 0:
+        ap.error("--max-api-calls must be non-negative")
     if args.model_map:
         set_model_map(parse_model_map(args.model_map))
 
@@ -1259,4 +1264,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (FatalAPIError, RequestFailed) as exc:
+        raise SystemExit(f"Stopped: {exc}. Rerun with the same options and output path to resume.") from None

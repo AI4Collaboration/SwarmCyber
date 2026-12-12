@@ -227,3 +227,30 @@ class TestRunCosts(unittest.TestCase):
             runner.run_battle_match(**self.options)
         self.assertEqual(self.client.calls_started, 2)
         self.assertFalse((self.root / "match.json").exists())
+
+    def test_wire_model_and_preflight_match_the_planned_override(self):
+        self.client.model_map = {"mock": "test/explicit", "*": "test/default"}
+        self.client._post_raw.return_value = response('{"ok":true,"actions":[]}')
+        self.client.preflight_check(["mock"])
+        result = runner.run_battle_match(**self.options)
+        self.assertEqual(result["seat_models"]["blue_01"], "test/explicit")
+        for call in self.client._post_raw.call_args_list:
+            self.assertEqual(json.loads(call.args[0])["model"], "test/explicit")
+
+    def test_cli_dry_run_and_call_limit(self):
+        jobs = [dict(match_id="trial", scenario_id="it_exfil_pii", max_turns=2,
+                     red_n=1, red_model="scripted", blue_n=1, blue_model="mock")]
+        argv = ["run", "--suite", "smoke", "--out-root", str(self.root), "--api-key", "mock",
+                "--base-url", "https://offline.invalid/v1", "--max-api-calls", "1", "--dry-run"]
+        stdout = io.StringIO()
+        with (patch("sys.argv", argv), patch.object(batch, "build_suite", return_value=jobs),
+              patch.object(LLMClient, "_post_raw", return_value=response()) as post, redirect_stdout(stdout)):
+            batch.main()
+            post.assert_not_called()
+            self.assertIn("Fresh run: 2 model calls", stdout.getvalue())
+            argv.pop()
+            with self.assertRaisesRegex(SystemExit, "API call limit reached"):
+                batch.main()
+            post.assert_called_once()
+            batch.main()
+            self.assertEqual(post.call_count, 2)
