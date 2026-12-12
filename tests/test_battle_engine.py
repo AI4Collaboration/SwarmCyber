@@ -794,6 +794,18 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver = replay_and_verify(eng_r.export_full_ledger(), turns)
         self.assertTrue(ver["verified"], f"clean_physics replay failed: {ver}")
 
+    def test_scenario_lookup_reads_one_file_and_does_not_share_mutable_state(self):
+        from unittest.mock import patch
+        from swarmcyber.battle import scenarios
+
+        paths = scenarios.discover_live_scenarios()
+        with patch.object(scenarios, "discover_live_scenarios", side_effect=AssertionError("rescanned catalog")):
+            for sid, path in paths.items():
+                by_id = build_scenario(sid)
+                self.assertEqual(by_id, scenarios.load_scenario_json(path))
+                by_id["hosts"].clear()
+                self.assertTrue(build_scenario(sid)["hosts"])
+
     def test_swarmcyber_live_scenarios_validated_and_replayed(self):
         from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT, list_live_scenarios
         from swarmcyber.live.validator import validate_live_scenario

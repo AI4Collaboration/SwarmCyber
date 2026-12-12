@@ -138,7 +138,12 @@ def load_scenario_json(path: Path) -> Dict[str, Any]:
     return hydrate_scenario_spec(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def discover_live_scenarios(live_root: Optional[Path] = None) -> Dict[str, Path]:
+def discover_live_scenarios(
+    live_root: Optional[Path] = None,
+    *,
+    since_date: Optional[str] = None,
+    until_date: Optional[str] = None,
+) -> Dict[str, Path]:
     root = Path(live_root) if live_root is not None else LIVE_SCENARIOS_ROOT
     found: Dict[str, Path] = {}
     if not root.exists():
@@ -152,7 +157,12 @@ def discover_live_scenarios(live_root: Optional[Path] = None) -> Dict[str, Path]
             continue
         sid = raw.get("scenario_id")
         if isinstance(sid, str) and sid and "hosts" in raw and "zones" in raw:
-            found[sid] = p
+            released = str(raw.get("release_date") or "")
+            if (not since_date or released >= since_date) and (not until_date or released <= until_date):
+                found[sid] = p
+            else:
+                # As in unfiltered discovery, the last file for an ID wins.
+                found.pop(sid, None)
     return found
 
 
@@ -162,15 +172,7 @@ def list_live_scenarios(
     since_date: Optional[str] = None,
     until_date: Optional[str] = None,
 ) -> List[str]:
-    found = discover_live_scenarios(live_root)
-    if not since_date and not until_date:
-        return sorted(found.keys())
-    out: List[str] = []
-    for sid, p in sorted(found.items()):
-        rdate = str(json.loads(p.read_text(encoding="utf-8")).get("release_date") or "")
-        if (not since_date or rdate >= since_date) and (not until_date or rdate <= until_date):
-            out.append(sid)
-    return out
+    return sorted(discover_live_scenarios(live_root, since_date=since_date, until_date=until_date))
 
 
 def list_scenarios(*, include_live: bool = False) -> List[str]:
@@ -181,11 +183,22 @@ def build_scenario(scenario_id: str, *, live_root: Optional[Path] = None) -> Dic
     core_p = CORE_SCENARIOS_ROOT / f"{scenario_id}.json"
     if core_p.is_file():
         return load_scenario_json(core_p)
-    live_map = discover_live_scenarios(live_root)
-    if scenario_id in live_map:
-        return load_scenario_json(live_map[scenario_id])
+    # The bundled annual releases have canonical filenames. Read only the
+    # requested definition, not every other JSON file on each run and replay.
+    # Keep arbitrary layouts and custom roots on the discovery path.
+    parts = scenario_id.split("_", 2)
+    if (live_root is None and len(parts) == 3 and parts[0] == "live"
+            and len(parts[1]) == 4 and parts[1].isdigit() and Path(scenario_id).name == scenario_id):
+        candidate = LIVE_SCENARIOS_ROOT / parts[1] / f"{scenario_id}.json"
+        if candidate.is_file():
+            raw = json.loads(candidate.read_text(encoding="utf-8"))
+            if raw.get("scenario_id") == scenario_id:
+                return hydrate_scenario_spec(raw)
     p = Path(scenario_id)
     if p.is_file() and p.suffix == ".json":
         return load_scenario_json(p)
+    live_map = discover_live_scenarios(live_root)
+    if scenario_id in live_map:
+        return load_scenario_json(live_map[scenario_id])
     avail = list(V2_SCENARIO_IDS) + sorted(live_map.keys())
     raise ValueError(f"Unknown battle scenario {scenario_id!r}. Available: {avail}")
