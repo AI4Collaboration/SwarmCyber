@@ -1164,8 +1164,7 @@ class CyberBattleEngine:
         return out
 
     def is_mathematically_sealed(self) -> bool:
-        """True only when Red has 0 footholds, 0 persistence, 0 poisoned pipelines, and 0 exposed unpatched CVEs,
-        AND Blue has 0 isolated/damaged/rebuilding hosts (zero remaining valid Red entry paths, 0.0 score distortion)."""
+        """Check current containment and recovery, not whether future scores are constant."""
         if self.turn < 6 or self.turn <= self.blue_prep_turns:
             return False
         for h in self.hosts.values():

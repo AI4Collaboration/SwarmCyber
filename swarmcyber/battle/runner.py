@@ -498,7 +498,7 @@ def run_battle_match(
     harness_v2: bool = True,
     final_v2: bool = True,
     strict_realism: bool = True,
-    early_stop: bool = True,
+    early_stop: bool = False,
     budget_mode: str = "linear",
     team_action_cap: Optional[int] = None,
     assumed_breach: bool = True,
@@ -819,7 +819,6 @@ def run_battle_match(
             )
 
     sealed_streak = 0
-    prev_sealed_digest: Optional[str] = None
     for t in range(1, max_turns + 1):
         turn_ckpt = out_dir / f"turn-{t:02d}.json"
         in_prep = t <= blue_prep_turns
@@ -913,17 +912,13 @@ def run_battle_match(
                 flush=True,
             )
         if early_stop and strict_realism and blue_pressure_mode == "standard" and eng.is_mathematically_sealed():
-            cur_d = turn_summary["state_digest"]
-            if cur_d == prev_sealed_digest:
-                sealed_streak += 1
-            else:
-                sealed_streak = 1
-                prev_sealed_digest = cur_d
+            # Replay digests include the turn number. Count consecutive qualifying
+            # turns instead. Scores describe this prefix, not a projected full run.
+            sealed_streak += 1
             if sealed_streak >= 2:
                 break
         else:
             sealed_streak = 0
-            prev_sealed_digest = None
 
     ledger = eng.export_full_ledger()
     attribution = analyze_battle_attribution(ledger)
@@ -966,6 +961,9 @@ def run_battle_match(
         "blue_token_budget": blue_token_budget,
         "budget_exhausted_turns": budget_exhausted_turns,
         "max_turns": max_turns,
+        "early_stop": early_stop,
+        "turns_completed": ledger["turns_completed"],
+        "stopped_early": ledger["turns_completed"] < max_turns,
         "wall_time_s": round(time.monotonic() - t_match0, 2),
         "scores": ledger["scores"],
         "metrics": ledger["metrics"],
@@ -1018,6 +1016,8 @@ def summarize_battle_dir(root_dir: Path) -> List[Dict[str, Any]]:
                 "red_token_budget": m.get("red_token_budget"),
                 "blue_token_budget": m.get("blue_token_budget"),
                 "max_turns": m["max_turns"],
+                "turns_completed": lg.get("turns_completed", m["max_turns"]),
+                "stopped_early": m.get("stopped_early", False),
                 "red_score": sc["red_score"],
                 "blue_score": sc["blue_score"],
                 "red_minus_blue": sc["red_minus_blue"],
@@ -1096,6 +1096,7 @@ def main() -> None:
     ap.add_argument("--blue-n", type=int, default=4)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--turns", type=int, default=30)
+    ap.add_argument("--early-stop", action="store_true", help="Exploratory only: score the observed prefix after two sealed turns")
     ap.add_argument("--red-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--red-org", default=None, choices=list(VALID_ORG_MODES))
@@ -1145,6 +1146,7 @@ def main() -> None:
         out_dir=Path(args.out_dir),
         seed=args.seed,
         max_turns=args.turns,
+        early_stop=args.early_stop,
         red_comm=args.red_comm,
         blue_comm=args.blue_comm,
         red_org=args.red_org,

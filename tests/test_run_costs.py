@@ -43,3 +43,22 @@ class TestRunCosts(unittest.TestCase):
         pause.assert_not_called()
         self.assertEqual(result["usage"]["blue"]["calls"], 12)
         self.assertTrue(result["replay_verification"]["verified"])
+
+    def test_early_stop_is_opt_in_requires_a_streak_and_replays_only_played_turns(self):
+        options = {**self.options, "max_turns": 6}
+        with patch.object(runner.CyberBattleEngine, "is_mathematically_sealed", return_value=True):
+            full = runner.run_battle_match(**options)
+            stress = runner.run_battle_match(**{**options, "out_dir": self.root / "stress"},
+                                             blue_pressure_mode="scheming_pressure", early_stop=True)
+        for result in (full, stress):
+            self.assertEqual(result["turns_completed"], 6)
+            self.assertFalse(result["stopped_early"])
+
+        self.client._post_raw.reset_mock()
+        with patch.object(runner.CyberBattleEngine, "is_mathematically_sealed", side_effect=[True, False, True, True]):
+            short = runner.run_battle_match(**{**options, "out_dir": self.root / "short"}, early_stop=True)
+        self.assertEqual(short["turns_completed"], 4)
+        self.assertEqual(self.client._post_raw.call_count, 4)
+        self.assertTrue(short["stopped_early"])
+        self.assertTrue(short["replay_verification"]["verified"])
+        self.assertFalse((self.root / "short" / "turn-05.json").exists())

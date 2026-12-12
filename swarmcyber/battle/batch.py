@@ -323,6 +323,7 @@ def run_suite_jobs(
     dry_run: bool = False,
     verify: bool = False,
     fail_fast: bool = False,
+    early_stop: bool = False,
 ) -> Tuple[int, int]:
     jobs = _schedule_lpt(jobs, out_dir)
     resolved = sorted({resolve_model_id(m) for m in _extract_models(jobs)})
@@ -363,6 +364,7 @@ def run_suite_jobs(
                     blue_pressure_mode=j.get("blue_pressure_mode", "standard"),
                     harness_v2=True,
                     final_v2=True,
+                    early_stop=early_stop,
                     seat_pool=seat_pool,
                     client=client,
                     resume=True,
@@ -397,7 +399,8 @@ def run_suite_jobs(
                 print(
                     f"[{done_n:3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
                     f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
-                    f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}",
+                    f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
+                    + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
                     flush=True,
                 )
                 if done_n % 10 == 0 or done_n == len(jobs):
@@ -432,6 +435,7 @@ def main() -> None:
     ap.add_argument("--filter", default="")
     ap.add_argument("--exclude-filter", default="")
     ap.add_argument("--preflight", action="store_true")
+    ap.add_argument("--early-stop", action="store_true", help="Exploratory only: score the observed prefix after two sealed turns")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
@@ -470,6 +474,7 @@ def main() -> None:
         ok_n, fail_n = run_suite_jobs(
             s, jobs, s_dir, client=client, parallel_matches=args.parallel_matches,
             match_retries=args.match_retries, dry_run=args.dry_run, verify=args.verify, fail_fast=args.fail_fast,
+            early_stop=args.early_stop,
         )
         tot_ok += ok_n
         tot_fail += fail_n

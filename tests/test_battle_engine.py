@@ -1330,8 +1330,8 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             funnel_strict, _ = partition_quarter_kevs(kev_data, yr, q, max_cve_age_years=0, exclude_soho=True)
             self.assertGreaterEqual(funnel_strict["eligible_fresh_enterprise_kevs"], 24)
 
-    def test_cache_aligned_messages_compact_obs_and_zero_distortion_early_stop(self):
-        """Verifies 3-block prefix-cache alignment across teammates, compact obs token savings, and bit-exact early_stop replay."""
+    def test_cache_aligned_messages_and_containment_check(self):
+        """Check a shared prompt prefix and the containment predicate on a clean network."""
         import tempfile
         from swarmcyber.battle import runner
         from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
@@ -1350,7 +1350,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(m1[1]["content"][0]["text"], m2[1]["content"][0]["text"])
         self.assertNotEqual(m1[1]["content"][1]["text"], m2[1]["content"][1]["text"])
 
-        # 2. Verify zero-distortion early_stop triggers cleanly once sealed and passes bit-for-bit replay
+        # 2. Containment is a property of the current turn, not a guarantee about later scores.
         eng_s = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, max_turns=25, strict_realism=True)
         for h in eng_s.hosts.values():
             h["foothold"] = "none"
