@@ -53,14 +53,15 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
                 return [{"type": "poison_pipeline", "host": h["host_id"]}] + extra_comm
 
     # 3. Lateral move using held credentials to uncompromised target hosts (skip locked or un-bypassable MFA creds)
-    has_idp = any(
-        any(kw in f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower() for kw in IDP_AUTH_HOST_KEYWORDS)
+    has_idp_root = any(
+        h["foothold"] == "root"
+        and any(kw in f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower() for kw in IDP_AUTH_HOST_KEYWORDS)
         for h in compromised
     )
     for c in creds:
         if c.get("locked_until_turn") and int(c["locked_until_turn"]) >= int(obs.get("turn", 1)):
             continue
-        if c.get("mfa_enforced") and not has_idp:
+        if c.get("mfa_enforced") and not has_idp_root:
             continue
         for th in c.get("target_hosts") or []:
             if th not in by_id or by_id[th]["foothold"] == "none":

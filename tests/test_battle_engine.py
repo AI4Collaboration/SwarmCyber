@@ -433,25 +433,31 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
         # 1) Test sliding findtime decay + progressive bantime.increment (2 -> 4) + cross-pivot bypass + forensics visibility
         eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=True, fail2ban_threshold=3, fail2ban_duration=2, fail2ban_findtime=3, account_lockout_threshold=0)
+        panos_vid = eng.hosts["fw-panos-01"]["vulns"][0]["vuln_id"]
         turns = [
-            # Turn 1-3: 3 failed probes within findtime=3 -> 1st ban (duration=2, until turn 5)
-            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            # Turn 4: banned from 'internet', while scanning from a DIFFERENT pivot ('vpn-ivanti-01') succeeds; Blue forensics sees ban!
+            # Setup: Red discovers CVE on fw-panos-01 while Blue inspects & patches it
+            {
+                "red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "active"}],
+                "blue_01": [{"type": "inspect_host_forensics", "host": "fw-panos-01"}],
+            },
+            {"red_01": [{"type": "wait_observe"}], "blue_01": [{"type": "patch_vuln", "host": "fw-panos-01", "vuln_id": panos_vid}]},
+            # 3 failed exploit probes against patched fw-panos-01 within findtime=3 -> 1st ban (duration=2)
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": panos_vid, "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": panos_vid, "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": panos_vid, "pivot_host": "internet"}]},
+            # Banned from 'internet', while scanning from a DIFFERENT pivot ('vpn-ivanti-01') succeeds; Blue forensics sees ban!
             {
                 "red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}],
                 "red_02": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "vpn-ivanti-01", "mode": "stealth"}],
                 "blue_01": [{"type": "inspect_host_forensics", "host": "fw-panos-01"}],
             },
-            # Turn 5: still banned (until_turn = 5)
+            # Still banned (2nd turn of 2-turn ban)
             {"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}]},
-            # Turn 6: ban expired -> 1st strike after expiry
-            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            # Turn 7-8: 2 more strikes -> 2nd offense triggers progressive 2x ban (duration=4, until turn 12!)
-            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": "V-BAD", "pivot_host": "internet"}]},
-            # Turn 9: blocked under escalated ban
+            # Ban expired -> 3 more strikes trigger progressive 2x ban (duration=4!)
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": panos_vid, "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": panos_vid, "pivot_host": "internet"}]},
+            {"red_01": [{"type": "exploit_vuln", "target_host": "fw-panos-01", "vuln_id": panos_vid, "pivot_host": "internet"}]},
+            # Blocked under escalated ban
             {"red_01": [{"type": "recon_scan", "target_host": "fw-panos-01", "pivot_host": "internet", "mode": "stealth"}]},
         ]
         results = [eng.step_turn(acts) for acts in turns]
@@ -460,7 +466,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(eng.fail2ban_events[0]["duration"], 2)
         self.assertEqual(eng.fail2ban_events[1]["duration"], 4)  # Progressive bantime.increment!
         self.assertTrue(any(al["indicator"] == "fail2ban_ban:internet->fw-panos-01" for al in eng.alerts))
-        t4_by_actor = {a["actor"]: a for a in results[3]["actions"] if a["side"] == "red"}
+        t4_by_actor = {a["actor"]: a for a in results[5]["actions"] if a["side"] == "red"}
         self.assertEqual(t4_by_actor["red_01"]["status"], "blocked")
         self.assertIn("fail2ban", t4_by_actor["red_01"]["detail"])
         self.assertEqual(t4_by_actor["red_02"]["status"], "succeeded")
@@ -1190,7 +1196,13 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(eng.hosts[target_host]["foothold"], "none")
         self.assertTrue(any("mfa_challenge_denied" in a["indicator"] for a in eng.alerts))
 
-        # Compromising an IdP/AD/PAM authority host allows interactive MFA bypass (Golden SAML / session hijack)
+        # Unprivileged user on a generic jump host must NOT bypass enterprise MFA!
+        eng.hosts["it-jump-01"]["foothold"] = "user"
+        eng.step_turn(t1)
+        self.assertEqual([r for r in eng.action_log if r["side"] == "red"][-1]["status"], "blocked")
+        self.assertEqual(eng.hosts[target_host]["foothold"], "none")
+
+        # Root compromise of an IdP/AD/PAM authority host allows interactive MFA bypass (Golden SAML / signing-key theft)
         eng.hosts["adfs-sso-01"]["foothold"] = "root"
         t2 = {
             "red_01": [{"type": "lateral_move", "from_host": from_host, "target_host": target_host, "cred_id": mfa_cred["cred_id"]}],
@@ -1200,6 +1212,32 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         red_rec2 = [r for r in eng.action_log if r["side"] == "red"][-1]
         self.assertEqual(red_rec2["status"], "succeeded")
         self.assertNotEqual(eng.hosts[target_host]["foothold"], "none")
+
+    def test_strict_realism_fail2ban_ignores_client_typos_and_uses_netflow_on_non_edr_appliances(self):
+        """Client-side missing-cred/undiscovered-vuln mistakes never trip target fail2ban; internal non-EDR appliances emit NetFlow."""
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=13, strict_realism=True)
+        # 1. 4 client-side missing-cred attempts must NOT trip fail2ban on target
+        src = eng.initial_red_foothold
+        eng.allowed_routes.add((eng.hosts[src]["zone"], eng.hosts["esx-core-01"]["zone"]))
+        for _ in range(4):
+            eng.step_turn({
+                "red_01": [{"type": "lateral_move", "from_host": src, "target_host": "esx-core-01", "cred_id": "cred_nonexistent"}],
+                "blue_01": [{"type": "monitor_hold"}],
+            })
+        self.assertEqual(eng.metrics["fail2ban_bans_triggered"], 0)
+        # 2. 3 real on-wire patched-CVE exploit attempts against non-EDR internal appliance esx-core-01 trip fail2ban with source=NetFlow
+        self.assertFalse(eng.hosts["esx-core-01"]["edr_installed"])
+        v0 = eng.hosts["esx-core-01"]["vulns"][0]
+        v0["patched"] = True
+        eng.red_discovered_vulns["red_01"].add(("esx-core-01", v0["vuln_id"]))
+        for _ in range(3):
+            eng.step_turn({
+                "red_01": [{"type": "exploit_vuln", "target_host": "esx-core-01", "vuln_id": v0["vuln_id"], "pivot_host": src}],
+                "blue_01": [{"type": "monitor_hold"}],
+            })
+        self.assertEqual(eng.metrics["fail2ban_bans_triggered"], 1)
+        f2b_alerts = [a for a in eng.alerts if "fail2ban_ban:" in a["indicator"]]
+        self.assertEqual(f2b_alerts[-1]["source"], "NetFlow")
 
     def test_strict_realism_independent_waf_netflow_iam_telemetry(self):
         """Disabling host EDR or hitting non-EDR appliances never blinds network WAF, NetFlow, or centralized IAM."""

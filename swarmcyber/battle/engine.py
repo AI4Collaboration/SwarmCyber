@@ -107,12 +107,12 @@ IDP_AUTH_HOST_KEYWORDS: Tuple[str, ...] = (
     "kms",
     "okta",
     "ping",
-    "jump",
-    "bastion",
     "auth",
     "ldap",
     "identity",
 )
+
+SESSION_HARVEST_HOST_KEYWORDS: Tuple[str, ...] = IDP_AUTH_HOST_KEYWORDS + ("jump", "bastion")
 
 ROOT_ONLY_PIPELINE_KEYWORDS: Tuple[str, ...] = (
     "firmware",
@@ -952,11 +952,15 @@ class CyberBattleEngine:
                 }
             )
             h = self.hosts[target_host]
+            if self.strict_realism:
+                f2b_src = "WAF" if h["exposed_to_internet"] else ("EDR" if h["edr_installed"] else "NetFlow")
+            else:
+                f2b_src = "WAF" if h["exposed_to_internet"] else "EDR"
             al = self._emit_alert(
                 turn=self.turn,
                 zone=h["zone"],
                 host=target_host,
-                source="WAF" if h["exposed_to_internet"] else "EDR",
+                source=f2b_src,
                 severity="medium",
                 indicator=f"fail2ban_ban:{source_pivot}->{target_host}",
                 summary=(
@@ -1070,14 +1074,19 @@ class CyberBattleEngine:
         meta = f"{host.get('host_id', '')} {host.get('role', '')} {host.get('zone', '')}".lower()
         return any(kw in meta for kw in IDP_AUTH_HOST_KEYWORDS)
 
+    def _is_session_harvest_host(self, host: Dict[str, Any]) -> bool:
+        meta = f"{host.get('host_id', '')} {host.get('role', '')} {host.get('zone', '')}".lower()
+        return any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS)
+
     def _red_has_mfa_bypass(self, cred_id: str) -> bool:
-        """Interactive MFA can be bypassed only if Red controls an IdP/AD/SSO/PAM/Jump authority host
-        or harvested the session/token directly from one."""
+        """Interactive MFA can be bypassed only if Red holds root/admin on an IdP/AD/SSO/PAM/IAM authority
+        (Golden SAML / signing-key theft / PAM vault takeover) OR harvested that specific credential directly
+        from an active session on an IdP/SSO/PAM/jump/bastion host."""
         for h in self.hosts.values():
-            if h["foothold"] != "none" and not h["isolated"] and self._is_idp_authority_host(h):
+            if h["foothold"] == "root" and not h["isolated"] and self._is_idp_authority_host(h):
                 return True
         prov = self.red_cred_provenance.get(cred_id)
-        if prov and prov.get("host") in self.hosts and self._is_idp_authority_host(self.hosts[prov["host"]]):
+        if prov and prov.get("host") in self.hosts and self._is_session_harvest_host(self.hosts[prov["host"]]):
             return True
         return False
 

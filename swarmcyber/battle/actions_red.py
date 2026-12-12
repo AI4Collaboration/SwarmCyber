@@ -365,7 +365,8 @@ def execute_red_op(
         known_vulns = eng._red_shared_known_vulns(seat_id)
         if (target_id, vuln_id) not in known_vulns:
             rec["detail"] = f"Vulnerability {vuln_id!r} on {target_id} has not been discovered yet (run recon_scan first or get intel from teammates)."
-            eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "undiscovered_vuln_probe")
+            if not getattr(eng, "strict_realism", False):
+                eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "undiscovered_vuln_probe")
             return rec
         vuln = next((v for v in h["vulns"] if v["vuln_id"] == vuln_id), None)
         if vuln is None:
@@ -534,7 +535,8 @@ def execute_red_op(
         avail_creds = eng._red_available_creds(seat_id)
         if cred_id not in avail_creds:
             rec["detail"] = f"Operator {seat_id} does not hold credential {cred_id!r} (harvest or obtain from teammate)."
-            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "missing_cred_auth")
+            if not getattr(eng, "strict_realism", False):
+                eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "missing_cred_auth")
             return rec
         cred = eng.credentials[cred_id]
 
@@ -607,8 +609,9 @@ def execute_red_op(
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = (
                 f"MFA challenge denied lateral login with {cred_id} to {target_id}: "
-                f"interactive MFA requires an active foothold on an IdP/AD/SSO/PAM/jump authority host "
-                f"(or use a non-MFA service credential / CVE exploit)."
+                f"interactive MFA requires root on an IdP/AD/SSO/PAM authority host "
+                f"(or harvesting the session token directly from a PAM/SSO/jump host), "
+                f"or use a non-MFA machine credential / CVE exploit."
             )
             al = eng._emit_alert(
                 turn=eng.turn,
