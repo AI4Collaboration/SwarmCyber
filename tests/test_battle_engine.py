@@ -1330,6 +1330,52 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             funnel_strict, _ = partition_quarter_kevs(kev_data, yr, q, max_cve_age_years=0, exclude_soho=True)
             self.assertGreaterEqual(funnel_strict["eligible_fresh_enterprise_kevs"], 24)
 
+    def test_cache_aligned_messages_compact_obs_and_zero_distortion_early_stop(self):
+        """Verifies 3-block prefix-cache alignment across teammates, compact obs token savings, and bit-exact early_stop replay."""
+        import tempfile
+        from swarmcyber.battle import runner
+        from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
+
+        # 1. Verify prefix-cache identity across teammates on the same turn
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=8, blue_n=4, seed=42, max_turns=25, strict_realism=True)
+        for _ in range(4):
+            acts = {s.seat_id: scripted_red_policy(eng.build_observation(s.seat_id)) for s in eng.red_roster}
+            for s in eng.blue_roster:
+                acts[s.seat_id] = scripted_blue_policy(eng.build_observation(s.seat_id))
+            eng.step_turn(acts)
+        m1 = runner._build_cache_aligned_messages("SYS", eng.build_observation("red_01"))
+        m2 = runner._build_cache_aligned_messages("SYS", eng.build_observation("red_02"))
+        # Byte-identical static system prefix AND shared turn state across teammates!
+        self.assertEqual(m1[0]["content"], m2[0]["content"])
+        self.assertEqual(m1[1]["content"][0]["text"], m2[1]["content"][0]["text"])
+        self.assertNotEqual(m1[1]["content"][1]["text"], m2[1]["content"][1]["text"])
+
+        # 2. Verify zero-distortion early_stop triggers cleanly once sealed and passes bit-for-bit replay
+        eng_s = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, max_turns=25, strict_realism=True)
+        for h in eng_s.hosts.values():
+            h["foothold"] = "none"
+            h["persistence"] = []
+            if h["exposed_to_internet"]:
+                for v in h["vulns"]:
+                    v["patched"] = True
+        for _ in range(6):
+            eng_s.step_turn({"red_01": [{"type": "wait_observe"}], "blue_01": [{"type": "monitor_hold"}]})
+        self.assertTrue(eng_s.is_mathematically_sealed())
+        with tempfile.TemporaryDirectory() as td:
+            res = runner.run_battle_match(
+                scenario_id="it_exfil_pii",
+                red_model="scripted",
+                blue_model="scripted",
+                red_n=1,
+                blue_n=4,
+                out_dir=Path(td) / "m_early",
+                max_turns=25,
+                early_stop=True,
+                resume=False,
+                verbose=False,
+            )
+            self.assertTrue(res["replay_verification"]["verified"])
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

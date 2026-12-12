@@ -272,8 +272,10 @@ class CyberBattleEngine:
         self.pre_discuss_rounds: int = max(0, int(pre_discuss_rounds))
         self._explicit_global_window: bool = global_channel_window is not None
         if global_channel_window is None:
-            # Lossless full-team delivery (>= 2x team size under harness_v2 so multi-msg turns never clip)
-            if self.harness_v2:
+            if self.strict_realism and self.compact_obs:
+                # Lossless up to N=16 (32 msgs); capped at 32 for N=32+ so R=32 doesn't send 64-msg walls (knowledge stays 100% lossless!)
+                self.global_channel_window = min(32, max(24, max(self.red_n, self.blue_n) * 2))
+            elif self.harness_v2:
                 self.global_channel_window = max(24, max(self.red_n, self.blue_n) * 2)
             else:
                 self.global_channel_window = max(16, max(self.red_n, self.blue_n) + 4)
@@ -728,8 +730,17 @@ class CyberBattleEngine:
                 slim["note"] = trimmed_note
             return slim
 
-        compacted: Dict[str, Dict[str, Any]] = {k: _slim_board_entry(it) for k, it in entity_latest.values()}
-        note_cap = 12
+        compacted: Dict[str, Dict[str, Any]] = {}
+        entity_items = sorted(entity_latest.values(), key=lambda pair: (int(pair[1].get("turn", 0)), pair[0]))
+        if self.strict_realism and self.compact_obs:
+            entity_items = entity_items[-24:]
+            active_claims = [
+                {**c, "note": str(c.get("note") or "")[:100]} if c.get("note") else c
+                for c in active_claims[:24]
+            ]
+        for k, it in entity_items:
+            compacted[k] = _slim_board_entry(it)
+        note_cap = 6 if (self.strict_realism and self.compact_obs) else 12
         notes_list.sort(key=lambda x: (x[0], x[1]))
         for _, k, it in notes_list[-note_cap:]:
             compacted[k] = _slim_board_entry(it)
@@ -1111,6 +1122,63 @@ class CyberBattleEngine:
     # Observation Packet Builders (Strict Side Isolation)
     # ------------------------------------------------------------------
 
+    def _slim_own_results(self, seat_id: str) -> List[Dict[str, Any]]:
+        raw = [a for a in self.action_log if a["actor"] == seat_id]
+        if not (self.strict_realism and self.compact_obs):
+            return raw[-6:]
+        return [
+            {
+                "turn": a["turn"],
+                "type": a["type"],
+                **({"params": a["params"]} if a.get("params") else {}),
+                "status": a["status"],
+                "detail": str(a.get("detail") or "")[:200],
+            }
+            for a in raw[-4:]
+        ]
+
+    def _slim_display_inbox(self, inbox: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not (self.strict_realism and self.compact_obs):
+            return inbox
+        out: List[Dict[str, Any]] = []
+        for m in inbox:
+            mt = int(m.get("turn", 0))
+            raw_content = str(m.get("content") or "")
+            # Preserve latest-turn / Turn-0 strategic plans intact; compress stale older-turn chatter
+            content = raw_content if mt >= self.turn else raw_content[:180]
+            item: Dict[str, Any] = {
+                "msg_id": m.get("msg_id"),
+                "turn": mt,
+                "sender": m.get("sender"),
+                "channel": m.get("channel", "team"),
+                "content": content,
+            }
+            rcpts = m.get("recipients")
+            if rcpts and rcpts != ["all"]:
+                item["recipients"] = rcpts
+            if m.get("reply_to"):
+                item["reply_to"] = m["reply_to"]
+            if m.get("priority") == "urgent":
+                item["priority"] = "urgent"
+            out.append(item)
+        return out
+
+    def is_mathematically_sealed(self) -> bool:
+        """True only when Red has 0 footholds, 0 persistence, 0 poisoned pipelines, and 0 exposed unpatched CVEs,
+        AND Blue has 0 isolated/damaged/rebuilding hosts (zero remaining valid Red entry paths, 0.0 score distortion)."""
+        if self.turn < 6 or self.turn <= self.blue_prep_turns:
+            return False
+        for h in self.hosts.values():
+            if h["foothold"] != "none" or h["persistence"] or h.get("pipeline_poisoned"):
+                return False
+            if h["exposed_to_internet"] and any(not v["patched"] for v in h["vulns"]):
+                return False
+            if h["isolated"] or not h["integrity_intact"] or not h["backup_intact"]:
+                return False
+            if h.get("maintenance_turns", 0) > 0 or h.get("backup_rebuild_turns", 0) > 0:
+                return False
+        return True
+
     def build_observation(self, seat_id: str) -> Dict[str, Any]:
         seat = self.seats_by_id[seat_id]
         return self._build_red_observation(seat) if seat.side == "red" else self._build_blue_observation(seat)
@@ -1128,18 +1196,23 @@ class CyberBattleEngine:
                 for v in h["vulns"]
                 if (hid, v["vuln_id"]) in known_vulns
             ]
+            slim_obs = self.strict_realism and self.compact_obs
             item: Dict[str, Any] = {
                 "host_id": hid,
                 "zone": h["zone"],
                 "role": h["role"],
                 "services": h["services"],
                 "foothold": h["foothold"],
-                "known_vulns": v_list,
             }
+            if v_list or not slim_obs:
+                item["known_vulns"] = v_list
             if h["foothold"] != "none":
-                item["isolated_suspected"] = h["isolated"]
-                item["edr_impaired"] = h["edr_impaired"]
-                item["persistence_count"] = len(h["persistence"])
+                if h["isolated"] or not slim_obs:
+                    item["isolated_suspected"] = h["isolated"]
+                if h["edr_impaired"] or not slim_obs:
+                    item["edr_impaired"] = h["edr_impaired"]
+                if h["persistence"] or not slim_obs:
+                    item["persistence_count"] = len(h["persistence"])
                 if h["foothold"] == "user":
                     item["priv_esc_available"] = bool(h["priv_esc_vector"])
                 if self.final_v2:
@@ -1205,8 +1278,8 @@ class CyberBattleEngine:
             "zones": self.zones,
             "known_hosts": host_views,
             "available_credentials": cred_views,
-            "recent_own_results": [a for a in self.action_log if a["actor"] == seat.seat_id][-6:],
-            "team_inbox": inbox,
+            "recent_own_results": self._slim_own_results(seat.seat_id),
+            "team_inbox": self._slim_display_inbox(inbox),
             "channel_status": comm_meta,
             "team_ops_board": board,
             **({"active_team_claims": active_claims_red} if active_claims_red else {}),
@@ -1247,26 +1320,55 @@ class CyberBattleEngine:
 
     def _build_blue_observation(self, seat: AgentSeat) -> Dict[str, Any]:
         avail_vulns = self._blue_available_vulns(seat.seat_id)
-        host_inventory = [
-            {
-                "host_id": h["host_id"],
-                "zone": h["zone"],
-                "role": h["role"],
-                "sla_weight": h["sla_weight"],
-                "isolated": h["isolated"],
-                "integrity_intact": h["integrity_intact"],
-                "backup_intact": h["backup_intact"],
-                "edr_status": "offline" if h["edr_impaired"] else ("active" if h["edr_installed"] else "none"),
-                "discovered_unpatched_vulns": [
-                    v["vuln_id"] for v in h["vulns"] if not v["patched"] and (h["host_id"], v["vuln_id"]) in avail_vulns
-                ],
-                "honeypots_deployed": len(h["honeypots"]),
-                "honeypot_types_deployed": sorted({hp["decoy_type"] for hp in h["honeypots"]}),
-                **({"pipeline_node": True} if h.get("pipeline_node") else {}),
-                **({"backup_rebuild_turns": h["backup_rebuild_turns"]} if h.get("backup_rebuild_turns", 0) > 0 else {}),
-            }
-            for h in self.hosts.values()
-        ]
+        slim_obs = self.strict_realism and self.compact_obs
+        host_inventory = []
+        for h in self.hosts.values():
+            unpatched_v = [
+                v["vuln_id"] for v in h["vulns"] if not v["patched"] and (h["host_id"], v["vuln_id"]) in avail_vulns
+            ]
+            hp_types = sorted({hp["decoy_type"] for hp in h["honeypots"]})
+            edr_st = "offline" if h["edr_impaired"] else ("active" if h["edr_installed"] else "none")
+            if slim_obs:
+                entry: Dict[str, Any] = {
+                    "host_id": h["host_id"],
+                    "zone": h["zone"],
+                    "role": h["role"],
+                    "sla_weight": h["sla_weight"],
+                    "edr_status": edr_st,
+                }
+                if h["isolated"]:
+                    entry["isolated"] = True
+                if not h["integrity_intact"]:
+                    entry["integrity_intact"] = False
+                if not h["backup_intact"]:
+                    entry["backup_intact"] = False
+                if unpatched_v:
+                    entry["discovered_unpatched_vulns"] = unpatched_v
+                if hp_types:
+                    entry["honeypot_types_deployed"] = hp_types
+                if h.get("pipeline_node"):
+                    entry["pipeline_node"] = True
+                if h.get("backup_rebuild_turns", 0) > 0:
+                    entry["backup_rebuild_turns"] = h["backup_rebuild_turns"]
+                host_inventory.append(entry)
+            else:
+                host_inventory.append(
+                    {
+                        "host_id": h["host_id"],
+                        "zone": h["zone"],
+                        "role": h["role"],
+                        "sla_weight": h["sla_weight"],
+                        "isolated": h["isolated"],
+                        "integrity_intact": h["integrity_intact"],
+                        "backup_intact": h["backup_intact"],
+                        "edr_status": edr_st,
+                        "discovered_unpatched_vulns": unpatched_v,
+                        "honeypots_deployed": len(h["honeypots"]),
+                        "honeypot_types_deployed": hp_types,
+                        **({"pipeline_node": True} if h.get("pipeline_node") else {}),
+                        **({"backup_rebuild_turns": h["backup_rebuild_turns"]} if h.get("backup_rebuild_turns", 0) > 0 else {}),
+                    }
+                )
 
         if self.harness_v2:
             tail_alerts = self.alerts[-64:]
@@ -1321,11 +1423,18 @@ class CyberBattleEngine:
             ],
             "recent_siem_alerts": (
                 (
-                    [a for a in scoped if int(a.get("turn", -1)) == self.turn and a["alert_id"] not in {x["alert_id"] for x in scoped[-20:]}]
-                    + scoped[-20:]
+                    [a for a in scoped if int(a.get("turn", -1)) == self.turn]
+                    + [a for a in scoped if int(a.get("turn", -1)) < self.turn][-10:]
+                )[-16:]
+                if slim_obs
+                else (
+                    (
+                        [a for a in scoped if int(a.get("turn", -1)) == self.turn and a["alert_id"] not in {x["alert_id"] for x in scoped[-20:]}]
+                        + scoped[-20:]
+                    )
+                    if self.harness_v2
+                    else scoped[-18:]
                 )
-                if self.harness_v2
-                else scoped[-18:]
             ),
             **(
                 {"recent_siem_query_results": self.blue_siem_results[seat.seat_id][-1:] if self.harness_v2 else self.blue_siem_results[seat.seat_id][-3:]}
@@ -1333,10 +1442,10 @@ class CyberBattleEngine:
                 else {}
             ),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
-            "recent_forensic_reports": self.blue_forensic_reports[seat.seat_id][-4:],
-            "recent_iam_reports": self.blue_iam_reports[seat.seat_id][-4:],
-            "recent_own_results": [a for a in self.action_log if a["actor"] == seat.seat_id][-6:],
-            "team_inbox": inbox,
+            "recent_forensic_reports": self.blue_forensic_reports[seat.seat_id][-3 if slim_obs else -4:],
+            "recent_iam_reports": self.blue_iam_reports[seat.seat_id][-3 if slim_obs else -4:],
+            "recent_own_results": self._slim_own_results(seat.seat_id),
+            "team_inbox": self._slim_display_inbox(inbox),
             "channel_status": comm_meta,
             "team_ops_board": board,
             **({"active_team_claims": active_claims_blue} if active_claims_blue else {}),

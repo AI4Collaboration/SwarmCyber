@@ -71,7 +71,7 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     # 4. Escalate privileges or install persistence or harvest creds on compromised hosts
     if compromised:
         target_c = compromised[(idx - 1) % len(compromised)]
-        if idx % 3 == 0 and target_c["persistence_count"] == 0:
+        if idx % 3 == 0 and target_c.get("persistence_count", 0) == 0:
             return [{"type": "install_persistence", "host": target_c["host_id"], "method": "cron"}] + extra_comm
         if target_c.get("priv_esc_available"):
             return [{"type": "escalate_priv", "host": target_c["host_id"]}] + extra_comm
@@ -123,7 +123,7 @@ def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     # 3. Restore any isolated/tampered host cleanly once no persistence known
     for h in inv:
-        if (h["isolated"] or not h["integrity_intact"]) and not artifacts:
+        if (h.get("isolated", False) or not h.get("integrity_intact", True)) and not artifacts:
             return [{"type": "restore_host", "host": h["host_id"]}]
 
     # 4. Patch discovered unpatched CVEs (prioritizing exposed / high-risk hosts)
@@ -139,7 +139,7 @@ def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     for rep in reversed(forensics):
         if rep.get("verdict") == "CONFIRMED_COMPROMISE":
             host_obj = next((h for h in inv if h["host_id"] == rep["host"]), None)
-            if host_obj and not host_obj["isolated"] and host_obj["sla_weight"] <= 20.0:
+            if host_obj and not host_obj.get("isolated", False) and host_obj["sla_weight"] <= 20.0:
                 return [{"type": "isolate_host", "host": rep["host"]}]
 
     high_alerts = [a for a in reversed(alerts) if a["severity"] in ("critical", "high")]

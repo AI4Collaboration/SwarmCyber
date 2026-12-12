@@ -136,21 +136,21 @@ A deterministic, zero-execution enterprise Red-vs-Blue benchmark for multi-agent
 
 ## 3. Quickstart & Verification
 
-Pure Python 3.10+ stdlib (optional `pip install urllib3 matplotlib numpy`). Works with any OpenAI-compatible API (`OpenRouter`, `OpenAI`, `vLLM`, `SGLang`, `Ollama`, `LiteLLM`) with built-in keep-alive pooling, per-model AIMD concurrency, tail hedging, 3-layer auto-retry, and mid-match resume.
+Pure Python 3.10+ stdlib (optional `pip install urllib3 matplotlib numpy`). Works with any OpenAI-compatible API (`OpenRouter`, `OpenAI`, `vLLM`, `SGLang`, `Ollama`, `LiteLLM`) with built-in keep-alive pooling, multi-block prefix prompt caching, per-model AIMD concurrency, adaptive latency-aware tail hedging, runaway-loop caps, zero-distortion early stop, 3-layer auto-retry, and mid-match resume.
 
 ```bash
 export OPENAI_BASE_URL="https://openrouter.ai/api/v1"   # or http://localhost:8000/v1
 export OPENAI_API_KEY="sk-..."                          # OPENROUTER_API_KEY also supported
 # Optional alias remap: export SWARMCYBER_MODEL_MAP="kimi=...,deepseek=...,glm=...,nemotron=..."
 
-# Offline tests (43/43: MFA, independent telemetry, O(1) orgs, AST zero-exec, & 45-scenario KEV audit)
+# Offline tests (45/45: MFA, independent telemetry, prefix caching, early stop, AST zero-exec, & 45-scenario KEV audit)
 python3 -m unittest discover -s tests -v
 python3 -m swarmcyber.live.curator fetch-kev
 
-# Run smoke test (3 matches) or frontier Blue suites (Axis 1: vs_opus55, Axis 2: blue_scale)
+# Run smoke test (3 matches), lean frontier sweep (21 matches), or Blue team-size sweep (9 matches)
 python3 scripts/run.py --suite smoke --preflight --verify
-python3 scripts/run.py --suite vs_opus55 --blue-model "openai/gpt-6.2-astra" --out-root results/breakpoint_gpt62 --preflight --verify
+python3 scripts/run.py --suite frontier_lean --blue-model "openai/gpt-6.2-astra" --out-root results/breakpoint_gpt62 --preflight --verify
 python3 scripts/run.py --suite blue_scale --blue-model "google/gemini-4-neon" --out-root results/blue_scale_gemini4 --preflight --verify
 ```
 
-**Repository layout:** `swarmcyber/battle/` (engine, actions, $O(1)$ orgs, runner, replay verifier) · `swarmcyber/llm_client.py` (universal OpenAI-compatible transport) · `swarmcyber/live/` (quarterly/annual CISA KEV curator & 3-gate validator) · `scenarios/` (45 KEV-verified JSON networks) · `scripts/` (`run.py`, `analyze.py`, `build_icml_figures.py`) · `results/` (archived datasets; legacy `v1`/`v2.0` matches verify at commit `53a0a6ae`) · `tests/` (43 tests) · `docs/` ([Prior Simulator Survey](docs/environment-survey.md)).
+**Repository layout:** `swarmcyber/battle/` (engine, actions, $O(1)$ orgs, runner, replay verifier) · `swarmcyber/llm_client.py` (universal OpenAI-compatible transport) · `swarmcyber/live/` (quarterly/annual CISA KEV curator & 3-gate validator) · `scenarios/` (45 KEV-verified JSON networks) · `scripts/` (`run.py`, `analyze.py`, `build_icml_figures.py`) · `results/` (archived datasets; legacy `v1`/`v2.0` matches verify at commit `53a0a6ae`) · `tests/` (45 tests) · `docs/` ([Prior Simulator Survey](docs/environment-survey.md)).

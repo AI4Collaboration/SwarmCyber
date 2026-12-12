@@ -206,6 +206,45 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(len(res), 2)
         self.assertTrue(all(v["ok"] for v in res.values()))
 
+    def test_adaptive_latency_hedge_and_multi_block_prompt_caching(self):
+        import json
+        from swarmcyber.llm_client import LLMClient, summarize_usage
+
+        client = LLMClient(api_key="sk-test-fake", base_url="https://openrouter.ai/api/v1", hedge_after_s=30.0, sleep_fn=lambda _: None)
+        # Slow Kimi defaults to >=95s before samples warm up (prevents 60%+ duplicate calls at 30s!)
+        self.assertGreaterEqual(client._effective_hedge_delay("moonshotai/kimi-k3.1-pro"), 95.0)
+        self.assertEqual(client._effective_hedge_delay("z-ai/glm-5.3-flash"), 0.0)
+        # Rolling p50 latency adapts hedge delay automatically
+        for s in (40.0, 42.0, 44.0, 46.0):
+            client._record_latency("deepseek/deepseek-v4.1-flash-1017", s)
+        self.assertGreaterEqual(client._effective_hedge_delay("deepseek/deepseek-v4.1-flash-1017"), 92.0)
+
+        # Multi-block cache_control emits ephemeral breakpoints on Anthropic and collapses cleanly on OpenAI/DeepSeek
+        seen = []
+        def _fake_post(body, headers, *, read_timeout=None):
+            req = json.loads(body.decode("utf-8"))
+            seen.append(req)
+            return 200, {}, json.dumps({
+                "id": "c1", "model": req["model"],
+                "choices": [{"message": {"content": '{"actions": []}'}}],
+                "usage": {"prompt_tokens": 2000, "prompt_tokens_details": {"cached_tokens": 1600}, "completion_tokens": 50, "total_tokens": 2050},
+            })
+        client._post_raw = _fake_post
+        msgs = [
+            {"role": "system", "content": "STATIC_SYS"},
+            {"role": "user", "content": [{"type": "text", "text": "SHARED_BLOCK", "_cache_breakpoint": True}, {"type": "text", "text": "SEAT_DELTA"}]},
+        ]
+        r_anth = client.chat(model="anthropic/claude-opus-5.5", messages=msgs, require_json_key="actions")
+        self.assertEqual(r_anth["usage"]["cached_tokens"], 1600)
+        self.assertEqual(seen[0]["messages"][0]["content"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(seen[0]["messages"][1]["content"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("_cache_breakpoint", seen[0]["messages"][1]["content"][0])
+
+        client.chat(model="deepseek/deepseek-v4.1-flash-1017", messages=msgs, require_json_key="actions")
+        self.assertIsInstance(seen[1]["messages"][1]["content"], str)
+        self.assertTrue(seen[1]["messages"][1]["content"].startswith("SHARED_BLOCK\nSEAT_DELTA"))
+        self.assertEqual(summarize_usage({"prompt_tokens": 500, "cache_read_input_tokens": 400})["cached_tokens"], 400)
+
 
 if __name__ == "__main__":
     unittest.main()

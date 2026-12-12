@@ -437,12 +437,19 @@ def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(usage, dict):
         return {"prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
     comp_details = usage.get("completion_tokens_details") or {}
+    prompt_details = usage.get("prompt_tokens_details") or {}
+    cached_tokens = 0
+    if isinstance(prompt_details, dict) and prompt_details.get("cached_tokens"):
+        cached_tokens = int(prompt_details.get("cached_tokens") or 0)
+    elif usage.get("cache_read_input_tokens"):
+        cached_tokens = int(usage.get("cache_read_input_tokens") or 0)
     cost_details = usage.get("cost_details") or {}
     cost = usage.get("cost")
     if not cost and isinstance(cost_details, dict):
         cost = cost_details.get("upstream_inference_cost", 0.0)
     return {
         "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+        "cached_tokens": cached_tokens,
         "completion_tokens": int(usage.get("completion_tokens") or 0),
         "reasoning_tokens": int(comp_details.get("reasoning_tokens") or 0) if isinstance(comp_details, dict) else 0,
         "total_tokens": int(usage.get("total_tokens") or 0),
@@ -451,7 +458,7 @@ def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def add_usage(acc: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
-    for k in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
+    for k in ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
         acc[k] = int(acc.get(k, 0)) + int(delta.get(k, 0))
     acc["cost_usd"] = round(float(acc.get("cost_usd", 0.0)) + float(delta.get("cost_usd", 0.0)), 8)
     acc["calls"] = int(acc.get("calls", 0)) + 1
@@ -554,6 +561,7 @@ class LLMClient:
         self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
         self._per_model_max = max(0, int(per_model_concurrency))
         self._model_gates: Dict[str, _AdaptiveModelGate] = {}
+        self._model_latencies: Dict[str, List[float]] = {}
         self._gates_lock = threading.Lock()
         # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
         if urllib3 is not None:
@@ -598,17 +606,34 @@ class LLMClient:
             return max(self.timeout, 480.0)
         return min(self.timeout, 360.0)
 
-    def _effective_hedge_delay(self, resolved_model: str) -> float:
-        """Return speculative backup-request delay for tail-straggler mitigation (0 = disabled).
+    def _record_latency(self, resolved_model: str, latency_s: float) -> None:
+        if latency_s <= 0.0:
+            return
+        with self._gates_lock:
+            buf = self._model_latencies.setdefault(resolved_model, [])
+            buf.append(float(latency_s))
+            if len(buf) > 40:
+                del buf[:-40]
 
-        Never hedge slow long-reasoning models like GLM (normal latency 120-250s) or local
-        self-hosted servers where hedging would double GPU queue load.
+    def _effective_hedge_delay(self, resolved_model: str) -> float:
+        """Return adaptive speculative backup-request delay for tail-straggler mitigation (0 = disabled).
+
+        Uses rolling model p50 latency (2.2x p50 floor) so slow reasoning models never trigger
+        redundant duplicate requests, while fast models still hedge genuine cloud stalls.
         """
         if self.hedge_after_s <= 0.0 or _is_local_endpoint(self.endpoint):
             return 0.0
         ml = resolved_model.lower()
         if "glm" in ml:
             return 0.0
+        with self._gates_lock:
+            samples = list(self._model_latencies.get(resolved_model) or [])
+        if len(samples) >= 4:
+            samples.sort()
+            p50 = samples[len(samples) // 2]
+            return max(self.hedge_after_s, round(p50 * 2.2, 1))
+        if "kimi" in ml:
+            return max(self.hedge_after_s, 95.0)
         return self.hedge_after_s
 
     def preflight_check(self, models: List[str]) -> Dict[str, Dict[str, Any]]:
@@ -769,19 +794,38 @@ class LLMClient:
                         "content": f"Your previous output could not be parsed as valid JSON. Respond now with ONLY a single valid JSON object{key_hint} and no prose or markdown outside the JSON.",
                     }
                 ]
-            if (
+            use_anthropic_cache = (
                 resolved_model.startswith("anthropic/")
-                and "openrouter.ai" in self.endpoint
                 and not caps.get("no_cache_control")
-            ):
-                wire_messages = [
-                    (
-                        {"role": "system", "content": [{"type": "text", "text": m["content"], "cache_control": {"type": "ephemeral"}}]}
-                        if m.get("role") == "system" and isinstance(m.get("content"), str)
-                        else m
+                and ("openrouter.ai" in self.endpoint or "anthropic.com" in self.endpoint)
+            )
+            cleaned_messages: List[Dict[str, Any]] = []
+            for m in wire_messages:
+                role = m.get("role")
+                content = m.get("content")
+                if isinstance(content, list):
+                    blocks = []
+                    for blk in content:
+                        if not isinstance(blk, dict):
+                            blocks.append(blk)
+                            continue
+                        is_bp = bool(blk.get("_cache_breakpoint"))
+                        bcopy = {k: v for k, v in blk.items() if k != "_cache_breakpoint"}
+                        if use_anthropic_cache and is_bp and bcopy.get("type") == "text":
+                            bcopy["cache_control"] = {"type": "ephemeral"}
+                        blocks.append(bcopy)
+                    if not use_anthropic_cache and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
+                        # Collapse multi-block text cleanly into one deterministic prefix string for OpenAI/DeepSeek/vLLM/SGLang caching
+                        cleaned_messages.append({"role": role, "content": "\n".join(str(b.get("text", "")) for b in blocks)})
+                    else:
+                        cleaned_messages.append({"role": role, "content": blocks})
+                elif use_anthropic_cache and role == "system" and isinstance(content, str):
+                    cleaned_messages.append(
+                        {"role": "system", "content": [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]}
                     )
-                    for m in wire_messages
-                ]
+                else:
+                    cleaned_messages.append(m)
+            wire_messages = cleaned_messages
             payload: Dict[str, Any] = {
                 "model": resolved_model,
                 "messages": wire_messages,
@@ -918,6 +962,7 @@ class LLMClient:
 
             if model_gate is not None:
                 model_gate.on_success()
+            self._record_latency(resolved_model, time.monotonic() - t0)
 
             choices = data.get("choices") if isinstance(data, dict) else None
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):

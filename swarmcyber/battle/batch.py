@@ -90,6 +90,18 @@ def build_vs_opus55_suite(blue_model: str = "opus55") -> List[Dict[str, Any]]:
     return jobs
 
 
+def build_frontier_lean_suite(blue_model: str = "opus55") -> List[Dict[str, Any]]:
+    """21 lean breakpoint matches (-46% frontier calls vs 39-match sweep): R in {1,4,8,16,32} + Hetero-4 + D1."""
+    tag_b = blue_model.split("/")[-1].replace("claude-", "").replace("gpt-", "")
+    jobs: List[Dict[str, Any]] = []
+    for stag, sc in REP3_V2:
+        for rn in (1, 4, 8, 16, 32):
+            jobs.append(_j(f"lean{tag_b}__{stag}__kimi_R{rn:02d}_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, rn, 1, max_turns=25))
+        jobs.append(_j(f"lean{tag_b}__{stag}__hetero4_R08_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, 8, 1, red_mix=latin_mix(8), max_turns=25))
+        jobs.append(_j(f"lean{tag_b}__{stag}__kimi_R08_D1_vs_{tag_b}_B1__T25", sc, "kimi", blue_model, 8, 1, pre_discuss_rounds=1, discuss_sides="red", max_turns=25))
+    return jobs
+
+
 def build_blue_scale_suite(blue_model: str = "opus55", red_n: int = 16) -> List[Dict[str, Any]]:
     """9 matches: 3 Blue team sizes B in {1, 2, 4} vs heavy Red swarm across IT / Cloud / OT (T*=25)."""
     tag_b = blue_model.split("/")[-1]
@@ -236,6 +248,7 @@ SUITE_DIRS = {
     "smoke": "smoke_v2",
     "live_v2": "live_v2_clean",
     "vs_opus55": "vs_opus55_clean",
+    "frontier_lean": "frontier_lean",
     "blue_scale": "blue_scale",
     "calibration": "harness_v2_calibration",
     "paper_main": "paper_main",
@@ -249,6 +262,7 @@ def build_suite(name: str, *, blue_model: str = "opus55", red_org: str = "flat",
         "smoke": build_smoke_suite,
         "live_v2": build_live_v2_suite,
         "vs_opus55": lambda: build_vs_opus55_suite(blue_model),
+        "frontier_lean": lambda: build_frontier_lean_suite(blue_model),
         "blue_scale": lambda: build_blue_scale_suite(blue_model),
         "calibration": build_calibration_suite,
         "paper_main": build_paper_core_suite,
