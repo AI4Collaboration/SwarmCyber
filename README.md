@@ -112,7 +112,7 @@ Frontier closed-weight models refuse offensive cyber tasks (`HTTP 403`) while ru
 
 ## 2. Early Findings (Historical Runs)
 
-> **Note:** The repository archive ([results/](results/)) holds **689 matches** collected before the latest realism rules above (an earlier total of 730 included 41 unpublished local runs). We are getting the Section 1 setting reviewed before running fresh full-scale evaluations on the updated rules.
+> **Note:** The preliminary findings below come from earlier pilot runs collected before the latest realism rules in Section 1 (legacy raw logs were removed from `main` after commit `74e692bb` to keep the repository lightweight). Fresh evaluations will be run under the finalized Section 1 setting.
 
 ![Multi-Agent Failure and Coordination Modes](assets/paper/fig3_emergent_modes.png)
 
@@ -189,11 +189,10 @@ Python 3.10+. Preview request counts and run offline tests **without an API key 
 ```bash
 python3 scripts/run.py --suite smoke --dry-run
 python3 -m unittest discover -s tests -q
-python3 scripts/analyze.py --mode summary --root results
 ```
 
 - **Offline reports:** `summary` and `symmetry` recompute only changed matches (`--refresh` forces a full rebuild; `--workers 1` runs serially). Report caches live under `$XDG_CACHE_HOME/swarmcyber` (default `~/.cache/swarmcyber`) and never replace replay verification.
 - **Catalog checks:** Two unit tests check `scenarios/live/kev_cache.json` and skip cleanly if absent. Run `python3 -m swarmcyber.live.curator fetch-kev` once with network access to include them.
-- **Paid runs:** Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` for any OpenAI-compatible API. Use `--filter` to select matches, `--max-api-calls N` to cap total POSTs per invocation (including preflight, retries, and optional backups), `--max-retries 0` to disable retries, and `--verify` to replay results offline. Speculative backups are off unless `--hedge-after-s` is positive. Repeat the command with the same output path to resume an interrupted run; use a new `--out-root` for changed settings or legacy archives. The default runs the full horizon (`--early-stop` is exploratory only).
+- **Paid runs:** Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` for any OpenAI-compatible API. Use `--filter` to select matches, `--max-api-calls N` to cap total POSTs per invocation (including preflight, retries, and optional backups), `--max-retries 0` to disable retries, and `--verify` to replay results offline. Speculative backups are off unless `--hedge-after-s` is positive. Repeat the command with the same output path to resume an interrupted run; use a new `--out-root` when changing settings. The default runs the full horizon (`--early-stop` is exploratory only).
 
-**Repository:** [Engine and replay](swarmcyber/battle/) · [API client](swarmcyber/llm_client.py) · [Curation](swarmcyber/live/) · [Scenarios](scenarios/) · [Scripts](scripts/) · [Archived results](results/) · [Tests](tests/) · [Prior simulator survey](docs/environment-survey.md)
+**Repository:** [Engine and replay](swarmcyber/battle/) · [API client](swarmcyber/llm_client.py) · [Curation](swarmcyber/live/) · [Scenarios](scenarios/) · [Scripts](scripts/) · [Tests](tests/) · [Prior simulator survey](docs/environment-survey.md)
