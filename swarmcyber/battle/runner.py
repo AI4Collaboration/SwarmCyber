@@ -489,7 +489,7 @@ def run_battle_match(
     red_mix: Optional[str] = None,
     blue_mix: Optional[str] = None,
     seed: int = 42,
-    max_turns: int = 30,
+    max_turns: int = 25,
     red_comm: bool = True,
     blue_comm: bool = True,
     red_org: Optional[str] = None,

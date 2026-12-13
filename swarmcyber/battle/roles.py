@@ -27,7 +27,7 @@ class AgentSeat:
 
 
 def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
-    """Expand a homogeneous or heterogeneous peer model spec (e.g. 'kimi:1,glm:15') into a list of length n_agents."""
+    """Expand a homogeneous or heterogeneous peer model spec (e.g. 'kimi:3,deepseek:3,glm:2') into a list of length n_agents."""
     if not spec or not spec.strip():
         return [default_model] * n_agents
     models: List[str] = []

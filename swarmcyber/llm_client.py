@@ -39,11 +39,12 @@ except ImportError:  # pragma: no cover - stdlib fallback
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 OSS_MODELS = {
-    "glm": "z-ai/glm-5.3-flash",
-    "glm-flash": "z-ai/glm-5.3-flash",
-    "glm-5.3-flash": "z-ai/glm-5.3-flash",
     "kimi": "moonshotai/kimi-k3.1-pro",
+    "kimi-k3.1-pro": "moonshotai/kimi-k3.1-pro",
     "deepseek": "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash-1017",
+    "glm": "z-ai/glm-5.3-flash",
+    "glm-5.3-flash": "z-ai/glm-5.3-flash",
 }
 
 FRONTIER_BLUE_MODELS = {
@@ -55,24 +56,12 @@ FRONTIER_BLUE_MODELS = {
     "gemini-4-neon": "google/gemini-4-neon",
 }
 
-LEGACY_MODEL_ALIASES = {
-    "nemotron": "nvidia/nemotron-3-ultra-550b-a55b",
-    "nemotron-ultra": "nvidia/nemotron-3-ultra-550b-a55b",
-    "luna": "openai/gpt-6-luna",
-    "astra": "openai/gpt-6-astra",
-    "sol": "openai/gpt-6.1-sol",
-    "terra": "openai/gpt-6.1-terra",
-    "gpt-6-luna": "openai/gpt-6-luna",
-    "gpt-6-astra": "openai/gpt-6-astra",
-    "gpt-6.1-sol": "openai/gpt-6.1-sol",
-    "gpt-6.1-terra": "openai/gpt-6.1-terra",
-    "gpt-6.2-sol": "openai/gpt-6.2-sol",
-}
+CANONICAL_OSS_MODELS = ("kimi", "deepseek", "glm")
+CANONICAL_FRONTIER_BLUE_MODELS = ("gpt62", "opus55", "gemini4")
 
 MODEL_ALIASES = {
     **OSS_MODELS,
     **FRONTIER_BLUE_MODELS,
-    **LEGACY_MODEL_ALIASES,
 }
 
 RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
@@ -655,7 +644,7 @@ class LLMClient:
     def _effective_timeout(self, resolved_model: str) -> float:
         """Use tight read timeouts on fast models and >=480s on GLM (24K reasoning @ ~60 tok/s takes ~400s)."""
         ml = resolved_model.lower()
-        if any(k in ml for k in ("kimi", "deepseek", "nemotron", "claude", "opus", "gemini", "gpt-6")):
+        if any(k in ml for k in ("kimi", "deepseek", "claude", "opus", "gemini", "gpt-6")):
             return min(self.timeout, 160.0)
         if "glm" in ml:
             return max(self.timeout, 480.0)

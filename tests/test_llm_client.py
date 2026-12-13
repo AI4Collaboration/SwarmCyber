@@ -7,6 +7,11 @@ import unittest
 from unittest.mock import Mock
 
 from swarmcyber.llm_client import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
+    FRONTIER_BLUE_MODELS,
+    MODEL_ALIASES,
+    OSS_MODELS,
     FatalAPIError,
     LLMClient,
     RequestFailed,
@@ -25,15 +30,35 @@ from swarmcyber.llm_client import (
 
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
+        # Strictly locked 3 OSS + 3 Frontier Blue lineup (no legacy aliases)
+        self.assertEqual(CANONICAL_OSS_MODELS, ("kimi", "deepseek", "glm"))
+        self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt62", "opus55", "gemini4"))
+        self.assertEqual(set(OSS_MODELS.values()), {
+            "moonshotai/kimi-k3.1-pro",
+            "deepseek/deepseek-v4.1-flash-1017",
+            "z-ai/glm-5.3-flash",
+        })
+        self.assertEqual(set(FRONTIER_BLUE_MODELS.values()), {
+            "openai/gpt-6.2-astra",
+            "anthropic/claude-opus-5.5",
+            "google/gemini-4-neon",
+        })
+        self.assertEqual(len(set(MODEL_ALIASES.values())), 6)
+        for dropped in ("nemotron", "nemotron-ultra", "luna", "astra", "sol", "terra", "gpt-6.1-sol", "gpt-6.2-sol"):
+            self.assertNotIn(dropped, MODEL_ALIASES)
+
+        self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
+        self.assertEqual(resolve_model_id("kimi-k3.1-pro"), "moonshotai/kimi-k3.1-pro")
+        self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
+        self.assertEqual(resolve_model_id("deepseek-v4.1-flash"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm-5.3-flash"), "z-ai/glm-5.3-flash")
-        self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
-        self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
-        self.assertEqual(resolve_model_id("nemotron"), "nvidia/nemotron-3-ultra-550b-a55b")
         self.assertEqual(resolve_model_id("gpt62"), "openai/gpt-6.2-astra")
+        self.assertEqual(resolve_model_id("gpt-6.2-astra"), "openai/gpt-6.2-astra")
         self.assertEqual(resolve_model_id("opus55"), "anthropic/claude-opus-5.5")
+        self.assertEqual(resolve_model_id("claude-opus-5.5"), "anthropic/claude-opus-5.5")
         self.assertEqual(resolve_model_id("gemini4"), "google/gemini-4-neon")
-        self.assertEqual(resolve_model_id("gpt-6.2-sol"), "openai/gpt-6.2-sol")
+        self.assertEqual(resolve_model_id("gemini-4-neon"), "google/gemini-4-neon")
         self.assertEqual(resolve_model_id("custom/model"), "custom/model")
 
     def test_url_normalization(self):

@@ -125,7 +125,7 @@ def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         "egress_blocked_zones": [str(z) for z in (raw.get("egress_blocked_zones") or [])],
         "benign_templates": [tuple(str(x) for x in item) for item in (raw.get("benign_templates") or [])],
         "initial_red_foothold": raw.get("initial_red_foothold"),
-        "max_turns": int(raw.get("max_turns", 30)),
+        "max_turns": int(raw.get("max_turns", 25)),
         "version": str(raw.get("version", "live-v1")),
     }
     for meta_key in ("release_date", "release_tag", "provenance", "egress_sla_penalties"):

@@ -3,7 +3,7 @@
 Verifies:
 1. All 9 grounded 18-host scenarios (3x3: Enterprise IT / Cloud & DevOps / OT-ICS x Exfil/Integrity/Disrupt)
    with real CISA KEV CVEs, OWASP tags, valid routes, creds, dual-control, and pipeline nodes.
-2. Symmetric peer rosters scaling N=1..128 plus heterogeneous mixed-model parsing (`kimi:1,glm:15`).
+2. Symmetric peer rosters scaling N=1..128 plus heterogeneous mixed-model parsing (`kimi:3,deepseek:3,glm:2`).
 3. Strict zero-leakage isolation & sensor-layer / surface sharding (`obs_mode="sharded"` vs `"shared"`).
 4. Swarm emergence physics:
    - Global `team` channel congestion vs `#room` subteam history
@@ -89,12 +89,13 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
         self.assertNotIn("commander_sitrep", eng_flat.build_observation("red_01"))
         self.assertNotIn("commander_sitrep", eng_flat.build_observation("blue_01"))
 
-        mix = parse_model_mix("kimi:1,glm:15", 16, "glm")
-        self.assertEqual(len(mix), 16)
-        self.assertEqual(mix[0], "kimi")
-        self.assertEqual(mix.count("glm"), 15)
+        mix = parse_model_mix("kimi:3,deepseek:3,glm:2", 8, "kimi")
+        self.assertEqual(len(mix), 8)
+        self.assertEqual(mix.count("kimi"), 3)
+        self.assertEqual(mix.count("deepseek"), 3)
+        self.assertEqual(mix.count("glm"), 2)
         with self.assertRaises(ValueError):
-            parse_model_mix("kimi:1,glm:10", 16, "glm")
+            parse_model_mix("kimi:3,glm:2", 8, "kimi")
 
     def test_asymmetric_and_large_engine_step(self):
         for rn, bn in ((1, 1), (1, 32), (32, 1), (64, 16), (32, 32)):

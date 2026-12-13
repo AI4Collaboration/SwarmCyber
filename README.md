@@ -99,7 +99,7 @@ Frontier closed-weight models refuse offensive cyber tasks (`HTTP 403`) while ru
 | **Frontier Closed-Weight** | `Gemini 4 Neon` (`google/gemini-4-neon`) | Google | Blue only (Red refused) | Adaptive breakpoint (`B = 1` vs. `R = 1..8 → [16, 32]`) & squad scaling (`B ∈ {1, 2, 4}`) |
 | **Deterministic Baseline** | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors verifying LLM value over heuristics |
 
-*Historical models (`Nemotron-3-Ultra` and legacy GPT-6 sub-tiers `Luna`/`Astra`/`Sol`/`Terra`) appear only in archived runs and are dropped from the planned new lineup.*
+*Only these 6 canonical models (plus `Hetero-3` and `scripted`) are registered in `swarmcyber/llm_client.py`; older pilot runs that included `Nemotron-3-Ultra` or earlier `GPT-6.0/6.1` tiers are archived only.*
 
 <details>
 <summary><strong>Detailed 3-interface simulation diagram</strong></summary>

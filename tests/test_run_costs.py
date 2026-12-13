@@ -418,3 +418,28 @@ class TestRunCosts(unittest.TestCase):
             batch.main()
         init.assert_called_once()
         self.assertIs(run_bp.call_args.kwargs["client"], self.client)
+
+    def test_codebase_wide_lineup_and_default_consistency(self):
+        import inspect
+        from swarmcyber.llm_client import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS, FRONTIER_BLUE_MODELS, OSS_MODELS
+
+        # 1. batch.py derives lineup from llm_client single source of truth
+        self.assertEqual([mdl for _, mdl in batch.OSS3], list(CANONICAL_OSS_MODELS))
+        self.assertEqual(
+            batch.FRONTIER_BLUE_LINEUP,
+            tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS),
+        )
+        # 2. Alias and full model ID map to identical deterministic short tags & match IDs
+        for alias, full_id in [
+            ("kimi", OSS_MODELS["kimi"]),
+            ("deepseek", OSS_MODELS["deepseek"]),
+            ("glm", OSS_MODELS["glm"]),
+            ("gpt62", FRONTIER_BLUE_MODELS["gpt62"]),
+            ("opus55", FRONTIER_BLUE_MODELS["opus55"]),
+            ("gemini4", FRONTIER_BLUE_MODELS["gemini4"]),
+        ]:
+            self.assertEqual(batch._short_model_tag(alias), batch._short_model_tag(full_id))
+        # 3. Unified T=25 default horizon and clean suite dir names
+        self.assertEqual(inspect.signature(runner.run_battle_match).parameters["max_turns"].default, 25)
+        self.assertEqual(batch.DEFAULT_MAX_TURNS, 25)
+        self.assertEqual(batch.SUITE_DIRS["smoke"], "smoke")

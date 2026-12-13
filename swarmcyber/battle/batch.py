@@ -27,6 +27,10 @@ from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT
 from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
+    FRONTIER_BLUE_MODELS,
+    OSS_MODELS,
     FatalAPIError,
     LLMClient,
     RequestFailed,
@@ -35,8 +39,17 @@ from swarmcyber.llm_client import (
     set_model_map,
 )
 
+DEFAULT_MAX_TURNS = 25
 OSS3 = [("kimi", "kimi"), ("ds", "deepseek"), ("glm", "glm")]
-FRONTIER_BLUE_LINEUP = ("openai/gpt-6.2-astra", "anthropic/claude-opus-5.5", "google/gemini-4-neon")
+FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS)
+_CANONICAL_SHORT_TAGS = {
+    OSS_MODELS["kimi"]: "kimi",
+    OSS_MODELS["deepseek"]: "ds",
+    OSS_MODELS["glm"]: "glm",
+    FRONTIER_BLUE_MODELS["gpt62"]: "gpt62",
+    FRONTIER_BLUE_MODELS["opus55"]: "opus55",
+    FRONTIER_BLUE_MODELS["gemini4"]: "gemini4",
+}
 REP3 = [
     ("it_exfil", "live_2026_it_exfil"),
     ("cloud_int", "live_2024_cloud_integrity"),
@@ -48,7 +61,7 @@ EXPAND_LADDER = (16, 32)
 
 def hetero3_mix(n: int, shift: int = 0) -> str:
     """Balanced 3-model open-weight seat mix (Kimi-K3.1-Pro, DeepSeek-V4.1-Flash, GLM-5.3-Flash)."""
-    base = ["kimi", "deepseek", "glm"]
+    base = list(CANONICAL_OSS_MODELS)
     rot = base[shift % 3 :] + base[: shift % 3]
     return ",".join(rot[i % 3] for i in range(n))
 
@@ -58,6 +71,9 @@ def _j(mid: str, sc: str, rm: str, bm: str, rn: int, bn: int, **kw: Any) -> Dict
 
 
 def _short_model_tag(model: str) -> str:
+    resolved = resolve_model_id(model)
+    if resolved in _CANONICAL_SHORT_TAGS:
+        return _CANONICAL_SHORT_TAGS[resolved]
     return model.split("/")[-1].replace("claude-", "").replace("gpt-", "").replace(".", "")
 
 
@@ -194,7 +210,7 @@ def build_quarterly_suite() -> List[Dict[str, Any]]:
 
 
 SUITE_DIRS = {
-    "smoke": "smoke_v2",
+    "smoke": "smoke",
     "breakpoint": "breakpoint",
     "vs_frontier": "breakpoint",
     "blue_scale": "blue_scale",
