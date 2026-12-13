@@ -641,23 +641,24 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         eng_v.step_turn({"red_01": [{"type": "recon_scan", "target_host": target_hid, "pivot_host": "internet", "mode": "active"}]})
         self.assertIn((target_hid, vid), eng_v._red_shared_known_vulns("red_02"))
 
-        # 5) 4x4 Latin-square heterogeneous mix guarantees exact balance across counts, sensor layers, and execution rank
-        from swarmcyber.battle.batch import LIVE_HETERO4_MIX, build_live_hetero_12_suite
+        # 5) Balanced 3-model open-weight Hetero-3 mix covers all 3 OSS families evenly across seats and sensor layers
+        from swarmcyber.battle.batch import build_oss_core_suite, hetero3_mix
         from swarmcyber.battle.roles import build_roster, parse_model_mix
 
-        mix_models = parse_model_mix(LIVE_HETERO4_MIX, 16, "kimi")
-        roster = build_roster("blue", 16, ["z1", "z2"], obs_mode="sharded")
+        mix_models = parse_model_mix(hetero3_mix(12), 12, "kimi")
+        roster = build_roster("blue", 12, ["z1", "z2"], obs_mode="sharded")
         by_mdl_layers = {}
-        by_mdl_ranks = {}
+        by_mdl_counts = {}
         for seat, mdl in zip(roster, mix_models):
             by_mdl_layers.setdefault(mdl, set()).add(seat.sensor_layer)
-            by_mdl_ranks.setdefault(mdl, []).append(seat.index)
-        self.assertEqual(set(by_mdl_layers.keys()), {"kimi", "deepseek", "glm", "nemotron"})
-        for mdl in ("kimi", "deepseek", "glm", "nemotron"):
-            self.assertEqual(len(by_mdl_ranks[mdl]), 4)
+            by_mdl_counts[mdl] = by_mdl_counts.get(mdl, 0) + 1
+        self.assertEqual(set(by_mdl_layers.keys()), {"kimi", "deepseek", "glm"})
+        for mdl in ("kimi", "deepseek", "glm"):
+            self.assertEqual(by_mdl_counts[mdl], 4)
             self.assertEqual(by_mdl_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
-            self.assertAlmostEqual(sum(by_mdl_ranks[mdl]) / 4.0, 8.5)
-        self.assertEqual(len(build_live_hetero_12_suite()), 24)
+        oss_jobs = build_oss_core_suite()
+        self.assertEqual(len(oss_jobs), 32)
+        self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in oss_jobs))
 
         # 6) True Turn-0 observation symmetry under obs_mode="shared" across ALL Red & Blue peers
         eng_sym = CyberBattleEngine("live_2023_it_exfil", red_n=8, blue_n=8, seed=23, obs_mode="shared")

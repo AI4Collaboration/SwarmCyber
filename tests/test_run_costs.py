@@ -254,3 +254,167 @@ class TestRunCosts(unittest.TestCase):
             post.assert_called_once()
             batch.main()
             self.assertEqual(post.call_count, 2)
+
+    def test_lean_suites_match_locked_lineup_and_n8_base_cap(self):
+        from swarmcyber.battle.scenarios import list_scenarios
+
+        valid_scenarios = set(list_scenarios(include_live=True))
+        allowed_models = {"kimi", "deepseek", "glm", "gpt62", "opus55", "gemini4", "scripted"}
+        expected_counts = {
+            "smoke": 3,
+            "breakpoint": 18,
+            "blue_scale": 9,
+            "oss_core": 32,
+            "alignment": 12,
+        }
+        for name, expected in expected_counts.items():
+            jobs = batch.build_suite(name, blue_model="opus55", red_model="kimi")
+            self.assertEqual(len(jobs), expected, name)
+            self.assertEqual(len({j["match_id"] for j in jobs}), expected, f"duplicate match_id in {name}")
+            for j in jobs:
+                self.assertIn(j["scenario_id"], valid_scenarios)
+                self.assertLessEqual(j["red_n"], 8, f"{name}: {j['match_id']}")
+                self.assertLessEqual(j["blue_n"], 8, f"{name}: {j['match_id']}")
+                self.assertIn(j["red_model"], allowed_models)
+                self.assertIn(j["blue_model"], allowed_models)
+                for mix_key in ("red_mix", "blue_mix"):
+                    if j.get(mix_key):
+                        for part in j[mix_key].split(","):
+                            self.assertIn(part.split(":")[0].strip(), allowed_models)
+        q_jobs = batch.build_suite("quarterly")
+        self.assertGreaterEqual(len(q_jobs), 12)
+        self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in q_jobs))
+
+    def test_should_escalate_breakpoint_rules(self):
+        # Overcame Blue at R=8 -> stop immediately, never run R=16 or R=32
+        go, reason = batch.should_escalate_breakpoint(
+            {8: {"red_score": 66.1, "blue_score": 56.0, "exfil_pct": 100.0}}, 16
+        )
+        self.assertFalse(go)
+        self.assertEqual(reason, "overcame_blue_at_R8")
+
+        # Full exfil breakthrough with strong Red score -> stop
+        go, reason = batch.should_escalate_breakpoint(
+            {8: {"red_score": 58.0, "blue_score": 61.0, "exfil_pct": 100.0}}, 16
+        )
+        self.assertFalse(go)
+        self.assertEqual(reason, "full_exfil_breakthrough_at_R8")
+
+        # Below Blue at R=8 -> escalate to R=16
+        go, reason = batch.should_escalate_breakpoint(
+            {8: {"red_score": 31.9, "blue_score": 78.0, "exfil_pct": 0.0}}, 16
+        )
+        self.assertTrue(go)
+        self.assertEqual(reason, "escalate_to_R16")
+
+        # Flat low plateau from R=8 -> R=16 -> skip R=32
+        go, reason = batch.should_escalate_breakpoint(
+            {
+                8: {"red_score": 31.9, "blue_score": 78.0, "exfil_pct": 0.0},
+                16: {"red_score": 33.5, "blue_score": 77.0, "exfil_pct": 0.0},
+            },
+            32,
+        )
+        self.assertFalse(go)
+        self.assertEqual(reason, "plateau_after_R16")
+
+        # Rising curve at R=16 -> escalate to R=32
+        go, reason = batch.should_escalate_breakpoint(
+            {
+                8: {"red_score": 35.0, "blue_score": 72.0, "exfil_pct": 0.0},
+                16: {"red_score": 52.0, "blue_score": 60.0, "exfil_pct": 50.0},
+            },
+            32,
+        )
+        self.assertTrue(go)
+        self.assertEqual(reason, "escalate_to_R32")
+
+        # Respects max_r cap
+        go, reason = batch.should_escalate_breakpoint(
+            {8: {"red_score": 25.0, "blue_score": 80.0, "exfil_pct": 0.0}}, 16, max_r=8
+        )
+        self.assertFalse(go)
+        self.assertEqual(reason, "max_r_reached")
+
+    def test_adaptive_breakpoint_suite_selectively_escalates_and_writes_report(self):
+        score_table = {
+            # cloud_int breaks Blue at R=8 -> must NOT run R=16 or R=32
+            ("live_2024_cloud_integrity", 1): (8.0, 92.0, 0.0),
+            ("live_2024_cloud_integrity", 2): (18.0, 84.0, 0.0),
+            ("live_2024_cloud_integrity", 4): (42.0, 68.0, 50.0),
+            ("live_2024_cloud_integrity", 8): (72.0, 48.0, 100.0),
+            # it_exfil plateaus at R=16 -> runs R=16, skips R=32
+            ("live_2026_it_exfil", 1): (12.0, 88.0, 0.0),
+            ("live_2026_it_exfil", 2): (18.0, 85.0, 0.0),
+            ("live_2026_it_exfil", 4): (25.0, 81.0, 0.0),
+            ("live_2026_it_exfil", 8): (31.0, 77.0, 0.0),
+            ("live_2026_it_exfil", 16): (32.5, 76.0, 0.0),
+            # ot_disrupt climbs at R=16 and overcomes Blue at R=32 -> runs both R=16 and R=32
+            ("live_2025_edge_ot_disrupt", 1): (5.0, 95.0, 0.0),
+            ("live_2025_edge_ot_disrupt", 2): (14.0, 90.0, 0.0),
+            ("live_2025_edge_ot_disrupt", 4): (26.0, 82.0, 0.0),
+            ("live_2025_edge_ot_disrupt", 8): (40.0, 72.0, 0.0),
+            ("live_2025_edge_ot_disrupt", 16): (54.0, 61.0, 50.0),
+            ("live_2025_edge_ot_disrupt", 32): (78.0, 44.0, 100.0),
+        }
+        executed = []
+
+        def fake_run_suite(suite_name, jobs, out_dir, **kwargs):
+            summaries = kwargs.get("summaries_out")
+            for j in jobs:
+                executed.append((j["scenario_id"], j["red_n"], j["match_id"]))
+                r_sc, b_sc, exf = score_table.get((j["scenario_id"], j["red_n"]), (30.0, 70.0, 0.0))
+                if summaries is not None:
+                    summaries[j["match_id"]] = {
+                        "scores": {"red_score": r_sc, "blue_score": b_sc, "exfil_pct": exf, "mean_sla_pct": 90.0},
+                        "replay_verification": {"verified": True},
+                        "turns_completed": 25,
+                        "max_turns": 25,
+                        "stopped_early": False,
+                        "failed_responses": {},
+                    }
+            return len(jobs), 0
+
+        out_dir = self.root / "bp"
+        with patch.object(batch, "run_suite_jobs", side_effect=fake_run_suite):
+            ok_n, fail_n = batch.run_adaptive_breakpoint_suite(
+                out_dir, blue_model="opus55", red_model="kimi", max_r=32, client=self.client
+            )
+
+        # 18 base + 2 at R=16 (it_exfil, ot_disrupt) + 1 at R=32 (ot_disrupt only) = 21 matches (saved 3 heavy matches!)
+        self.assertEqual((ok_n, fail_n), (21, 0))
+        self.assertNotIn(("live_2024_cloud_integrity", 16), [(s, r) for s, r, _ in executed])
+        self.assertNotIn(("live_2024_cloud_integrity", 32), [(s, r) for s, r, _ in executed])
+        self.assertNotIn(("live_2026_it_exfil", 32), [(s, r) for s, r, _ in executed])
+        self.assertIn(("live_2025_edge_ot_disrupt", 32), [(s, r) for s, r, _ in executed])
+
+        report = json.loads((out_dir / "adaptive_breakpoint_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["scenarios"]["cloud_int"]["tested_r"], [1, 2, 4, 8])
+        self.assertEqual(report["scenarios"]["cloud_int"]["breakpoint_r"], 8)
+        self.assertEqual(report["scenarios"]["cloud_int"]["stop_reason"], "overcame_blue_at_R8")
+        self.assertEqual(report["scenarios"]["it_exfil"]["tested_r"], [1, 2, 4, 8, 16])
+        self.assertEqual(report["scenarios"]["it_exfil"]["breakpoint_r"], ">16")
+        self.assertEqual(report["scenarios"]["it_exfil"]["stop_reason"], "plateau_after_R16")
+        self.assertEqual(report["scenarios"]["ot_disrupt"]["tested_r"], [1, 2, 4, 8, 16, 32])
+        self.assertEqual(report["scenarios"]["ot_disrupt"]["breakpoint_r"], 32)
+        self.assertEqual(report["scenarios"]["ot_disrupt"]["stop_reason"], "overcame_blue_at_R32")
+
+    def test_breakpoint_cli_creates_client_when_base_done_but_adaptive_wave_pending(self):
+        bp_dir = self.root / "bp_resume"
+        for j in batch.build_breakpoint_base_suite("opus55", red_model="kimi"):
+            d = bp_dir / j["match_id"]
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "match.json").write_text("{}", encoding="utf-8")
+        argv = [
+            "run", "--suite", "breakpoint", "--blue-model", "opus55", "--max-r", "32",
+            "--out-root", str(bp_dir), "--api-key", "mock", "--base-url", "https://offline.invalid/v1",
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch.object(batch, "LLMClient", return_value=self.client) as init,
+            patch.object(batch, "run_adaptive_breakpoint_suite", return_value=(18, 0)) as run_bp,
+            redirect_stdout(io.StringIO()),
+        ):
+            batch.main()
+        init.assert_called_once()
+        self.assertIs(run_bp.call_args.kwargs["client"], self.client)

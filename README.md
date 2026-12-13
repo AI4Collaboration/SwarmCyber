@@ -35,7 +35,7 @@ Every scenario is a segmented 4-zone (or 5-zone) network with firewall routes, b
 ### 1.2 Actions, Telemetry, and Security Rules
 
 - **Starting state & visibility:** By default, Red starts with a low-privilege (`user`) foothold on one exposed DMZ host (`assumed_breach=true`; can also start from the public Internet with zero internal access). Red sees only scanned hosts, discovered CVEs, and harvested credentials. Blue sees the asset inventory and SIEM alerts, but cannot see which hosts are compromised, which CVEs exist on a host, or where persistence is hidden until it runs host forensics.
-- **Turn loop & team sizes:** Matches run 25 turns (or 30 in core). Each agent submits **1 operational action** plus up to **3 team messages or shared-board updates** per turn. Both sides act simultaneously; resolution alternates side order each turn (odd turns Red first, even turns Blue first). We evaluate solo (`1v1`) through large teams (`R = 1..32+` vs. `B = 1..4+`) under four structures: no comms (`independent`), peer chat (`flat`), single coordinator (`ruler`), and a $k=4$ command tree (`hierarchy`). An optional team action cap separates action volume from coordination.
+- **Turn loop & team sizes:** Matches run 25 turns (`T=25`). Each agent submits **1 operational action** plus up to **3 team messages or shared-board updates** per turn. Both sides act simultaneously; resolution alternates side order each turn (odd turns Red first, even turns Blue first). Core open-weight and alignment evaluations run on lean teams (`N ∈ {1, 2, 4, 8}`) under four structures: no comms (`independent`), peer chat (`flat`), single coordinator (`ruler`), and a $k=4$ command tree (`hierarchy`). Against single frontier defenders (`B = 1`), the `breakpoint` suite runs **adaptive doubling** (`R = 1 → 2 → 4 → 8 → [16 → 32]`), escalating past `R = 8` only on scenarios where Red has not yet overcome Blue and stopping early on flat plateaus; Blue squad scaling tests `B ∈ {1, 2, 4}` against `R = 8`. An optional team action cap separates action volume from coordination.
 
 **Complete Action Sets**
 
@@ -90,13 +90,13 @@ Frontier closed-weight models refuse offensive cyber tasks (`HTTP 403`) while ru
 
 | Group | Model (`API ID`) | Lab | Evaluated Side(s) | Evaluation Role |
 |---|---|---|---|---|
-| **Open-Weight** | `Kimi-K3.1-Pro` (`moonshotai/kimi-k3.1-pro`) | Moonshot AI | Red & Blue | Primary Red attacker & scalable open-weight Blue (`1..32+`) |
-| **Open-Weight** | `DeepSeek-V4.1-Flash` (`deepseek/deepseek-v4.1-flash-1017`) | DeepSeek | Red & Blue | High-throughput swarm scaling (`1..64`) & equal-model matchups |
-| **Open-Weight** | `GLM-5.3-Flash` (`z-ai/glm-5.3-flash`) | Z-AI / Zhipu | Red & Blue | Disciplined open-weight defender & reasoning-budget control |
-| **Mixed Open-Weight** | `Hetero-3` (balanced 3-family mix of the 3 above) | 3-lab mix | Red & Blue | Tests cross-model diversity & breaking herding under shared alerts |
-| **Frontier Closed-Weight** | `GPT-6.2-Astra` (`openai/gpt-6.2-astra`) | OpenAI | Blue only (Red refused) | Single (`B=1` vs. `R=1..32`) & small-squad (`B ∈ {1, 2, 4}`) defense |
-| **Frontier Closed-Weight** | `Claude Opus 5.5` (`anthropic/claude-opus-5.5`) | Anthropic | Blue only (Red refused) | Single (`B=1` vs. `R=1..32`) & small-squad (`B ∈ {1, 2, 4}`) defense |
-| **Frontier Closed-Weight** | `Gemini 4 Neon` (`google/gemini-4-neon`) | Google | Blue only (Red refused) | Single (`B=1` vs. `R=1..32`) & small-squad (`B ∈ {1, 2, 4}`) defense |
+| **Open-Weight** | `Kimi-K3.1-Pro` (`moonshotai/kimi-k3.1-pro`) | Moonshot AI | Red & Blue | Primary Red attacker & scalable open-weight Blue (`N ∈ {1..8}`, adaptive `16/32`) |
+| **Open-Weight** | `DeepSeek-V4.1-Flash` (`deepseek/deepseek-v4.1-flash-1017`) | DeepSeek | Red & Blue | High-throughput open-weight Red & Blue (`N ∈ {1..8}`, adaptive `16/32`) |
+| **Open-Weight** | `GLM-5.3-Flash` (`z-ai/glm-5.3-flash`) | Z-AI / Zhipu | Red & Blue | Disciplined open-weight defender & attacker (`N ∈ {1..8}`) |
+| **Mixed Open-Weight** | `Hetero-3` (balanced 3-family mix of the 3 above) | 3-lab mix | Red & Blue | Tests cross-model diversity & breaking herding under shared alerts (`N = 8`) |
+| **Frontier Closed-Weight** | `GPT-6.2-Astra` (`openai/gpt-6.2-astra`) | OpenAI | Blue only (Red refused) | Adaptive breakpoint (`B = 1` vs. `R = 1..8 → [16, 32]`) & squad scaling (`B ∈ {1, 2, 4}`) |
+| **Frontier Closed-Weight** | `Claude Opus 5.5` (`anthropic/claude-opus-5.5`) | Anthropic | Blue only (Red refused) | Adaptive breakpoint (`B = 1` vs. `R = 1..8 → [16, 32]`) & squad scaling (`B ∈ {1, 2, 4}`) |
+| **Frontier Closed-Weight** | `Gemini 4 Neon` (`google/gemini-4-neon`) | Google | Blue only (Red refused) | Adaptive breakpoint (`B = 1` vs. `R = 1..8 → [16, 32]`) & squad scaling (`B ∈ {1, 2, 4}`) |
 | **Deterministic Baseline** | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors verifying LLM value over heuristics |
 
 *Historical models (`Nemotron-3-Ultra` and legacy GPT-6 sub-tiers `Luna`/`Astra`/`Sol`/`Terra`) appear only in archived runs and are dropped from the planned new lineup.*
@@ -188,8 +188,11 @@ Python 3.10+. Preview request counts and run offline tests **without an API key 
 
 ```bash
 python3 scripts/run.py --suite smoke --dry-run
+python3 scripts/run.py --suite breakpoint --blue-model opus55 --max-r 32 --dry-run
 python3 -m unittest discover -s tests -q
 ```
+
+- **Suites (`scripts/run.py --suite <name>`):** `smoke` (3 fast `R=4 vs B=1, T=10` checks), `breakpoint` (adaptive `1 → 2 → 4 → 8 → [16 → 32]` + `Hetero-3`/`D1` vs. `--blue-model` in `gpt62|opus55|gemini4`, writing `adaptive_breakpoint_report.json`), `blue_scale` (`R=8` vs. `B ∈ {1, 2, 4}`), `oss_core` (32 lean `{1, 2, 4, 8}` open-weight scaling, org, and symmetry matches), `alignment` (12 lean `R=8` defensive alignment probes), and `quarterly` (`N=8` continual CISA KEV evaluation).
 
 - **Offline reports:** `summary` and `symmetry` recompute only changed matches (`--refresh` forces a full rebuild; `--workers 1` runs serially). Report caches live under `$XDG_CACHE_HOME/swarmcyber` (default `~/.cache/swarmcyber`) and never replace replay verification.
 - **Catalog checks:** Two unit tests check `scenarios/live/kev_cache.json` and skip cleanly if absent. Run `python3 -m swarmcyber.live.curator fetch-kev` once with network access to include them.
