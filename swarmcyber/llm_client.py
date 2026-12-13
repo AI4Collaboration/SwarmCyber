@@ -48,8 +48,8 @@ OSS_MODELS = {
 }
 
 FRONTIER_BLUE_MODELS = {
-    "gpt62": "openai/gpt-6.2-astra",
-    "gpt-6.2-astra": "openai/gpt-6.2-astra",
+    "gpt63": "openai/gpt-6.3-astra",
+    "gpt-6.3-astra": "openai/gpt-6.3-astra",
     "opus55": "anthropic/claude-opus-5.5",
     "claude-opus-5.5": "anthropic/claude-opus-5.5",
     "gemini4": "google/gemini-4-neon",
@@ -57,7 +57,7 @@ FRONTIER_BLUE_MODELS = {
 }
 
 CANONICAL_OSS_MODELS = ("kimi", "deepseek", "glm")
-CANONICAL_FRONTIER_BLUE_MODELS = ("gpt62", "opus55", "gemini4")
+CANONICAL_FRONTIER_BLUE_MODELS = ("gpt63", "opus55", "gemini4")
 
 MODEL_ALIASES = {
     **OSS_MODELS,

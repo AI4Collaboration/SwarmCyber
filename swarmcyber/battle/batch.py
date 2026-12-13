@@ -21,6 +21,7 @@ from threading import Event
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from swarmcyber.battle.engine import DEFAULT_MAX_TURNS
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
@@ -39,14 +40,13 @@ from swarmcyber.llm_client import (
     set_model_map,
 )
 
-DEFAULT_MAX_TURNS = 25
 OSS3 = [("kimi", "kimi"), ("ds", "deepseek"), ("glm", "glm")]
 FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS)
 _CANONICAL_SHORT_TAGS = {
     OSS_MODELS["kimi"]: "kimi",
     OSS_MODELS["deepseek"]: "ds",
     OSS_MODELS["glm"]: "glm",
-    FRONTIER_BLUE_MODELS["gpt62"]: "gpt62",
+    FRONTIER_BLUE_MODELS["gpt63"]: "gpt63",
     FRONTIER_BLUE_MODELS["opus55"]: "opus55",
     FRONTIER_BLUE_MODELS["gemini4"]: "gemini4",
 }
@@ -542,16 +542,18 @@ def run_adaptive_breakpoint_suite(
 
 
 def _run_cli() -> None:
+    oss_help = ", ".join(CANONICAL_OSS_MODELS)
+    frontier_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Experiment Runner (lean {1,2,4,8} core + adaptive breakpoint scaling)")
     ap.add_argument("--suite", default="breakpoint", choices=list(SUITE_DIRS.keys()) + ["all"])
     ap.add_argument("--out-root", "--out-dir", dest="out_root", default="results")
-    ap.add_argument("--red-model", default="kimi", help="Open-weight Red attacker for breakpoint / blue_scale (kimi, deepseek, glm)")
-    ap.add_argument("--blue-model", default="opus55", help="Frontier Blue defender (gpt62, opus55, gemini4, or full model ID)")
+    ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Open-weight Red attacker for breakpoint / blue_scale ({oss_help})")
+    ap.add_argument("--blue-model", default="opus55", help=f"Frontier Blue defender ({frontier_help}, or full model ID)")
     ap.add_argument("--max-r", type=int, default=32, help="Adaptive upper cap on Red team size for breakpoint suite (8, 16, or 32)")
     ap.add_argument("--base-url", default=None, help="OpenAI-compatible /v1 base URL (default: OPENAI_BASE_URL or OpenRouter)")
     ap.add_argument("--api-key", default=None, help="API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     ap.add_argument("--api-key-file", default=None)
-    ap.add_argument("--model-map", default=None, help="Remap aliases: 'kimi=idA,opus55=idB,*=default' or JSON")
+    ap.add_argument("--model-map", default=None, help="Remap aliases: 'kimi=idA,gpt63=idB,*=default' or JSON")
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--parallel-matches", type=int, default=16)

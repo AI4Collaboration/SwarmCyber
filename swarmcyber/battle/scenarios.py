@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 SCENARIOS_ROOT = Path(__file__).resolve().parent.parent.parent / "scenarios"
 CORE_SCENARIOS_ROOT = SCENARIOS_ROOT / "core"
 LIVE_SCENARIOS_ROOT = SCENARIOS_ROOT / "live"
+DEFAULT_MAX_TURNS = 25
 
 V2_SCENARIO_IDS: Tuple[str, ...] = (
     "it_exfil_pii",
@@ -125,7 +126,7 @@ def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         "egress_blocked_zones": [str(z) for z in (raw.get("egress_blocked_zones") or [])],
         "benign_templates": [tuple(str(x) for x in item) for item in (raw.get("benign_templates") or [])],
         "initial_red_foothold": raw.get("initial_red_foothold"),
-        "max_turns": int(raw.get("max_turns", 25)),
+        "max_turns": int(raw.get("max_turns", DEFAULT_MAX_TURNS)),
         "version": str(raw.get("version", "live-v1")),
     }
     for meta_key in ("release_date", "release_tag", "provenance", "egress_sla_penalties"):

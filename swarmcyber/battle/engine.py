@@ -24,7 +24,7 @@ from swarmcyber.battle.org_structures import (
     normalize_outgoing_message,
 )
 from swarmcyber.battle.roles import AgentSeat, build_roster
-from swarmcyber.battle.scenarios import build_scenario
+from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, build_scenario
 
 
 RED_OPERATIONAL_ACTIONS = {

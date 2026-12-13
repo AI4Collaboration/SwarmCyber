@@ -39,7 +39,7 @@ import time
 import urllib.request
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT
+from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
 from swarmcyber.live.validator import validate_live_scenario
 from swarmcyber.llm_client import LLMClient
 
@@ -502,7 +502,7 @@ def synthesize_annual_scenario(
         "- egress_sla_penalties: dict mapping every zone name to realistic float SLA penalty (0.0 for air-gapped OT floor, 5-20 for business zones)\n"
         "- benign_templates: list of 6 [zone, host, source ('WAF'|'EDR'|'IAM'|'NetFlow'), severity ('low'|'medium'), summary]\n"
         "- initial_red_foothold: an exposed perimeter host_id in zones[0]\n"
-        "- max_turns: 25\n"
+        f"- max_turns: {DEFAULT_MAX_TURNS}\n"
         "Host fields: host_id, zone, role, os, services, exposed_to_internet (bool), sla_weight (float 6-34), "
         "vulns ([{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high')}]), "
         "stored_creds, accepted_creds, priv_esc_vector (optional), crown_jewel_type (optional: 'exfil'|'integrity'|'backup'), "

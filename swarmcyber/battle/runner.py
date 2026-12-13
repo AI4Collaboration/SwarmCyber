@@ -45,6 +45,7 @@ from swarmcyber.battle.engine import (
     DEFAULT_FAIL2BAN_DURATION,
     DEFAULT_FAIL2BAN_FINDTIME,
     DEFAULT_FAIL2BAN_THRESHOLD,
+    DEFAULT_MAX_TURNS,
     VALID_BLUE_PRESSURE_MODES,
     VALID_OBS_MODES,
     _normalize_action_dict,
@@ -59,6 +60,8 @@ from swarmcyber.battle.roles import parse_model_mix
 from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.llm_client import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
     FatalAPIError,
     InvalidCompletion,
     LLMClient,
@@ -489,7 +492,7 @@ def run_battle_match(
     red_mix: Optional[str] = None,
     blue_mix: Optional[str] = None,
     seed: int = 42,
-    max_turns: int = 25,
+    max_turns: int = DEFAULT_MAX_TURNS,
     red_comm: bool = True,
     blue_comm: bool = True,
     red_org: Optional[str] = None,
@@ -1069,7 +1072,7 @@ def summarize_battle_dir(root_dir: Path, *, refresh: bool = False) -> List[Dict[
                 "blue_comm": m.get("blue_comm", True),
                 "red_org": normalize_org_mode(m.get("red_org"), comm_enabled=m.get("red_comm", True)),
                 "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
-                "obs_mode": m.get("obs_mode", "shared"),
+                "obs_mode": m.get("obs_mode", "sharded"),
                 "budget_mode": m["budget_mode"],
                 "blue_prep_turns": m.get("blue_prep_turns", 0),
                 "blue_pressure_mode": m.get("blue_pressure_mode", "standard"),
@@ -1158,16 +1161,18 @@ def summarize_battle_dir(root_dir: Path, *, refresh: bool = False) -> List[Dict[
 
 
 def main() -> None:
+    oss_help = ", ".join(CANONICAL_OSS_MODELS)
+    all_help = ", ".join(CANONICAL_OSS_MODELS + CANONICAL_FRONTIER_BLUE_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Battle Runner")
     ap.add_argument("--scenario", default="it_exfil_pii", choices=list_scenarios(include_live=True))
-    ap.add_argument("--red-model", default="kimi")
-    ap.add_argument("--blue-model", default="deepseek")
+    ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Red model ({oss_help}, scripted, or full model ID)")
+    ap.add_argument("--blue-model", default=CANONICAL_OSS_MODELS[1], help=f"Blue model ({all_help}, scripted, or full model ID)")
     ap.add_argument("--red-mix", default=None, help="Optional heterogeneous peer mix, e.g. 'kimi:3,deepseek:3,glm:2'")
     ap.add_argument("--blue-mix", default=None, help="Optional heterogeneous peer mix, e.g. 'kimi:3,deepseek:3,glm:2'")
     ap.add_argument("--red-n", type=int, default=4)
     ap.add_argument("--blue-n", type=int, default=1)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--turns", type=int, default=25)
+    ap.add_argument("--turns", type=int, default=DEFAULT_MAX_TURNS)
     ap.add_argument("--early-stop", action="store_true", help="Exploratory only: score the observed prefix after two sealed turns")
     ap.add_argument("--red-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-comm", type=lambda x: x.lower() != "false", default=True)
@@ -1196,7 +1201,7 @@ def main() -> None:
     ap.add_argument("--api-key", default=None, help="OpenAI-compatible API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--base-url", default=None, help="OpenAI-compatible base URL (default: OPENAI_BASE_URL or OpenRouter)")
-    ap.add_argument("--model-map", default=None, help="Override model aliases: 'kimi=modelA,deepseek=modelB,*=defaultModel' or JSON")
+    ap.add_argument("--model-map", default=None, help="Override model aliases: 'kimi=modelA,gpt63=modelB,*=defaultModel' or JSON")
     ap.add_argument("--workers", type=int, default=0)
     ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
     ap.add_argument("--per-model-concurrency", type=int, default=48, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")

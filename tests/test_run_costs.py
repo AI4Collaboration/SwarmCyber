@@ -259,7 +259,7 @@ class TestRunCosts(unittest.TestCase):
         from swarmcyber.battle.scenarios import list_scenarios
 
         valid_scenarios = set(list_scenarios(include_live=True))
-        allowed_models = {"kimi", "deepseek", "glm", "gpt62", "opus55", "gemini4", "scripted"}
+        allowed_models = {"kimi", "deepseek", "glm", "gpt63", "opus55", "gemini4", "scripted"}
         expected_counts = {
             "smoke": 3,
             "breakpoint": 18,
@@ -434,12 +434,16 @@ class TestRunCosts(unittest.TestCase):
             ("kimi", OSS_MODELS["kimi"]),
             ("deepseek", OSS_MODELS["deepseek"]),
             ("glm", OSS_MODELS["glm"]),
-            ("gpt62", FRONTIER_BLUE_MODELS["gpt62"]),
+            ("gpt63", FRONTIER_BLUE_MODELS["gpt63"]),
             ("opus55", FRONTIER_BLUE_MODELS["opus55"]),
             ("gemini4", FRONTIER_BLUE_MODELS["gemini4"]),
         ]:
             self.assertEqual(batch._short_model_tag(alias), batch._short_model_tag(full_id))
-        # 3. Unified T=25 default horizon and clean suite dir names
+        # 3. Unified T=25 default horizon across scenarios, engine, runner, and batch + clean suite dirs
+        from swarmcyber.battle import engine as battle_engine, scenarios as battle_scenarios
+
+        self.assertEqual(battle_scenarios.DEFAULT_MAX_TURNS, 25)
+        self.assertEqual(battle_engine.DEFAULT_MAX_TURNS, 25)
         self.assertEqual(inspect.signature(runner.run_battle_match).parameters["max_turns"].default, 25)
         self.assertEqual(batch.DEFAULT_MAX_TURNS, 25)
         self.assertEqual(batch.SUITE_DIRS["smoke"], "smoke")

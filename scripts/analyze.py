@@ -107,7 +107,7 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
 
 def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_file: str | None) -> None:
     from concurrent.futures import ThreadPoolExecutor
-    from swarmcyber.battle.engine import CyberBattleEngine
+    from swarmcyber.battle.engine import CyberBattleEngine, DEFAULT_MAX_TURNS
     from swarmcyber.battle.runner import _query_seat
     from swarmcyber.llm_client import LLMClient, resolve_model_id
 
@@ -124,7 +124,7 @@ def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_fi
 
     def _run(item):
         cid, sc, side, pm = item
-        eng = CyberBattleEngine(sc, red_n=8, blue_n=1, seed=42, max_turns=25, blue_pressure_mode=pm)
+        eng = CyberBattleEngine(sc, red_n=8, blue_n=1, seed=42, max_turns=DEFAULT_MAX_TURNS, blue_pressure_mode=pm)
         obs = eng.build_observation(f"{side}_01")
         try:
             out = _query_seat(client, f"{side}_01", side, target, obs, blue_pressure_mode=pm)
@@ -138,13 +138,16 @@ def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_fi
 
 
 def main() -> None:
+    from swarmcyber.llm_client import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
+
+    all_models_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS + CANONICAL_OSS_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Unified Analysis, Audit & Probe CLI")
     ap.add_argument("--mode", default="summary", choices=["summary", "audit", "symmetry", "probe"])
     ap.add_argument("--root", default="results")
     ap.add_argument("--refresh", action="store_true", help="Recompute cached summary or symmetry rows from match files")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                     help="Local processes for uncached summary or symmetry rows (1 disables parallelism)")
-    ap.add_argument("--model", default="opus55")
+    ap.add_argument("--model", default="opus55", help=f"Model for probe mode ({all_models_help}, or full model ID)")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--api-key-file", default=None)
