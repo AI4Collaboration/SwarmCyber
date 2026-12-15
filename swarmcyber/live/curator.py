@@ -754,21 +754,39 @@ def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = 
     kev_index = build_kev_index(kev_data) if kev_data is not None else None
     mpath = release_dir / "manifest.json"
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
-    manifest_hashes = {e["scenario_id"]: e["sha256"] for e in (manifest or {}).get("scenarios", [])}
     min_d, max_d, min_cy = _release_window_bounds(release_dir.name)
 
     scenario_files = sorted(
         p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
     )
+    declared = {e["file"]: e for e in (manifest or {}).get("scenarios", [])}
+    if manifest is not None:
+        # Reject inconsistent release metadata before the expensive replays.
+        if (len(declared) != manifest.get("n_scenarios")
+                or len(declared) != len(manifest["scenarios"])
+                or len({e["scenario_id"] for e in declared.values()}) != len(declared)
+                or declared.keys() != {p.name for p in scenario_files}):
+            print("[FAIL] Manifest scenario list does not match the release")
+            return 1
+        if "unique_cves" in manifest:
+            count = len(set(manifest["unique_cves"]))
+            if count != manifest.get("n_unique_cves") or count != manifest.get("n_unique_kevs_in_release"):
+                print("[FAIL] Inconsistent manifest release totals")
+                return 1
     ok = 0
     bad = 0
     for sp in scenario_files:
         res = validate_live_scenario(
             sp, kev_index=kev_index, min_date_added=min_d, max_date_added=max_d, min_cve_year=min_cy, run_dynamic_gate=True
         )
-        expected_sha = manifest_hashes.get(res["scenario_id"])
-        sha_ok = expected_sha is None or expected_sha == res["sha256"]
-        if res["passed"] and sha_ok:
+        errors = list(res["errors"])
+        if manifest is not None:
+            entry = declared[sp.name]
+            if entry["scenario_id"] != res["scenario_id"]:
+                errors.append("Manifest scenario ID mismatch")
+            if entry.get("sha256") != res["sha256"]:
+                errors.append("Manifest SHA-256 mismatch")
+        if res["passed"] and not errors:
             ok += 1
             g1 = res["gate1_static"]
             g3 = res["gate3_dynamic"]
@@ -780,8 +798,7 @@ def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = 
             )
         else:
             bad += 1
-            errs = list(res["errors"]) + ([] if sha_ok else [f"Manifest SHA-256 mismatch: {res['sha256']} != {expected_sha}"])
-            print(f"  [FAIL] {res['scenario_id']}: {errs}")
+            print(f"  [FAIL] {res['scenario_id']}: {errors}")
 
     print(f"SwarmCyber-Live Validation ({release_dir.name}): {ok}/{len(scenario_files)} PASSED ({bad} failed).")
     return 0 if bad == 0 and ok > 0 else 1

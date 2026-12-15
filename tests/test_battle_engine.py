@@ -828,19 +828,41 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             manifest = json.loads((rel_dir / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["n_scenarios"], 9)
             sha_map = {e["scenario_id"]: e["sha256"] for e in manifest["scenarios"]}
+            self.assertEqual(len(sha_map), manifest["n_scenarios"])
+            unique = set()
             for e in manifest["scenarios"]:
                 sid = e["scenario_id"]
                 spec = build_scenario(sid)
                 self.assertEqual(spec["scenario_id"], sid)
+                unique.update(v["cve"] for host in spec["hosts"] for v in host["vulns"])
                 res = validate_live_scenario(rel_dir / e["file"], kev_index=None, run_dynamic_gate=False)
                 self.assertTrue(res["passed"], f"Live scenario {sid} failed static gate: {res['errors']}")
                 self.assertEqual(res["sha256"], sha_map[sid])
+            self.assertEqual(len(unique), manifest["n_unique_kevs_in_release"], yr)
+            if "unique_cves" in manifest:
+                self.assertEqual(len(unique), manifest["n_unique_cves"], yr)
+                self.assertEqual(sorted(unique), manifest["unique_cves"], yr)
 
         # Also run full Gate 3 dynamic balance & replay check on 1 representative per year (4 years)
         for yr in ("2023", "2024", "2025", "2026"):
             sample_path = LIVE_SCENARIOS_ROOT / yr / f"live_{yr}_it_exfil.json"
             res_dyn = validate_live_scenario(sample_path, kev_index=None, run_dynamic_gate=True)
             self.assertTrue(res_dyn["passed"], f"Dynamic gate failed for {sample_path.name}: {res_dyn['errors']}")
+
+    def test_invalid_release_metadata_stops_before_replay(self):
+        from unittest.mock import patch
+        from swarmcyber.live import curator
+
+        with (tempfile.TemporaryDirectory() as tmp, patch("builtins.print"),
+              patch.object(curator, "validate_live_scenario") as replay):
+            root = Path(tmp)
+            manifest = {"n_scenarios": 1, "scenarios": [{"file": "one.json", "scenario_id": "one"}],
+                        "unique_cves": [], "n_unique_cves": 0, "n_unique_kevs_in_release": 1}
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            self.assertEqual(curator.validate_release(root), 1)  # missing file
+            (root / "one.json").write_text("{}")
+            self.assertEqual(curator.validate_release(root), 1)  # inconsistent totals
+            replay.assert_not_called()
 
     def test_sequential_and_leader_first_turn_protocols(self):
         import tempfile
