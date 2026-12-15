@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -17,24 +16,38 @@ import time
 from typing import TypeVar
 
 Row = TypeVar("Row")
+Decoder = Callable[[str], dict]
+_decode_json = json.JSONDecoder().decode
 
 
 def _match_file(name: str) -> bool:
     return name == "match.json"
 
 
-def _large_batch(paths: list[str]) -> bool:
-    # For small JSON projections spawning interpreters costs more than parsing.
-    remaining = 32 * 1024 * 1024
-    for path in paths:
-        remaining -= os.path.getsize(path)
-        if remaining <= 0:
-            return True
-    return False
+def _large_batch(misses: list[tuple[str, list]]) -> bool:
+    # Only a scheduling hint. Do not stat thousands of new files twice just to
+    # decide whether the work justifies spawning interpreters.
+    sample = misses[::(len(misses) + 15) // 16]
+    size = sum(os.path.getsize(path) for path, _ in sample)
+    return size * len(misses) >= len(sample) * 32 * 1024 * 1024
 
 
-def _stamp(stat: os.stat_result) -> list[int]:
-    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+def _stamp(stat: os.stat_result) -> str:
+    # A single JSON string avoids allocating a list and five Python integers
+    # per input while loading a large index. Keep every identity field.
+    return f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}"
+
+
+def _digest(stream) -> str:
+    digest = hashlib.sha256()
+    while chunk := stream.read(256 * 1024):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _output_hash(path: Path) -> str:
+    with path.open("rb") as stream:
+        return _digest(stream)
 
 
 def _cache_path(root: Path, view: str) -> Path:
@@ -45,10 +58,12 @@ def _cache_path(root: Path, view: str) -> Path:
 
 def _read_index(path: Path) -> dict:
     try:
-        digest, payload = path.read_bytes().split(b"\n", 1)
-        if digest == hashlib.sha256(payload).hexdigest().encode():
+        with path.open("rb") as stream:
+            digest = stream.readline(65)
+            payload = stream.read()
+        if digest == hashlib.sha256(payload).hexdigest().encode() + b"\n":
             data = json.loads(payload)
-            if isinstance(data, dict):
+            if isinstance(data, dict) and data.get("format") == 2:
                 return data
     except (OSError, ValueError):
         pass
@@ -70,19 +85,37 @@ def _write_index(path: Path, data: dict) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def _project(key: str, project: Callable[[dict], Row], stable_before: int, old: list | None) -> tuple[list, bool]:
+def _project(key: str, project: Callable[[dict], Row], stable_before: int, old: list | None,
+             decode: Decoder | None) -> tuple[list, bool]:
     # Stat the open file so an atomic replacement cannot bind the old row
     # to a newer file. Only recent writes need an additional digest.
-    with open(key, "rb") as stream:
-        stamp = _stamp(os.fstat(stream.fileno()))
-        recent = stamp[-1] >= stable_before
+    with open(key, "rb", buffering=0) as stream:
+        stat = os.fstat(stream.fileno())
+        stamp = _stamp(stat)
+        recent = stat.st_ctime_ns >= stable_before
         recheck = old is not None and len(old) == 3
-        data = stream.read() if recent or recheck else None
-        digest = hashlib.sha256(data).hexdigest() if data is not None else None
-        if recheck and old[2] == digest:
-            row, changed = old[1], False
+        if recheck and old[0] == stamp and stat.st_size > 256 * 1024:
+            digest = _digest(stream)
+            if old[2] == digest:
+                return ([stamp, old[1], digest] if recent else [stamp, old[1]]), False
+            stream.seek(0)
+        data = stream.read()
+    digest = hashlib.sha256(data).hexdigest() if recent or recheck else None
+    if recheck and old[2] == digest:
+        row, changed = old[1], False
+    else:
+        if data.startswith(b"{") and data[1:2] != b"\x00":
+            # Native output is UTF-8. Drop the bytes before decoding the JSON
+            # tree; keep the stdlib's encoding detection for imported inputs.
+            text = data.decode("utf-8", "surrogatepass")
+            del data
+            record = (decode or _decode_json)(text)
+            del text
         else:
-            row, changed = project(json.load(stream if data is None else io.BytesIO(data))), True
+            record = json.loads(data)
+            del data
+        row = project(record)
+        changed = True
     return ([stamp, row, digest] if recent else [stamp, row]), changed
 
 
@@ -90,13 +123,14 @@ class MatchReport:
     """Keep one small JSON-compatible row per input file. A view owns its file filter."""
 
     def __init__(self, root: Path, view: str, *, refresh: bool = False,
-                 include: Callable[[str], bool] = _match_file):
+                 include: Callable[[str], bool] = _match_file, decode: Decoder | None = None):
         self.root = root.resolve()
         self.path = _cache_path(self.root, view)
         self._include = include
+        self._decode = decode
         self._prior = {} if refresh else _read_index(self.path)
-        self._rows: dict[str, list] = {}
         self._dirs: dict[str, list] = {}
+        self._count = 0
         self.changed = refresh
         # Even nanosecond stat fields can have coarse resolution. Do not trust
         # timestamps alone for recent writes. Drop the extra digest after a
@@ -104,60 +138,66 @@ class MatchReport:
         self._stable_before = time.time_ns() - 2_000_000_000
         self._restamped = False
 
-    def _matches(self) -> Iterator[str]:
-        # Directory metadata guards membership, not file contents. Recheck each
-        # match below even when no files have been added, replaced or removed.
-        if not self.root.is_dir():
-            return
-        pending = [str(self.root)]
+    def _matches(self) -> Iterator[tuple[str, list]]:
+        # Store each filename only once under its parent. A null member is a
+        # subdirectory; a list holds a file's stamp, projection and optional hash.
+        pending = [(str(self.root), None)] if self.root.is_dir() else []
         prior = self._prior.get("dirs", {})
         while pending:
-            folder = pending.pop()
-            stamp = _stamp(os.stat(folder))
-            cached = prior.get(folder)
-            if cached and cached[0] == stamp and isinstance(cached[2], list):
-                _, children, names = cached
+            path, entry = pending.pop()
+            if entry is not None:
+                self._count += 1
+                yield path, entry
+                continue
+            stat = os.stat(path)
+            stamp = _stamp(stat)
+            old_stamp, old = prior.get(path, (None, {}))
+            if old_stamp == stamp:
+                members = old
             else:
-                children, names = [], []
-                with os.scandir(folder) as entries:
-                    for entry in entries:
-                        if entry.is_dir(follow_symlinks=False):
-                            children.append(entry.path)
-                        elif self._include(entry.name):
-                            names.append(entry.name)
-            stable = stamp[-1] < self._stable_before
-            self._dirs[folder] = [stamp if stable else None, children, names]
-            pending.extend(children)
-            for name in names:
-                yield os.path.join(folder, name)
+                members = {}
+                with os.scandir(path) as entries:
+                    for item in entries:
+                        if item.is_dir(follow_symlinks=False):
+                            members[item.name] = None
+                        elif self._include(item.name):
+                            members[item.name] = old.get(item.name) or []
+                # Sorting siblings on membership changes gives the same order
+                # as sorting all path components on every invocation.
+                members = dict(sorted(members.items()))
+            self._dirs[path] = [stamp if stat.st_ctime_ns < self._stable_before else None, members]
+            prefix = os.path.join(path, "")
+            pending.extend((prefix + name, value) for name, value in reversed(members.items()))
+        self.changed |= self._count != self._prior.get("count", 0)
 
     def rows(self, project: Callable[[dict], Row], *, workers: int = 1,
              cpu_bound: bool = False) -> Iterator[tuple[str, Row]]:
-        paths = sorted(self._matches(), key=lambda name: name.split(os.sep))
-        prior = self._prior.get("rows", {})
-        self.changed |= len(prior) != len(paths)
-
-        def store(key, result):
+        def store(slot, result):
             entry, changed = result
             self.changed |= changed
-            self._restamped |= not changed and entry != prior[key]
-            self._rows[key] = entry
+            self._restamped |= not changed and entry != slot
+            slot[:] = entry
 
         misses = []
-        for key in paths:
-            entry = prior.get(key)
-            if entry is None or entry[0] != _stamp(os.stat(key)):
-                misses.append(key)
-            elif len(entry) == 3:
-                # Still verify recently written bytes, but don't launch workers
-                # for a checksum-only pass on a warm cache.
-                store(key, _project(key, project, self._stable_before, entry))
+        deferred = []
+        for key, slot in self._matches():
+            # Directory stamps cannot detect edits to existing files. Always
+            # check file identity; _project already fstats files needing a hash.
+            if len(slot) == 3:
+                store(slot, _project(key, project, self._stable_before, slot, self._decode))
+            elif not slot or slot[0] != _stamp(os.stat(key)):
+                if workers > 1:
+                    misses.append((key, slot))
+                else:
+                    store(slot, _project(key, project, self._stable_before, None, self._decode))
+            if misses:
+                deferred.append((key, slot))
             else:
-                self._rows[key] = entry
+                yield key, slot[1]
 
         # Have workers open just their own files and return small rows. Keep
         # small updates in process and preserve sorted output in either case.
-        if workers > 1 and len(misses) >= 16 and (cpu_bound or _large_batch(misses)):
+        if len(misses) >= 16 and (cpu_bound or _large_batch(misses)):
             from concurrent.futures import ProcessPoolExecutor
             from itertools import repeat
             from multiprocessing import get_context
@@ -165,20 +205,20 @@ class MatchReport:
             # Avoid forking a caller with live threads or inherited client state.
             chunksize = min(64, max(1, len(misses) // (4 * workers)))
             with ProcessPoolExecutor(max_workers=min(workers, len(misses)), mp_context=get_context("spawn")) as pool:
-                results = pool.map(_project, misses, repeat(project), repeat(self._stable_before),
-                                   map(prior.get, misses), chunksize=chunksize)
-                for key, result in zip(misses, results):
-                    store(key, result)
+                results = pool.map(_project, (k for k, _ in misses), repeat(project),
+                                   repeat(self._stable_before), repeat(None), repeat(self._decode), chunksize=chunksize)
+                for (_, slot), result in zip(misses, results):
+                    store(slot, result)
         else:
-            for key in misses:
-                store(key, _project(key, project, self._stable_before, prior.get(key)))
-        for key in paths:
-            yield key, self._rows[key][1]
+            for key, slot in misses:
+                store(slot, _project(key, project, self._stable_before, None, self._decode))
+        for key, slot in deferred:
+            yield key, slot[1]
 
     def outputs_unchanged(self, *paths: Path) -> bool:
         """Only recognize files written by our previous export."""
         try:
-            return self._prior.get("outputs") == [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+            return self._prior.get("outputs") == [_output_hash(p) for p in paths]
         except OSError:
             return False
 
@@ -186,9 +226,8 @@ class MatchReport:
         if not self.changed and not self._restamped and not outputs and self._prior.get("dirs") == self._dirs:
             return
         try:
-            digests = ([hashlib.sha256(p.read_bytes()).hexdigest() for p in outputs]
-                       if outputs else self._prior.get("outputs", []))
-            _write_index(self.path, {"dirs": self._dirs, "rows": self._rows, "outputs": digests})
+            digests = [_output_hash(p) for p in outputs] if outputs else self._prior.get("outputs", [])
+            _write_index(self.path, {"format": 2, "count": self._count, "dirs": self._dirs, "outputs": digests})
         except OSError:
             # Read-only homes and full cache volumes must not prevent analysis.
             pass

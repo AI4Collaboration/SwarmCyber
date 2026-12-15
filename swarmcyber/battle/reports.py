@@ -1,13 +1,18 @@
 """Offline match projections. No simulation, client, or model calls."""
 
+import json
 from pathlib import Path
 
 from swarmcyber.report_cache import MatchReport
 
+_DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
+               "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
+               "max_turns", "turns_completed", "obs_mode", "budget_mode")
+_SUMMARY_KEYS = frozenset((*_DUPLICATED, "replay_verification", "run_key", "match_id"))
+
 
 def save_report(path: Path, report: dict) -> None:
     """Publish a small report atomically, including when two writers overlap."""
-    import json
     from tempfile import NamedTemporaryFile
 
     data = json.dumps(report, indent=2, ensure_ascii=False).encode()
@@ -24,13 +29,65 @@ def save_report(path: Path, report: dict) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _summary_fields(text: str, pos: int, *, root: bool) -> tuple[dict, int]:
+    # Keep this recursive function at module scope: a self-referencing closure
+    # over the input would retain the full text until the next cycle collection.
+    decode = json.JSONDecoder().raw_decode
+    discard = json.JSONDecoder(object_hook=lambda _: None).raw_decode
+    whitespace = json.decoder.WHITESPACE.match
+    if text[pos] != "{":
+        return decode(text, pos)
+    obj = {}
+    pos = whitespace(text, pos + 1).end()
+    if text[pos] == "}":
+        return obj, pos + 1
+    while True:
+        if text[pos] != '"':
+            raise ValueError
+        key, pos = decode(text, pos)
+        pos = whitespace(text, pos).end()
+        if text[pos] != ":":
+            raise ValueError
+        pos = whitespace(text, pos + 1).end()
+        if key in _SUMMARY_KEYS:
+            obj[key], pos = decode(text, pos)
+        elif root and key == "ledger":
+            obj[key], pos = _summary_fields(text, pos, root=False)
+        else:
+            pos = discard(text, pos)[1]
+        pos = whitespace(text, pos).end()
+        if text[pos] == "}":
+            return obj, pos + 1
+        if text[pos] != ",":
+            raise ValueError
+        pos = whitespace(text, pos + 1).end()
+
+
+def decode_summary(text: str) -> dict:
+    """Read just the two sets of fields needed to validate and average scores.
+
+    Walk only the outer object and its ledger. Both decoders parse complete
+    JSON values, but the discard decoder releases each nested event dictionary
+    immediately instead of holding the entire log until the end of the file.
+    """
+    if len(text) < 256 * 1024:
+        return json.loads(text)
+    whitespace = json.decoder.WHITESPACE.match
+    try:
+        summary, end = _summary_fields(text, whitespace(text, 0).end(), root=True)
+        if whitespace(text, end).end() == len(text):
+            return summary
+    except (IndexError, ValueError):
+        pass
+    # Report malformed/truncated inputs with the standard decoder's locations.
+    return json.loads(text)
+
+
 def check_summary(match: dict) -> None:
     """Check replicated fields cheaply before trusting a stored summary."""
     ledger = match.get("ledger") or {}
     bound = match.get("run_key") is not None
-    for key in ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
-                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
-                "max_turns", "turns_completed", "obs_mode", "budget_mode"):
+    for key in _DUPLICATED:
         if not bound and (key not in ledger or key not in match):
             continue  # Historical summaries only saved a subset.
         if key not in ledger or key not in match or match[key] != ledger[key]:
@@ -137,7 +194,6 @@ def _summary_row(m: dict) -> dict:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     import csv
-    import json
     import os
 
     root = Path(root_dir)

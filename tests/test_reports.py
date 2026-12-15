@@ -14,6 +14,8 @@ import unittest
 from unittest.mock import patch
 
 from scripts import analyze
+from swarmcyber import report_cache
+from swarmcyber.battle.reports import check_summary, decode_summary
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 
 
@@ -51,7 +53,7 @@ class TestReports(unittest.TestCase):
         b = self.write_match("b", 3)
         initial = self.capture()
         self.assertIn("Red=  2.0", initial)
-        with patch("swarmcyber.report_cache.json.load", wraps=json.load) as load:
+        with patch.object(analyze, "decode_summary", wraps=decode_summary) as load:
             self.assertEqual(self.capture(), initial)
             load.assert_not_called()
             before = a.stat()
@@ -86,6 +88,60 @@ class TestReports(unittest.TestCase):
         path.write_bytes(b"{")
         with self.assertRaises(json.JSONDecodeError):
             self.capture()
+
+    def test_large_summary_validates_and_discards_unrelated_nested_values(self):
+        scores = {"red_score": 23.5, "blue_score": 66, "nested": {"name": "α", "values": [4, 5]}}
+        log = [{"actor": "test", "body": '引号 " }], "scores":{}' * 50}] * 500
+        record = {"ledger": {"action_log": log, "scores": scores, "team_messages": {"blue": log}},
+                  "notes": {"quoted": "}]\\\n"}, "scores": scores, "replay_verification": {"verified": True}}
+        for indent in (None, 2):
+            text = json.dumps(record, indent=indent, ensure_ascii=False)
+            self.assertGreater(len(text), 256 * 1024)
+            reduced = decode_summary(text)
+            self.assertEqual(analyze._scores(reduced), analyze._scores(record))
+            self.assertNotIn("action_log", reduced["ledger"])
+            self.assertNotIn("notes", reduced)
+            reduced["ledger"]["scores"]["nested"]["values"].append(6)
+            with self.assertRaisesRegex(ValueError, "scores"):
+                check_summary(reduced)
+        for invalid in (text + "x", text[:-1], text.replace('"actor":', '"actor": NaN,', 1)):
+            with self.assertRaises(json.JSONDecodeError):
+                decode_summary(invalid)
+
+    def test_large_recent_files_still_recheck_contents_on_coarse_timestamps(self):
+        path = self.write_match("large", 1)
+        original = json.loads(path.read_bytes())
+        original["padding"] = "p" * 600_000
+        with (patch.object(report_cache, "_stamp", return_value="same"),
+              patch.object(report_cache.time, "time_ns", return_value=1),
+              patch.object(analyze, "decode_summary", wraps=decode_summary) as decode):
+            path.write_text(json.dumps(original))
+            initial = self.capture()
+            self.assertEqual(initial, self.capture())
+            self.assertEqual(decode.call_count, 1)
+            original["scores"]["red_score"] = 7
+            path.write_text(json.dumps(original))
+            self.assertIn("Red=  7.0", self.capture())
+            self.assertEqual(decode.call_count, 2)
+
+    def test_directory_index_preserves_path_order_and_detects_same_size_tree_changes(self):
+        for name in ("z", "a", "a/2", "a/z", "a/1", "a-b"):
+            self.write_match(name, 3)
+
+        def paths():
+            report = report_cache.MatchReport(self.root, "tree")
+            names = [Path(p).relative_to(self.root) for p, _ in report.rows(analyze._scores)]
+            report.save()
+            self.assertEqual(names, sorted(self.root.rglob("match.json")))
+            return names
+
+        with patch.object(report_cache.time, "time_ns", return_value=10**20):
+            first = paths()
+            with patch.object(report_cache.os, "scandir", side_effect=AssertionError("rescanned directory")):
+                report = report_cache.MatchReport(self.root, "tree")
+                self.assertEqual([Path(p).relative_to(self.root) for p, _ in report.rows(analyze._scores)], first)
+            (self.root / "suite" / "z").rename(self.root / "suite" / "b")
+            self.assertNotEqual(first, paths())
 
     def test_independent_views_and_incremental_statistics(self):
         self.write_match("a", 1)
@@ -144,6 +200,19 @@ class TestReports(unittest.TestCase):
         self.assertIn("3 LLM calls", self.capture(analyze.mode_audit))
         turn.write_text(json.dumps({"seat_outputs": {"local": {"model": "scripted", "usage": {}}}}))
         self.assertIn("0 LLM calls", self.capture(analyze.mode_audit))
+
+    def test_repeated_errors_only_read_examples_for_the_top_ten(self):
+        self.root.mkdir()
+        for n in range(60):
+            (self.root / f"turn-{n:02}.json").write_text(json.dumps({"seat_outputs": {
+                "one": {"error": f"not-cached-{n % 12}", "usage": {"calls": 2}}}}))
+        first = self.capture(analyze.mode_audit)
+        self.assertIn("120 LLM calls | 60 responses | 60 errors", first)
+        self.assertEqual(first.count("not-cached"), 10)
+        self.assertNotIn(b"not-cached", next(self.cache.rglob("*.cache")).read_bytes())
+        with patch("scripts.analyze.open", wraps=open, create=True) as details:
+            self.assertEqual(first, self.capture(analyze.mode_audit))
+            self.assertEqual(details.call_count, 10)
 
     def test_small_projections_and_warm_rechecks_stay_in_process(self):
         for i in range(20):
@@ -223,7 +292,7 @@ class TestReports(unittest.TestCase):
         csv = self.root / "battle_summary.csv"
         summary = self.root / "battle_summary.json"
         expected = csv.read_bytes(), summary.read_bytes()
-        with patch("swarmcyber.report_cache.json.load", side_effect=AssertionError("reread match")):
+        with patch.object(report_cache, "_decode_json", side_effect=AssertionError("reparsed match")):
             before = csv.stat().st_ino, summary.stat().st_ino
             self.assertEqual(rows, summarize_battle_dir(self.root))
             self.assertEqual(before, (csv.stat().st_ino, summary.stat().st_ino))
@@ -248,7 +317,8 @@ class TestReports(unittest.TestCase):
             self.write_match(f"row-{i}", i)
         for mode in (analyze.mode_summary, analyze.mode_symmetry):
             serial = self.capture(mode, workers=1)
-            with patch.object(analyze, "_MIN_PARALLEL_OBSERVATIONS", 0):
+            with (patch.object(analyze, "_MIN_PARALLEL_OBSERVATIONS", 0),
+                  patch.object(report_cache, "_large_batch", return_value=True)):
                 parallel = self.capture(mode, workers=2, refresh=True)
             self.assertEqual(serial, parallel)
             self.assertEqual(self.capture(mode, workers=2), serial)

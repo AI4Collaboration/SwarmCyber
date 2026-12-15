@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
 from functools import lru_cache
+import hashlib
 import json
 import math
 from operator import add
@@ -16,7 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from swarmcyber.battle.reports import check_summary
+from swarmcyber.battle.reports import check_summary, decode_summary
 from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import recorded_calls
@@ -107,18 +108,21 @@ def _scores(match: dict) -> list:
 
 
 def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
-    report = MatchReport(root, "scores-v2", refresh=refresh)
-    by_suite = defaultdict(list)
-    for mp, row in report.rows(_scores, workers=workers):
-        by_suite[mp.rsplit(os.sep, 3)[-3]].append(row)
+    report = MatchReport(root, "scores-v2", refresh=refresh, decode=decode_summary)
+    by_suite = defaultdict(lambda: [0, [], []])
+    for mp, (red, blue, verified) in report.rows(_scores, workers=workers):
+        group = by_suite[mp.rsplit(os.sep, 3)[-3]]
+        group[0] += 1
+        if verified:
+            group[1].append(red)
+            group[2].append(blue)
     report.save()
-    for sname, rows in sorted(by_suite.items()):
-        valid = [row for row in rows if row[2]]
+    for sname, (total, reds, blues) in sorted(by_suite.items()):
+        count = len(reds)
         scores = "Red=  N/A | Blue=  N/A"
-        if valid:
-            red, blue, _ = zip(*valid)
-            scores = f"Red={math.fsum(red)/len(valid):5.1f} | Blue={math.fsum(blue)/len(valid):5.1f}"
-        print(f"  {sname:26s} | n={len(rows):3d} (ver={len(valid):3d}) | {scores}")
+        if count:
+            scores = f"Red={math.fsum(reds)/count:5.1f} | Blue={math.fsum(blues)/count:5.1f}"
+        print(f"  {sname:26s} | n={total:3d} (ver={count:3d}) | {scores}")
 
 
 def _checkpoint(name: str) -> bool:
@@ -126,38 +130,53 @@ def _checkpoint(name: str) -> bool:
     return kind in ("turn", "discuss") and number.endswith(".json") and number[:-5].isdigit()
 
 
-def _audit_counts(record: dict) -> list[int]:
-    calls = responses = errors = 0
+def _error_id(label: str) -> str:
+    return hashlib.sha256(label.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _audit_counts(record: dict) -> list:
+    calls = responses = 0
+    errors = []
     for output in record["seat_outputs"].values():
         if output.get("budget_exhausted") or output.get("model") == "scripted":
             continue
         count = recorded_calls(output.get("usage"))
-        failed = bool(output.get("error"))
+        error = output.get("error")
         calls += count
-        responses += bool(count or failed)
-        errors += failed
+        if count or error:
+            responses += 1
+        if error:
+            errors.append(_error_id(str(error)[:70]))
     return [calls, responses, errors]
 
 
 def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
-    report = MatchReport(root, "usage-v1", include=_checkpoint, refresh=refresh)
-    calls = responses = errs = 0
+    report = MatchReport(root, "usage-v2", include=_checkpoint, refresh=refresh)
+    calls = responses = 0
     err_kinds: Counter[str] = Counter()
-    for path, (requests, outputs, failed) in report.rows(_audit_counts, workers=workers):
+    examples = {}
+    for path, (requests, outputs, errors) in report.rows(_audit_counts, workers=workers):
         calls += requests
         responses += outputs
-        errs += failed
-        if failed:
-            # Keep provider text out of the cache; only read details for failures.
-            with open(path, "rb") as stream:
-                for output in json.load(stream)["seat_outputs"].values():
-                    if output.get("error"):
-                        err_kinds[str(output["error"])[:70]] += 1
+        for key in errors:
+            err_kinds[key] += 1
+            examples.setdefault(key, path)
     report.save()
+    # Keep free-form text out of the index. Read at most ten examples, even
+    # when a widespread error affects thousands of checkpoints.
+    top = err_kinds.most_common(10)
+    labels = {}
+    for path in dict.fromkeys(examples[key] for key, _ in top):
+        with open(path, "rb") as stream:
+            for output in json.load(stream)["seat_outputs"].values():
+                if output.get("error"):
+                    label = str(output["error"])[:70]
+                    labels[_error_id(label)] = label
+    errs = sum(err_kinds.values())
     pct = 100.0 * errs / max(1, responses)
     print(f"Audit ({root}): {calls:,} LLM calls | {responses:,} responses | {errs} errors ({pct:.4f}%)")
-    for k, v in err_kinds.most_common(10):
-        print(f"  {v:4d}  {k}")
+    for key, count in top:
+        print(f"  {count:4d}  {labels[key]}")
 
 
 def _label_codes(labels: list) -> bytes | list[int]:
@@ -272,7 +291,7 @@ def main() -> None:
     ap.add_argument("--root", default="results")
     ap.add_argument("--refresh", action="store_true", help="Recompute offline reports from the source files")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
-                    help="Local processes for uncached summary or symmetry rows (1 disables parallelism)")
+                    help="Maximum local processes for uncached offline work (1 disables parallelism)")
     ap.add_argument("--model", default="opus55", help=f"Model for probe mode ({all_models_help}, or full model ID)")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key", default=None)
