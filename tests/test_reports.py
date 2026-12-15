@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import redirect_stdout
+import csv
 import io
 import json
 import math
@@ -123,6 +124,14 @@ class TestReports(unittest.TestCase):
             path.write_text(json.dumps(original))
             self.assertIn("Red=  7.0", self.capture())
             self.assertEqual(decode.call_count, 2)
+
+    def test_short_read_and_imported_encodings(self):
+        a = self.write_match("a", 2)
+        self.write_match("b", 4)
+        a.write_bytes(a.read_text().encode("utf-16"))
+        read = os.read
+        with patch.object(report_cache.os, "read", side_effect=lambda fd, size: read(fd, min(size, 7))):
+            self.assertIn("Red=  3.0", self.capture())
 
     def test_directory_index_preserves_path_order_and_detects_same_size_tree_changes(self):
         for name in ("z", "a", "a/2", "a/z", "a/1", "a-b"):
@@ -304,6 +313,27 @@ class TestReports(unittest.TestCase):
         path.unlink()
         self.assertEqual(summarize_battle_dir(self.root), [])
         self.assertEqual(json.loads(summary.read_bytes()), [])
+
+    def test_chunked_exports_and_paged_cache_rebuild_after_corruption(self):
+        for i in range(257):
+            self.write_match(f"{i:03}", i)
+        expected = [{"index": i, "name": f'测试, "{i}"\n'} for i in range(257)]
+        with patch("swarmcyber.battle.reports._summary_row", side_effect=expected) as project:
+            with patch.object(report_cache, "_output_hash", side_effect=AssertionError("reread new export")):
+                self.assertEqual(summarize_battle_dir(self.root), expected)
+            self.assertEqual(summarize_battle_dir(self.root), expected)
+            self.assertEqual(project.call_count, len(expected))
+        data = self.root / "battle_summary.json"
+        self.assertEqual(data.read_bytes(), json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode())
+        with (self.root / "battle_summary.csv").open(newline="", encoding="utf-8") as stream:
+            self.assertEqual([r["name"] for r in csv.DictReader(stream)], [r["name"] for r in expected])
+        index, = self.cache.rglob("*.cache")
+        pages = index.read_bytes().splitlines(keepends=True)
+        self.assertGreaterEqual(len(pages), 5)
+        index.write_bytes(b"".join(pages[:-1]))
+        with patch("swarmcyber.battle.reports._summary_row", side_effect=expected) as project:
+            self.assertEqual(summarize_battle_dir(self.root), expected)
+            self.assertEqual(project.call_count, len(expected))
 
     def test_same_paths_under_different_roots_do_not_collide(self):
         self.write_match("a", 2)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import hashlib
+from itertools import islice, repeat
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,8 @@ from typing import TypeVar
 Row = TypeVar("Row")
 Decoder = Callable[[str], dict]
 _decode_json = json.JSONDecoder().decode
+_READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+_BLOCK_SIZE = 256 * 1024
 
 
 def _match_file(name: str) -> bool:
@@ -38,16 +41,16 @@ def _stamp(stat: os.stat_result) -> str:
     return f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}"
 
 
-def _digest(stream) -> str:
+def _digest(fd: int) -> str:
     digest = hashlib.sha256()
-    while chunk := stream.read(256 * 1024):
+    while chunk := os.read(fd, _BLOCK_SIZE):
         digest.update(chunk)
     return digest.hexdigest()
 
 
 def _output_hash(path: Path) -> str:
-    with path.open("rb") as stream:
-        return _digest(stream)
+    with path.open("rb", buffering=0) as stream:
+        return _digest(stream.fileno())
 
 
 def _cache_path(root: Path, view: str) -> Path:
@@ -59,27 +62,48 @@ def _cache_path(root: Path, view: str) -> Path:
 def _read_index(path: Path) -> dict:
     try:
         with path.open("rb") as stream:
-            digest = stream.readline(65)
-            payload = stream.read()
-        if digest == hashlib.sha256(payload).hexdigest().encode() + b"\n":
-            data = json.loads(payload)
-            if isinstance(data, dict) and data.get("format") == 2:
-                return data
+            expected = stream.readline(65)
+            header = stream.readline()
+            data = json.loads(header)
+            if not isinstance(data, dict) or data.get("format") != 2:
+                return {}
+            digest = hashlib.sha256(header)
+            dirs = data.setdefault("dirs", {})
+            if not isinstance(dirs, dict):
+                return {}
+            for page in stream:
+                digest.update(page)
+                block = json.loads(page)
+                if not isinstance(block, dict):
+                    return {}
+                dirs.update(block)
+        if expected == digest.hexdigest().encode() + b"\n":
+            return data
     except (OSError, ValueError):
         pass
     return {}
 
 
-def _write_index(path: Path, data: dict) -> None:
+def _write_index(path: Path, dirs: dict, count: int, outputs: list[str]) -> None:
     from tempfile import NamedTemporaryFile
 
-    payload = json.dumps(data, separators=(",", ":")).encode()
+    # Page the index by directory to avoid materializing another full copy
+    # of large CSV/JSON projections when writing and loading the cache.
+    header = json.dumps({"format": 2, "count": count, "outputs": outputs}).encode() + b"\n"
+    digest = hashlib.sha256(header)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with tmp:
-            tmp.write(hashlib.sha256(payload).hexdigest().encode() + b"\n")
-            tmp.write(payload)
+            tmp.write(b"\0" * 65)
+            tmp.write(header)
+            entries = iter(dirs.items())
+            while block := dict(islice(entries, 128)):
+                page = json.dumps(block, separators=(",", ":")).encode() + b"\n"
+                digest.update(page)
+                tmp.write(page)
+            tmp.seek(0)
+            tmp.write(digest.hexdigest().encode() + b"\n")
         os.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
@@ -89,17 +113,27 @@ def _project(key: str, project: Callable[[dict], Row], stable_before: int, old: 
              decode: Decoder | None) -> tuple[list, bool]:
     # Stat the open file so an atomic replacement cannot bind the old row
     # to a newer file. Only recent writes need an additional digest.
-    with open(key, "rb", buffering=0) as stream:
-        stat = os.fstat(stream.fileno())
+    fd = os.open(key, _READ_FLAGS)
+    try:
+        stat = os.fstat(fd)
         stamp = _stamp(stat)
         recent = stat.st_ctime_ns >= stable_before
         recheck = old is not None and len(old) == 3
-        if recheck and old[0] == stamp and stat.st_size > 256 * 1024:
-            digest = _digest(stream)
+        if recheck and old[0] == stamp and stat.st_size > _BLOCK_SIZE:
+            digest = _digest(fd)
             if old[2] == digest:
                 return ([stamp, old[1], digest] if recent else [stamp, old[1]]), False
-            stream.seek(0)
-        data = stream.read()
+            os.lseek(fd, 0, os.SEEK_SET)
+        # One read for ordinary checkpoints. Account for short reads and
+        # detect a concurrent resize rather than indexing a partial document.
+        data = os.read(fd, stat.st_size + 1)
+        if len(data) < stat.st_size:
+            with os.fdopen(fd, "rb", closefd=False) as remainder:
+                data += remainder.read()
+        if len(data) != stat.st_size:
+            raise OSError(f"Input size changed while reading {key}")
+    finally:
+        os.close(fd)
     digest = hashlib.sha256(data).hexdigest() if recent or recheck else None
     if recheck and old[2] == digest:
         row, changed = old[1], False
@@ -199,7 +233,6 @@ class MatchReport:
         # small updates in process and preserve sorted output in either case.
         if len(misses) >= 16 and (cpu_bound or _large_batch(misses)):
             from concurrent.futures import ProcessPoolExecutor
-            from itertools import repeat
             from multiprocessing import get_context
 
             # Avoid forking a caller with live threads or inherited client state.
@@ -222,12 +255,15 @@ class MatchReport:
         except OSError:
             return False
 
-    def save(self, *outputs: Path) -> None:
-        if not self.changed and not self._restamped and not outputs and self._prior.get("dirs") == self._dirs:
+    def save(self, *outputs: Path, output_hashes: list[str] | None = None) -> None:
+        """Accept digests computed during export to avoid rereading newly written files."""
+        if (not self.changed and not self._restamped and not outputs and output_hashes is None
+                and self._prior.get("dirs") == self._dirs):
             return
         try:
-            digests = [_output_hash(p) for p in outputs] if outputs else self._prior.get("outputs", [])
-            _write_index(self.path, {"format": 2, "count": self._count, "dirs": self._dirs, "outputs": digests})
+            if output_hashes is None:
+                output_hashes = [_output_hash(p) for p in outputs] if outputs else self._prior.get("outputs", [])
+            _write_index(self.path, self._dirs, self._count, output_hashes)
         except OSError:
             # Read-only homes and full cache volumes must not prevent analysis.
             pass

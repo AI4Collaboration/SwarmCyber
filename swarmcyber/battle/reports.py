@@ -1,5 +1,6 @@
 """Offline match projections. No simulation, client, or model calls."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -191,11 +192,50 @@ def _summary_row(m: dict) -> dict:
     }
 
 
+class _ExportWriter:
+    """Text sink for CSV and JSON; hash exactly the UTF-8 bytes being published."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def write(self, text: str) -> None:
+        data = text.encode("utf-8")
+        self.digest.update(data)
+        self.stream.write(data)
+
+
+def _export(path: Path, rows: list[dict]) -> str:
+    import csv
+    from tempfile import NamedTemporaryFile
+
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            sink = _ExportWriter(stream)
+            if path.suffix == ".csv":
+                if rows:
+                    writer = csv.DictWriter(sink, fieldnames=list(rows[0]))
+                    writer.writeheader()
+                    writer.writerows(rows)
+            else:
+                # Bound temporary strings while retaining the fast C encoder.
+                sink.write("[")
+                for start in range(0, len(rows), 128):
+                    if start:
+                        sink.write(",")
+                    chunk = json.dumps(rows[start:start + 128], separators=(",", ":"), ensure_ascii=False)
+                    sink.write(chunk[1:-1])
+                sink.write("]")
+        tmp.replace(path)
+        return sink.digest.hexdigest()
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
-    import csv
-    import os
-
     root = Path(root_dir)
     report = MatchReport(root, "export-v2", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
@@ -208,16 +248,5 @@ def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int 
         if (unchanged and not report.changed) or (not rows and not unchanged):
             report.save()
             return rows
-    pid = os.getpid()
-    csv_tmp = root / f"battle_summary.csv.{pid}.tmp"
-    with csv_tmp.open("w", newline="", encoding="utf-8") as stream:
-        if rows:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-            writer.writeheader()
-            writer.writerows(rows)
-    csv_tmp.replace(csv_path)
-    json_tmp = root / f"battle_summary.json.{pid}.tmp"
-    json_tmp.write_text(json.dumps(rows, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
-    json_tmp.replace(json_path)
-    report.save(csv_path, json_path)
+    report.save(output_hashes=[_export(csv_path, rows), _export(json_path, rows)])
     return rows
