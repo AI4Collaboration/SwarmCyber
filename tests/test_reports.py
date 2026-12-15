@@ -130,7 +130,7 @@ class TestReports(unittest.TestCase):
 
         def paths():
             report = report_cache.MatchReport(self.root, "tree")
-            names = [Path(p).relative_to(self.root) for p, _ in report.rows(analyze._scores)]
+            names = [Path(p) for p, _ in report.rows(analyze._scores)]
             report.save()
             self.assertEqual(names, sorted(self.root.rglob("match.json")))
             return names
@@ -139,8 +139,9 @@ class TestReports(unittest.TestCase):
             first = paths()
             with patch.object(report_cache.os, "scandir", side_effect=AssertionError("rescanned directory")):
                 report = report_cache.MatchReport(self.root, "tree")
-                self.assertEqual([Path(p).relative_to(self.root) for p, _ in report.rows(analyze._scores)], first)
+                self.assertEqual([Path(p) for p, _ in report.rows(analyze._scores)], first)
             (self.root / "suite" / "z").rename(self.root / "suite" / "b")
+            os.utime(self.root / "suite", (1, 1))  # ensure a changed stamp even on coarse filesystems
             self.assertNotEqual(first, paths())
 
     def test_independent_views_and_incremental_statistics(self):
