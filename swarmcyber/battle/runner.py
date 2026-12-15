@@ -330,7 +330,9 @@ def _query_seat(
         actor=seat_id,
     )
     parsed = resp["parsed_json"] or {}
-    actions = parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
+    actions = parsed.get("actions")
+    if not isinstance(actions, list) or any(not isinstance(item, dict) for item in actions):
+        raise InvalidCompletion("Expected an array of action objects", resp["usage"])
     return {
         "seat_id": seat_id,
         "side": side,
@@ -537,6 +539,9 @@ def run_battle_match(
     """Execute one Red-vs-Blue cyber combat match with atomic checkpoints and deterministic replay check."""
     if client is not None and max_api_calls is not None:
         raise ValueError("Set max_api_calls on the shared client instead")
+    budgets = {"red": red_token_budget, "blue": blue_token_budget}
+    if max_turns < 1 or any(value is not None and value < 0 for value in budgets.values()):
+        raise ValueError("Turn count must be positive and token budgets must be non-negative")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     final_path = out_dir / "match.json"
@@ -554,8 +559,14 @@ def run_battle_match(
     red_seat_models_raw = parse_model_mix(red_mix or "", red_n, red_model)
     blue_seat_models_raw = parse_model_mix(blue_mix or "", blue_n, blue_model)
     eff_map = model_map if model_map is not None else (client.model_map if client is not None else None)
-    red_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m, model_map=eff_map) for m in red_seat_models_raw]
-    blue_seat_models = ["scripted" if m.lower() == "scripted" else resolve_model_id(m, model_map=eff_map) for m in blue_seat_models_raw]
+    models = {name: resolve_model_id(name, model_map=eff_map)
+              for name in dict.fromkeys(red_seat_models_raw + blue_seat_models_raw)}
+    if client is not None and model_map is not None:
+        for model in models.values():
+            if resolve_model_id(model, model_map=client.model_map) != model:
+                raise ValueError("Conflicting client and match model maps; specify final model IDs")
+    red_seat_models = [models[name] for name in red_seat_models_raw]
+    blue_seat_models = [models[name] for name in blue_seat_models_raw]
 
     eng = CyberBattleEngine(
         scenario_id,
@@ -593,13 +604,14 @@ def run_battle_match(
 
     # Never reuse an archived result just because its directory name matches.
     # Include the initial state, not just the scenario name: scenario files can change.
-    needs_llm = any(m != "scripted" for m in seat_model_map.values())
+    needs_llm = any(m != "scripted" and budgets[eng.seats_by_id[sid].side] != 0
+                    for sid, m in seat_model_map.items())
     endpoint = None
     if needs_llm:
         endpoint = client.endpoint if client is not None else chat_completions_url(base_url)
-    budgets = {"red": red_token_budget, "blue": blue_token_budget}
     run_key = canonical_digest({
-        "format": 1,
+        # Old checkpoints treated a zero token budget as unlimited.
+        "format": 2 if 0 in budgets.values() else 1,
         "initial": eng.export_full_ledger(),
         "scenario": [eng.description, eng.zones, eng.benign_templates, eng.zone_egress_sla_penalties,
                      sorted(eng.business_critical_routes.items())],
@@ -865,7 +877,7 @@ def run_battle_match(
                     outputs = candidate
 
         over = {side for side, limit in budgets.items()
-                if limit and usage_by_side[side].get("total_tokens", 0) >= limit}
+                if limit is not None and usage_by_side[side].get("total_tokens", 0) >= limit}
         if not discussion:
             for side in over.intersection(s.side for s in seats):
                 budget_exhausted_turns[side] += 1
@@ -1080,8 +1092,9 @@ def main() -> None:
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION, help="IAM smart lockout duration in turns")
     ap.add_argument("--red-effort", default="default")
     ap.add_argument("--blue-effort", default="default")
-    ap.add_argument("--red-token-budget", type=int, default=None)
-    ap.add_argument("--blue-token-budget", type=int, default=None)
+    for side in ("red", "blue"):
+        ap.add_argument(f"--{side}-token-budget", type=int,
+                        help="Soft token budget checked between steps (0 = hold from the start)")
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--api-key", default=None, help="OpenAI-compatible API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     ap.add_argument("--api-key-file", default=None)
@@ -1097,6 +1110,8 @@ def main() -> None:
     args = ap.parse_args()
     if args.max_api_calls is not None and args.max_api_calls < 0:
         ap.error("--max-api-calls must be non-negative")
+    if args.turns < 1 or any(t is not None and t < 0 for t in (args.red_token_budget, args.blue_token_budget)):
+        ap.error("--turns must be positive and token budgets must be non-negative")
     if args.model_map:
         set_model_map(parse_model_map(args.model_map))
 

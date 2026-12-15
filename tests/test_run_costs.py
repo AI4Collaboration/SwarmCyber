@@ -42,6 +42,37 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(result["failed_responses"]["blue"], 1)
         self.assertTrue(result["replay_verification"]["verified"])
 
+    def test_invalid_action_shapes_count_as_failed_responses_without_new_requests(self):
+        self.client._post_raw.side_effect = [response('{"actions":"bad"}'), response('{"actions":[1]}'), response()]
+        result = runner.run_battle_match(**self.options)
+        self.assertEqual(result["failed_responses"]["blue"], 2)
+        self.assertEqual(result["usage"]["blue"]["calls"], 3)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(self.root), 0)
+
+    def test_zero_budget_holds_without_client_or_pre_match_requests(self):
+        with patch.object(runner, "LLMClient", side_effect=AssertionError("unneeded client")):
+            result = runner.run_battle_match(**{**self.options, "client": None}, blue_token_budget=0,
+                                             blue_n=2, pre_discuss_rounds=1)
+        self.assertEqual(result["usage"]["blue"]["calls"], 0)
+        self.assertEqual(result["budget_exhausted_turns"]["blue"], 3)
+        for invalid in ({"max_turns": 0}, {"red_token_budget": -1}, {"blue_token_budget": -1}):
+            with self.assertRaises(ValueError):
+                runner.run_battle_match(**{**self.options, **invalid})
+        self.client._post_raw.assert_not_called()
+
+    def test_ambiguous_model_overrides_fail_before_reuse_or_billing(self):
+        self.client.model_map = {"mock": "provider/a"}
+        runner.run_battle_match(**self.options)
+        self.client._post_raw.reset_mock()
+        self.client.model_map["provider/a"] = "provider/b"
+        with self.assertRaisesRegex(ValueError, "Ambiguous model map"):
+            runner.run_battle_match(**self.options)
+        self.client.model_map = {"*": "provider/b"}
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            runner.run_battle_match(**self.options, model_map={"mock": "provider/a"})
+        self.client._post_raw.assert_not_called()
+
     def test_no_simultaneous_warmup_wait(self):
         with patch.object(runner.time, "sleep") as pause:
             result = runner.run_battle_match(**{**self.options, "blue_n": 4})
@@ -148,6 +179,59 @@ class TestRunCosts(unittest.TestCase):
             res = self.client.chat(model="mock", messages=[])
         self.assertEqual(res["usage"]["calls"], 1)
         self.client._post_raw.assert_called_once()
+
+    def test_hedge_does_not_queue_or_spend_when_a_slot_is_unavailable(self):
+        from threading import Event
+
+        for total, per_model in ((1, 2), (2, 1)):
+            client = LLMClient(api_key="mock", base_url=self.client.endpoint, max_concurrency=total,
+                               per_model_concurrency=per_model, hedge_after_s=0.001)
+            gate = client._get_model_gate("mock")
+            limited = client._limiter if total == 1 else gate
+            original = limited.acquire
+            attempted = Event()
+
+            def acquire(*, blocking):
+                result = original(blocking=blocking)
+                if not blocking:
+                    attempted.set()
+                return result
+
+            def delayed(*args, **kwargs):
+                self.assertTrue(attempted.wait(2))
+                return response()
+
+            client._post_raw = Mock(side_effect=delayed)
+            with patch.object(limited, "acquire", side_effect=acquire):
+                res = client.chat(model="mock", messages=[])
+            self.assertEqual(res["usage"]["calls"], 1)
+            self.assertEqual(client.calls_started, 1)
+            self.assertEqual(gate._in_flight, 0)
+            client._post_raw.assert_called_once()
+
+    def test_slow_request_keeps_its_permit_after_backup_wins(self):
+        from threading import Event
+
+        client = LLMClient(api_key="mock", base_url=self.client.endpoint, max_concurrency=2,
+                           per_model_concurrency=2, hedge_after_s=0.001)
+        release = Event()
+        delays = iter((True, False))
+
+        def delayed(*args, **kwargs):
+            if next(delays):
+                self.assertTrue(release.wait(2))
+            return response()
+
+        client._post_raw = Mock(side_effect=delayed)
+        try:
+            result = client.chat(model="mock", messages=[])
+            self.assertEqual(result["usage"]["calls"], 2)
+            self.assertEqual(client._get_model_gate("mock")._in_flight, 1)
+            self.assertTrue(client._limiter.acquire(blocking=False))
+            self.assertFalse(client._limiter.acquire(blocking=False))
+            client._limiter.release()
+        finally:
+            release.set()
 
     def test_estimate_counts_actual_mix_and_discussion_sides(self):
         job = dict(match_id="mix", scenario_id="it_exfil_pii", max_turns=3,

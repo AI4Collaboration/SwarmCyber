@@ -11,7 +11,7 @@ Supports:
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 import email.utils
 import hashlib
@@ -130,16 +130,18 @@ def resolve_model_id(name: str, *, model_map: Optional[Dict[str, str]] = None) -
     if model_map:
         overrides.update({k.strip().lower(): v.strip() for k, v in model_map.items() if k and v})
     if key in overrides:
-        return overrides[key]
-    # A resolved seat/preflight ID must not be remapped by a wildcard on send.
-    if raw in overrides.values():
+        target = overrides[key]
+    elif raw in overrides.values():
+        # A resolved seat/preflight ID must not be remapped by a wildcard on send.
         return raw
-    default_resolved = MODEL_ALIASES.get(key, raw)
-    if default_resolved.lower() in overrides:
-        return overrides[default_resolved.lower()]
-    if "*" in overrides:
-        return overrides["*"]
-    return default_resolved
+    else:
+        default = MODEL_ALIASES.get(key, raw)
+        target = overrides.get(default.lower(), overrides.get("*", default))
+    if target.lower() == "scripted":
+        return "scripted"
+    if overrides.get(target.lower(), target) != target:
+        raise ValueError(f"Ambiguous model map: {target!r} is both a target and an alias for another model")
+    return target
 
 
 def _is_local_endpoint(url: str) -> bool:
@@ -484,12 +486,15 @@ class _AdaptiveModelGate:
         self.retries_429 = 0
         self.errors = 0
 
-    def acquire(self) -> None:
+    def acquire(self, blocking: bool = True) -> bool:
         with self._cond:
             while self._in_flight >= self.cur_limit:
+                if not blocking:
+                    return False
                 self._cond.wait(timeout=1.0)
             self._in_flight += 1
             self.calls += 1
+            return True
 
     def release(self) -> None:
         with self._cond:
@@ -691,42 +696,62 @@ class LLMClient:
         read_timeout: float,
         hedge_delay: float,
         usage: Optional[Dict[str, Any]] = None,
+        model_gate: Optional[_AdaptiveModelGate] = None,
     ) -> Tuple[int, Dict[str, str], str]:
-        """Fire a single hedged backup POST if the primary request exceeds hedge_delay; return first winner."""
-        self._reserve_call()
-        if usage is not None:
-            usage["calls"] += 1
+        """Cap actual in-flight POSTs, including a losing request that is still running."""
         if hedge_delay <= 0.0 or hedge_delay >= read_timeout:
-            return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
+            with model_gate or nullcontext(), self._limiter or nullcontext():
+                self._reserve_call()
+                if usage is not None:
+                    usage["calls"] += 1
+                return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
         out_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue()
 
-        def _worker() -> None:
+        def _worker(slots: ExitStack) -> None:
             try:
-                out_q.put((True, self._post_raw(body_bytes, headers, read_timeout=read_timeout)))
-            except Exception as exc:
+                with slots:
+                    response = self._post_raw(body_bytes, headers, read_timeout=read_timeout)
+                out_q.put((True, response))
+            except BaseException as exc:
                 out_q.put((False, exc))
 
-        t1 = threading.Thread(target=_worker, daemon=True)
-        t1.start()
+        def _start(*, optional: bool) -> bool:
+            # Always take the per-model slot first. Never queue an optional
+            # duplicate, or charge the request budget if either limit is full.
+            with ExitStack() as acquired:
+                for gate in (model_gate, self._limiter):
+                    if gate is not None:
+                        if not gate.acquire(blocking=not optional):
+                            return False
+                        acquired.callback(gate.release)
+                if not self._reserve_call(optional=optional):
+                    return False
+                slots = acquired.pop_all()
+            try:
+                threading.Thread(target=_worker, args=(slots,), daemon=True).start()
+            except BaseException:
+                slots.close()
+                raise
+            if usage is not None:
+                usage["calls"] += 1
+            return True
+
+        _start(optional=False)
         try:
             ok, val = out_q.get(timeout=hedge_delay)
+        except queue.Empty:
+            pass
+        else:
             if ok:
                 return val
             raise val
-        except queue.Empty:
-            pass
 
-        # Do not discard a paid, in-flight primary when no budget remains for a backup.
-        if not self._reserve_call(optional=True):
+        if not _start(optional=True):
             ok, val = out_q.get()
             if ok:
                 return val
             raise val
-        t2 = threading.Thread(target=_worker, daemon=True)
-        t2.start()
-        if usage is not None:
-            usage["calls"] += 1  # The losing request may also be billed, but its usage is unknown.
-        first_err: Optional[Exception] = None
+        first_err: Optional[BaseException] = None
         first_bad_http: Optional[Tuple[int, Dict[str, str], str]] = None
         for _ in range(2):
             ok, val = out_q.get()
@@ -892,20 +917,16 @@ class LLMClient:
                 payload[key] = eff_max
 
             body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            global_gate = self._limiter if self._limiter is not None else nullcontext()
             model_gate = self._get_model_gate(resolved_model)
-            m_ctx = model_gate if model_gate is not None else nullcontext()
 
             try:
-                # Acquire per-model gate BEFORE global gate so threads queued on a single
-                # busy model never hold global slots and starve other models!
-                with m_ctx, global_gate:
-                    hedge_d = self._effective_hedge_delay(resolved_model)
-                    t0 = time.monotonic()
-                    status_code, resp_headers, raw_response = self._post_raw_hedged(
-                        body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d, usage=usage
-                    )
-                    request_latency = time.monotonic() - t0
+                hedge_d = self._effective_hedge_delay(resolved_model)
+                t0 = time.monotonic()
+                status_code, resp_headers, raw_response = self._post_raw_hedged(
+                    body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d, usage=usage,
+                    model_gate=model_gate,
+                )
+                request_latency = time.monotonic() - t0
             except (TimeoutError, socket.timeout) as exc:
                 if can_retry and timeouts < 3:
                     self.sleep_fn(_retry_delay(attempt, None, self.timeout))
