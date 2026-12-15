@@ -234,6 +234,8 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
         self.assertEqual(eng.hosts["jenkins-ctrl-01"]["foothold"], "root")
 
     def test_blue_prep_turns_and_scripted_9_scenarios_replay(self):
+        from swarmcyber.battle.verify_all import verify_battle_directory
+
         eng = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=2, seed=9, blue_prep_turns=2, assumed_breach=True)
         self.assertEqual(eng.hosts["vpn-ivanti-01"]["foothold"], "none")
         eng.step_turn({"blue_01": [{"type": "inspect_host_forensics", "host": "vpn-ivanti-01"}], "blue_02": [{"type": "monitor_hold"}]})
@@ -255,6 +257,7 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
                     verbose=False,
                 )
                 self.assertTrue(res["replay_verification"]["verified"], f"Replay failed on {sid}")
+            self.assertEqual(verify_battle_directory(Path(td), workers=2), 0)
 
         # Verify zero-foothold external intrusion (assumed_breach=False) starts with 0 footholds and replays bit-for-bit
         with tempfile.TemporaryDirectory() as td:
