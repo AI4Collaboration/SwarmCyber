@@ -1,7 +1,7 @@
 """Offline runner checks. No credentials or provider connections are needed."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -546,6 +546,92 @@ class TestRunCosts(unittest.TestCase):
             batch.main()
         init.assert_called_once()
         self.assertIs(run_bp.call_args.kwargs["client"], self.client)
+
+    def test_all_charges_shared_controls_once_and_keeps_distinct_seeds(self):
+        base = dict(match_id="control", scenario_id="it_exfil_pii", red_model="scripted", blue_model="mock",
+                    red_n=1, blue_n=1, max_turns=1, seed=42)
+        plan = {"blue_scale": [base], "oss_core": [dict(base, match_id="shared"),
+                                                  dict(base, match_id="repeat", seed=7)]}
+        argv = ["run", "--suite", "all", "--out-root", str(self.root), "--base-url", self.client.endpoint,
+                "--preflight", "--verify"]
+        with (patch("sys.argv", argv), redirect_stdout(io.StringIO()),
+              patch.object(batch, "build_suite", side_effect=lambda name, **kw: plan.get(name, [])),
+              patch.object(batch, "LLMClient", return_value=self.client),
+              patch.object(self.client, "preflight_check") as check):
+            batch.main()
+            batch.main()
+            self.assertEqual(self.client.calls_started, 2)
+            check.assert_called_once_with(["mock"])
+            index, = self.root.glob("shared_matches.*.json")
+            self.assertEqual(json.loads(index.read_bytes()), {"oss_core/shared": "blue_scale/control"})
+            argv.extend(["--filter", "shared"])
+            batch.main()  # the original is no longer selected, so this entry is not skipped
+            self.assertEqual(self.client.calls_started, 3)
+
+    def test_all_dry_run_counts_and_cap_validation(self):
+        import re
+
+        for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
+            argv = ["run", "--suite", "all", "--dry-run", "--blue-model", model, "--out-root", str(self.root)]
+            with (patch("sys.argv", argv), patch.object(batch, "LLMClient", side_effect=AssertionError),
+                  redirect_stdout(io.StringIO()) as stdout):
+                batch.main()
+            text = stdout.getvalue()
+            self.assertIn("68 matches planned", text)
+            self.assertIn("675 fewer planned calls", text)
+            counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 15199)
+        self.assertEqual(list(self.root.iterdir()), [])
+        with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
+              self.assertRaises(SystemExit) as error):
+            batch.main()
+        self.assertEqual(error.exception.code, 2)
+
+    def test_adaptive_report_separates_filters_models_and_incomplete_curves(self):
+        def wave(label, jobs, out_dir, *, summaries_out, **kw):
+            self.assertFalse(kw["export"])
+            failures = 0
+            for j in jobs:
+                if j["red_n"] == 16:
+                    failures += 1
+                    continue
+                self.assertLess(j["red_n"], 16)  # no spending past a missing observation
+                alternate = j["red_n"] == 8 and j["blue_model"] == "gpt63"
+                summaries_out[j["match_id"]] = {
+                    "scores": {"red_score": 58, "blue_score": 61, "exfil_pct": 100 if alternate else 0}}
+            return len(jobs) - failures, failures
+
+        latest = self.root / "adaptive_breakpoint_report.json"
+        with (patch.object(batch, "run_suite_jobs", side_effect=wave),
+              patch.object(batch, "summarize_battle_dir") as export):
+            for model, exclude, reason, bp in (
+                ("gpt63", "", "full_exfil_breakthrough_at_R8", 8),
+                ("opus55", "", "incomplete", None),
+                ("opus55", "R16", "filtered", None),
+            ):
+                batch.run_adaptive_breakpoint_suite(self.root, client=self.client, blue_model=model,
+                                                    exclude_str=exclude)
+                row = json.loads(latest.read_bytes())["scenarios"]["it_exfil"]
+                self.assertEqual(row["stop_reason"], reason)
+                self.assertEqual(row["breakpoint_r"], bp)
+                self.assertEqual(row["missing_r"], [] if bp else [16])
+        self.assertEqual(export.call_count, 3)
+        self.assertEqual(len(list(self.root.glob("adaptive_breakpoint_report.*.json"))), 3)
+
+    def test_cached_base_with_no_optional_work_does_not_send_preflight(self):
+        for j in batch.build_breakpoint_base_suite():
+            directory = self.root / j["match_id"]
+            directory.mkdir()
+            (directory / "match.json").write_text("{}")
+        cached = {"scores": {"red_score": 70, "blue_score": 40, "exfil_pct": 0, "mean_sla_pct": 80},
+                  "replay_verification": {"verified": True}, "turns_completed": 25, "max_turns": 25,
+                  "stopped_early": False, "failed_responses": {}}
+        with (patch("sys.argv", ["run", "--preflight", "--out-root", str(self.root)]),
+              patch.object(batch, "LLMClient", return_value=self.client),
+              patch.object(batch, "run_battle_match", return_value=cached),
+              patch.object(batch, "summarize_battle_dir"), redirect_stdout(io.StringIO())):
+            batch.main()
+        self.client._post_raw.assert_not_called()
 
     def test_codebase_wide_lineup_and_default_consistency(self):
         import inspect

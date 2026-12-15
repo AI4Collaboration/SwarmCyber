@@ -5,6 +5,25 @@ from pathlib import Path
 from swarmcyber.report_cache import MatchReport
 
 
+def save_report(path: Path, report: dict) -> None:
+    """Publish a small report atomically, including when two writers overlap."""
+    import json
+    from tempfile import NamedTemporaryFile
+
+    data = json.dumps(report, indent=2, ensure_ascii=False).encode()
+    if path.is_file() and path.read_bytes() == data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def check_summary(match: dict) -> None:
     """Check replicated fields cheaply before trusting a stored summary."""
     ledger = match.get("ledger") or {}
