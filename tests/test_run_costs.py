@@ -51,9 +51,11 @@ class TestRunCosts(unittest.TestCase):
             self.assertEqual(verify_battle_directory(self.root), 0)
 
     def test_zero_budget_holds_without_client_or_pre_match_requests(self):
+        options = {**self.options, "client": None, "blue_n": 2, "blue_token_budget": 0,
+                   "pre_discuss_rounds": 1}
         with patch.object(runner, "LLMClient", side_effect=AssertionError("unneeded client")):
-            result = runner.run_battle_match(**{**self.options, "client": None}, blue_token_budget=0,
-                                             blue_n=2, pre_discuss_rounds=1)
+            result = runner.run_battle_match(**options)
+            self.assertEqual(runner.run_battle_match(**options), result)
         self.assertEqual(result["usage"]["blue"]["calls"], 0)
         self.assertEqual(result["budget_exhausted_turns"]["blue"], 3)
         for invalid in ({"max_turns": 0}, {"red_token_budget": -1}, {"blue_token_budget": -1}):
