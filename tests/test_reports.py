@@ -1,10 +1,14 @@
 """Check incremental reports against the same inputs recomputed from scratch."""
 
+from collections import Counter
 from contextlib import redirect_stdout
 import io
 import json
+import math
 import os
 from pathlib import Path
+import random
+import statistics
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -95,6 +99,85 @@ class TestReports(unittest.TestCase):
             self.write_match("a", 5)
             self.assertEqual(first, self.capture(analyze.mode_symmetry))
             self.assertEqual(test.call_count, 3)
+
+    def test_summary_does_not_average_unverified_results(self):
+        verified = self.write_match("verified", 6)
+        other = self.write_match("unverified", 80)
+        data = json.loads(other.read_bytes())
+        data["replay_verification"]["verified"] = False
+        other.write_text(json.dumps(data))
+        text = self.capture()
+        self.assertIn("n=  2 (ver=  1)", text)
+        self.assertIn("Red=  6.0", text)
+        verified.unlink()
+        self.assertIn("N/A", self.capture())
+
+    def test_audit_counts_requests_not_local_outputs_and_reuses_unchanged_rows(self):
+        directory = self.root / "suite" / "a"
+        directory.mkdir(parents=True)
+        turn = directory / "turn-01.json"
+        turn.write_text(json.dumps({"seat_outputs": {
+            "one": {"usage": {"calls": 3}},
+            "two": {"model": "scripted", "usage": {}},
+            "three": {"budget_exhausted": True, "usage": {}},
+        }}))
+        discussion = directory / "discuss-01.json"
+        discussion.write_text(json.dumps({"seat_outputs": {"old": {"usage": {"total_tokens": 5}}}}))
+        for ignored in ("pending-turn-02.json", "turn-03.json.tmp", "turn-notes.json", "match.json"):
+            (directory / ignored).write_text("not a checkpoint")
+        with patch.object(analyze, "_audit_counts", wraps=analyze._audit_counts) as project:
+            initial = self.capture(analyze.mode_audit)
+            self.assertIn("4 LLM calls | 2 responses | 0 errors", initial)
+            self.assertEqual(self.capture(analyze.mode_audit), initial)
+            self.assertEqual(project.call_count, 2)
+            discussion.write_text(json.dumps({"seat_outputs": {
+                "old": {"error": "not-for-cache", "usage": {"calls": 2}},
+            }}))
+            current = self.capture(analyze.mode_audit)
+            self.assertIn("5 LLM calls | 2 responses | 1 errors (50.0000%)", current)
+            self.assertIn("not-for-cache", current)
+            self.assertEqual(project.call_count, 3)
+            self.assertEqual(self.capture(analyze.mode_audit, refresh=True), current)
+            self.assertEqual(project.call_count, 5)
+        self.assertNotIn(b"not-for-cache", next(self.cache.rglob("*.cache")).read_bytes())
+        discussion.unlink()
+        self.assertIn("3 LLM calls", self.capture(analyze.mode_audit))
+        turn.write_text(json.dumps({"seat_outputs": {"local": {"model": "scripted", "usage": {}}}}))
+        self.assertIn("0 LLM calls", self.capture(analyze.mode_audit))
+
+    def test_small_projections_and_warm_rechecks_stay_in_process(self):
+        for i in range(20):
+            self.write_match(str(i), i)
+        self.capture(analyze.mode_symmetry)
+        with patch("concurrent.futures.ProcessPoolExecutor", side_effect=AssertionError("spawned")):
+            self.capture(workers=4)
+            self.capture(analyze.mode_symmetry, workers=4)
+
+    def test_permutation_z_matches_reference_for_dense_sparse_and_long_samples(self):
+        def reference(a, b, seed, draws):
+            n, x, y = len(a), Counter(a), Counter(b)
+
+            def mi(values):
+                return sum(count / n * math.log2(count * n / (x[i] * y[j]))
+                           for (i, j), count in Counter(zip(a, values)).items())
+
+            rng = random.Random(seed)
+            sample = b.copy()
+            null = []
+            for _ in range(draws):
+                rng.shuffle(sample)
+                null.append(mi(sample))
+            sd = statistics.stdev(null)
+            return (mi(b) - statistics.mean(null)) / sd if sd > 1e-9 else 0.0
+
+        rng = random.Random(93)
+        for n, k, m, draws in ((10, 3, 2, 400), (64, 31, 20, 40), (256, 5, 6, 80),
+                               (257, 9, 5, 60), (32, 5, 4, 401), (12, 12, 3, 10)):
+            a = [str(i % k) for i in range(n)]
+            b = [str(rng.randrange(m)) for _ in range(n)]
+            for seed in (23, 42):
+                with self.subTest(n=n, seed=seed):
+                    self.assertAlmostEqual(analyze._mi_z(a, b, draws, seed), reference(a, b, seed, draws), places=10)
 
     def test_export_refreshes_missing_or_modified_files(self):
         path = self.root / "a" / "match.json"

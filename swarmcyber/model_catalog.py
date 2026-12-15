@@ -1,0 +1,23 @@
+"""Built-in model names. Importing the catalog never loads an HTTP client."""
+
+_OPEN = {
+    "kimi": ("kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro"),
+    "deepseek": ("deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017"),
+    "glm": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
+}
+_FRONTIER = {
+    "gpt63": ("gpt-6.3-astra", "openai/gpt-6.3-astra"),
+    "opus55": ("claude-opus-5.5", "anthropic/claude-opus-5.5"),
+    "gemini4": ("gemini-4-neon", "google/gemini-4-neon"),
+}
+
+
+def _aliases(models: dict[str, tuple[str, str]]) -> dict[str, str]:
+    return {key: full for short, (slug, full) in models.items() for key in (short, slug)}
+
+
+CANONICAL_OSS_MODELS = tuple(_OPEN)
+CANONICAL_FRONTIER_BLUE_MODELS = tuple(_FRONTIER)
+OSS_MODELS = _aliases(_OPEN)
+FRONTIER_BLUE_MODELS = _aliases(_FRONTIER)
+MODEL_ALIASES = {**OSS_MODELS, **FRONTIER_BLUE_MODELS}

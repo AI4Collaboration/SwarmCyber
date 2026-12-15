@@ -1,4 +1,4 @@
-"""Incremental, local-only projections of match.json for offline reports.
+"""Incremental, local-only projections of match and checkpoint files.
 
 This cache is not used to decide whether to run or verify a match. Never put
 requests, responses, or full ledgers here. Bump the view version when its
@@ -17,6 +17,20 @@ import time
 from typing import TypeVar
 
 Row = TypeVar("Row")
+
+
+def _match_file(name: str) -> bool:
+    return name == "match.json"
+
+
+def _large_batch(paths: list[str]) -> bool:
+    # For small JSON projections spawning interpreters costs more than parsing.
+    remaining = 32 * 1024 * 1024
+    for path in paths:
+        remaining -= os.path.getsize(path)
+        if remaining <= 0:
+            return True
+    return False
 
 
 def _stamp(stat: os.stat_result) -> list[int]:
@@ -73,11 +87,13 @@ def _project(key: str, project: Callable[[dict], Row], stable_before: int, old: 
 
 
 class MatchReport:
-    """Keep one small JSON-compatible row per input file, not one ledger per match."""
+    """Keep one small JSON-compatible row per input file. A view owns its file filter."""
 
-    def __init__(self, root: Path, view: str, *, refresh: bool = False):
+    def __init__(self, root: Path, view: str, *, refresh: bool = False,
+                 include: Callable[[str], bool] = _match_file):
         self.root = root.resolve()
         self.path = _cache_path(self.root, view)
+        self._include = include
         self._prior = {} if refresh else _read_index(self.path)
         self._rows: dict[str, list] = {}
         self._dirs: dict[str, list] = {}
@@ -99,33 +115,27 @@ class MatchReport:
             folder = pending.pop()
             stamp = _stamp(os.stat(folder))
             cached = prior.get(folder)
-            if cached and cached[0] == stamp:
-                _, children, has_match = cached
+            if cached and cached[0] == stamp and isinstance(cached[2], list):
+                _, children, names = cached
             else:
-                children, has_match = [], False
+                children, names = [], []
                 with os.scandir(folder) as entries:
                     for entry in entries:
                         if entry.is_dir(follow_symlinks=False):
                             children.append(entry.path)
-                        elif entry.name == "match.json":
-                            has_match = True
+                        elif self._include(entry.name):
+                            names.append(entry.name)
             stable = stamp[-1] < self._stable_before
-            self._dirs[folder] = [stamp if stable else None, children, has_match]
+            self._dirs[folder] = [stamp if stable else None, children, names]
             pending.extend(children)
-            if has_match:
-                yield os.path.join(folder, "match.json")
+            for name in names:
+                yield os.path.join(folder, name)
 
-    def rows(self, project: Callable[[dict], Row], *, workers: int = 1) -> Iterator[tuple[str, Row]]:
+    def rows(self, project: Callable[[dict], Row], *, workers: int = 1,
+             cpu_bound: bool = False) -> Iterator[tuple[str, Row]]:
         paths = sorted(self._matches(), key=lambda name: name.split(os.sep))
         prior = self._prior.get("rows", {})
         self.changed |= len(prior) != len(paths)
-        misses = []
-        for key in paths:
-            entry = prior.get(key)
-            if entry is None or len(entry) == 3 or entry[0] != _stamp(os.stat(key)):
-                misses.append(key)
-            else:
-                self._rows[key] = entry
 
         def store(key, result):
             entry, changed = result
@@ -133,17 +143,30 @@ class MatchReport:
             self._restamped |= not changed and entry != prior[key]
             self._rows[key] = entry
 
+        misses = []
+        for key in paths:
+            entry = prior.get(key)
+            if entry is None or entry[0] != _stamp(os.stat(key)):
+                misses.append(key)
+            elif len(entry) == 3:
+                # Still verify recently written bytes, but don't launch workers
+                # for a checksum-only pass on a warm cache.
+                store(key, _project(key, project, self._stable_before, entry))
+            else:
+                self._rows[key] = entry
+
         # Have workers open just their own files and return small rows. Keep
         # small updates in process and preserve sorted output in either case.
-        if workers > 1 and len(misses) >= 16:
+        if workers > 1 and len(misses) >= 16 and (cpu_bound or _large_batch(misses)):
             from concurrent.futures import ProcessPoolExecutor
             from itertools import repeat
             from multiprocessing import get_context
 
             # Avoid forking a caller with live threads or inherited client state.
+            chunksize = min(64, max(1, len(misses) // (4 * workers)))
             with ProcessPoolExecutor(max_workers=min(workers, len(misses)), mp_context=get_context("spawn")) as pool:
                 results = pool.map(_project, misses, repeat(project), repeat(self._stable_before),
-                                   map(prior.get, misses), chunksize=4)
+                                   map(prior.get, misses), chunksize=chunksize)
                 for key, result in zip(misses, results):
                     store(key, result)
         else:

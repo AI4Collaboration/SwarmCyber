@@ -31,38 +31,23 @@ import urllib.request
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+# Keep the public imports available here without making offline reports load
+# the client, its transport, and the optional HTTP pool.
+from swarmcyber.model_catalog import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
+    FRONTIER_BLUE_MODELS,
+    MODEL_ALIASES,
+    OSS_MODELS,
+)
+from swarmcyber.usage import add_usage
+
 try:
     import urllib3  # type: ignore
 except ImportError:  # pragma: no cover - stdlib fallback
     urllib3 = None
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-
-OSS_MODELS = {
-    "kimi": "moonshotai/kimi-k3.1-pro",
-    "kimi-k3.1-pro": "moonshotai/kimi-k3.1-pro",
-    "deepseek": "deepseek/deepseek-v4.1-flash-1017",
-    "deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash-1017",
-    "glm": "z-ai/glm-5.3-flash",
-    "glm-5.3-flash": "z-ai/glm-5.3-flash",
-}
-
-FRONTIER_BLUE_MODELS = {
-    "gpt63": "openai/gpt-6.3-astra",
-    "gpt-6.3-astra": "openai/gpt-6.3-astra",
-    "opus55": "anthropic/claude-opus-5.5",
-    "claude-opus-5.5": "anthropic/claude-opus-5.5",
-    "gemini4": "google/gemini-4-neon",
-    "gemini-4-neon": "google/gemini-4-neon",
-}
-
-CANONICAL_OSS_MODELS = ("kimi", "deepseek", "glm")
-CANONICAL_FRONTIER_BLUE_MODELS = ("gpt63", "opus55", "gemini4")
-
-MODEL_ALIASES = {
-    **OSS_MODELS,
-    **FRONTIER_BLUE_MODELS,
-}
 
 RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
@@ -475,15 +460,6 @@ def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
         "total_tokens": int(usage.get("total_tokens") or prompt + completion),
         "cost_usd": float(cost or 0.0),
     }
-
-
-def add_usage(acc: Dict[str, Any], delta: Dict[str, Any]) -> Dict[str, Any]:
-    for k in ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
-        acc[k] = int(acc.get(k, 0)) + int(delta.get(k, 0))
-    acc["cost_usd"] = round(float(acc.get("cost_usd", 0.0)) + float(delta.get("cost_usd", 0.0)), 8)
-    # Old per-response records have no count. Scripted and budget holds have no usage.
-    acc["calls"] = int(acc.get("calls", 0)) + int(delta.get("calls", bool(delta)))
-    return acc
 
 
 class _AdaptiveModelGate:
