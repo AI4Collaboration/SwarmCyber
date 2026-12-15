@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack
 from functools import lru_cache
 import json
 import math
@@ -20,21 +22,38 @@ from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import recorded_calls
 
 
-@lru_cache(maxsize=4)
-def _orders(n: int, shuffles: int, seed: int) -> tuple[bytes, ...]:
-    """Reuse the same seeded sequence for short, equally sized samples."""
+def _shuffles(values: list[int], draws: int, seed: int) -> Iterator[list[int]]:
+    """Yield the same mutable list after each seeded Fisher-Yates shuffle."""
     import random
 
     rng = random.Random(seed)
-    order = list(range(n))
-    permutations = []
-    for _ in range(shuffles):
-        rng.shuffle(order)
-        permutations.append(bytes(order))
-    return tuple(permutations)
+    if len(values) > 4096:
+        # Avoid a large auxiliary table for outliers.
+        for _ in range(draws):
+            rng.shuffle(values)
+            yield values
+        return
+
+    # Match Random.shuffle's draw order exactly: even at powers of two use
+    # (i + 1).bit_length() bits and reject out-of-range draws, never use modulo.
+    steps = [(i, (i + 1).bit_length()) for i in range(len(values) - 1, 0, -1)]
+    bits = rng.getrandbits
+    for _ in range(draws):
+        for i, width in steps:
+            j = bits(width)
+            while j > i:
+                j = bits(width)
+            values[i], values[j] = values[j], values[i]
+        yield values
 
 
-def _mi_z(labels_a: list[str], labels_b: list[str], shuffles: int = 400, seed: int = 42) -> float:
+@lru_cache(maxsize=4)
+def _orders(n: int, shuffles: int, seed: int) -> tuple[bytes, ...]:
+    """Reuse the same seeded sequence for short, equally sized samples."""
+    return tuple(map(bytes, _shuffles(list(range(n)), shuffles, seed)))
+
+
+def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int = 42) -> float:
     n = len(labels_a)
     if len(labels_b) != n:
         raise ValueError("The two label sequences must have the same length")
@@ -52,8 +71,7 @@ def _mi_z(labels_a: list[str], labels_b: list[str], shuffles: int = 400, seed: i
     # the z-score, so only sum c*log2(c)/n for the joint cell counts.
     terms = [0.0] + [c * math.log2(c) / n for c in range(1, n + 1)]
 
-    def joint(values) -> float:
-        indices = map(add, offsets, values)
+    def joint(indices) -> float:
         if cells > 2 * n:  # Never allocate a quadratic table for sparse data.
             return math.fsum(map(terms.__getitem__, Counter(indices).values()))
         counts = [0] * cells
@@ -61,17 +79,22 @@ def _mi_z(labels_a: list[str], labels_b: list[str], shuffles: int = 400, seed: i
             counts[index] += 1
         return math.fsum(map(terms.__getitem__, counts))
 
-    observed = joint(ys)
+    observed = joint(map(add, offsets, ys))
     if n <= 256 and shuffles <= 400:  # At most 400 KiB of cached index bytes.
-        nulls = [joint(map(ys.__getitem__, order)) for order in _orders(n, shuffles, seed)]
+        orders = _orders(n, shuffles, seed)
+        # Each byte indexes the original column. translate applies the entire
+        # permutation in C, including when a label occurs more than once.
+        table = bytes(ys).ljust(256, b"\0")
+        if cells <= 256:
+            # Joint IDs fit in a byte, so adding the row offsets to all columns
+            # as one packed integer cannot carry between adjacent observations.
+            base = int.from_bytes(bytes(offsets), "little")
+            nulls = [joint((base + int.from_bytes(order.translate(table), "little")).to_bytes(n, "little"))
+                     for order in orders]
+        else:
+            nulls = [joint(map(add, offsets, order.translate(table))) for order in orders]
     else:
-        import random
-
-        rng = random.Random(seed)
-        nulls = []
-        for _ in range(shuffles):
-            rng.shuffle(ys)
-            nulls.append(joint(ys))
+        nulls = [joint(map(add, offsets, values)) for values in _shuffles(ys, shuffles, seed)]
     mean = math.fsum(nulls) / shuffles
     sd = math.sqrt(math.fsum((x - mean) ** 2 for x in nulls) / (shuffles - 1))
     return (observed - mean) / sd if sd > 1e-9 else 0.0
@@ -137,20 +160,73 @@ def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
         print(f"  {v:4d}  {k}")
 
 
-def _symmetry_rows(match: dict) -> list:
+def _label_codes(labels: list) -> bytes | list[int]:
+    codes = {label: i for i, label in enumerate(dict.fromkeys(labels))}
+    ids = map(codes.__getitem__, labels)
+    return bytes(ids) if len(codes) <= 256 else list(ids)
+
+
+def _symmetry_samples(match: dict):
     groups = {"red": ([], []), "blue": ([], [])}
     for row in match["ledger"]["action_log"]:
         if row["type"] not in ("wait_observe", "monitor_hold") and row["side"] in groups:
             actors, acts = groups[row["side"]]
             actors.append(row["actor"])
             acts.append(row["type"])
-    return [[side, len(actors), _mi_z(actors, acts)]
-            for side, (actors, acts) in groups.items() if len(set(actors)) >= 4]
+    for side, (actors, acts) in groups.items():
+        if len(set(actors)) >= 4:
+            yield side, _label_codes(actors), _label_codes(acts)
+
+
+_MIN_PARALLEL_OBSERVATIONS = 8_192
 
 
 def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
     report = MatchReport(root, "symmetry-v2", refresh=refresh)
-    for mf, rows in report.rows(_symmetry_rows, workers=workers, cpu_bound=True):
+    # Batch only cache misses. Sort the work, not the report: each result goes
+    # back into its original file/side slot. Never retain complete input records.
+    pending = []
+    observations = 0
+    pool = None
+
+    def flush() -> None:
+        nonlocal observations, pool
+        if not pending:
+            return
+        pending.sort(key=lambda job: job[0][1])
+        rows, xs, ys = zip(*pending)
+        if workers > 1 and len(rows) >= 16 and observations >= _MIN_PARALLEL_OBSERVATIONS:
+            if pool is None:
+                from concurrent.futures import ProcessPoolExecutor
+                from multiprocessing import get_context
+
+                pool = stack.enter_context(ProcessPoolExecutor(
+                    max_workers=min(workers, len(rows)), mp_context=get_context("spawn")))
+            # Contiguous chunks keep equal lengths in the same worker.
+            results = pool.map(_mi_z, xs, ys, chunksize=math.ceil(len(rows) / workers))
+        else:
+            results = map(_mi_z, xs, ys)
+        for row, value in zip(rows, results):
+            row[2] = value
+        pending.clear()
+        observations = 0
+
+    def collect(match: dict) -> list:
+        nonlocal observations
+        rows = []
+        for side, actors, acts in _symmetry_samples(match):
+            row = [side, len(actors), None]
+            rows.append(row)
+            pending.append((row, actors, acts))
+            observations += len(actors)
+            if len(pending) >= 256 or observations >= 65_536:
+                flush()
+        return rows
+
+    with ExitStack() as stack:
+        projected = list(report.rows(collect))
+        flush()
+    for mf, rows in projected:
         name = mf.rsplit(os.sep, 2)[-2]
         for side, count, z in rows:
             print(f"  {name:54s} | {side:4s} | n={count:3d} | MI(Agent;Act) z={z:+5.2f}")

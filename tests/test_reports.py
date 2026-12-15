@@ -153,6 +153,42 @@ class TestReports(unittest.TestCase):
             self.capture(workers=4)
             self.capture(analyze.mode_symmetry, workers=4)
 
+    def test_shuffles_match_every_seeded_draw_including_power_of_two_boundaries(self):
+        for n in (4, 7, 8, 9, 31, 32, 127, 128, 255, 256, 257, 4096, 4097):
+            expected = list(range(n))
+            rng = random.Random(41)
+            for actual in analyze._shuffles(expected.copy(), 12, 41):
+                rng.shuffle(expected)
+                self.assertEqual(actual, expected)
+
+    def test_interleaved_lengths_share_permutations_without_reordering_outputs(self):
+        rng = random.Random(123)
+        expected = []
+        for i in range(24):
+            path = self.write_match(f"row{i:02d}", i)
+            record = json.loads(path.read_bytes())
+            log = record["ledger"]["action_log"] = []
+            for side in ("red", "blue"):
+                n = 20 + i % 8
+                x = [str(j % 5) for j in range(n)]
+                y = [str(rng.randrange(5)) for j in range(n)]
+                log.extend(dict(side=side, actor=a, type=b) for a, b in zip(x, y))
+                expected.append((f"row{i:02d}", side, f"{analyze._mi_z(x, y):+5.2f}".strip()))
+            path.write_text(json.dumps(record))
+        analyze._orders.cache_clear()
+        self.addCleanup(analyze._orders.cache_clear)
+        first = self.capture(analyze.mode_symmetry)
+        info = analyze._orders.cache_info()
+        self.assertEqual((info.misses, info.hits), (8, 40))
+        lines = first.splitlines()
+        self.assertEqual(len(lines), len(expected))
+        for line, (name, side, z) in zip(lines, expected):
+            self.assertTrue(line.startswith("  " + name))
+            self.assertIn(side, line)
+            self.assertTrue(line.rstrip().endswith(z))
+        self.assertEqual(self.capture(analyze.mode_symmetry), first)
+        self.assertEqual(analyze._orders.cache_info(), info)
+
     def test_permutation_z_matches_reference_for_dense_sparse_and_long_samples(self):
         def reference(a, b, seed, draws):
             n, x, y = len(a), Counter(a), Counter(b)
@@ -171,7 +207,7 @@ class TestReports(unittest.TestCase):
             return (mi(b) - statistics.mean(null)) / sd if sd > 1e-9 else 0.0
 
         rng = random.Random(93)
-        for n, k, m, draws in ((10, 3, 2, 400), (64, 31, 20, 40), (256, 5, 6, 80),
+        for n, k, m, draws in ((10, 3, 2, 400), (64, 31, 20, 40), (256, 5, 6, 80), (256, 16, 16, 50),
                                (257, 9, 5, 60), (32, 5, 4, 401), (12, 12, 3, 10)):
             a = [str(i % k) for i in range(n)]
             b = [str(rng.randrange(m)) for _ in range(n)]
@@ -212,6 +248,7 @@ class TestReports(unittest.TestCase):
             self.write_match(f"row-{i}", i)
         for mode in (analyze.mode_summary, analyze.mode_symmetry):
             serial = self.capture(mode, workers=1)
-            parallel = self.capture(mode, workers=2, refresh=True)
+            with patch.object(analyze, "_MIN_PARALLEL_OBSERVATIONS", 0):
+                parallel = self.capture(mode, workers=2, refresh=True)
             self.assertEqual(serial, parallel)
             self.assertEqual(self.capture(mode, workers=2), serial)
