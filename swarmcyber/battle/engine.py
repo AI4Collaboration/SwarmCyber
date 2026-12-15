@@ -11,7 +11,7 @@ from copy import deepcopy
 import hashlib
 import json
 import random
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from swarmcyber.battle.actions_blue import execute_blue_op
 from swarmcyber.battle.actions_red import execute_red_op
@@ -2262,10 +2262,12 @@ class CyberBattleEngine:
 
 def replay_and_verify(
     ledger: Dict[str, Any],
-    per_turn_actions: List[Dict[str, List[Dict[str, Any]]]],
-    per_discuss_actions: Optional[List[Dict[str, List[Dict[str, Any]]]]] = None,
+    per_turn_actions: Iterable[Dict[str, List[Dict[str, Any]]]],
+    per_discuss_actions: Optional[Iterable[Dict[str, List[Dict[str, Any]]]]] = None,
+    *,
+    check_ledger: bool = False,
 ) -> Dict[str, Any]:
-    """Deterministically replay a completed match from scratch and assert exact state & score reproduction."""
+    """Replay one record at a time. Modern offline checks also compare the entire saved ledger."""
     eng = CyberBattleEngine(
         ledger["scenario_id"],
         red_n=ledger["red_n"],
@@ -2305,8 +2307,16 @@ def replay_and_verify(
     for actions_by_seat in per_turn_actions:
         eng.step_turn(actions_by_seat)
 
-    replayed_digest = eng.state_digest()
-    replayed_scores = eng.compute_scores()
+    if check_ledger:
+        replayed = eng.export_full_ledger()
+        if replayed != ledger:
+            fields = sorted(k for k in replayed.keys() | ledger.keys() if replayed.get(k) != ledger.get(k))
+            raise ValueError(f"replayed ledger differs: {', '.join(fields)}")
+        replayed_digest = replayed["state_digest"]
+        replayed_scores = replayed["scores"]
+    else:
+        replayed_digest = eng.state_digest()
+        replayed_scores = eng.compute_scores()
     return {
         "verified": bool(replayed_digest == ledger["state_digest"] and replayed_scores == ledger["scores"]),
         "expected_digest": ledger["state_digest"],

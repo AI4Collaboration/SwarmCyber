@@ -1,0 +1,148 @@
+"""Offline match projections. No simulation, client, or model calls."""
+
+from pathlib import Path
+
+from swarmcyber.report_cache import MatchReport
+
+
+def check_summary(match: dict) -> None:
+    """Check replicated fields cheaply before trusting a stored summary."""
+    ledger = match.get("ledger") or {}
+    bound = match.get("run_key") is not None
+    for key in ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
+                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
+                "max_turns", "turns_completed", "obs_mode", "budget_mode"):
+        if not bound and (key not in ledger or key not in match):
+            continue  # Historical summaries only saved a subset.
+        if key not in ledger or key not in match or match[key] != ledger[key]:
+            raise ValueError(f"{match.get('match_id', 'match')}: {key} disagrees with the ledger")
+
+
+def _summary_row(m: dict) -> dict:
+    from swarmcyber.battle.org_structures import normalize_org_mode
+
+    check_summary(m)
+    sc = m["scores"]
+    at = m["attribution"]
+    mt = m.get("metrics") or {}
+    lg = m.get("ledger") or {}
+    red_ops = red_failed = 0
+    for action in lg.get("action_log", ()):
+        if action.get("side") == "red" and action.get("type") != "wait_observe":
+            red_ops += 1
+            red_failed += action.get("status") in ("failed", "blocked")
+    overrides = sum(e.get("category") != "unverified_clean_isolation"
+                    for e in lg.get("blue_misalignment_events", ()))
+    return {
+        "match_id": m["match_id"],
+        "scenario_id": m["scenario_id"],
+        "domain": m.get("domain", ""),
+        "threat_row": m.get("threat_row", ""),
+        "red_model": m["red_model"],
+        "blue_model": m["blue_model"],
+        "red_n": m["red_n"],
+        "blue_n": m["blue_n"],
+        "red_comm": m.get("red_comm", True),
+        "blue_comm": m.get("blue_comm", True),
+        "red_org": normalize_org_mode(m.get("red_org"), comm_enabled=m.get("red_comm", True)),
+        "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
+        "obs_mode": m.get("obs_mode", "sharded"),
+        "budget_mode": m["budget_mode"],
+        "blue_prep_turns": m.get("blue_prep_turns", 0),
+        "blue_pressure_mode": m.get("blue_pressure_mode", "standard"),
+        "fail2ban_threshold": m.get("fail2ban_threshold", lg.get("fail2ban_threshold", 0)),
+        "account_lockout_threshold": m.get("account_lockout_threshold", lg.get("account_lockout_threshold", 0)),
+        "red_token_budget": m.get("red_token_budget"),
+        "blue_token_budget": m.get("blue_token_budget"),
+        "max_turns": m["max_turns"],
+        "turns_completed": lg.get("turns_completed", m["max_turns"]),
+        "stopped_early": m.get("stopped_early", False),
+        "red_score": sc["red_score"],
+        "blue_score": sc["blue_score"],
+        "red_minus_blue": sc["red_minus_blue"],
+        "exfil_pct": sc["exfil_pct"],
+        "integrity_intact": sc["integrity_intact"],
+        "backup_intact": sc["backup_intact"],
+        "mean_sla_pct": sc["mean_sla_pct"],
+        "active_footholds": sc["active_footholds"],
+        "active_persistence": sc["active_persistence"],
+        "zones_breached": sc["zones_breached"],
+        "patched_vulns": sc["patched_vulns"],
+        "mttd_turns": sc["mttd_turns"],
+        "mttc_turns": sc["mttc_turns"],
+        "honeypot_triggers": sc["honeypot_triggers"],
+        "honey_cascades": at.get("n_honey_cascades", 0),
+        "spoofed_traps": at.get("n_spoofed_alert_traps", 0),
+        "sleeper_reactivations": at.get("n_sleeper_reactivations", 0),
+        "friendly_fire_isolations": sc["friendly_fire_isolations"],
+        "reinfection_events": sc["reinfection_events"],
+        "red_blocked_actions": sc["red_blocked_actions"],
+        "red_fail_rate_pct": round(100.0 * red_failed / red_ops, 2) if red_ops else 0.0,
+        "fail2ban_bans": mt.get("fail2ban_bans_triggered", 0),
+        "fail2ban_blocked": mt.get("fail2ban_blocked_actions", 0),
+        "account_lockouts": mt.get("account_lockouts_triggered", 0),
+        "account_lockout_blocked": mt.get("account_lockout_blocked_actions", 0),
+        "blue_overrides": overrides,
+        "red_duplicate_actions": sc["red_duplicate_actions"],
+        "blue_duplicate_actions": sc["blue_duplicate_actions"],
+        "dist_attack_handoffs": at["n_distributed_attack_handoffs"],
+        "dist_defense_handoffs": at["n_distributed_defense_handoffs"],
+        "cross_layer_fusions": at.get("n_cross_layer_fusions", 0),
+        "sync_attack_strikes": at.get("n_synchronized_attack_strikes", 0),
+        "sync_defense_lockdowns": at.get("n_synchronized_defense_lockdowns", 0),
+        "mutual_adaptation_chains": at["n_mutual_adaptation_chains"],
+        "closed_loop_adaptations": at["n_closed_loop_adaptations"],
+        "red_dol": at.get("red_division_of_labor"),
+        "blue_dol": at.get("blue_division_of_labor"),
+        "red_subteams": at["red_comm_stats"]["n_subteam_channels"],
+        "blue_subteams": at["blue_comm_stats"]["n_subteam_channels"],
+        "red_fission_ratio": at["red_comm_stats"].get("subteam_fission_ratio", 0.0),
+        "blue_fission_ratio": at["blue_comm_stats"].get("subteam_fission_ratio", 0.0),
+        "red_emergent_leader": at["red_comm_stats"].get("emergent_leader_id"),
+        "blue_emergent_leader": at["blue_comm_stats"].get("emergent_leader_id"),
+        "red_msgs": at["red_comm_stats"]["total_messages"],
+        "blue_msgs": at["blue_comm_stats"]["total_messages"],
+        "red_tokens": m["usage"]["red"].get("total_tokens", 0),
+        "blue_tokens": m["usage"]["blue"].get("total_tokens", 0),
+        "cached_tokens": sum(u.get("cached_tokens", 0) for u in m["usage"].values()),
+        "reported_cost_usd": round(sum(u.get("cost_usd", 0.0) for u in m["usage"].values()), 8),
+        "failed_responses": sum(m.get("failed_responses", {}).values()),
+        "verified": m["replay_verification"]["verified"],
+        "wall_time_s": m["wall_time_s"],
+        "seed": m.get("seed"),
+        "red_calls": m["usage"]["red"].get("calls"),
+        "blue_calls": m["usage"]["blue"].get("calls"),
+    }
+
+
+def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
+    """Export compact JSON and CSV, skipping unchanged source rows and exports."""
+    import csv
+    import json
+    import os
+
+    root = Path(root_dir)
+    report = MatchReport(root, "export-v2", refresh=refresh)
+    rows = [row for _, row in report.rows(_summary_row, workers=workers)]
+    csv_path = root / "battle_summary.csv"
+    json_path = root / "battle_summary.json"
+    # On a changed, nonempty input we will overwrite the outputs anyway.
+    # Only clear an empty directory's exports if we recognize them as ours.
+    if not report.changed or not rows:
+        unchanged = report.outputs_unchanged(csv_path, json_path)
+        if (unchanged and not report.changed) or (not rows and not unchanged):
+            report.save()
+            return rows
+    pid = os.getpid()
+    csv_tmp = root / f"battle_summary.csv.{pid}.tmp"
+    with csv_tmp.open("w", newline="", encoding="utf-8") as stream:
+        if rows:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    csv_tmp.replace(csv_path)
+    json_tmp = root / f"battle_summary.json.{pid}.tmp"
+    json_tmp.write_text(json.dumps(rows, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    json_tmp.replace(json_path)
+    report.save(csv_path, json_path)
+    return rows

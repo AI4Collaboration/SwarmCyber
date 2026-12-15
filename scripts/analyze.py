@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from swarmcyber.battle.reports import check_summary
 from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import recorded_calls
@@ -77,6 +78,7 @@ def _mi_z(labels_a: list[str], labels_b: list[str], shuffles: int = 400, seed: i
 
 
 def _scores(match: dict) -> list:
+    check_summary(match)
     sc = match["scores"]
     return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified"))]
 
@@ -97,7 +99,8 @@ def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None
 
 
 def _checkpoint(name: str) -> bool:
-    return name.startswith(("turn-", "discuss-")) and name.endswith(".json") and name.split("-", 1)[1][:-5].isdigit()
+    kind, _, number = name.partition("-")
+    return kind in ("turn", "discuss") and number.endswith(".json") and number[:-5].isdigit()
 
 
 def _audit_counts(record: dict) -> list[int]:

@@ -976,7 +976,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 return {
                     "seat_id": seat_id,
                     "side": side,
-                    "model": "mock",
+                    "model": model,
                     "obs_digest": "mock",
                     "reasoning_summary": "plan",
                     "actions": [
@@ -991,7 +991,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             return {
                 "seat_id": seat_id,
                 "side": side,
-                "model": "mock",
+                "model": model,
                 "obs_digest": "mock",
                 "reasoning_summary": "act",
                 "actions": [{"type": "wait_observe" if side == "red" else "monitor_hold"}],

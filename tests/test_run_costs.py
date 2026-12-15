@@ -199,6 +199,48 @@ class TestRunCosts(unittest.TestCase):
             p.write_text(json.dumps(record))
             self.assertEqual(verify_battle_directory(self.root), 1)
 
+    def test_verifier_reconciles_final_results_with_replay_and_all_checkpoints(self):
+        result = runner.run_battle_match(**{**self.options, "blue_n": 2, "pre_discuss_rounds": 1})
+        path = self.root / "match.json"
+        original = path.read_bytes()
+        self.assertEqual(json.loads(original), result)
+        self.assertNotIn(b"\n", original)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(self.root), 0)
+            for keys in (("scores", "blue_score"), ("metrics", "total_blue_msgs"),
+                         ("usage", "blue", "calls"), ("usage", "blue", "cost_usd"),
+                         ("failed_responses", "blue"), ("seat_models", "blue_01"),
+                         ("attribution", "blue_division_of_labor"), ("ledger", "sla_history"),
+                         ("replay_verification", "verified")):
+                with self.subTest(keys=keys):
+                    record = json.loads(original)
+                    entry = record
+                    for key in keys[:-1]:
+                        entry = entry[key]
+                    self.assertIn(keys[-1], entry)
+                    entry[keys[-1]] = None
+                    path.write_text(json.dumps(record))
+                    self.assertEqual(verify_battle_directory(self.root), 1)
+            legacy = json.loads(original)
+            del legacy["run_key"], legacy["last_checkpoint"]
+            path.write_text(json.dumps(legacy))
+            self.assertEqual(verify_battle_directory(self.root), 0)
+
+    def test_resume_and_reporting_reject_a_score_inconsistent_with_the_ledger(self):
+        from scripts.analyze import mode_summary
+
+        runner.run_battle_match(**self.options)
+        path = self.root / "match.json"
+        stored = json.loads(path.read_bytes())
+        stored["scores"]["blue_score"] += 1
+        path.write_text(json.dumps(stored))
+        self.client._post_raw.reset_mock()
+        for check in (lambda: runner.run_battle_match(**self.options),
+                      lambda: runner.summarize_battle_dir(self.root), lambda: mode_summary(self.root)):
+            with self.assertRaisesRegex(ValueError, "scores disagrees"):
+                check()
+        self.client._post_raw.assert_not_called()
+
     def test_resume_partway_through_a_turn_reuses_only_matching_responses(self):
         for protocol in ("simultaneous", "sequential", "leader_first"):
             with self.subTest(protocol=protocol):
