@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
 from functools import lru_cache
 import hashlib
+from itertools import islice
 import json
 import math
 from operator import add
@@ -161,7 +162,6 @@ def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
         for key in errors:
             err_kinds[key] += 1
             examples.setdefault(key, path)
-    report.save()
     # Keep free-form text out of the index. Read at most ten examples, even
     # when a widespread error affects thousands of checkpoints.
     top = err_kinds.most_common(10)
@@ -172,6 +172,9 @@ def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
                 if output.get("error"):
                     label = str(output["error"])[:70]
                     labels[_error_id(label)] = label
+    if any(key not in labels for key, _ in top):
+        raise ValueError("A checkpoint changed during the audit; rerun to read its new error details")
+    report.save()
     errs = sum(err_kinds.values())
     pct = 100.0 * errs / max(1, responses)
     print(f"Audit ({root}): {calls:,} LLM calls | {responses:,} responses | {errs} errors ({pct:.4f}%)")
@@ -243,12 +246,13 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
         return rows
 
     with ExitStack() as stack:
-        projected = list(report.rows(collect))
-        flush()
-    for mf, rows in projected:
-        name = mf.rsplit(os.sep, 2)[-2]
-        for side, count, z in rows:
-            print(f"  {name:54s} | {side:4s} | n={count:3d} | MI(Agent;Act) z={z:+5.2f}")
+        source = report.rows(collect)
+        while projected := list(islice(source, 256)):
+            flush()
+            for mf, rows in projected:
+                name = mf.rsplit(os.sep, 2)[-2]
+                for side, count, z in rows:
+                    print(f"  {name:54s} | {side:4s} | n={count:3d} | MI(Agent;Act) z={z:+5.2f}")
     report.save()
 
 

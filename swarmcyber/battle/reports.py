@@ -248,5 +248,6 @@ def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int 
         if (unchanged and not report.changed) or (not rows and not unchanged):
             report.save()
             return rows
-    report.save(output_hashes=[_export(csv_path, rows), _export(json_path, rows)])
+    digests = [_export(csv_path, rows), _export(json_path, rows)]
+    report.save(output_hashes=digests, columns=list(rows[0]) if rows else None)
     return rows

@@ -330,10 +330,25 @@ class TestReports(unittest.TestCase):
         index, = self.cache.rglob("*.cache")
         pages = index.read_bytes().splitlines(keepends=True)
         self.assertGreaterEqual(len(pages), 5)
+        self.assertEqual(b"".join(pages).count(b'"index"'), 1)  # one header, no repeated column names
         index.write_bytes(b"".join(pages[:-1]))
         with patch("swarmcyber.battle.reports._summary_row", side_effect=expected) as project:
             self.assertEqual(summarize_battle_dir(self.root), expected)
             self.assertEqual(project.call_count, len(expected))
+
+    def test_worker_windows_preserve_cache_hits_between_misses(self):
+        with (patch.object(report_cache.time, "time_ns", return_value=10**20),
+              patch.object(report_cache, "_WORK_WINDOW", 4)):
+            for i in range(17):
+                self.write_match(f"row-{i:02d}", i)
+            self.capture()
+            for i in (1, 3, 6, 10, 16):
+                self.write_match(f"row-{i:02d}", i + 100)
+            report = report_cache.MatchReport(self.root, "scores-v2")
+            with patch.object(analyze, "_scores", wraps=analyze._scores) as project:
+                values = [row[0] for _, row in report.rows(project, workers=2)]
+                self.assertEqual(project.call_count, 5)
+            self.assertEqual(values, [i + 100 if i in (1, 3, 6, 10, 16) else i for i in range(17)])
 
     def test_same_paths_under_different_roots_do_not_collide(self):
         self.write_match("a", 2)
@@ -349,6 +364,7 @@ class TestReports(unittest.TestCase):
         for mode in (analyze.mode_summary, analyze.mode_symmetry):
             serial = self.capture(mode, workers=1)
             with (patch.object(analyze, "_MIN_PARALLEL_OBSERVATIONS", 0),
+                  patch.object(report_cache, "_WORK_WINDOW", 16),
                   patch.object(report_cache, "_large_batch", return_value=True)):
                 parallel = self.capture(mode, workers=2, refresh=True)
             self.assertEqual(serial, parallel)

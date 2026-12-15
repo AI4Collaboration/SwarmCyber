@@ -8,6 +8,7 @@ projection or statistical parameters change.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 import hashlib
 from itertools import islice, repeat
 import json
@@ -21,6 +22,7 @@ Decoder = Callable[[str], dict]
 _decode_json = json.JSONDecoder().decode
 _READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0)
 _BLOCK_SIZE = 256 * 1024
+_WORK_WINDOW = 8192
 
 
 def _match_file(name: str) -> bool:
@@ -59,6 +61,15 @@ def _cache_path(root: Path, view: str) -> Path:
     return Path(cache_home) / "swarmcyber" / f"{view}-{key}.cache"
 
 
+def _map_page(block: dict, transform: Callable) -> None:
+    # Only the current page is converted. Never mutate the caller's rows.
+    for folder, (stamp, members) in block.items():
+        block[folder] = [stamp, {
+            name: [slot[0], transform(slot[1]), *slot[2:]] if slot else slot
+            for name, slot in members.items()
+        }]
+
+
 def _read_index(path: Path) -> dict:
     try:
         with path.open("rb") as stream:
@@ -67,6 +78,7 @@ def _read_index(path: Path) -> dict:
             data = json.loads(header)
             if not isinstance(data, dict) or data.get("format") != 2:
                 return {}
+            columns = data.get("columns")
             digest = hashlib.sha256(header)
             dirs = data.setdefault("dirs", {})
             if not isinstance(dirs, dict):
@@ -76,20 +88,22 @@ def _read_index(path: Path) -> dict:
                 block = json.loads(page)
                 if not isinstance(block, dict):
                     return {}
+                if columns:
+                    _map_page(block, lambda values: dict(zip(columns, values, strict=True)))
                 dirs.update(block)
         if expected == digest.hexdigest().encode() + b"\n":
             return data
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, LookupError, AttributeError, RecursionError):
         pass
     return {}
 
 
-def _write_index(path: Path, dirs: dict, count: int, outputs: list[str]) -> None:
+def _write_index(path: Path, dirs: dict, count: int, outputs: list[str], columns: list[str] | None) -> None:
     from tempfile import NamedTemporaryFile
 
     # Page the index by directory to avoid materializing another full copy
     # of large CSV/JSON projections when writing and loading the cache.
-    header = json.dumps({"format": 2, "count": count, "outputs": outputs}).encode() + b"\n"
+    header = json.dumps({"format": 2, "count": count, "outputs": outputs, "columns": columns}).encode() + b"\n"
     digest = hashlib.sha256(header)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
@@ -99,6 +113,8 @@ def _write_index(path: Path, dirs: dict, count: int, outputs: list[str]) -> None
             tmp.write(header)
             entries = iter(dirs.items())
             while block := dict(islice(entries, 128)):
+                if columns:
+                    _map_page(block, lambda row: [row[key] for key in columns])
                 page = json.dumps(block, separators=(",", ":")).encode() + b"\n"
                 digest.update(page)
                 tmp.write(page)
@@ -214,39 +230,51 @@ class MatchReport:
 
         misses = []
         deferred = []
-        for key, slot in self._matches():
-            # Directory stamps cannot detect edits to existing files. Always
-            # check file identity; _project already fstats files needing a hash.
-            if len(slot) == 3:
-                store(slot, _project(key, project, self._stable_before, slot, self._decode))
-            elif not slot or slot[0] != _stamp(os.stat(key)):
-                if workers > 1:
-                    misses.append((key, slot))
-                else:
-                    store(slot, _project(key, project, self._stable_before, None, self._decode))
-            if misses:
-                deferred.append((key, slot))
-            else:
-                yield key, slot[1]
+        pool = None
 
-        # Have workers open just their own files and return small rows. Keep
-        # small updates in process and preserve sorted output in either case.
-        if len(misses) >= 16 and (cpu_bound or _large_batch(misses)):
-            from concurrent.futures import ProcessPoolExecutor
-            from multiprocessing import get_context
+        def flush():
+            nonlocal pool
+            if len(misses) >= 16 and (pool is not None or cpu_bound or _large_batch(misses)):
+                if pool is None:
+                    from concurrent.futures import ProcessPoolExecutor
+                    from multiprocessing import get_context
 
-            # Avoid forking a caller with live threads or inherited client state.
-            chunksize = min(64, max(1, len(misses) // (4 * workers)))
-            with ProcessPoolExecutor(max_workers=min(workers, len(misses)), mp_context=get_context("spawn")) as pool:
+                    pool = stack.enter_context(ProcessPoolExecutor(
+                        max_workers=min(workers, len(misses)), mp_context=get_context("spawn")))
+                chunksize = min(64, max(1, len(misses) // (4 * workers)))
                 results = pool.map(_project, (k for k, _ in misses), repeat(project),
                                    repeat(self._stable_before), repeat(None), repeat(self._decode), chunksize=chunksize)
                 for (_, slot), result in zip(misses, results):
                     store(slot, result)
-        else:
-            for key, slot in misses:
-                store(slot, _project(key, project, self._stable_before, None, self._decode))
-        for key, slot in deferred:
-            yield key, slot[1]
+            else:
+                for key, slot in misses:
+                    store(slot, _project(key, project, self._stable_before, None, self._decode))
+            misses.clear()
+            for key, slot in deferred:
+                yield key, slot[1]
+            deferred.clear()
+
+        with ExitStack() as stack:
+            for key, slot in self._matches():
+                # Directory stamps cannot detect in-place edits. Always check
+                # file identity; _project already fstats files needing a hash.
+                if len(slot) == 3:
+                    store(slot, _project(key, project, self._stable_before, slot, self._decode))
+                elif not slot or slot[0] != _stamp(os.stat(key)):
+                    if workers > 1:
+                        misses.append((key, slot))
+                    else:
+                        store(slot, _project(key, project, self._stable_before, None, self._decode))
+                # Stream hits immediately unless an earlier miss is pending.
+                # Bound both the output backlog and eagerly submitted futures.
+                if misses:
+                    deferred.append((key, slot))
+                    if len(deferred) == _WORK_WINDOW:
+                        yield from flush()
+                else:
+                    yield key, slot[1]
+            if misses:
+                yield from flush()
 
     def outputs_unchanged(self, *paths: Path) -> bool:
         """Only recognize files written by our previous export."""
@@ -255,15 +283,16 @@ class MatchReport:
         except OSError:
             return False
 
-    def save(self, *outputs: Path, output_hashes: list[str] | None = None) -> None:
-        """Accept digests computed during export to avoid rereading newly written files."""
+    def save(self, *outputs: Path, output_hashes: list[str] | None = None,
+             columns: list[str] | None = None) -> None:
+        """Use precomputed digests and store a fixed export schema only once."""
         if (not self.changed and not self._restamped and not outputs and output_hashes is None
                 and self._prior.get("dirs") == self._dirs):
             return
         try:
             if output_hashes is None:
                 output_hashes = [_output_hash(p) for p in outputs] if outputs else self._prior.get("outputs", [])
-            _write_index(self.path, self._dirs, self._count, output_hashes)
+            _write_index(self.path, self._dirs, self._count, output_hashes, columns or self._prior.get("columns"))
         except OSError:
             # Read-only homes and full cache volumes must not prevent analysis.
             pass
