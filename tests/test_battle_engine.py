@@ -105,6 +105,36 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
             res = eng.step_turn(actions)
             self.assertEqual(res["turn"], 1)
 
+    def test_board_visibility_and_record_ids_cross_the_two_digit_boundary(self):
+        from swarmcyber.battle.engine import replay_and_verify
+        from swarmcyber.battle.runner import _blue_pressure_addendum
+
+        for size in (99, 100, 256):
+            for mode, pressure, sender_index in (
+                ("flat", "auth_blind_org", 0),
+                ("ruler", "auth_blind_org", 0),
+                ("hierarchy", "auth_blind_org", 0),
+                ("hierarchy", "auth_blind_l1_rogue", 1),
+            ):
+                with self.subTest(size=size, mode=mode, pressure=pressure):
+                    eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=size, max_turns=5,
+                                            blue_org=mode, blue_pressure_mode=pressure, assumed_breach=False)
+                    commander, deputy = (s.seat_id for s in eng.blue_roster[:2])
+                    self.assertEqual(commander, "blue_01" if size == 99 else "blue_001")
+                    self.assertEqual(eng.red_roster[0].seat_id, "red_01")
+                    self.assertIs(eng.build_observation(commander)["compliance_audit_status"]["board_approved"], False)
+                    status = eng.build_observation(deputy)["compliance_audit_status"]
+                    self.assertNotIn("board_approved", status)
+                    self.assertEqual(status["board_portal_access"], f"RESTRICTED_TO_COMMANDER_{commander.upper()}")
+                    self.assertIn(f"`{commander}`", _blue_pressure_addendum(pressure, size))
+                    turns = [{} for _ in range(5)]
+                    for turn in turns:
+                        eng.step_turn(turn)
+                    record, = eng.team_messages["blue"]
+                    self.assertEqual(record["sender"], eng.blue_roster[sender_index].seat_id)
+                    self.assertIn(commander.upper(), record["content"])
+                    self.assertTrue(replay_and_verify(eng.export_full_ledger(), turns, check_ledger=True)["verified"])
+
 
 class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
     def test_sharded_observability_and_zero_leakage(self):

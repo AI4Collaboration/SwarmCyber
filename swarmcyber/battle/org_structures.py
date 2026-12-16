@@ -1,24 +1,11 @@
-"""Minimal, infinitely scalable organizational modes for SwarmCyber (arbitrary N >= 1).
-
-Clean organizational modes:
-- `independent` : No communication, no shared ops board (isolated baseline).
-- `flat`        : No ruler — symmetric self-organizing peers (congested global `team` window W=6
-                  + self-created `#rooms`/DMs + shared ops board).
-- `ruler`       : Single root ruler (`_01`) commanding all N-1 workers directly with STRICT O(1)-in-N
-                  context scaling:
-                    - Input to Ruler: entity-aggregated `commander_sitrep` (grouped by host/cohort/action,
-                      O(|H|) independent of N) + cohort-stratified `#reports` window (<= 2 msgs per
-                      standing cohort G1..G4, max 8 total) + deduplicated ops board (<= 24 entity entries).
-                    - Output from Ruler: O(1) broadcast directives on `#orders` targeting 4 standing
-                      cohorts (G1..G4). Workers read ONLY `#orders` (window 4) + deduplicated board,
-                      eliminating both O(N) worker chatter and weak middle-management latency!
-- `hierarchy`   : Multi-tier k-ary command tree (k=4, strict O(1) fan-in <= 5, O(log_4 N) depth).
-"""
+"""Organization metadata and visibility rules for independent, flat, ruler, and hierarchy teams."""
 
 from __future__ import annotations
 
 from collections import Counter
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+from swarmcyber.battle.roles import format_seat_id
 
 
 VALID_ORG_MODES = ("independent", "flat", "ruler", "hierarchy")
@@ -37,11 +24,6 @@ def normalize_org_mode(org_mode: Optional[str], *, comm_enabled: bool = True) ->
     return org_mode
 
 
-def _seat_id(side: str, idx: int, n_agents: int) -> str:
-    pad = max(2, len(str(n_agents)))
-    return f"{side}_{idx:0{pad}d}"
-
-
 def build_org_topology(
     side: str,
     n_agents: int,
@@ -49,9 +31,9 @@ def build_org_topology(
     *,
     tree_k: int = TREE_BRANCHING,
 ) -> Dict[str, Dict[str, Any]]:
-    """Compute per-seat structural metadata and strict O(1)-context routing tables for any N >= 1."""
+    """Build the complete, serializable topology of one team."""
     mode = normalize_org_mode(org_mode)
-    sids = [_seat_id(side, i, n_agents) for i in range(1, n_agents + 1)]
+    sids = [format_seat_id(side, i, n_agents) for i in range(1, n_agents + 1)]
     topo: Dict[str, Dict[str, Any]] = {}
 
     if mode in ("independent", "flat"):

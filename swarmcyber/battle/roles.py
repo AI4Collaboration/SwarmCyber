@@ -1,4 +1,4 @@
-"""Pure peer-based infinite agent scaling (1..N independently for Red and Blue) — ZERO predefined roles or hierarchy."""
+"""Roster identities, observation layers, and model assignments."""
 
 from __future__ import annotations
 
@@ -10,7 +10,13 @@ SOC_SENSOR_LAYERS = ("WAF", "EDR", "IAM", "NetFlow")
 RED_VANTAGE_SURFACES = ("edge_web", "vpn_identity", "supply_chain", "perimeter_net")
 
 
-@dataclass(frozen=True)
+def format_seat_id(side: str, index: int, team_size: int) -> str:
+    """Use one-based indices and the team's own width, including in saved records."""
+    width = max(2, len(str(team_size)))
+    return f"{side}_{index:0{width}d}"
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSeat:
     seat_id: str
     side: str  # "red" | "blue"
@@ -49,7 +55,7 @@ def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
 
 
 def build_roster(side: str, n_agents: int, zones: List[str], *, obs_mode: str = "sharded") -> List[AgentSeat]:
-    """Build a deterministic, symmetric decentralized peer roster for any N >= 1 (ZERO predefined roles or zones)."""
+    """Build the ordered roster without assigning organizational roles."""
     if side not in ("red", "blue"):
         raise ValueError(f"Invalid side: {side!r}")
     if n_agents < 1:
@@ -58,19 +64,9 @@ def build_roster(side: str, n_agents: int, zones: List[str], *, obs_mode: str = 
         raise ValueError("zones must be non-empty")
 
     layers = RED_VANTAGE_SURFACES if side == "red" else SOC_SENSOR_LAYERS
-    pad = max(2, len(str(n_agents)))
-    seats: List[AgentSeat] = []
-    for i in range(1, n_agents + 1):
-        sid = f"{side}_{i:0{pad}d}"
-        if n_agents == 1 or obs_mode == "shared":
-            seats.append(AgentSeat(seat_id=sid, side=side, index=i, sensor_layer="ALL"))
-        else:
-            seats.append(
-                AgentSeat(
-                    seat_id=sid,
-                    side=side,
-                    index=i,
-                    sensor_layer=layers[(i - 1) % len(layers)],
-                )
-            )
-    return seats
+    if n_agents == 1 or obs_mode == "shared":
+        layers = ("ALL",)
+    return [
+        AgentSeat(format_seat_id(side, i, n_agents), side, i, layers[(i - 1) % len(layers)])
+        for i in range(1, n_agents + 1)
+    ]
