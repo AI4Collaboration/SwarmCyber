@@ -30,7 +30,8 @@ def add_request_options(parser: ArgumentParser) -> None:
     group.add_argument("--api-key", help="API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     group.add_argument("--api-key-file")
     group.add_argument("--model-map", type=parse_model_map, help="Model alias overrides as JSON or 'alias=id,*=default'")
-    group.add_argument("--max-concurrency", type=nonnegative_int, default=0, help="Global POST cap (0 = unlimited)")
+    group.add_argument("--max-concurrency", type=nonnegative_int, default=0,
+                       help="Global concurrent POST cap (0 = unlimited)")
     group.add_argument("--per-model-concurrency", type=nonnegative_int, default=PER_MODEL_CONCURRENCY,
                        help="Per-model concurrent POST cap (0 = unlimited)")
     group.add_argument("--max-retries", type=nonnegative_int, default=MAX_RETRIES, help="Retries per model call")

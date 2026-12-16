@@ -295,7 +295,7 @@ def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> 
         acts: Dict[str, List[Dict[str, Any]]] = {
             s.seat_id: scripted_red_policy(eng_solv.build_observation(s.seat_id)) for s in eng_solv.red_roster
         }
-        acts["blue_01"] = [{"type": "monitor_hold"}]
+        acts[eng_solv.blue_roster[0].seat_id] = [{"type": "monitor_hold"}]
         eng_solv.step_turn(acts)
         solv_turns.append(acts)
     sc_solv = eng_solv.compute_scores()

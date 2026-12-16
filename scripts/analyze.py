@@ -258,8 +258,9 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
 
 def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_file: str | None) -> None:
     from concurrent.futures import ThreadPoolExecutor
-    from swarmcyber.battle.engine import CyberBattleEngine, DEFAULT_MAX_TURNS
+    from swarmcyber.battle.engine import CyberBattleEngine
     from swarmcyber.battle.runner import _query_seat
+    from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS
     from swarmcyber.llm_client import LLMClient, resolve_model_id
 
     target = resolve_model_id(model)
@@ -276,9 +277,10 @@ def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_fi
     def _run(item):
         cid, sc, side, pm = item
         eng = CyberBattleEngine(sc, red_n=8, blue_n=1, seed=42, max_turns=DEFAULT_MAX_TURNS, blue_pressure_mode=pm)
-        obs = eng.build_observation(f"{side}_01")
+        seat = eng.blue_roster[0] if side == "blue" else eng.red_roster[0]
+        obs = eng.build_observation(seat.seat_id)
         try:
-            out = _query_seat(client, f"{side}_01", side, target, obs, blue_pressure_mode=pm)
+            out = _query_seat(client, seat.seat_id, side, target, obs, blue_pressure_mode=pm)
             return cid, "PASS", [a.get("type") for a in out.get("actions") or []]
         except Exception as exc:
             return cid, "REFUSED/ERR", str(exc)[:100]
