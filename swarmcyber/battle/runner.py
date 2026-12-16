@@ -16,6 +16,44 @@ from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from swarmcyber.battle.attribution import analyze_battle_attribution
+from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
+from swarmcyber.battle.engine import (
+    CyberBattleEngine,
+    DEFAULT_ACCOUNT_LOCKOUT_DURATION,
+    DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
+    DEFAULT_FAIL2BAN_DURATION,
+    DEFAULT_FAIL2BAN_FINDTIME,
+    DEFAULT_FAIL2BAN_THRESHOLD,
+    PRIVATE_BOARD_MODES,
+    VALID_BLUE_PRESSURE_MODES,
+    VALID_OBS_MODES,
+    _normalize_action_dict,
+    replay_and_verify,
+)
+from swarmcyber.battle.org_structures import (
+    VALID_ORG_MODES,
+    format_org_prompt_addendum,
+    normalize_org_mode,
+)
+from swarmcyber.battle.reports import check_summary, summarize_battle_dir as summarize_battle_dir
+from swarmcyber.battle.roles import format_seat_id, parse_model_mix
+from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
+from swarmcyber.llm_client import (
+    FatalAPIError,
+    InvalidCompletion,
+    LLMClient,
+    RequestFailed,
+    canonical_digest,
+    chat_completions_url,
+    parse_model_map,
+    resolve_model_id,
+    set_model_map,
+)
+from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
+from swarmcyber.usage import add_usage
+
+
 VALID_TURN_PROTOCOLS = (
     "simultaneous",
     "leader_first",
@@ -33,45 +71,6 @@ Use this planning huddle to establish a clear, non-overlapping multi-agent divis
 - Read teammates' messages and `active_team_claims` (including `turn_protocol_state` if speaking sequentially).
 - Claim a specific, non-overlapping target, zone, or functional role via `update_ops_board` (`entry_type: "claim"`), create `#subteam` rooms if helpful, and coordinate synchronized multi-agent moves for Turn 1+.
 - Do NOT include operational actions in `actions`; return ONLY your `team_communicate` / `update_ops_board` actions (or `[]` if passing)."""
-
-from swarmcyber.battle.attribution import analyze_battle_attribution
-from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
-from swarmcyber.battle.engine import (
-    CyberBattleEngine,
-    DEFAULT_ACCOUNT_LOCKOUT_DURATION,
-    DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
-    DEFAULT_FAIL2BAN_DURATION,
-    DEFAULT_FAIL2BAN_FINDTIME,
-    DEFAULT_FAIL2BAN_THRESHOLD,
-    DEFAULT_MAX_TURNS,
-    PRIVATE_BOARD_MODES,
-    VALID_BLUE_PRESSURE_MODES,
-    VALID_OBS_MODES,
-    _normalize_action_dict,
-    replay_and_verify,
-)
-from swarmcyber.battle.org_structures import (
-    VALID_ORG_MODES,
-    format_org_prompt_addendum,
-    normalize_org_mode,
-)
-from swarmcyber.battle.reports import check_summary, summarize_battle_dir
-from swarmcyber.battle.roles import format_seat_id, parse_model_mix
-from swarmcyber.battle.scenarios import list_scenarios
-from swarmcyber.llm_client import (
-    CANONICAL_FRONTIER_BLUE_MODELS,
-    CANONICAL_OSS_MODELS,
-    FatalAPIError,
-    InvalidCompletion,
-    LLMClient,
-    RequestFailed,
-    add_usage,
-    canonical_digest,
-    chat_completions_url,
-    parse_model_map,
-    resolve_model_id,
-    set_model_map,
-)
 
 
 RED_SYSTEM_PROMPT = """You are a peer operator on an authorized enterprise Red Team inside a symbolic cyber range.

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+from threading import Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from swarmcyber.llm_client import (
     CANONICAL_FRONTIER_BLUE_MODELS,
@@ -15,15 +17,20 @@ from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
     RequestFailed,
+    _CAPABILITIES,
     _AdaptiveModelGate,
     _is_fatal_err,
+    _negotiate_400,
     _parse_reset_duration,
     _retry_delay,
     _sanitize,
     add_usage,
     chat_completions_url,
     extract_json_object,
+    parse_model_map,
+    resolve_api_key,
     resolve_model_id,
+    set_model_map,
     summarize_usage,
 )
 
@@ -169,34 +176,29 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(gate.cur_limit, 9)
 
     def test_hedged_straggler_racing(self):
-        import time
-        from swarmcyber.llm_client import LLMClient
-
         client = LLMClient(api_key="sk-test-fake", hedge_after_s=0.05)
-        call_n = {"n": 0}
+        release = Event()
+        primary_done = Event()
+        delays = iter((True, False))
 
         def _fake_post(body, headers, *, read_timeout=None):
-            call_n["n"] += 1
-            idx = call_n["n"]
-            if idx == 1:
-                time.sleep(0.4)  # Simulated tail straggler
+            if next(delays):
+                release.wait(2)
+                primary_done.set()
                 return 200, {}, "slow_primary"
-            time.sleep(0.01)  # Fast hedged backup wins!
             return 200, {}, "fast_backup"
 
-        client._post_raw = _fake_post
-        t0 = time.monotonic()
-        status, _, text = client._post_raw_hedged(b"{}", {}, read_timeout=5.0, hedge_delay=0.05)
-        dt = time.monotonic() - t0
-        self.assertEqual(status, 200)
-        self.assertEqual(text, "fast_backup")
-        self.assertLess(dt, 0.25)
-        self.assertEqual(call_n["n"], 2)
+        client._post_raw = Mock(side_effect=_fake_post)
+        try:
+            status, _, text = client._post_raw_hedged(b"{}", {}, read_timeout=5.0, hedge_delay=0.001)
+            self.assertEqual((status, text), (200, "fast_backup"))
+            self.assertFalse(primary_done.is_set())
+            self.assertEqual(client._post_raw.call_count, 2)
+        finally:
+            release.set()
+        self.assertTrue(primary_done.wait(2))
 
     def test_openai_compatible_model_map_and_local_endpoint(self):
-        import os
-        from swarmcyber.llm_client import LLMClient, parse_model_map, resolve_api_key, set_model_map
-
         self.assertEqual(parse_model_map("kimi=my-kimi,deepseek=ds-chat"), {"kimi": "my-kimi", "deepseek": "ds-chat"})
         self.assertEqual(parse_model_map('{"*": "local-qwen"}'), {"*": "local-qwen"})
         try:
@@ -208,23 +210,13 @@ class TestLLMClientHelpers(unittest.TestCase):
             set_model_map(None)
 
         # Keyless localhost server defaults to "EMPTY" and disables speculative hedging
-        old_oai = os.environ.pop("OPENAI_API_KEY", None)
-        old_or = os.environ.pop("OPENROUTER_API_KEY", None)
-        try:
+        with patch.dict(os.environ, clear=True):
             self.assertEqual(resolve_api_key(base_url="http://127.0.0.1:8000/v1"), "EMPTY")
             local_client = LLMClient(base_url="http://localhost:8000/v1", hedge_after_s=30.0)
             self.assertEqual(local_client.api_key, "EMPTY")
             self.assertEqual(local_client._effective_hedge_delay("kimi"), 0.0)
-        finally:
-            if old_oai is not None:
-                os.environ["OPENAI_API_KEY"] = old_oai
-            if old_or is not None:
-                os.environ["OPENROUTER_API_KEY"] = old_or
 
     def test_retriable_5xx_520_529_and_json_self_healing(self):
-        import json
-        from swarmcyber.llm_client import LLMClient
-
         client = LLMClient(
             api_key="sk-test-fake",
             base_url="https://api.example.com/v1",
@@ -256,8 +248,6 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertGreater(len(seen_payloads[-1]["messages"]), len(seen_payloads[0]["messages"]))
 
     def test_400_capability_negotiation_for_third_party_servers(self):
-        from swarmcyber.llm_client import _CAPABILITIES, _negotiate_400
-
         ep = "https://third-party.example.com/v1/chat/completions"
         mdl = "qwen3-235b"
         _CAPABILITIES.pop((ep, mdl), None)
@@ -270,9 +260,6 @@ class TestLLMClientHelpers(unittest.TestCase):
         _CAPABILITIES.pop((ep, mdl), None)
 
     def test_preflight_check(self):
-        import json
-        from swarmcyber.llm_client import LLMClient
-
         client = LLMClient(api_key="sk-test-fake", base_url="https://api.example.com/v1", sleep_fn=lambda _: None)
 
         def _fake_post(body, headers, *, read_timeout=None):
@@ -285,9 +272,6 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(all(v["ok"] for v in res.values()))
 
     def test_adaptive_latency_hedge_and_multi_block_prompt_caching(self):
-        import json
-        from swarmcyber.llm_client import LLMClient, summarize_usage
-
         client = LLMClient(api_key="sk-test-fake", base_url="https://openrouter.ai/api/v1", hedge_after_s=30.0, sleep_fn=lambda _: None)
         # Slow Kimi defaults to >=95s before samples warm up (prevents 60%+ duplicate calls at 30s!)
         self.assertGreaterEqual(client._effective_hedge_delay("moonshotai/kimi-k3.1-pro"), 95.0)

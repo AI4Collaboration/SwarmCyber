@@ -23,15 +23,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
-from swarmcyber.battle.roles import parse_model_mix
+from swarmcyber.battle.roles import model_groups
 from swarmcyber.battle.runner import run_battle_match
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
 from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import (
-    CANONICAL_FRONTIER_BLUE_MODELS,
-    CANONICAL_OSS_MODELS,
-    FRONTIER_BLUE_MODELS,
-    OSS_MODELS,
     FatalAPIError,
     LLMClient,
     RequestFailed,
@@ -39,6 +35,12 @@ from swarmcyber.llm_client import (
     parse_model_map,
     resolve_model_id,
     set_model_map,
+)
+from swarmcyber.model_catalog import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
+    FRONTIER_BLUE_MODELS,
+    OSS_MODELS,
 )
 
 OSS3 = [("ds" if name == "deepseek" else name, name) for name in CANONICAL_OSS_MODELS]
@@ -302,8 +304,7 @@ def _planned_calls(jobs: List[Dict[str, Any]]) -> Counter:
                 and j.get("discuss_sides", "both") in (side, "both")
             ):
                 steps += j.get("pre_discuss_rounds", 0)
-            models = parse_model_mix(j.get(f"{side}_mix") or "", n, j[f"{side}_model"])
-            for model, seats in Counter(models).items():
+            for model, seats in model_groups(j.get(f"{side}_mix") or "", n, j[f"{side}_model"]):
                 if steps and model.lower() != "scripted":
                     counts[model] += seats * steps
     return counts

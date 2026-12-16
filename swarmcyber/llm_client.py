@@ -1,51 +1,30 @@
-"""Zero-dependency OpenAI-compatible / OpenRouter Chat Completions client.
-
-Supports:
-- Structured JSON completions (json_schema -> json_object -> plain JSON negotiation)
-- Multi-turn native tool-calling loops
-- Bounded retries with per-(endpoint, model) 429 cooldown
-- Hard wall-clock request timeouts
-- Secret redaction in all logs and errors
-- Usage & reasoning token accounting
-"""
+"""OpenAI-compatible chat client with an optional connection pool and stdlib fallback."""
 
 from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
-from datetime import datetime, timezone
-import email.utils
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
 import queue
 import random
 import re
-import socket
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
-import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-# Keep the public imports available here without making offline reports load
-# the client, its transport, and the optional HTTP pool.
+from swarmcyber import __version__
+# Retain the original public catalog imports for callers of this module.
 from swarmcyber.model_catalog import (
-    CANONICAL_FRONTIER_BLUE_MODELS,
-    CANONICAL_OSS_MODELS,
-    FRONTIER_BLUE_MODELS,
+    CANONICAL_FRONTIER_BLUE_MODELS as CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS as CANONICAL_OSS_MODELS,
+    FRONTIER_BLUE_MODELS as FRONTIER_BLUE_MODELS,
     MODEL_ALIASES,
-    OSS_MODELS,
+    OSS_MODELS as OSS_MODELS,
 )
 from swarmcyber.usage import add_usage
-
-try:
-    import urllib3  # type: ignore
-except ImportError:  # pragma: no cover - stdlib fallback
-    urllib3 = None
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -284,8 +263,11 @@ def _retry_delay(
             if v >= 0:
                 sec = v
         except ValueError:
+            from datetime import datetime, timezone
+            from email.utils import parsedate_to_datetime
+
             try:
-                dt = email.utils.parsedate_to_datetime(retry_after)
+                dt = parsedate_to_datetime(retry_after)
                 if dt.tzinfo is None:
                     dt = dt.replace(tzinfo=timezone.utc)
                 v = (dt - datetime.now(timezone.utc)).total_seconds()
@@ -571,17 +553,19 @@ class LLMClient:
         self.max_api_calls = max_api_calls
         self.calls_started = 0
         self._stop_reason: Optional[str] = None
-        # Persistent HTTPS keep-alive pool eliminates 100k+ TLS handshakes across swarm sweeps
-        if urllib3 is not None:
-            pool_size = max(512, max_concurrency + 128 if max_concurrency else max(512, self._per_model_max * 8))
+        # Help, offline reports and cost previews don't need an HTTP transport.
+        try:
+            import urllib3
+        except ImportError:
+            self._http_pool = None
+        else:
+            pool_size = max(512, max_concurrency + 128 if max_concurrency else self._per_model_max * 8)
             self._http_pool = urllib3.PoolManager(
                 num_pools=32,
                 maxsize=pool_size,
                 retries=False,
                 headers={"Connection": "keep-alive", "Accept-Encoding": "gzip, deflate"},
             )
-        else:
-            self._http_pool = None
 
     def stop_requests(self, reason: str) -> None:
         """Stop queued sends on this shared client without interrupting in-flight requests."""
@@ -773,6 +757,8 @@ class LLMClient:
         """Execute HTTP POST via persistent urllib3 keep-alive pool (or stdlib urllib fallback)."""
         eff_timeout = float(read_timeout if read_timeout is not None else self.timeout)
         if self._http_pool is not None:
+            import urllib3
+
             t_cfg = urllib3.Timeout(connect=20.0, read=eff_timeout)
             try:
                 resp = self._http_pool.request(
@@ -790,6 +776,9 @@ class LLMClient:
             resp_headers = {k: v for k, v in resp.headers.items()}
             text = resp.data.decode("utf-8", errors="replace")
             return int(resp.status), resp_headers, text
+
+        import urllib.error
+        import urllib.request
 
         req = urllib.request.Request(self.endpoint, data=body_bytes, headers=headers, method="POST")
         deadline = time.monotonic() + eff_timeout
@@ -823,12 +812,15 @@ class LLMClient:
         actor: str = "agent",
     ) -> Dict[str, Any]:
         """Send a single Chat Completions request with automatic retries and capability negotiation."""
+        from http.client import HTTPException
+        import uuid
+
         resolved_model = resolve_model_id(model, model_map=self.model_map)
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "Authorization": f"Bearer {self.api_key}",
-            "User-Agent": "swarmcyber/2.0.0",
+            "User-Agent": f"swarmcyber/{__version__}",
         }
 
         usage = summarize_usage({})
@@ -927,7 +919,7 @@ class LLMClient:
                     model_gate=model_gate,
                 )
                 request_latency = time.monotonic() - t0
-            except (TimeoutError, socket.timeout) as exc:
+            except TimeoutError as exc:
                 if can_retry and timeouts < 3:
                     self.sleep_fn(_retry_delay(attempt, None, self.timeout))
                     timeouts += 1
@@ -935,7 +927,7 @@ class LLMClient:
                 if model_gate is not None:
                     model_gate.on_error()
                 raise RequestFailed(f"{actor} ({resolved_model}): request timeout: {_sanitize(exc, self.api_key)}", usage) from None
-            except (urllib.error.URLError, http.client.HTTPException, ConnectionError, OSError) as exc:
+            except (HTTPException, OSError) as exc:
                 if can_retry:
                     self.sleep_fn(_retry_delay(attempt, None, self.timeout))
                     continue

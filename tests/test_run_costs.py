@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from swarmcyber.battle import batch, runner
+from swarmcyber.battle.roles import model_groups, parse_model_mix
 from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import FatalAPIError, LLMClient, RequestFailed
 
@@ -245,6 +246,29 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(self.client.calls_started, 12)
         job["discuss_sides"] = "red"
         self.assertEqual(batch._planned_calls([job]), {"mock": 6, "other": 3})
+
+    def test_cost_preview_uses_compact_counts_and_preserves_assignment_order(self):
+        self.assertEqual(model_groups("", 100_000, "a"), [("a", 100_000)])
+        mix = "a:2, b, a:3, scripted"
+        self.assertEqual(parse_model_mix(mix, 7, "unused"), ["a", "a", "b", "a", "a", "a", "scripted"])
+        job = dict(red_n=1, red_model="scripted", blue_n=7, blue_model="unused", blue_mix=mix, max_turns=2)
+        self.assertEqual(batch._planned_calls([job]), {"a": 10, "b": 2})
+        for malformed in ("a:0", "a:-1", ":1", "a:100000", "b, a:3"):
+            with self.subTest(spec=malformed), self.assertRaises(ValueError):
+                model_groups(malformed, 1, "unused")
+
+    def test_offline_preview_does_not_import_http_transports(self):
+        import subprocess
+        import sys
+
+        result = subprocess.run(
+            [sys.executable, "-B", "-S", "-c",
+             "import sys; from swarmcyber.battle import batch; batch.main(); "
+             "print(sorted({'http.client', 'urllib.request', 'urllib3'} & sys.modules.keys()))",
+             "--suite", "smoke", "--dry-run"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(result.stdout.splitlines()[-1], "[]")
 
     def test_filter_and_completed_jobs_skip_unneeded_preflight(self):
         jobs = [

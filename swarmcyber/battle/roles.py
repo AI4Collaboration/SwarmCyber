@@ -32,26 +32,36 @@ class AgentSeat:
         }
 
 
-def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
-    """Expand a homogeneous or heterogeneous peer model spec (e.g. 'kimi:3,deepseek:3,glm:2') into a list of length n_agents."""
+def model_groups(spec: str, n_agents: int, default_model: str) -> list[tuple[str, int]]:
+    """Validate counts before allocating seats. Preserve order and repeated model names."""
+    if n_agents < 1:
+        raise ValueError("n_agents must be positive")
     if not spec or not spec.strip():
-        return [default_model] * n_agents
-    models: List[str] = []
+        return [(default_model, n_agents)]
+    groups = []
+    total = 0
     for part in spec.split(","):
         part = part.strip()
         if not part:
             continue
-        if ":" in part:
-            m, cnt_s = part.rsplit(":", 1)
-            cnt = int(cnt_s.strip())
-            if cnt < 1:
-                raise ValueError(f"Model count must be >= 1 in {part!r}")
-            models.extend([m.strip()] * cnt)
-        else:
-            models.append(part)
-    if len(models) != n_agents:
-        raise ValueError(f"Model mix {spec!r} specifies {len(models)} seats, expected {n_agents}")
-    return models
+        name, sep, raw_count = part.rpartition(":")
+        name = name.strip() if sep else part
+        count = int(raw_count) if sep else 1
+        if not name or count < 1:
+            raise ValueError(f"Expected a model name and positive count in {part!r}")
+        total += count
+        groups.append((name, count))
+    if total != n_agents:
+        raise ValueError(f"Model mix {spec!r} specifies {total} seats, expected {n_agents}")
+    return groups
+
+
+def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
+    """Expand a validated mix into one ordered assignment per seat."""
+    groups = model_groups(spec, n_agents, default_model)
+    if len(groups) == 1:
+        return [groups[0][0]] * n_agents
+    return [name for name, count in groups for _ in range(count)]
 
 
 def build_roster(side: str, n_agents: int, zones: List[str], *, obs_mode: str = "sharded") -> List[AgentSeat]:
