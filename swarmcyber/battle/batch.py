@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextvars import ContextVar
 import json
 from pathlib import Path
 import sys
@@ -30,7 +31,6 @@ from swarmcyber.llm_client import (
     RequestFailed,
     canonical_digest,
     resolve_model_id,
-    set_model_map,
 )
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
@@ -53,6 +53,9 @@ REP3 = [
 BASE_LADDER = (1, 2, 4, 8)
 EXPAND_LADDER = (16, 32)
 VALID_CAPS = (BASE_LADDER[-1], *EXPAND_LADDER)
+# Planning helpers can be invoked repeatedly in the same interpreter. Never
+# replace a caller's process-wide model aliases to preview one command.
+_CLI_MODEL_MAP: ContextVar[dict[str, str] | None] = ContextVar("cli_model_map", default=None)
 
 
 def hetero3_mix(n: int, shift: int = 0) -> str:
@@ -68,7 +71,7 @@ def _j(mid: str, sc: str, rm: str, bm: str, rn: int, bn: int, **kw: Any) -> Dict
 
 
 def _short_model_tag(model: str) -> str:
-    resolved = resolve_model_id(model)
+    resolved = resolve_model_id(model, model_map=_CLI_MODEL_MAP.get())
     if resolved in _CANONICAL_SHORT_TAGS:
         return _CANONICAL_SHORT_TAGS[resolved]
     return model.split("/")[-1].replace("claude-", "").replace("gpt-", "").replace(".", "")
@@ -308,8 +311,9 @@ def _planned_calls(jobs: List[Dict[str, Any]]) -> Counter:
 
 def _resolved_calls(jobs: List[Dict[str, Any]], client: Optional[LLMClient]) -> Counter:
     plan: Counter = Counter()
+    model_map = client.model_map if client else _CLI_MODEL_MAP.get()
     for model, calls in _planned_calls(jobs).items():
-        resolved = resolve_model_id(model, model_map=client.model_map if client else None)
+        resolved = resolve_model_id(model, model_map=model_map)
         if resolved != "scripted":
             plan[resolved] += calls
     return plan
@@ -349,6 +353,9 @@ def run_suite_jobs(
     from threading import Event
     from swarmcyber.battle.runner import run_battle_match
 
+    # Worker threads do not inherit ContextVars. A client carries its own map;
+    # cached and fully local runs still need the command's map for their run key.
+    local_map = _CLI_MODEL_MAP.get() if client is None else None
     if preflighted is not None and client is not None:
         pending = [j for j in jobs if not (out_dir / j["match_id"] / "match.json").is_file()]
         needed = _resolved_calls(pending, client).keys() - preflighted
@@ -374,6 +381,8 @@ def run_suite_jobs(
                 raise FatalAPIError(abort_reason)
             try:
                 options = {k: v for k, v in j.items() if k != "match_id"}
+                if local_map is not None:
+                    options.setdefault("model_map", local_map)
                 res = run_battle_match(
                     **options,
                     out_dir=out_dir / j["match_id"],
@@ -524,7 +533,7 @@ def run_adaptive_breakpoint_suite(
 
     if tot_ok:
         summarize_battle_dir(out_dir)
-    model_map = client.model_map if client else None
+    model_map = client.model_map if client else _CLI_MODEL_MAP.get()
     config = {
         "red_model": resolve_model_id(red_model, model_map=model_map),
         "blue_model": resolve_model_id(blue_model, model_map=model_map),
@@ -585,9 +594,14 @@ def _run_cli() -> None:
     ap.add_argument("--dry-run", action="store_true")
     add_request_options(ap)
     args = ap.parse_args()
-    if args.model_map is not None:
-        set_model_map(args.model_map)
+    token = _CLI_MODEL_MAP.set(args.model_map)
+    try:
+        _run_selected(args)
+    finally:
+        _CLI_MODEL_MAP.reset(token)
 
+
+def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
     suites = ["breakpoint", "blue_scale", "oss_core", "alignment"] if args.suite == "all" else [args.suite]
 
@@ -646,6 +660,7 @@ def _run_cli() -> None:
             api_key=args.api_key,
             api_key_file=args.api_key_file,
             base_url=args.base_url,
+            model_map=args.model_map,
             timeout=MATCH_TIMEOUT,
             max_retries=args.max_retries,
             max_api_calls=args.max_api_calls,

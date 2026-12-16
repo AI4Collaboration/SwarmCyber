@@ -54,7 +54,6 @@ from swarmcyber.llm_client import (
     canonical_digest,
     chat_completions_url,
     resolve_model_id,
-    set_model_map,
 )
 from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
 from swarmcyber.usage import add_usage
@@ -1108,8 +1107,6 @@ def main() -> None:
     args = ap.parse_args()
     if args.turns < 1:
         ap.error("--turns must be positive")
-    if args.model_map is not None:
-        set_model_map(args.model_map)
 
     res = run_battle_match(
         scenario_id=args.scenario,
@@ -1155,6 +1152,7 @@ def main() -> None:
         api_key=args.api_key,
         api_key_file=args.api_key_file,
         base_url=args.base_url,
+        model_map=args.model_map,
         resume=not args.no_resume,
     )
     print(

@@ -288,6 +288,33 @@ class TestRunCosts(unittest.TestCase):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(["--hedge-after-s", value])
 
+    def test_cli_map_is_isolated_even_if_a_preview_fails(self):
+        argv = ["run", "--suite", "smoke", "--dry-run"]
+        for fail in (False, True):
+            with patch("sys.argv", argv + ["--model-map", "*=scripted"]), redirect_stdout(io.StringIO()) as out:
+                if fail:
+                    with patch.object(batch, "build_suite", side_effect=ValueError), self.assertRaises(ValueError):
+                        batch.main()
+                else:
+                    batch.main()
+                    self.assertIn("Fresh run: 0 model calls", out.getvalue())
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()) as defaults:
+                batch.main()
+            self.assertIn("Fresh run: 154 model calls", defaults.getvalue())
+
+    def test_cli_map_reaches_local_worker_without_creating_a_client(self):
+        job = dict(match_id="local", scenario_id="it_exfil_pii", red_model="scripted", blue_model="mock",
+                   red_n=1, blue_n=1, max_turns=1)
+        argv = ["run", "--suite", "smoke", "--model-map", "mock=scripted", "--out-root", str(self.root)]
+        with (patch("sys.argv", argv), patch.object(batch, "build_suite", return_value=[job]),
+              patch.object(batch, "LLMClient", side_effect=AssertionError("unneeded batch client")),
+              patch.object(runner, "LLMClient", side_effect=AssertionError("unneeded worker client")),
+              redirect_stdout(io.StringIO())):
+            batch.main()
+            batch.main()
+        record = json.loads((self.root / "local" / "match.json").read_bytes())
+        self.assertEqual(set(record["seat_models"].values()), {"scripted"})
+
     def test_filter_and_completed_jobs_skip_unneeded_preflight(self):
         jobs = [
             dict(match_id=name, scenario_id="it_exfil_pii", max_turns=1,

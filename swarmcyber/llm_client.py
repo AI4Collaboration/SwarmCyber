@@ -83,13 +83,11 @@ def parse_model_map(raw: Optional[str]) -> Dict[str, str]:
 
 
 def set_model_map(mapping: Optional[Dict[str, str]]) -> None:
-    """Register process-wide model alias overrides (used by --model-map / SWARMCYBER_MODEL_MAP)."""
+    """Register process-wide model aliases for programmatic callers."""
+    normalized = {str(k).strip().lower(): str(v).strip() for k, v in (mapping or {}).items() if k and v}
     with _MODEL_MAP_LOCK:
         _RUNTIME_MODEL_MAP.clear()
-        if mapping:
-            for k, v in mapping.items():
-                if k and v:
-                    _RUNTIME_MODEL_MAP[str(k).strip().lower()] = str(v).strip()
+        _RUNTIME_MODEL_MAP.update(normalized)
 
 
 def _effective_model_map() -> Dict[str, str]:
