@@ -13,26 +13,22 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 from pathlib import Path
 import sys
-from threading import Event
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from swarmcyber.battle.cli_options import MATCH_TIMEOUT, add_request_options
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import model_groups
-from swarmcyber.battle.runner import run_battle_match
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
-from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
     RequestFailed,
     canonical_digest,
-    parse_model_map,
     resolve_model_id,
     set_model_map,
 )
@@ -348,6 +344,11 @@ def run_suite_jobs(
 
     if not jobs:
         return 0, 0
+    # Cost previews need neither simulation code nor worker pools.
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from threading import Event
+    from swarmcyber.battle.runner import run_battle_match
+
     if preflighted is not None and client is not None:
         pending = [j for j in jobs if not (out_dir / j["match_id"] / "match.json").is_file()]
         needed = _resolved_calls(pending, client).keys() - preflighted
@@ -438,8 +439,11 @@ def run_suite_jobs(
     if completed and export:
         summarize_battle_dir(out_dir)
     print(f"Suite [{suite_name}] complete: {done_n}/{len(jobs)} succeeded, {len(failed)} failed ({time.monotonic() - t0_all:.1f}s).", flush=True)
-    if verify and completed and verify_battle_directory(out_dir, match_ids=completed) != 0:
-        raise SystemExit(1)
+    if verify and completed:
+        from swarmcyber.battle.verify_all import verify_battle_directory
+
+        if verify_battle_directory(out_dir, match_ids=completed) != 0:
+            raise SystemExit(1)
     return done_n, len(failed)
 
 
@@ -568,18 +572,9 @@ def _run_cli() -> None:
     ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Open-weight Red attacker for breakpoint / blue_scale ({oss_help})")
     ap.add_argument("--blue-model", default="opus55", help=f"Frontier Blue defender ({frontier_help}, or full model ID)")
     ap.add_argument("--max-r", type=int, choices=VALID_CAPS, default=VALID_CAPS[-1], help="Breakpoint suite size cap")
-    ap.add_argument("--base-url", default=None, help="OpenAI-compatible /v1 base URL (default: OPENAI_BASE_URL or OpenRouter)")
-    ap.add_argument("--api-key", default=None, help="API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
-    ap.add_argument("--api-key-file", default=None)
-    ap.add_argument("--model-map", default=None, help="Remap aliases: 'kimi=idA,gpt63=idB,*=default' or JSON")
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--parallel-matches", type=int, default=16)
-    ap.add_argument("--per-model-concurrency", type=int, default=48)
-    ap.add_argument("--max-concurrency", type=int, default=0)
-    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
-    ap.add_argument("--max-retries", type=int, default=8)
-    ap.add_argument("--max-api-calls", type=int, help="Maximum POSTs across suites, including preflight, retries and backups")
     ap.add_argument("--match-retries", type=int, default=3)
     ap.add_argument("--filter", default="")
     ap.add_argument("--exclude-filter", default="")
@@ -588,12 +583,10 @@ def _run_cli() -> None:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    add_request_options(ap)
     args = ap.parse_args()
-    if args.max_api_calls is not None and args.max_api_calls < 0:
-        ap.error("--max-api-calls must be non-negative")
-
-    if args.model_map:
-        set_model_map(parse_model_map(args.model_map))
+    if args.model_map is not None:
+        set_model_map(args.model_map)
 
     out_root = Path(args.out_root)
     suites = ["breakpoint", "blue_scale", "oss_core", "alignment"] if args.suite == "all" else [args.suite]
@@ -653,7 +646,7 @@ def _run_cli() -> None:
             api_key=args.api_key,
             api_key_file=args.api_key_file,
             base_url=args.base_url,
-            timeout=420.0,
+            timeout=MATCH_TIMEOUT,
             max_retries=args.max_retries,
             max_api_calls=args.max_api_calls,
             max_concurrency=args.max_concurrency,

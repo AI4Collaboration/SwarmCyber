@@ -18,6 +18,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
+from swarmcyber.battle.cli_options import (
+    MATCH_TIMEOUT,
+    MAX_RETRIES,
+    PER_MODEL_CONCURRENCY,
+    add_request_options,
+    nonnegative_int,
+)
 from swarmcyber.battle.engine import (
     CyberBattleEngine,
     DEFAULT_ACCOUNT_LOCKOUT_DURATION,
@@ -46,7 +53,6 @@ from swarmcyber.llm_client import (
     RequestFailed,
     canonical_digest,
     chat_completions_url,
-    parse_model_map,
     resolve_model_id,
     set_model_map,
 )
@@ -523,8 +529,8 @@ def run_battle_match(
     blue_token_budget: Optional[int] = None,
     workers: int = 0,
     max_concurrency: int = 0,
-    per_model_concurrency: int = 48,
-    max_retries: int = 8,
+    per_model_concurrency: int = PER_MODEL_CONCURRENCY,
+    max_retries: int = MAX_RETRIES,
     max_api_calls: Optional[int] = None,
     hedge_after_s: float = 0.0,
     seat_pool: Optional[ThreadPoolExecutor] = None,
@@ -646,7 +652,7 @@ def run_battle_match(
             api_key_file=api_key_file,
             base_url=base_url,
             model_map=model_map,
-            timeout=420.0,
+            timeout=MATCH_TIMEOUT,
             max_retries=max_retries,
             max_api_calls=max_api_calls,
             max_concurrency=max_concurrency,
@@ -1093,27 +1099,17 @@ def main() -> None:
     ap.add_argument("--red-effort", default="default")
     ap.add_argument("--blue-effort", default="default")
     for side in ("red", "blue"):
-        ap.add_argument(f"--{side}-token-budget", type=int,
+        ap.add_argument(f"--{side}-token-budget", type=nonnegative_int,
                         help="Soft token budget checked between steps (0 = hold from the start)")
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--api-key", default=None, help="OpenAI-compatible API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
-    ap.add_argument("--api-key-file", default=None)
-    ap.add_argument("--base-url", default=None, help="OpenAI-compatible base URL (default: OPENAI_BASE_URL or OpenRouter)")
-    ap.add_argument("--model-map", default=None, help="Override model aliases: 'kimi=modelA,gpt63=modelB,*=defaultModel' or JSON")
     ap.add_argument("--workers", type=int, default=0)
-    ap.add_argument("--max-concurrency", type=int, default=0, help="Global concurrent LLM HTTP request cap (0 = unlimited)")
-    ap.add_argument("--per-model-concurrency", type=int, default=48, help="Per-model adaptive AIMD concurrency cap (0 = disabled)")
-    ap.add_argument("--max-retries", type=int, default=8, help="Max transient HTTP/network retries per LLM call")
-    ap.add_argument("--max-api-calls", type=int, help="Stop before exceeding this many POSTs, including retries and backups")
-    ap.add_argument("--hedge-after-s", type=float, default=0.0, help="Opt into potentially billable backup requests (seconds; default: off)")
     ap.add_argument("--no-resume", action="store_true")
+    add_request_options(ap)
     args = ap.parse_args()
-    if args.max_api_calls is not None and args.max_api_calls < 0:
-        ap.error("--max-api-calls must be non-negative")
-    if args.turns < 1 or any(t is not None and t < 0 for t in (args.red_token_budget, args.blue_token_budget)):
-        ap.error("--turns must be positive and token budgets must be non-negative")
-    if args.model_map:
-        set_model_map(parse_model_map(args.model_map))
+    if args.turns < 1:
+        ap.error("--turns must be positive")
+    if args.model_map is not None:
+        set_model_map(args.model_map)
 
     res = run_battle_match(
         scenario_id=args.scenario,

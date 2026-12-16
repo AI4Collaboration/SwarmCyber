@@ -257,18 +257,36 @@ class TestRunCosts(unittest.TestCase):
             with self.subTest(spec=malformed), self.assertRaises(ValueError):
                 model_groups(malformed, 1, "unused")
 
-    def test_offline_preview_does_not_import_http_transports(self):
+    def test_offline_preview_does_not_import_transports_or_simulation(self):
         import subprocess
         import sys
 
         result = subprocess.run(
             [sys.executable, "-B", "-S", "-c",
              "import sys; from swarmcyber.battle import batch; batch.main(); "
-             "print(sorted({'http.client', 'urllib.request', 'urllib3'} & sys.modules.keys()))",
+             "print(sorted({'http.client', 'urllib.request', 'urllib3', 'swarmcyber.battle.engine', "
+             "'swarmcyber.battle.runner', 'concurrent.futures.thread'} & sys.modules.keys()))",
              "--suite", "smoke", "--dry-run"],
             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
         )
         self.assertEqual(result.stdout.splitlines()[-1], "[]")
+
+    def test_shared_request_limits_reject_invalid_values_before_running(self):
+        from argparse import ArgumentParser
+        from swarmcyber.battle.cli_options import add_request_options
+
+        parser = ArgumentParser()
+        add_request_options(parser)
+        opts = parser.parse_args(["--max-api-calls", "0", "--model-map", "a=local"])
+        self.assertEqual(opts.max_api_calls, 0)
+        self.assertEqual(opts.model_map, {"a": "local"})
+        for name in ("--max-api-calls", "--max-retries", "--max-concurrency", "--per-model-concurrency",
+                     "--hedge-after-s", "--model-map"):
+            with self.subTest(name=name), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args([name, "-1"])
+        for value in ("nan", "inf"):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(["--hedge-after-s", value])
 
     def test_filter_and_completed_jobs_skip_unneeded_preflight(self):
         jobs = [
@@ -652,16 +670,16 @@ class TestRunCosts(unittest.TestCase):
                   "stopped_early": False, "failed_responses": {}}
         with (patch("sys.argv", ["run", "--preflight", "--out-root", str(self.root)]),
               patch.object(batch, "LLMClient", return_value=self.client),
-              patch.object(batch, "run_battle_match", return_value=cached),
+              patch.object(runner, "run_battle_match", return_value=cached),
               patch.object(batch, "summarize_battle_dir"), redirect_stdout(io.StringIO())):
             batch.main()
         self.client._post_raw.assert_not_called()
 
     def test_codebase_wide_lineup_and_default_consistency(self):
         import inspect
-        from swarmcyber.llm_client import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS, FRONTIER_BLUE_MODELS, OSS_MODELS
+        from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS, FRONTIER_BLUE_MODELS, OSS_MODELS
 
-        # 1. batch.py derives lineup from llm_client single source of truth
+        # 1. Batch metadata derives from the same model catalog.
         self.assertEqual([mdl for _, mdl in batch.OSS3], list(CANONICAL_OSS_MODELS))
         self.assertEqual(
             batch.FRONTIER_BLUE_LINEUP,
