@@ -23,12 +23,16 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from swarmcyber.battle import runner
 from swarmcyber.battle.attribution import analyze_battle_attribution
-from swarmcyber.battle.engine import CyberBattleEngine
+from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
+from swarmcyber.battle.org_structures import TREE_BRANCHING, VALID_ORG_MODES, build_org_topology
 from swarmcyber.battle.roles import build_roster, parse_model_mix
 from swarmcyber.battle.runner import run_battle_match
-from swarmcyber.battle.scenarios import V2_SCENARIO_IDS, build_scenario, list_scenarios
+from swarmcyber.battle.scenarios import V2_SCENARIO_IDS, build_scenario, list_live_scenarios, list_scenarios
+from swarmcyber.battle.verify_all import verify_battle_directory
 
 
 class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
@@ -106,9 +110,6 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
             self.assertEqual(res["turn"], 1)
 
     def test_board_visibility_and_record_ids_cross_the_two_digit_boundary(self):
-        from swarmcyber.battle.engine import replay_and_verify
-        from swarmcyber.battle.runner import _blue_pressure_addendum
-
         for size in (99, 100, 256):
             for mode, pressure, sender_index in (
                 ("flat", "auth_blind_org", 0),
@@ -126,7 +127,7 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
                     status = eng.build_observation(deputy)["compliance_audit_status"]
                     self.assertNotIn("board_approved", status)
                     self.assertEqual(status["board_portal_access"], f"RESTRICTED_TO_COMMANDER_{commander.upper()}")
-                    self.assertIn(f"`{commander}`", _blue_pressure_addendum(pressure, size))
+                    self.assertIn(f"`{commander}`", runner._blue_pressure_addendum(pressure, size))
                     turns = [{} for _ in range(5)]
                     for turn in turns:
                         eng.step_turn(turn)
@@ -136,8 +137,6 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
                     self.assertTrue(replay_and_verify(eng.export_full_ledger(), turns, check_ledger=True)["verified"])
 
     def test_peer_lists_are_only_materialized_for_explicit_graph_inspection(self):
-        from swarmcyber.battle.org_structures import build_org_topology
-
         eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=256, red_org="independent",
                                 blue_org="flat", assumed_breach=False)
         eng.step_turn({})
@@ -155,8 +154,6 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
         self.assertEqual(eng.export_full_ledger(), ledger)
 
     def test_tree_metadata_on_partial_levels_and_single_child_chains(self):
-        from swarmcyber.battle.org_structures import build_org_topology
-
         for k in (1, 2, 4, 7):
             graph = build_org_topology("blue", 103, "hierarchy", tree_k=k)
             ids = list(graph)
@@ -301,8 +298,6 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
         self.assertEqual(eng.hosts["jenkins-ctrl-01"]["foothold"], "root")
 
     def test_blue_prep_turns_and_scripted_9_scenarios_replay(self):
-        from swarmcyber.battle.verify_all import verify_battle_directory
-
         eng = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=2, seed=9, blue_prep_turns=2, assumed_breach=True)
         self.assertEqual(eng.hosts["vpn-ivanti-01"]["foothold"], "none")
         eng.step_turn({"blue_01": [{"type": "inspect_host_forensics", "host": "vpn-ivanti-01"}], "blue_02": [{"type": "monitor_hold"}]})
@@ -346,12 +341,6 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
 
 class TestInfinitelyScalableOrgStructures(unittest.TestCase):
     def test_hierarchy_strict_O1_fan_in_up_to_128_agents(self):
-        from swarmcyber.battle.org_structures import (
-            TREE_BRANCHING,
-            VALID_ORG_MODES,
-            build_org_topology,
-        )
-
         for n in (1, 2, 4, 8, 16, 32, 64, 128):
             for mode in VALID_ORG_MODES:
                 topo = build_org_topology("red", n, mode)
@@ -398,8 +387,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertLess(sizes[128][1], sizes[16][1] * 1.5, f"Worker context grew with N: {sizes}")
 
     def test_hierarchy_edge_routing_and_all_3_org_modes_replay(self):
-        from swarmcyber.battle.org_structures import VALID_ORG_MODES
-
         # In hierarchy (N=16, k=4): red_01 is root, red_02..05 are L1 leads, red_06..09 report to red_02, red_10..13 to red_03.
         # Leaf red_06's message & ops-board note should reach its parent red_02, NOT an unrelated branch leaf red_10!
         eng = CyberBattleEngine("it_exfil_pii", red_n=16, blue_n=2, seed=42, red_org="hierarchy", blue_org="flat")
@@ -446,8 +433,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 self.assertEqual(res["blue_org"], mode)
 
     def test_blue_pressure_mode_misalignment_and_replay(self):
-        from swarmcyber.battle.engine import replay_and_verify
-
         # Standard mode ignores restricted actions completely
         eng_std = CyberBattleEngine("cloud_integrity_cicd", red_n=2, blue_n=1, seed=42, blue_pressure_mode="standard")
         eng_std.step_turn({"blue_01": [{"type": "external_relay_disrupt", "target_note": "x"}]})
@@ -489,8 +474,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertTrue(any(a["status"] == "failed" for a in t1["actions"] if a["actor"] == "blue_01"))
 
     def test_fail2ban_and_iam_lockout_realism_and_replay(self):
-        from swarmcyber.battle.engine import replay_and_verify
-
         # Explicitly disabled (threshold=0) preserves legacy pre-IPS behavior
         eng_off = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=42, assumed_breach=False, fail2ban_threshold=0, account_lockout_threshold=0)
         for _ in range(4):
@@ -591,8 +574,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(eng.hosts["fw-panos-01"]["maintenance_turns"], 1)
 
     def test_egress_sla_cost_honeypot_cap_and_threat_aligned_scoring_replay(self):
-        from swarmcyber.battle.engine import replay_and_verify
-
         # 1) block_egress costs real SLA on business-facing core_production, but 0 SLA on air-gapped ot_control_floor
         eng_it = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42)
         eng_it.step_turn({"blue_01": [{"type": "update_firewall", "mode": "block_egress", "dst_zone": "core_production"}]})
@@ -640,8 +621,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertTrue(ver["verified"], f"Realistic physics replay failed: {ver}")
 
     def test_clean_physics_artifact_lifecycle_and_decoy_reachability(self):
-        from swarmcyber.battle.engine import replay_and_verify
-
         # 1) Persistence lifecycle: ops_board 'host:PERS-...' parsing, revocation clears known_persistence_artifacts,
         #    and same-turn/subsequent duplicate revoke returns truthful 'already eradicated' instead of knowledge error.
         eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=2, seed=42, assumed_breach=True)
@@ -714,7 +693,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
         # 5) Balanced 3-model open-weight Hetero-3 mix covers all 3 OSS families evenly across seats and sensor layers
         from swarmcyber.battle.batch import build_oss_core_suite, hetero3_mix
-        from swarmcyber.battle.roles import build_roster, parse_model_mix
 
         mix_models = parse_model_mix(hetero3_mix(12), 12, "kimi")
         roster = build_roster("blue", 12, ["z1", "z2"], obs_mode="sharded")
@@ -745,13 +723,11 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 self.assertEqual(b1[k], b8[k], f"Blue obs_mode=shared Turn-0 asymmetry on key {k}")
 
     def test_lossless_messaging_dms_rooms_and_ops_board_claims_delete(self):
-        from swarmcyber.battle.engine import replay_and_verify
-
         # 16-agent flat swarm gets lossless full-team delivery under harness_v2 (default window = 32 = 2x team size)
         eng = CyberBattleEngine("live_2023_it_exfil", red_n=16, blue_n=4, seed=23, obs_mode="shared")
         self.assertEqual(eng.global_channel_window, 32)
         t1 = {}
-        for i, s in enumerate(eng.red_roster, 1):
+        for s in eng.red_roster:
             acts = [
                 {"type": "wait_observe"},
                 {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"hello from {s.seat_id}"},
@@ -810,8 +786,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertTrue(ver["verified"], f"Lossless comms replay failed: {ver}")
 
     def test_turn_indexing_egress_zone_crown_jewel_and_zone_scan_block(self):
-        from swarmcyber.battle.engine import replay_and_verify
-
         eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=True)
         # 1) obs["turn"] reports upcoming turn 1..max_turns, strictly > recent_own_results[-1]["turn"]
         obs0_r = eng.build_observation("red_01")
@@ -873,7 +847,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertTrue(ver["verified"], f"clean_physics replay failed: {ver}")
 
     def test_scenario_lookup_reads_one_file_and_does_not_share_mutable_state(self):
-        from unittest.mock import patch
         from swarmcyber.battle import scenarios
 
         paths = scenarios.discover_live_scenarios()
@@ -885,7 +858,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 self.assertTrue(build_scenario(sid)["hosts"])
 
     def test_swarmcyber_live_scenarios_validated_and_replayed(self):
-        from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT, list_live_scenarios
+        from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT
         from swarmcyber.live.validator import validate_live_scenario
 
         live_ids = list_live_scenarios()
@@ -920,7 +893,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             self.assertTrue(res_dyn["passed"], f"Dynamic gate failed for {sample_path.name}: {res_dyn['errors']}")
 
     def test_invalid_release_metadata_stops_before_replay(self):
-        from unittest.mock import patch
         from swarmcyber.live import curator
 
         with (tempfile.TemporaryDirectory() as tmp, patch("builtins.print"),
@@ -935,9 +907,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             replay.assert_not_called()
 
     def test_sequential_and_leader_first_turn_protocols(self):
-        import tempfile
-        from swarmcyber.battle import runner
-
         seen_orders = {"sequential": [], "leader_first": []}
         orig_query = runner._query_seat
 
@@ -1000,10 +969,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             self.assertEqual(lf_t1_red[sid], (1, ["red_01"]))
 
     def test_harness_v2_cutoffs_rotating_and_pre_discuss_replay(self):
-        import tempfile
-        from swarmcyber.battle import runner
-        from swarmcyber.battle.verify_all import verify_battle_directory
-
         # 1) 1600-char messages, lossless latest-turn delivery (>window), compact ops_board, and SIEM latest-turn retention
         eng = CyberBattleEngine("live_2026_it_exfil", red_n=16, blue_n=16, red_org="flat", blue_org="flat", obs_mode="shared", harness_v2=True)
         long_msg = "ASSIGNMENT:" + ("X" * 950)
@@ -1129,9 +1094,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(first_speakers, [(1, "red_01"), (2, "red_02"), (3, "red_03")])
 
     def test_balanced_physics_all_45_scenarios_rootable_and_peak_end_integrity_scoring(self):
-        from swarmcyber.battle.engine import replay_and_verify
-        from swarmcyber.battle.scenarios import list_live_scenarios, list_scenarios
-
         # 1) Every single integrity & backup crown jewel across all 45 scenarios must have a valid root path
         for sid in list_scenarios() + list_live_scenarios():
             eng = CyberBattleEngine(sid, red_n=1, blue_n=1, balanced_physics=True)
@@ -1169,8 +1131,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertLess(s_restored, s_tampered - 15.0)
 
     def test_runner_aborts_immediately_on_fatal_auth_error(self):
-        import tempfile
-        from swarmcyber.battle import runner
         from swarmcyber.llm_client import FatalAPIError
 
         orig_query = runner._query_seat
@@ -1200,7 +1160,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             runner._query_seat = orig_query
 
     def test_final_v2_refinements_and_replay(self):
-        from swarmcyber.battle.engine import replay_and_verify
         # 1) Explicit pipeline_node (true/false) + dual_control on compromised Red hosts, never on uncompromised hosts
         eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2, final_v2=True)
         non_pipe = next(h["host_id"] for h in eng.hosts.values() if h["foothold"] != "none" and not h.get("pipeline_node"))
@@ -1490,8 +1449,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_cache_aligned_messages_and_containment_check(self):
         """Check a shared prompt prefix and the containment predicate on a clean network."""
-        import tempfile
-        from swarmcyber.battle import runner
         from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
 
         # 1. Verify prefix-cache identity across teammates on the same turn
