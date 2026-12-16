@@ -135,6 +135,43 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
                     self.assertIn(commander.upper(), record["content"])
                     self.assertTrue(replay_and_verify(eng.export_full_ledger(), turns, check_ledger=True)["verified"])
 
+    def test_peer_lists_are_only_materialized_for_explicit_graph_inspection(self):
+        from swarmcyber.battle.org_structures import build_org_topology
+
+        eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=256, red_org="independent",
+                                blue_org="flat", assumed_breach=False)
+        eng.step_turn({})
+        last = eng.blue_roster[-1].seat_id
+        observation = eng.build_observation(last)
+        ledger = eng.export_full_ledger()
+        self.assertEqual(observation["teammates"], [s.seat_id for s in eng.blue_roster[:-1]])
+        self.assertFalse(any("direct_peers" in row for row in eng._org_index.values()))
+        graph = eng.org_topology
+        self.assertIs(eng.org_topology, graph)
+        self.assertEqual(graph[last]["direct_peers"], observation["teammates"])
+        expected = build_org_topology("red", 2, "independent") | build_org_topology("blue", 256, "flat")
+        self.assertEqual(json.loads(json.dumps(graph)), expected)
+        self.assertEqual(eng.build_observation(last), observation)
+        self.assertEqual(eng.export_full_ledger(), ledger)
+
+    def test_tree_metadata_on_partial_levels_and_single_child_chains(self):
+        from swarmcyber.battle.org_structures import build_org_topology
+
+        for k in (1, 2, 4, 7):
+            graph = build_org_topology("blue", 103, "hierarchy", tree_k=k)
+            ids = list(graph)
+            for i, (sid, info) in enumerate(graph.items()):
+                parent = ids[(i - 1) // k] if i else None
+                self.assertEqual(info["parent"], parent)
+                self.assertEqual(info["depth"], graph[parent]["depth"] + 1 if parent else 0)
+                children = [child for child, data in graph.items() if data["parent"] == sid]
+                self.assertEqual(info["children"], children)
+                siblings = [s for s in graph[parent]["children"] if s != sid] if parent else []
+                self.assertEqual(info["siblings"], siblings)
+                self.assertEqual(info["board_scope_authors"], sorted({sid, *siblings, *info["direct_peers"]}))
+        with self.assertRaises(ValueError):
+            build_org_topology("blue", 2, "hierarchy", tree_k=0)
+
 
 class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
     def test_sharded_observability_and_zero_leakage(self):

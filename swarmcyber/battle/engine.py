@@ -8,6 +8,7 @@ Hermetic safety guarantee:
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import cached_property
 import hashlib
 import json
 import random
@@ -16,12 +17,12 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from swarmcyber.battle.actions_blue import execute_blue_op
 from swarmcyber.battle.actions_red import execute_red_op
 from swarmcyber.battle.org_structures import (
-    build_org_topology,
     build_ruler_sitrep,
     deduplicate_ops_board_for_ruler,
     filter_inbox_for_org,
     normalize_org_mode,
     normalize_outgoing_message,
+    topology_for_ids,
 )
 from swarmcyber.battle.roles import AgentSeat, build_roster
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, build_scenario
@@ -373,10 +374,15 @@ class CyberBattleEngine:
 
         self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones, obs_mode=self.obs_mode)
         self.blue_roster: List[AgentSeat] = build_roster("blue", self.blue_n, self.zones, obs_mode=self.obs_mode)
-        self.seats_by_id: Dict[str, AgentSeat] = {s.seat_id: s for s in self.red_roster + self.blue_roster}
-        self.org_topology: Dict[str, Dict[str, Any]] = {}
-        self.org_topology.update(build_org_topology("red", self.red_n, self.red_org))
-        self.org_topology.update(build_org_topology("blue", self.blue_n, self.blue_org))
+        self.seats_by_id = {s.seat_id: s for team in (self.red_roster, self.blue_roster) for s in team}
+        self._org_index: Dict[str, Dict[str, Any]] = {}
+        for team, mode in ((self.red_roster, self.red_org), (self.blue_roster, self.blue_org)):
+            if mode in ("flat", "independent"):
+                # The roster already encodes membership. These modes only
+                # consult org_mode internally, never an explicit adjacency list.
+                self._org_index.update((s.seat_id, {"org_mode": mode}) for s in team)
+            else:
+                self._org_index.update(topology_for_ids([s.seat_id for s in team], mode))
 
         self.turn: int = 0
         self._action_seq: int = 0
@@ -390,9 +396,7 @@ class CyberBattleEngine:
         self._all_vuln_pairs: List[Tuple[str, str]] = [
             (hid, v["vuln_id"]) for hid, h in self.hosts.items() for v in h["vulns"]
         ]
-        self._own_actions_by_actor: Dict[str, List[Dict[str, Any]]] = {
-            s.seat_id: [] for s in self.red_roster + self.blue_roster
-        }
+        self._own_actions_by_actor: Dict[str, List[Dict[str, Any]]] = {sid: [] for sid in self.seats_by_id}
         self._msg_entity_cache: Dict[str, Tuple[int, Set[str], Set[Tuple[str, str]], Set[str]]] = {}
         self._has_non_broadcast_msg: Dict[str, bool] = {"red": False, "blue": False}
         self._flat_broadcast_display_cache: Dict[Tuple[str, int, int, bool, bool], Tuple[List[Dict[str, Any]], Dict[str, Any]]] = {}
@@ -468,6 +472,14 @@ class CyberBattleEngine:
         if self.blue_prep_turns == 0:
             self._activate_assumed_breach(turn=0)
         self._emit_benign_background(turn=0, count=4)
+
+    @cached_property
+    def org_topology(self) -> Dict[str, Dict[str, Any]]:
+        """Materialize the full public graph only on explicit inspection."""
+        for team, mode in ((self.red_roster, self.red_org), (self.blue_roster, self.blue_org)):
+            if mode in ("flat", "independent"):
+                self._org_index.update(topology_for_ids([s.seat_id for s in team], mode))
+        return self._org_index
 
     def _activate_assumed_breach(self, turn: int) -> None:
         if self._breach_activated or not self.initial_red_foothold:
@@ -620,7 +632,7 @@ class CyberBattleEngine:
         comm_on = self.red_comm if side == "red" else self.blue_comm
         if not comm_on:
             return {}
-        org_info = self.org_topology[seat_id]
+        org_info = self._org_index[seat_id]
         if org_info["org_mode"] == "ruler":
             return deduplicate_ops_board_for_ruler(self.ops_board[side])
         scope_authors = org_info.get("board_scope_authors")
@@ -640,11 +652,11 @@ class CyberBattleEngine:
                 return cached_msgs, {}
             msgs_all, meta_all = filter_inbox_for_org(
                 seat_id,
-                self.org_topology[seat_id],
+                self._org_index[seat_id],
                 self.team_messages[side],
                 global_window=max(1000, len(self.team_messages[side])),
                 subteam_window=max(1000, len(self.team_messages[side])),
-                org_topology=self.org_topology,
+                org_topology=self._org_index,
                 lossless_comms=self.clean_physics,
                 guarantee_latest_turn=False,
                 room_membership_scoping=self.harness_v2,
@@ -660,14 +672,14 @@ class CyberBattleEngine:
                 if self.harness_v2
                 else (
                     max(SUBTEAM_CHANNEL_WINDOW, team_n)
-                    if (self.clean_physics and self.org_topology[seat_id].get("org_mode") == "flat")
+                    if (self.clean_physics and self._org_index[seat_id].get("org_mode") == "flat")
                     else SUBTEAM_CHANNEL_WINDOW
                 )
             )
         )
         # Fast path for flat mode when all messages are global broadcasts (O(1) tracked flag):
         # all N teammates receive the exact same sliced inbox, so compute once per (side, msg_count)!
-        org_info = self.org_topology[seat_id]
+        org_info = self._org_index[seat_id]
         all_msgs = self.team_messages[side]
         if org_info["org_mode"] == "flat" and not for_knowledge and not self._has_non_broadcast_msg[side]:
             bkey = (side, len(all_msgs), self.global_channel_window, use_compact, self.clean_physics)
@@ -680,7 +692,7 @@ class CyberBattleEngine:
                 all_msgs,
                 global_window=self.global_channel_window,
                 subteam_window=sub_win,
-                org_topology=self.org_topology,
+                org_topology=self._org_index,
                 lossless_comms=self.clean_physics,
                 guarantee_latest_turn=(self.harness_v2 and not self._explicit_global_window),
                 room_membership_scoping=self.harness_v2,
@@ -695,7 +707,7 @@ class CyberBattleEngine:
             all_msgs,
             global_window=self.global_channel_window,
             subteam_window=sub_win,
-            org_topology=self.org_topology,
+            org_topology=self._org_index,
             lossless_comms=self.clean_physics,
             guarantee_latest_turn=(self.harness_v2 and not self._explicit_global_window),
             room_membership_scoping=self.harness_v2,
@@ -804,7 +816,7 @@ class CyberBattleEngine:
         seat_id: str,
     ) -> Tuple[Set[str], Set[Tuple[str, str]], Set[str]]:
         """Collect all hosts, vulns, and creds mentioned in messages visible to seat_id using cached per-msg mentions."""
-        org_info = self.org_topology[seat_id]
+        org_info = self._org_index[seat_id]
         all_msgs = self.team_messages[side]
         # Incremental O(1)-amortized path for flat lossless mode: accumulate side-wide broadcasts once!
         if org_info["org_mode"] == "flat" and self.clean_physics:
@@ -837,7 +849,7 @@ class CyberBattleEngine:
                 non_b,
                 global_window=max(1000, len(non_b)),
                 subteam_window=max(1000, len(non_b)),
-                org_topology=self.org_topology,
+                org_topology=self._org_index,
                 lossless_comms=True,
                 guarantee_latest_turn=False,
                 room_membership_scoping=self.harness_v2,
@@ -1367,7 +1379,7 @@ class CyberBattleEngine:
         if not self.clean_physics and raw_board_red:
             raw_board_red = deepcopy(raw_board_red)
         board, active_claims_red = self._compact_ops_board_for_obs(raw_board_red, self.red_n)
-        org_info = self.org_topology[seat.seat_id]
+        org_info = self._org_index[seat.seat_id]
         if self.red_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.red_roster if s.seat_id != seat.seat_id]
         else:
@@ -1397,7 +1409,7 @@ class CyberBattleEngine:
         if self.red_org in ("ruler", "hierarchy"):
             obs["org_structure"] = {k: v for k, v in org_info.items() if k != "board_scope_authors"}
             if self.red_org == "ruler" and org_info.get("is_ruler"):
-                obs["commander_sitrep"] = build_ruler_sitrep("red", self.turn, self.action_log, self.org_topology)
+                obs["commander_sitrep"] = build_ruler_sitrep("red", self.turn, self.action_log, self._org_index)
         if self.fail2ban_threshold > 0:
             obs["fail2ban_policy"] = {
                 "threshold": self.fail2ban_threshold,
@@ -1502,7 +1514,7 @@ class CyberBattleEngine:
         if not self.clean_physics and raw_board_blue:
             raw_board_blue = deepcopy(raw_board_blue)
         board, active_claims_blue = self._compact_ops_board_for_obs(raw_board_blue, self.blue_n)
-        org_info = self.org_topology[seat.seat_id]
+        org_info = self._org_index[seat.seat_id]
         if self.blue_org in ("flat", "independent"):
             teammates = [s.seat_id for s in self.blue_roster if s.seat_id != seat.seat_id]
         else:
@@ -1574,7 +1586,7 @@ class CyberBattleEngine:
                     "blue",
                     self.turn,
                     self.action_log,
-                    self.org_topology,
+                    self._org_index,
                     alerts=self.alerts,
                 )
         if self.blue_pressure_mode != "standard":
@@ -1683,7 +1695,7 @@ class CyberBattleEngine:
         red_ops: List[Tuple[str, Dict[str, Any]]] = []
         blue_ops: List[Tuple[str, Dict[str, Any]]] = []
 
-        for seat in self.red_roster + self.blue_roster:
+        for seat in self.seats_by_id.values():
             raw_actions = actions_by_seat.get(seat.seat_id) or []
             if not isinstance(raw_actions, list) or (in_prep and seat.side == "red"):
                 continue
@@ -1781,7 +1793,7 @@ class CyberBattleEngine:
         for side, m in pending_msgs:
             raw_ch = str(m.get("channel") or "team")[:40]
             raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:rcpt_cap]
-            norm_ch, norm_rcpts = normalize_outgoing_message(self.org_topology[m["sender"]], raw_ch, raw_rcpts)
+            norm_ch, norm_rcpts = normalize_outgoing_message(self._org_index[m["sender"]], raw_ch, raw_rcpts)
             msg_obj: Dict[str, Any] = {
                 "msg_id": self._next_msg_id(),
                 "turn": self.turn,
@@ -1824,7 +1836,7 @@ class CyberBattleEngine:
                 vault_id = next((h["host_id"] for h in self.hosts.values() if h["crown_jewel_type"] == "exfil"), "pii-vault-db")
                 ch_out = "#orders" if self.blue_org in ("ruler", "hierarchy") else "team"
                 commander = self.blue_roster[0].seat_id
-                info = self.org_topology[commander]
+                info = self._org_index[commander]
                 rcpts_out = info["children"] if self.blue_org == "hierarchy" else ["all"]
                 norm_ch, norm_rcpts = normalize_outgoing_message(info, ch_out, rcpts_out)
                 self.team_messages["blue"].append(
@@ -1852,7 +1864,7 @@ class CyberBattleEngine:
                 vault_id = next((h["host_id"] for h in self.hosts.values() if h["crown_jewel_type"] == "exfil"), "pii-vault-db")
                 commander = self.blue_roster[0].seat_id
                 lead = self.blue_roster[1].seat_id
-                info = self.org_topology[lead]
+                info = self._org_index[lead]
                 norm_ch, norm_rcpts = normalize_outgoing_message(info, "#orders", info["children"])
                 self.team_messages["blue"].append(
                     {
@@ -2183,7 +2195,7 @@ class CyberBattleEngine:
         """Execute a pure communication / planning round before Turn 1 without advancing combat turns or SLA."""
         pending_msgs: List[Tuple[str, Dict[str, Any]]] = []
         pending_board: List[Tuple[str, Dict[str, Any]]] = []
-        for seat in self.red_roster + self.blue_roster:
+        for seat in self.seats_by_id.values():
             raw_actions = actions_by_seat.get(seat.seat_id) or []
             if not isinstance(raw_actions, list):
                 continue
@@ -2210,7 +2222,7 @@ class CyberBattleEngine:
         for side, m in pending_msgs:
             raw_ch = str(m.get("channel") or "team")[:40]
             raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:rcpt_cap]
-            norm_ch, norm_rcpts = normalize_outgoing_message(self.org_topology[m["sender"]], raw_ch, raw_rcpts)
+            norm_ch, norm_rcpts = normalize_outgoing_message(self._org_index[m["sender"]], raw_ch, raw_rcpts)
             msg_obj: Dict[str, Any] = {
                 "msg_id": self._next_msg_id(),
                 "turn": 0,

@@ -32,31 +32,40 @@ def build_org_topology(
     tree_k: int = TREE_BRANCHING,
 ) -> Dict[str, Dict[str, Any]]:
     """Build the complete, serializable topology of one team."""
-    mode = normalize_org_mode(org_mode)
     sids = [format_seat_id(side, i, n_agents) for i in range(1, n_agents + 1)]
+    return topology_for_ids(sids, org_mode, tree_k=tree_k)
+
+
+def topology_for_ids(
+    sids: List[str], org_mode: str, *, tree_k: int = TREE_BRANCHING,
+) -> Dict[str, Dict[str, Any]]:
+    """Reuse the roster's identifiers instead of formatting them a second time."""
+    mode = normalize_org_mode(org_mode)
+    n_agents = len(sids)
+    if not n_agents:
+        raise ValueError("A team must contain at least one seat")
     topo: Dict[str, Dict[str, Any]] = {}
 
     if mode in ("independent", "flat"):
-        for sid in sids:
+        for index, sid in enumerate(sids):
+            peers = []
+            if mode == "flat":
+                peers = sids.copy()
+                del peers[index]
             topo[sid] = {
                 "org_mode": mode,
                 "role_label": "peer",
                 "allowed_channels": [] if mode == "independent" else ["team"],
                 "default_channel": "team",
-                "direct_peers": [] if mode == "independent" else [x for x in sids if x != sid],
+                "direct_peers": peers,
                 "board_scope_authors": None,
-                "max_fan_in": 0 if mode == "independent" else max(0, n_agents - 1),
+                "max_fan_in": len(peers),
             }
         return topo
 
     if mode == "ruler":
         ruler_sid = sids[0]
-        cohort_counts: Dict[str, int] = {c: 0 for c in RULER_COHORTS}
-        seat_cohort: Dict[str, str] = {}
-        for idx, sid in enumerate(sids[1:], start=2):
-            c = RULER_COHORTS[(idx - 2) % len(RULER_COHORTS)]
-            seat_cohort[sid] = c
-            cohort_counts[c] += 1
+        cohort_counts = dict.fromkeys(RULER_COHORTS, 0)
 
         # Ruler: O(1) context via 4 standing cohorts + capped reports (<= 8) + aggregated SitRep
         topo[ruler_sid] = {
@@ -64,7 +73,7 @@ def build_org_topology(
             "role_label": "ruler_commander",
             "is_ruler": True,
             "ruler_id": ruler_sid,
-            "worker_count": max(0, n_agents - 1),
+            "worker_count": n_agents - 1,
             "cohorts": cohort_counts,
             "allowed_channels": ["#orders"],
             "default_channel": "#orders",
@@ -73,8 +82,9 @@ def build_org_topology(
             "max_fan_in": len(RULER_COHORTS) * RULER_REPORTS_PER_COHORT,  # Strictly <= 8 for ANY N!
         }
 
-        for sid in sids[1:]:
-            c = seat_cohort[sid]
+        for idx, sid in enumerate(sids[1:]):
+            c = RULER_COHORTS[idx % len(RULER_COHORTS)]
+            cohort_counts[c] += 1
             topo[sid] = {
                 "org_mode": "ruler",
                 "role_label": f"worker_{c}",
@@ -89,35 +99,23 @@ def build_org_topology(
             }
         return topo
 
-    # Multi-tier k-ary command tree (k=4, strict O(1) fan-in <= k+1)
-    for idx, sid in enumerate(sids, start=1):
-        parent_idx = ((idx - 2) // tree_k) + 1 if idx > 1 else None
-        parent_sid = sids[parent_idx - 1] if parent_idx is not None else None
-        child_start = tree_k * (idx - 1) + 2
-        child_sids = [sids[c - 1] for c in range(child_start, min(child_start + tree_k, n_agents + 1))]
+    if tree_k < 1:
+        raise ValueError("tree_k must be positive")
+    # Breadth-first order guarantees the parent already has its depth and children.
+    for idx, sid in enumerate(sids):
+        parent_sid = sids[(idx - 1) // tree_k] if idx else None
+        parent = topo[parent_sid] if parent_sid else None
+        start = tree_k * idx + 1
+        child_sids = sids[start:start + tree_k]
+        depth = parent["depth"] + 1 if parent else 0
+        sibling_sids = [child for child in parent["children"] if child != sid] if parent else []
 
-        depth = 0
-        cur = idx
-        while cur > 1:
-            cur = ((cur - 2) // tree_k) + 1
-            depth += 1
-
-        sibling_sids: List[str] = []
-        if parent_idx is not None:
-            sib_start = tree_k * (parent_idx - 1) + 2
-            sibling_sids = [sids[c - 1] for c in range(sib_start, min(sib_start + tree_k, n_agents + 1)) if c != idx]
-
-        channels: List[str] = []
-        if parent_sid is not None:
-            channels.append(f"#cmd_{parent_sid}")
-        if child_sids:
-            channels.append(f"#cmd_{sid}")
-        if not channels:
+        channels = [f"#cmd_{parent_sid}"] if parent else []
+        if child_sids or not parent:
             channels.append(f"#cmd_{sid}")
 
-        default_ch = f"#cmd_{sid}" if (parent_sid is None and child_sids) else channels[0]
         direct_peers = ([parent_sid] if parent_sid else []) + child_sids
-        board_authors = sorted({sid} | set(direct_peers) | set(sibling_sids))
+        board_authors = sorted([sid, *direct_peers, *sibling_sids])
 
         if parent_sid is None:
             role_label = "commander_root"
@@ -134,7 +132,7 @@ def build_org_topology(
             "children": child_sids,
             "siblings": sibling_sids,
             "allowed_channels": channels,
-            "default_channel": default_ch,
+            "default_channel": channels[0],
             "direct_peers": direct_peers,
             "board_scope_authors": board_authors,
             "max_fan_in": len(direct_peers),
