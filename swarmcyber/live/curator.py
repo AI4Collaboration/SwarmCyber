@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
 from swarmcyber.live.validator import validate_live_scenario
 from swarmcyber.llm_client import LLMClient
+from swarmcyber.storage import write_json
 
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -131,9 +132,7 @@ def fetch_kev_catalog(cache_path: Path = DEFAULT_KEV_CACHE, *, force_refresh: bo
         raw_text = resp.read().decode("utf-8")
     data = json.loads(raw_text)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cache_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(cache_path)
+    write_json(cache_path, data, pretty=True)
     return data
 
 
@@ -559,7 +558,7 @@ def synthesize_annual_scenario(
         spec["domain"] = domain_key
         spec["threat_row"] = threat_row
         release_dir.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_json(out_path, spec, pretty=True)
 
         res = validate_live_scenario(
             out_path,
@@ -742,10 +741,7 @@ def build_release_manifest(
         "n_unique_kevs_in_release": len(unique_cves_release),
         "scenarios": entries,
     }
-    mpath = release_dir / "manifest.json"
-    tmp = release_dir / "manifest.json.tmp"
-    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(mpath)
+    write_json(release_dir / "manifest.json", manifest, pretty=True)
     return manifest
 
 

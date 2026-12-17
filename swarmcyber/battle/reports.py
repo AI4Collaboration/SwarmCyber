@@ -7,6 +7,7 @@ from pathlib import Path
 from swarmcyber.battle.turns import ACTION_MODE
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.serialization import compact_json
+from swarmcyber.storage import atomic_output, write_json
 
 _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
@@ -15,21 +16,9 @@ _SUMMARY_KEYS = frozenset((*_DUPLICATED, "observation_policy", "team_action_cap"
 
 
 def save_report(path: Path, report: dict) -> None:
-    """Publish a small report atomically, including when two writers overlap."""
-    from tempfile import NamedTemporaryFile
-
-    data = json.dumps(report, indent=2, ensure_ascii=False).encode()
-    if path.is_file() and path.read_bytes() == data:
-        return
+    """Leave an unchanged report and its modification time alone."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(dir=path.parent, delete=False)
-    tmp = Path(stream.name)
-    try:
-        with stream:
-            stream.write(data)
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    write_json(path, report, pretty=True, skip_unchanged=True)
 
 
 def _summary_fields(text: str, pos: int, *, root: bool) -> tuple[dict, int]:
@@ -225,31 +214,24 @@ class _ExportWriter:
 
 def _export(path: Path, rows: list[dict]) -> str:
     import csv
-    from tempfile import NamedTemporaryFile
 
-    stream = NamedTemporaryFile(dir=path.parent, delete=False)
-    tmp = Path(stream.name)
-    try:
-        with stream:
-            sink = _ExportWriter(stream)
-            if path.suffix == ".csv":
-                if rows:
-                    writer = csv.DictWriter(sink, fieldnames=list(rows[0]))
-                    writer.writeheader()
-                    writer.writerows(rows)
-            else:
-                # Bound temporary strings while retaining the fast C encoder.
-                sink.write("[")
-                for start in range(0, len(rows), 128):
-                    if start:
-                        sink.write(",")
-                    chunk = compact_json(rows[start:start + 128])
-                    sink.write(chunk[1:-1])
-                sink.write("]")
-        tmp.replace(path)
-        return sink.digest.hexdigest()
-    finally:
-        tmp.unlink(missing_ok=True)
+    with atomic_output(path) as stream:
+        sink = _ExportWriter(stream)
+        if path.suffix == ".csv":
+            if rows:
+                writer = csv.DictWriter(sink, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+        else:
+            # Bound temporary strings while retaining the fast C encoder.
+            sink.write("[")
+            for start in range(0, len(rows), 128):
+                if start:
+                    sink.write(",")
+                chunk = compact_json(rows[start:start + 128])
+                sink.write(chunk[1:-1])
+            sink.write("]")
+    return sink.digest.hexdigest()
 
 
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:

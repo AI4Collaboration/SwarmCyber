@@ -59,6 +59,7 @@ from swarmcyber.llm_client import (
 )
 from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
 from swarmcyber.serialization import canonical_digest, compact_json
+from swarmcyber.storage import write_json
 from swarmcyber.usage import add_usage
 
 
@@ -954,15 +955,9 @@ def run_battle_match(
                 ))
             except BaseException:
                 if partial:
-                    tmp = pending.with_suffix(".json.tmp")
-                    tmp.write_text(json.dumps({**record, "seat_outputs": partial}), encoding="utf-8")
-                    tmp.replace(pending)
+                    write_json(pending, {**record, "seat_outputs": partial})
                 raise
-            record["seat_outputs"] = outputs
-            tmp = path.with_suffix(".json.tmp")
-            blob = compact_json(record).encode("utf-8")
-            tmp.write_bytes(blob)
-            tmp.replace(path)
+            blob = write_json(path, {**record, "seat_outputs": outputs})
             if loaded_partial:
                 pending.unlink(missing_ok=True)
 
@@ -1074,9 +1069,7 @@ def run_battle_match(
         "replay_verification": verification,
         "ledger": ledger,
     }
-    tmp_final = out_dir / "match.json.tmp"
-    tmp_final.write_text(compact_json(result), encoding="utf-8")
-    tmp_final.replace(final_path)
+    write_json(final_path, result)
     return result
 
 

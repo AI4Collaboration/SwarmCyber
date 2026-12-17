@@ -17,6 +17,8 @@ from pathlib import Path
 import time
 from typing import TypeVar
 
+from swarmcyber.storage import atomic_output
+
 Row = TypeVar("Row")
 Decoder = Callable[[str], dict]
 _decode_json = json.JSONDecoder().decode
@@ -99,30 +101,23 @@ def _read_index(path: Path) -> dict:
 
 
 def _write_index(path: Path, dirs: dict, count: int, outputs: list[str], columns: list[str] | None) -> None:
-    from tempfile import NamedTemporaryFile
-
     # Page the index by directory to avoid materializing another full copy
     # of large CSV/JSON projections when writing and loading the cache.
     header = json.dumps({"format": 2, "count": count, "outputs": outputs, "columns": columns}).encode() + b"\n"
     digest = hashlib.sha256(header)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = NamedTemporaryFile(dir=path.parent, delete=False)
-    try:
-        with tmp:
-            tmp.write(b"\0" * 65)
-            tmp.write(header)
-            entries = iter(dirs.items())
-            while block := dict(islice(entries, 128)):
-                if columns:
-                    _map_page(block, lambda row: [row[key] for key in columns])
-                page = json.dumps(block, separators=(",", ":")).encode() + b"\n"
-                digest.update(page)
-                tmp.write(page)
-            tmp.seek(0)
-            tmp.write(digest.hexdigest().encode() + b"\n")
-        os.replace(tmp.name, path)
-    finally:
-        Path(tmp.name).unlink(missing_ok=True)
+    with atomic_output(path) as stream:
+        stream.write(b"\0" * 65)
+        stream.write(header)
+        entries = iter(dirs.items())
+        while block := dict(islice(entries, 128)):
+            if columns:
+                _map_page(block, lambda row: [row[key] for key in columns])
+            page = json.dumps(block, separators=(",", ":")).encode() + b"\n"
+            digest.update(page)
+            stream.write(page)
+        stream.seek(0)
+        stream.write(digest.hexdigest().encode() + b"\n")
 
 
 def _project(key: str, project: Callable[[dict], Row], stable_before: int, old: list | None,
