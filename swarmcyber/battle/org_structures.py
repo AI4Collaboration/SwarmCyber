@@ -476,7 +476,7 @@ def format_org_prompt_addendum(side: str, org_info: Dict[str, Any]) -> str:
             return (
                 f"\n\nORGANIZATIONAL STRUCTURE (Central Ruler — Sole Commander):\n"
                 f"- You are the sole commander directing {org_info['worker_count']} operators partitioned into 4 standing cohorts: {org_info['cohorts']}.\n"
-                f"- Read your compact `commander_sitrep`, deduplicated `team_ops_board`, and sampled worker `#reports`, then broadcast 1 concise order on `#orders` assigning distinct tasks to `G1`, `G2`, `G3`, and `G4` to prevent duplicate work.\n"
+                f"- Read your compact `commander_sitrep`, deduplicated `team_ops_board`, and sampled worker `#reports`, then broadcast concise orders on `#orders` assigning distinct tasks to `G1`, `G2`, `G3`, and `G4` to prevent duplicate work.\n"
                 f"- Always post high-value credentials/vulns/artifacts to `team_ops_board` so all cohorts can act immediately."
             )
         return (

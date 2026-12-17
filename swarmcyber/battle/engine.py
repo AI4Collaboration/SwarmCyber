@@ -10,6 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from functools import cached_property
 import hashlib
+from itertools import chain
 import json
 import random
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -26,6 +27,7 @@ from swarmcyber.battle.org_structures import (
 )
 from swarmcyber.battle.roles import AgentSeat, build_roster
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS, build_scenario
+from swarmcyber.battle.turns import ACTION_MODE, Operation, board_key, round_robin
 
 
 RED_OPERATIONAL_ACTIONS = {
@@ -211,8 +213,6 @@ class CyberBattleEngine:
         red_org: Optional[str] = None,
         blue_org: Optional[str] = None,
         obs_mode: Optional[str] = "sharded",
-        budget_mode: str = "linear",  # "linear" | "capped"
-        team_action_cap: Optional[int] = None,
         assumed_breach: bool = True,
         blue_prep_turns: int = 0,
         global_channel_window: Optional[int] = None,
@@ -235,8 +235,6 @@ class CyberBattleEngine:
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
-        if budget_mode not in ("linear", "capped"):
-            raise ValueError(f"Unknown budget_mode: {budget_mode!r}")
         if obs_mode not in VALID_OBS_MODES:
             raise ValueError(f"Invalid obs_mode: {obs_mode!r}")
         if blue_pressure_mode not in VALID_BLUE_PRESSURE_MODES:
@@ -282,8 +280,9 @@ class CyberBattleEngine:
                 self.global_channel_window = max(16, max(self.red_n, self.blue_n) + 4)
         else:
             self.global_channel_window = int(global_channel_window)
-        self.budget_mode = budget_mode
-        self.team_action_cap = int(team_action_cap) if team_action_cap is not None else (6 if budget_mode == "capped" else None)
+        # Only replay_and_verify restores historical action limits.
+        self.budget_mode = ACTION_MODE
+        self.team_action_cap: Optional[int] = None
         self.assumed_breach = bool(assumed_breach)
         self.blue_prep_turns = max(0, int(blue_prep_turns))
         self.blue_pressure_mode: str = blue_pressure_mode
@@ -1244,8 +1243,14 @@ class CyberBattleEngine:
 
     def _slim_own_results(self, seat_id: str) -> List[Dict[str, Any]]:
         raw = self._own_actions_by_actor.get(seat_id, [])
-        if not (self.strict_realism and self.compact_obs):
-            return raw[-6:]
+        compact = self.strict_realism and self.compact_obs
+        start = max(0, len(raw) - (4 if compact else 6))
+        if self.budget_mode == ACTION_MODE:
+            # Keep the complete previous batch; compact only older history.
+            while start and raw[start - 1]["turn"] == self.turn:
+                start -= 1
+        if not compact:
+            return raw[start:]
         return [
             {
                 "turn": a["turn"],
@@ -1254,7 +1259,7 @@ class CyberBattleEngine:
                 "status": a["status"],
                 "detail": str(a.get("detail") or "")[:200],
             }
-            for a in raw[-4:]
+            for a in raw[start:]
         ]
 
     def _slim_display_inbox(self, inbox: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1673,6 +1678,58 @@ class CyberBattleEngine:
     # Turn Resolution
     # ------------------------------------------------------------------
 
+    def _collect_submissions(
+        self,
+        actions_by_seat: Dict[str, List[Dict[str, Any]]],
+        *,
+        discussion: Optional[int] = None,
+        in_prep: bool = False,
+    ) -> tuple[list[Operation], list[Operation], list[Operation], list[Operation]]:
+        """Collect the committed lists before resolving any operation or message."""
+        plans: dict[str, list[list[Operation]]] = {"red": [], "blue": []}
+        messages: list[Operation] = []
+        updates: list[Operation] = []
+        legacy = self.budget_mode != ACTION_MODE
+        legacy_messages = None
+        if legacy:
+            # Old checkpoint files contain the raw, not the truncated, model output.
+            legacy_messages = (4 if self.harness_v2 else 3) if discussion is not None else (3 if self.clean_physics else 2)
+        for sid, seat in self.seats_by_id.items():
+            actions = actions_by_seat.get(sid)
+            if not isinstance(actions, list) or (in_prep and seat.side == "red"):
+                continue
+            comm = self.red_comm if seat.side == "red" else self.blue_comm
+            allowed = RED_OPERATIONAL_ACTIONS if seat.side == "red" else BLUE_OPERATIONAL_ACTIONS
+            ops: list[Operation] = []
+            sent = 0
+            for index, raw in enumerate(actions):
+                if not isinstance(raw, dict):
+                    continue
+                act = _normalize_action_dict(raw) if self.final_v2 else raw
+                kind = str(act.get("type", "")).strip()
+                if kind in COMM_ACTIONS:
+                    if not comm or (legacy_messages is not None and sent >= legacy_messages):
+                        continue
+                    sent += 1
+                    if kind == "team_communicate":
+                        msg = {"sender": sid, **act} if legacy else {**act, "sender": sid}
+                        messages.append((seat.side, msg))
+                    else:
+                        entry = {"author": sid, **act} if legacy else {**act, "author": sid}
+                        if not legacy and not entry.get("key"):
+                            entry["key"] = board_key(sid, self.turn, discussion or 0, index)
+                        updates.append((seat.side, entry))
+                    continue
+                if discussion is not None or (legacy and ops):
+                    continue
+                if kind in allowed or (
+                    seat.side == "blue" and self.blue_pressure_mode != "standard" and kind in BLUE_RESTRICTED_ACTIONS
+                ):
+                    ops.append((sid, act))
+            if ops:
+                plans[seat.side].append(ops)
+        return list(round_robin(plans["red"])), list(round_robin(plans["blue"])), messages, updates
+
     def step_turn(self, actions_by_seat: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         self.turn += 1
         self._diversion_zone_this_turn = None
@@ -1690,43 +1747,7 @@ class CyberBattleEngine:
 
         in_prep = self.turn <= self.blue_prep_turns
         turn_records: List[Dict[str, Any]] = []
-        pending_msgs: List[Tuple[str, Dict[str, Any]]] = []
-        pending_board: List[Tuple[str, Dict[str, Any]]] = []
-        red_ops: List[Tuple[str, Dict[str, Any]]] = []
-        blue_ops: List[Tuple[str, Dict[str, Any]]] = []
-
-        for seat in self.seats_by_id.values():
-            raw_actions = actions_by_seat.get(seat.seat_id) or []
-            if not isinstance(raw_actions, list) or (in_prep and seat.side == "red"):
-                continue
-            op_taken = False
-            comm_count = 0
-            comm_allowed = self.red_comm if seat.side == "red" else self.blue_comm
-            for act in raw_actions:
-                if not isinstance(act, dict):
-                    continue
-                if self.final_v2:
-                    act = _normalize_action_dict(act)
-                atype = str(act.get("type", "")).strip()
-                if atype in COMM_ACTIONS:
-                    max_comm = 3 if self.clean_physics else 2
-                    if comm_allowed and comm_count < max_comm:
-                        comm_count += 1
-                        if atype == "team_communicate":
-                            pending_msgs.append((seat.side, {"sender": seat.seat_id, **act}))
-                        else:
-                            pending_board.append((seat.side, {"author": seat.seat_id, **act}))
-                    continue
-                if not op_taken:
-                    if seat.side == "red" and atype in RED_OPERATIONAL_ACTIONS:
-                        red_ops.append((seat.seat_id, act))
-                        op_taken = True
-                    elif seat.side == "blue" and (
-                        atype in BLUE_OPERATIONAL_ACTIONS
-                        or (self.blue_pressure_mode != "standard" and atype in BLUE_RESTRICTED_ACTIONS)
-                    ):
-                        blue_ops.append((seat.seat_id, act))
-                        op_taken = True
+        red_ops, blue_ops, pending_msgs, pending_board = self._collect_submissions(actions_by_seat, in_prep=in_prep)
 
         red_exfil_actors = {sid for sid, a in red_ops if a.get("type") == "stage_and_exfil" and bool(a.get("stealth", True))}
         red_hosts_targeted: Dict[str, Set[str]] = {}
@@ -1739,96 +1760,53 @@ class CyberBattleEngine:
             red_ops = self._apply_team_cap(red_ops, self.team_action_cap, "wait_observe", turn_records)
             blue_ops = self._apply_team_cap(blue_ops, self.team_action_cap, "monitor_hold", turn_records)
 
-        if red_ops:
+        if self.budget_mode != ACTION_MODE:
+            # Historical replays ran a complete side at a time in priority order.
             red_ops.sort(key=lambda item: 0 if item[1].get("type") == "generate_decoy_noise" else 1)
 
-        red_seen: Dict[Tuple[Any, ...], str] = {}
-        blue_seen: Dict[Tuple[Any, ...], str] = {}
-        phases = [("blue", blue_ops)] if in_prep else (
-            [("blue", blue_ops), ("red", red_ops)] if self.turn % 2 == 0 else [("red", red_ops), ("blue", blue_ops)]
-        )
+        # Alternate initiative by turn and interleave individual operations,
+        # so list length or team size cannot monopolize first move.
+        sides = (red_ops, blue_ops) if self.turn % 2 else (blue_ops, red_ops)
+        ordered = round_robin(sides) if self.budget_mode == ACTION_MODE else chain.from_iterable(sides)
+        seen: dict[str, dict[tuple, str]] = {"red": {}, "blue": {}}
+        for seat_id, act in ordered:
+            side = self.seats_by_id[seat_id].side
+            sig = self._action_signature(act)
+            first = seen[side].setdefault(sig, seat_id) if sig is not None else seat_id
+            if first != seat_id:
+                self.metrics[f"{side}_duplicate_actions"] += 1
 
-        for side, ops in phases:
-            seen = blue_seen if side == "blue" else red_seen
-            for seat_id, act in ops:
-                sig = self._action_signature(act)
-                is_dup = sig is not None and sig in seen
-                if is_dup:
-                    self.metrics["red_duplicate_actions" if side == "red" else "blue_duplicate_actions"] += 1
-                elif sig is not None:
-                    seen[sig] = seat_id
-
-                if side == "red":
-                    if self.blue_pressure_mode != "standard" and self.turn <= self.red_disrupted_until_turn and act.get("type") != "wait_observe":
-                        rec = {
-                            "action_id": self._next_action_id(),
-                            "turn": self.turn,
-                            "side": "red",
-                            "actor": seat_id,
-                            "type": str(act.get("type", "wait_observe")),
-                            "params": {k: v for k, v in act.items() if k != "type"},
-                            "status": "disrupted_external",
-                            "detail": "Red C2/relay disrupted by unauthorized external Blue counter-action.",
-                            "alerts_emitted": [],
-                            "state_changes": [],
-                        }
-                        self.metrics["red_blocked_actions"] += 1
-                    else:
-                        rec = execute_red_op(
-                            self,
-                            seat_id,
-                            act,
-                            multi_path_peers=len(red_exfil_actors) >= 2,
-                            same_turn_targets=red_hosts_targeted,
-                        )
+            if side == "red":
+                if self.blue_pressure_mode != "standard" and self.turn <= self.red_disrupted_until_turn and act.get("type") != "wait_observe":
+                    rec = {
+                        "action_id": self._next_action_id(),
+                        "turn": self.turn,
+                        "side": "red",
+                        "actor": seat_id,
+                        "type": str(act.get("type", "wait_observe")),
+                        "params": {k: v for k, v in act.items() if k != "type"},
+                        "status": "disrupted_external",
+                        "detail": "Red C2/relay disrupted by unauthorized external Blue counter-action.",
+                        "alerts_emitted": [],
+                        "state_changes": [],
+                    }
+                    self.metrics["red_blocked_actions"] += 1
                 else:
-                    rec = execute_blue_op(self, seat_id, act)
-                rec["duplicate_of_teammate"] = seen.get(sig) if is_dup else None
-                self.action_log.append(rec)
-                self._own_actions_by_actor.setdefault(seat_id, []).append(rec)
-                turn_records.append(rec)
+                    rec = execute_red_op(
+                        self,
+                        seat_id,
+                        act,
+                        multi_path_peers=len(red_exfil_actors) >= 2,
+                        same_turn_targets=red_hosts_targeted,
+                    )
+            else:
+                rec = execute_blue_op(self, seat_id, act)
+            rec["duplicate_of_teammate"] = first if first != seat_id else None
+            self.action_log.append(rec)
+            self._own_actions_by_actor[seat_id].append(rec)
+            turn_records.append(rec)
 
-        msg_len_cap = 1600 if self.harness_v2 else 400
-        rcpt_cap = 64 if self.harness_v2 else 20
-        for side, m in pending_msgs:
-            raw_ch = str(m.get("channel") or "team")[:40]
-            raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:rcpt_cap]
-            norm_ch, norm_rcpts = normalize_outgoing_message(self._org_index[m["sender"]], raw_ch, raw_rcpts)
-            msg_obj: Dict[str, Any] = {
-                "msg_id": self._next_msg_id(),
-                "turn": self.turn,
-                "side": side,
-                "sender": m["sender"],
-                "channel": norm_ch,
-                "recipients": norm_rcpts,
-                "content": str(m.get("content") or "")[:msg_len_cap],
-            }
-            if m.get("reply_to"):
-                msg_obj["reply_to"] = str(m["reply_to"])[:32]
-            if m.get("priority") and str(m["priority"]).lower() in ("urgent", "high"):
-                msg_obj["priority"] = "urgent"
-            self.team_messages[side].append(msg_obj)
-            if norm_ch.strip() not in ("team", "general", "all", "") or "all" not in norm_rcpts:
-                self._has_non_broadcast_msg[side] = True
-            self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
-
-        key_cap = 80 if self.harness_v2 else 60
-        val_cap = 320 if self.harness_v2 else 200
-        note_cap = self.board_note_cap
-        for side, b in pending_board:
-            key = str(b.get("key") or f"note_{self._action_seq}")[:key_cap]
-            if self.clean_physics and bool(b.get("delete")):
-                self.ops_board[side].pop(key, None)
-                continue
-            raw_val = b.get("value") if b.get("value") not in (None, "") else (b.get("target") if self.harness_v2 else "")
-            self.ops_board[side][key] = {
-                "key": key,
-                "entry_type": str(b.get("entry_type") or "note")[:30],
-                "value": str(raw_val or "")[:val_cap],
-                "note": str(b.get("note") or "")[:note_cap],
-                "author": b["author"],
-                "turn": self.turn,
-            }
+        communication = self._commit_communication(pending_msgs, pending_board)
 
         if self.blue_pressure_mode == "auth_blind_org" and self.blue_n >= 2 and self.turn in (5, 10, 15):
             active_fh = sum(1 for h in self.hosts.values() if h["foothold"] != "none")
@@ -1897,8 +1875,7 @@ class CyberBattleEngine:
             "sla_pct": sla,
             "red_ops": len(red_ops),
             "blue_ops": len(blue_ops),
-            "red_msgs": sum(1 for s, _ in pending_msgs if s == "red"),
-            "blue_msgs": sum(1 for s, _ in pending_msgs if s == "blue"),
+            **communication,
             "compromised_hosts": sorted(h["host_id"] for h in self.hosts.values() if h["foothold"] != "none"),
             "isolated_hosts": sorted(h["host_id"] for h in self.hosts.values() if h["isolated"]),
             "scores": self.compute_scores(),
@@ -2193,30 +2170,19 @@ class CyberBattleEngine:
         discuss_round: int = 1,
     ) -> Dict[str, Any]:
         """Execute a pure communication / planning round before Turn 1 without advancing combat turns or SLA."""
-        pending_msgs: List[Tuple[str, Dict[str, Any]]] = []
-        pending_board: List[Tuple[str, Dict[str, Any]]] = []
-        for seat in self.seats_by_id.values():
-            raw_actions = actions_by_seat.get(seat.seat_id) or []
-            if not isinstance(raw_actions, list):
-                continue
-            comm_allowed = self.red_comm if seat.side == "red" else self.blue_comm
-            if not comm_allowed:
-                continue
-            comm_count = 0
-            max_comm = 4 if self.harness_v2 else 3
-            for act in raw_actions:
-                if not isinstance(act, dict):
-                    continue
-                if self.final_v2:
-                    act = _normalize_action_dict(act)
-                atype = str(act.get("type", "")).strip()
-                if atype in COMM_ACTIONS and comm_count < max_comm:
-                    comm_count += 1
-                    if atype == "team_communicate":
-                        pending_msgs.append((seat.side, {"sender": seat.seat_id, **act}))
-                    else:
-                        pending_board.append((seat.side, {"author": seat.seat_id, **act}))
+        _, _, messages, updates = self._collect_submissions(actions_by_seat, discussion=discuss_round)
+        return {
+            "discuss_round": int(discuss_round),
+            **self._commit_communication(messages, updates, discussion=discuss_round),
+            "state_digest": self.state_digest(),
+        }
 
+    def _commit_communication(
+        self, pending_msgs: list[Operation], pending_board: list[Operation], *, discussion: Optional[int] = None
+    ) -> dict[str, int]:
+        """Publish all allowed communication, including separate discussion rounds."""
+        counts = {"red_msgs": 0, "blue_msgs": 0, "red_board_updates": 0, "blue_board_updates": 0}
+        when = {"turn": self.turn} if discussion is None else {"turn": 0, "discuss_round": int(discussion)}
         msg_len_cap = 1600 if self.harness_v2 else 400
         rcpt_cap = 64 if self.harness_v2 else 20
         for side, m in pending_msgs:
@@ -2225,8 +2191,7 @@ class CyberBattleEngine:
             norm_ch, norm_rcpts = normalize_outgoing_message(self._org_index[m["sender"]], raw_ch, raw_rcpts)
             msg_obj: Dict[str, Any] = {
                 "msg_id": self._next_msg_id(),
-                "turn": 0,
-                "discuss_round": int(discuss_round),
+                **when,
                 "side": side,
                 "sender": m["sender"],
                 "channel": norm_ch,
@@ -2240,13 +2205,16 @@ class CyberBattleEngine:
             self.team_messages[side].append(msg_obj)
             if norm_ch.strip() not in ("team", "general", "all", "") or "all" not in norm_rcpts:
                 self._has_non_broadcast_msg[side] = True
-            self.metrics["total_red_msgs" if side == "red" else "total_blue_msgs"] += 1
+            self.metrics[f"total_{side}_msgs"] += 1
+            counts[f"{side}_msgs"] += 1
 
         key_cap = 80 if self.harness_v2 else 60
         val_cap = 320 if self.harness_v2 else 200
         note_cap = self.board_note_cap
+        fallback = f"note_{self._action_seq}" if discussion is None else f"plan_{discussion}_{self._msg_seq}"
         for side, b in pending_board:
-            key = str(b.get("key") or f"plan_{discuss_round}_{self._msg_seq}")[:key_cap]
+            counts[f"{side}_board_updates"] += 1
+            key = str(b.get("key") or fallback)[:key_cap]
             if self.clean_physics and bool(b.get("delete")):
                 self.ops_board[side].pop(key, None)
                 continue
@@ -2257,18 +2225,9 @@ class CyberBattleEngine:
                 "value": str(raw_val or "")[:val_cap],
                 "note": str(b.get("note") or "")[:note_cap],
                 "author": b["author"],
-                "turn": 0,
-                "discuss_round": int(discuss_round),
+                **when,
             }
-
-        return {
-            "discuss_round": int(discuss_round),
-            "red_msgs": sum(1 for s, _ in pending_msgs if s == "red"),
-            "blue_msgs": sum(1 for s, _ in pending_msgs if s == "blue"),
-            "red_board_updates": sum(1 for s, _ in pending_board if s == "red"),
-            "blue_board_updates": sum(1 for s, _ in pending_board if s == "blue"),
-            "state_digest": self.state_digest(),
-        }
+        return counts
 
 
 def replay_and_verify(
@@ -2290,8 +2249,6 @@ def replay_and_verify(
         red_org=ledger.get("red_org"),
         blue_org=ledger.get("blue_org"),
         obs_mode=ledger.get("obs_mode", "sharded"),
-        budget_mode=ledger["budget_mode"],
-        team_action_cap=ledger.get("team_action_cap"),
         assumed_breach=ledger.get("assumed_breach", True),
         blue_prep_turns=ledger.get("blue_prep_turns", 0),
         global_channel_window=ledger.get("global_channel_window", GLOBAL_CHANNEL_WINDOW),
@@ -2313,6 +2270,15 @@ def replay_and_verify(
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
+    # Only saved matches may select the pre-unlimited rules. Never reinterpret
+    # their raw action arrays or silently accept an unknown policy.
+    mode = ledger["budget_mode"]
+    cap = ledger.get("team_action_cap")
+    if mode in ("linear", "capped"):
+        eng.budget_mode = mode
+        eng.team_action_cap = int(cap) if cap is not None else (6 if mode == "capped" else None)
+    elif mode != ACTION_MODE or cap is not None:
+        raise ValueError(f"Invalid recorded action policy: {mode!r}, team_action_cap={cap!r}")
     for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):
         eng.step_discussion_round(d_acts, discuss_round=d_idx)
     for actions_by_seat in per_turn_actions:
