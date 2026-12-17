@@ -288,6 +288,40 @@ class TestRunCosts(unittest.TestCase):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(["--hedge-after-s", value])
 
+    def test_single_match_cli_and_function_signature_stay_in_sync(self):
+        argv = ["runner", "--out-dir", str(self.root)]
+        result = {"scores": {}, "attribution": {}, "usage": {}, "replay_verification": {"verified": True}}
+        with (patch("sys.argv", argv), redirect_stdout(io.StringIO()),
+              patch.object(runner, "run_battle_match", autospec=True, return_value=result) as run):
+            runner.main()
+            defaults = run.call_args.kwargs
+            self.assertTrue(defaults["resume"])
+            self.assertEqual(defaults["out_dir"], self.root)
+            self.assertEqual(defaults["max_turns"], runner.DEFAULT_MAX_TURNS)
+            self.assertEqual(defaults["blue_reasoning_effort"], "default")
+            argv.extend(["--scenario", "live_2026_it_exfil", "--turns", "2", "--no-resume",
+                         "--blue-effort", "high", "--red-effort", "low", "--max-api-calls", "0"])
+            runner.main()
+            self.assertEqual(run.call_args.kwargs, {
+                **defaults, "scenario_id": "live_2026_it_exfil", "max_turns": 2, "resume": False,
+                "blue_reasoning_effort": "high", "red_reasoning_effort": "low", "max_api_calls": 0,
+            })
+            argv.extend(["--turns", "0"])
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                runner.main()
+            self.assertEqual(run.call_count, 2)
+
+    def test_legacy_suite_name_has_the_same_filtered_dry_run(self):
+        outputs = []
+        for name in ("breakpoint", "vs_frontier"):
+            argv = ["run", "--suite", name, "--dry-run", "--filter", "cloud", "--exclude-filter", "R32"]
+            with patch("sys.argv", argv), redirect_stdout(io.StringIO()) as output:
+                batch.main()
+            outputs.append(output.getvalue())
+        self.assertIn("Adaptive reserve", outputs[0])
+        self.assertEqual(*outputs)
+        self.assertEqual(batch.build_suite("vs_frontier"), batch.build_suite("breakpoint"))
+
     def test_cli_map_is_isolated_even_if_a_preview_fails(self):
         argv = ["run", "--suite", "smoke", "--dry-run"]
         for fail in (False, True):

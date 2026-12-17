@@ -224,6 +224,8 @@ def build_quarterly_suite() -> List[Dict[str, Any]]:
     return jobs
 
 
+# The directory name is also the canonical suite name. Resolve old CLI aliases
+# here so they cannot diverge from the current planner or report location.
 SUITE_DIRS = {
     "smoke": "smoke",
     "breakpoint": "breakpoint",
@@ -246,15 +248,19 @@ def build_suite(
     builders = {
         "smoke": build_smoke_suite,
         "breakpoint": lambda: build_breakpoint_base_suite(blue_model, red_model=red_model),
-        "vs_frontier": lambda: build_breakpoint_base_suite(blue_model, red_model=red_model),
         "blue_scale": lambda: build_blue_scale_suite(blue_model, red_model=red_model),
         "oss_core": lambda: build_oss_core_suite(red_org=red_org, blue_org=blue_org),
         "alignment": build_alignment_suite,
         "quarterly": build_quarterly_suite,
     }
-    if name not in builders:
-        raise ValueError(f"Unknown suite {name!r}; expected one of {sorted(builders)}")
-    return builders[name]()
+    if name not in SUITE_DIRS:
+        raise ValueError(f"Unknown suite {name!r}; expected one of {sorted(SUITE_DIRS)}")
+    return builders[SUITE_DIRS[name]]()
+
+
+def _selected(job: dict, include: str, exclude: str) -> bool:
+    mid = job["match_id"]
+    return include in mid and (not exclude or exclude not in mid)
 
 
 def _schedule_lpt(jobs: List[Dict[str, Any]], out_dir: Path) -> List[Dict[str, Any]]:
@@ -482,8 +488,7 @@ def run_adaptive_breakpoint_suite(
         raise ValueError(f"max_r must be one of {VALID_CAPS}")
 
     def keep(job: dict) -> bool:
-        mid = job["match_id"]
-        return filter_str in mid and (not exclude_str or exclude_str not in mid)
+        return _selected(job, filter_str, exclude_str)
 
     base_jobs = [j for j in build_breakpoint_base_suite(blue_model, red_model=red_model) if keep(j)]
     curves = {
@@ -581,7 +586,7 @@ def _run_cli() -> None:
     oss_help = ", ".join(CANONICAL_OSS_MODELS)
     frontier_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Experiment Runner (lean {1,2,4,8} core + adaptive breakpoint scaling)")
-    ap.add_argument("--suite", default="breakpoint", choices=list(SUITE_DIRS.keys()) + ["all"])
+    ap.add_argument("--suite", default="breakpoint", choices=[*SUITE_DIRS, "all"])
     ap.add_argument("--out-root", "--out-dir", dest="out_root", default="results")
     ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Open-weight Red attacker for breakpoint / blue_scale ({oss_help})")
     ap.add_argument("--blue-model", default="opus55", help=f"Frontier Blue defender ({frontier_help}, or full model ID)")
@@ -608,7 +613,7 @@ def _run_cli() -> None:
 
 def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
-    suites = ["breakpoint", "blue_scale", "oss_core", "alignment"] if args.suite == "all" else [args.suite]
+    suites = ["breakpoint", "blue_scale", "oss_core", "alignment"] if args.suite == "all" else [SUITE_DIRS[args.suite]]
 
     selected: List[Tuple[str, List[Dict[str, Any]], Path]] = []
     owners: dict[str, tuple[str, str]] = {}
@@ -617,11 +622,8 @@ def _run_selected(args: argparse.Namespace) -> None:
     needs_client = False
     for s in suites:
         jobs = build_suite(s, blue_model=args.blue_model, red_model=args.red_model, red_org=args.red_org, blue_org=args.blue_org)
-        if args.filter:
-            jobs = [j for j in jobs if args.filter in j["match_id"]]
-        if args.exclude_filter:
-            jobs = [j for j in jobs if args.exclude_filter not in j["match_id"]]
-        s_dir = out_root / SUITE_DIRS[s] if (args.suite == "all" or out_root.name == "results") else out_root
+        jobs = [job for job in jobs if _selected(job, args.filter, args.exclude_filter)]
+        s_dir = out_root / s if (args.suite == "all" or out_root.name == "results") else out_root
         if args.suite == "all":
             # The joint plan is a union. Share only identical cross-suite
             # controls, after filtering. Never discard a separate partial run.
@@ -629,9 +631,9 @@ def _run_selected(args: argparse.Namespace) -> None:
             for job in jobs:
                 mid = job["match_id"]
                 key = json.dumps({k: v for k, v in job.items() if k != "match_id"}, sort_keys=True)
-                owner, source = owners.setdefault(key, (s, f"{SUITE_DIRS[s]}/{mid}"))
+                owner, source = owners.setdefault(key, (s, f"{s}/{mid}"))
                 if owner != s and (args.dry_run or not (s_dir / mid).exists()):
-                    shared[f"{SUITE_DIRS[s]}/{mid}"] = source
+                    shared[f"{s}/{mid}"] = source
                     duplicates.append(job)
                 else:
                     unique.append(job)
@@ -641,14 +643,12 @@ def _run_selected(args: argparse.Namespace) -> None:
         selected.append((s, jobs, s_dir))
         if not args.dry_run and not needs_client:
             check_jobs = list(jobs)
-            if s in ("breakpoint", "vs_frontier"):
+            if s == "breakpoint":
                 for rn in EXPAND_LADDER:
                     if rn <= args.max_r:
                         for stag, sc in REP3:
                             ej = _breakpoint_job(stag, sc, args.red_model, args.blue_model, rn)
-                            if (not args.filter or args.filter in ej["match_id"]) and (
-                                not args.exclude_filter or args.exclude_filter not in ej["match_id"]
-                            ):
+                            if _selected(ej, args.filter, args.exclude_filter):
                                 check_jobs.append(ej)
             pending = [j for j in check_jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
             needs_client = bool(_resolved_calls(pending, None))
@@ -680,7 +680,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                    preflighted=set() if args.preflight else None)
     tot_ok = tot_fail = 0
     for s, jobs, s_dir in selected:
-        if s in ("breakpoint", "vs_frontier"):
+        if s == "breakpoint":
             ok_n, fail_n = run_adaptive_breakpoint_suite(
                 s_dir,
                 blue_model=args.blue_model,

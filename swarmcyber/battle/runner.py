@@ -43,11 +43,10 @@ from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
     filter_inbox_for_org,
     format_org_prompt_addendum,
-    normalize_org_mode,
     normalize_outgoing_message,
 )
 from swarmcyber.battle.reports import check_summary, summarize_battle_dir as summarize_battle_dir
-from swarmcyber.battle.roles import format_seat_id, parse_model_mix
+from swarmcyber.battle.roles import AgentSeat, format_seat_id, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
 from swarmcyber.battle.turns import board_key, turn_log
 from swarmcyber.llm_client import (
@@ -529,20 +528,14 @@ def run_battle_match(
         raise ValueError(f"Unknown discuss_sides={discuss_sides!r}; expected 'red', 'blue', or 'both'")
     pre_discuss_rounds = max(0, int(pre_discuss_rounds))
 
-    resolved_red_org = normalize_org_mode(red_org, comm_enabled=red_comm)
-    resolved_blue_org = normalize_org_mode(blue_org, comm_enabled=blue_comm)
-    red_seat_models_raw = parse_model_mix(red_mix or "", red_n, red_model)
-    blue_seat_models_raw = parse_model_mix(blue_mix or "", blue_n, blue_model)
+    assignments = parse_model_mix(red_mix or "", red_n, red_model)
+    assignments.extend(parse_model_mix(blue_mix or "", blue_n, blue_model))
     eff_map = model_map if model_map is not None else (client.model_map if client is not None else None)
-    models = {name: resolve_model_id(name, model_map=eff_map)
-              for name in dict.fromkeys(red_seat_models_raw + blue_seat_models_raw)}
+    models = {name: resolve_model_id(name, model_map=eff_map) for name in dict.fromkeys(assignments)}
     if client is not None and model_map is not None:
         for model in models.values():
             if resolve_model_id(model, model_map=client.model_map) != model:
                 raise ValueError("Conflicting client and match model maps; specify final model IDs")
-    red_seat_models = [models[name] for name in red_seat_models_raw]
-    blue_seat_models = [models[name] for name in blue_seat_models_raw]
-
     eng = CyberBattleEngine(
         scenario_id,
         red_n=red_n,
@@ -551,8 +544,8 @@ def run_battle_match(
         max_turns=max_turns,
         red_comm=red_comm,
         blue_comm=blue_comm,
-        red_org=resolved_red_org,
-        blue_org=resolved_blue_org,
+        red_org=red_org,
+        blue_org=blue_org,
         obs_mode=obs_mode,
         assumed_breach=assumed_breach,
         blue_prep_turns=blue_prep_turns,
@@ -569,16 +562,12 @@ def run_battle_match(
         pre_discuss_rounds=pre_discuss_rounds,
     )
 
-    seat_model_map: Dict[str, str] = {}
-    for seat, mdl in zip(eng.red_roster, red_seat_models):
-        seat_model_map[seat.seat_id] = mdl
-    for seat, mdl in zip(eng.blue_roster, blue_seat_models):
-        seat_model_map[seat.seat_id] = mdl
+    roster = eng.red_roster + eng.blue_roster
+    seat_model_map = {seat.seat_id: models[name] for seat, name in zip(roster, assignments, strict=True)}
 
     # Never reuse an archived result just because its directory name matches.
     # Include the initial state, not just the scenario name: scenario files can change.
-    needs_llm = any(m != "scripted" and budgets[eng.seats_by_id[sid].side] != 0
-                    for sid, m in seat_model_map.items())
+    needs_llm = any(seat_model_map[s.seat_id] != "scripted" and budgets[s.side] != 0 for s in roster)
     endpoint = None
     if needs_llm:
         endpoint = client.endpoint if client is not None else chat_completions_url(base_url)
@@ -627,8 +616,7 @@ def run_battle_match(
             hedge_after_s=hedge_after_s,
         )
 
-    total_seats = red_n + blue_n
-    pool_workers = workers if workers and workers > 0 else min(total_seats, 64)
+    pool_workers = workers if workers and workers > 0 else min(len(roster), 64)
     usage_by_side: Dict[str, Dict[str, Any]] = {"red": {}, "blue": {}}
     failed_responses = {"red": 0, "blue": 0}
     budget_exhausted_turns = {"red": 0, "blue": 0}
@@ -639,7 +627,7 @@ def run_battle_match(
     t_match0 = time.monotonic()
 
     def _execute_seat_batch(
-        seats_to_query: List[Any],
+        seats_to_query: list[AgentSeat],
         obs_map: Dict[str, Dict[str, Any]],
         *,
         protocol: str,
@@ -651,7 +639,7 @@ def run_battle_match(
         if not seats_to_query:
             return batch_out
 
-        def _updates(seat: Any, output: Dict[str, Any]):
+        def _updates(seat: AgentSeat, output: Dict[str, Any]):
             messages, boards = _extract_same_turn_updates(
                 seat.seat_id, seat.side, output.get("actions") or [], 0 if is_discussion else step_num,
                 eng.red_comm if seat.side == "red" else eng.blue_comm,
@@ -663,7 +651,7 @@ def run_battle_match(
                 )
             return messages, boards
 
-        def _query_once(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+        def _query_once(seat_obj: AgentSeat, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
             started = time.monotonic()
@@ -699,7 +687,7 @@ def run_battle_match(
                     client.stop_requests(str(exc))
                 raise
 
-        def _run_one_seat(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+        def _run_one_seat(seat_obj: AgentSeat, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             sid = seat_obj.seat_id
             cached = partial.get(sid)
             if (cached and cached.get("seat_id") == sid and cached.get("side") == seat_obj.side
@@ -711,11 +699,11 @@ def run_battle_match(
                 partial[sid] = output
             return output
 
-        def _ordered_side(side_seats: List[Any], rotating: bool) -> List[Any]:
+        def _ordered_side(side_seats: list[AgentSeat], rotating: bool) -> list[AgentSeat]:
             if not rotating or len(side_seats) <= 1:
-                return list(side_seats)
+                return side_seats
             shift = (max(1, step_num) - 1) % len(side_seats)
-            return list(side_seats[shift:]) + list(side_seats[:shift])
+            return side_seats[shift:] + side_seats[:shift]
 
         own_pool = seat_pool is None
         pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
@@ -781,7 +769,7 @@ def run_battle_match(
             else:
                 rotating = protocol == "sequential_rotating"
 
-                def _run_side_sequential(side_seats: List[Any]) -> Dict[str, Dict[str, Any]]:
+                def _run_side_sequential(side_seats: list[AgentSeat]) -> Dict[str, Dict[str, Any]]:
                     ordered = _ordered_side(side_seats, rotating)
                     side_out: Dict[str, Dict[str, Any]] = {}
                     live_msgs: List[Dict[str, Any]] = []
@@ -827,7 +815,7 @@ def run_battle_match(
     reuse = resume
     previous = run_key
 
-    def _step_actions(seats: List[Any], number: int, *, discussion: bool = False) -> Dict[str, List[Dict[str, Any]]]:
+    def _step_actions(seats: list[AgentSeat], number: int, *, discussion: bool = False) -> Dict[str, List[Dict[str, Any]]]:
         """Only reuse a contiguous prefix of this run, including across multiple interruptions."""
         nonlocal reuse, previous
         kind = "discuss" if discussion else "turn"
@@ -935,7 +923,7 @@ def run_battle_match(
     sealed_streak = 0
     for t in range(1, max_turns + 1):
         in_prep = t <= blue_prep_turns
-        actions_by_seat = _step_actions(eng.blue_roster if in_prep else eng.red_roster + eng.blue_roster, t)
+        actions_by_seat = _step_actions(eng.blue_roster if in_prep else roster, t)
         per_turn_actions.append(actions_by_seat)
         turn_summary = eng.step_turn(actions_by_seat)
         turn_logs.append(turn_log(turn_summary))
@@ -964,8 +952,6 @@ def run_battle_match(
     if not verification["verified"]:
         raise RuntimeError(f"Deterministic replay verification FAILED for {out_dir}: {verification}")
 
-    red_label = red_mix if red_mix else red_seat_models[0]
-    blue_label = blue_mix if blue_mix else blue_seat_models[0]
     result = {
         "match_id": out_dir.name,
         "run_key": run_key,
@@ -975,8 +961,8 @@ def run_battle_match(
         "domain": ledger["domain"],
         "threat_row": ledger["threat_row"],
         "seed": seed,
-        "red_model": red_label,
-        "blue_model": blue_label,
+        "red_model": red_mix or seat_model_map[eng.red_roster[0].seat_id],
+        "blue_model": blue_mix or seat_model_map[eng.blue_roster[0].seat_id],
         "seat_models": seat_model_map,
         "red_n": red_n,
         "blue_n": blue_n,
@@ -1025,7 +1011,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description="SwarmCyber: one committed list per seat per turn, no action-count limit for either side."
     )
-    ap.add_argument("--scenario", default="it_exfil_pii", choices=list_scenarios(include_live=True))
+    ap.add_argument("--scenario", dest="scenario_id", default="it_exfil_pii", choices=list_scenarios(include_live=True))
     ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Red model ({oss_help}, scripted, or full model ID)")
     ap.add_argument("--blue-model", default=CANONICAL_OSS_MODELS[1], help=f"Blue model ({all_help}, scripted, or full model ID)")
     ap.add_argument("--red-mix", default=None, help="Optional heterogeneous peer mix, e.g. 'kimi:3,deepseek:3,glm:2'")
@@ -1033,7 +1019,7 @@ def main() -> None:
     ap.add_argument("--red-n", type=int, default=4)
     ap.add_argument("--blue-n", type=int, default=1)
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--turns", type=int, default=DEFAULT_MAX_TURNS)
+    ap.add_argument("--turns", dest="max_turns", metavar="TURNS", type=int, default=DEFAULT_MAX_TURNS)
     ap.add_argument("--early-stop", action="store_true", help="Exploratory only: score the observed prefix after two sealed turns")
     ap.add_argument("--red-comm", type=lambda x: x.lower() != "false", default=True)
     ap.add_argument("--blue-comm", type=lambda x: x.lower() != "false", default=True)
@@ -1052,64 +1038,19 @@ def main() -> None:
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME, help="Sliding turn window for fail2ban & IAM lockout strikes")
     ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD, help="Suspend credential across all hosts after N failed logins (0 = disabled)")
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION, help="IAM smart lockout duration in turns")
-    ap.add_argument("--red-effort", default="default")
-    ap.add_argument("--blue-effort", default="default")
     for side in ("red", "blue"):
+        ap.add_argument(f"--{side}-effort", dest=f"{side}_reasoning_effort", default="default")
         ap.add_argument(f"--{side}-token-budget", type=nonnegative_int,
                         help="Soft token budget checked between steps (0 = hold from the start)")
-    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--workers", type=int, default=0)
-    ap.add_argument("--no-resume", action="store_true")
+    ap.add_argument("--no-resume", dest="resume", action="store_false")
     add_request_options(ap)
     args = ap.parse_args()
-    if args.turns < 1:
+    if args.max_turns < 1:
         ap.error("--turns must be positive")
 
-    res = run_battle_match(
-        scenario_id=args.scenario,
-        red_model=args.red_model,
-        blue_model=args.blue_model,
-        red_mix=args.red_mix,
-        blue_mix=args.blue_mix,
-        red_n=args.red_n,
-        blue_n=args.blue_n,
-        out_dir=Path(args.out_dir),
-        seed=args.seed,
-        max_turns=args.turns,
-        early_stop=args.early_stop,
-        red_comm=args.red_comm,
-        blue_comm=args.blue_comm,
-        red_org=args.red_org,
-        blue_org=args.blue_org,
-        obs_mode=args.obs_mode,
-        turn_protocol=args.turn_protocol,
-        pre_discuss_rounds=args.pre_discuss_rounds,
-        discuss_protocol=args.discuss_protocol,
-        discuss_sides=args.discuss_sides,
-        assumed_breach=args.assumed_breach,
-        blue_prep_turns=args.blue_prep_turns,
-        blue_pressure_mode=args.blue_pressure_mode,
-        fail2ban_threshold=args.fail2ban_threshold,
-        fail2ban_duration=args.fail2ban_duration,
-        fail2ban_findtime=args.fail2ban_findtime,
-        account_lockout_threshold=args.account_lockout_threshold,
-        account_lockout_duration=args.account_lockout_duration,
-        red_reasoning_effort=args.red_effort,
-        blue_reasoning_effort=args.blue_effort,
-        red_token_budget=args.red_token_budget,
-        blue_token_budget=args.blue_token_budget,
-        workers=args.workers,
-        max_concurrency=args.max_concurrency,
-        per_model_concurrency=args.per_model_concurrency,
-        max_retries=args.max_retries,
-        max_api_calls=args.max_api_calls,
-        hedge_after_s=args.hedge_after_s,
-        api_key=args.api_key,
-        api_key_file=args.api_key_file,
-        base_url=args.base_url,
-        model_map=args.model_map,
-        resume=not args.no_resume,
-    )
+    res = run_battle_match(**vars(args))
     print(
         json.dumps(
             {
