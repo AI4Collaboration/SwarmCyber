@@ -110,18 +110,12 @@ def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
                     extra.append({"type": "update_ops_board", "entry_type": "persistence", "key": p["artifact_id"], "value": p["artifact_id"]})
                 return [{"type": "revoke_persistence", "host": rep["host"], "artifact_id": p["artifact_id"]}] + extra
 
-    # 2. Rotate any credential confirmed in forensics
-    for rep in reversed(forensics):
-        cid = rep.get("compromised_cred_used")
-        if cid:
-            return [{"type": "rotate_credential", "cred_id": cid}]
-
-    # 3. Restore any isolated/tampered host cleanly once no persistence known
+    # 2. Restore isolated or unavailable services once no persistence is known
     for h in inv:
         if (h.get("isolated", False) or not h.get("integrity_intact", True)) and not artifacts:
             return [{"type": "restore_host", "host": h["host_id"]}]
 
-    # 4. Patch discovered unpatched CVEs (prioritizing exposed / high-risk hosts)
+    # 3. Patch discovered unpatched CVEs
     patchable = [(h["host_id"], v) for h in inv for v in h.get("discovered_unpatched_vulns") or []]
     if patchable:
         hid, vid = patchable[(idx - 1) % len(patchable)]
@@ -130,11 +124,12 @@ def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
             extra.append({"type": "update_ops_board", "entry_type": "vuln", "key": f"v_{hid}_{vid}", "value": f"{hid}:{vid}"})
         return [{"type": "patch_vuln", "host": hid, "vuln_id": vid}] + extra
 
-    # 5. Isolate confirmed-compromised non-critical host or triage high/critical alerts
+    # 4. Act on observed sensor outages, not a private compromise verdict.
     for rep in reversed(forensics):
-        if rep.get("verdict") == "CONFIRMED_COMPROMISE":
+        if rep.get("edr_status") == "offline":
             host_obj = next((h for h in inv if h["host_id"] == rep["host"]), None)
-            if host_obj and not host_obj.get("isolated", False) and host_obj["sla_weight"] <= 20.0:
+            if (host_obj and host_obj["edr_status"] == "offline"
+                    and not host_obj.get("isolated", False) and host_obj["sla_weight"] <= 20.0):
                 return [{"type": "isolate_host", "host": rep["host"]}]
 
     high_alerts = [a for a in reversed(alerts) if a["severity"] in ("critical", "high")]
@@ -145,7 +140,7 @@ def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
             extra.append({"type": "team_communicate", "channel": "#soc-triage", "recipients": ["all"], "content": f"Triaging high alert on {target}"})
         return [{"type": "inspect_host_forensics", "host": target}] + extra
 
-    # 6. Proactive hunt / posture audit distributed across hosts by seat index + turn
+    # 5. Proactive posture audit distributed across hosts by seat index + turn
     if inv:
         if obs.get("in_prep_phase") and idx % 3 == 0:
             hp_target = inv[(idx + obs["turn"]) % len(inv)]["host_id"]

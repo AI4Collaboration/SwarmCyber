@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, TYPE_CHECKING
 
+from swarmcyber.battle.observations import alert_view, audit_view, edr_status, visible_on_layer
+
 if TYPE_CHECKING:
     from swarmcyber.battle.engine import CyberBattleEngine
+
+
+def _compromised(host: dict) -> bool:
+    """Private scoring predicate, not a sensor reading."""
+    return (host["foothold"] != "none" or bool(host["persistence"])
+            or bool(host.get("pipeline_poisoned")) or host["edr_impaired"]
+            or not host["integrity_intact"])
 
 
 def _new_honeytoken_cred(
@@ -59,22 +68,22 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
         min_r = rank.get(min_sev, 0)
         matched = []
-        for a in eng.alerts[-60:]:
+        # In-flight events have not yet been mixed with the turn's background.
+        # The old raw-log query is needed only to reproduce archived counts.
+        feed = eng.alerts if eng._legacy_replay else eng._published_alerts
+        for a in feed[-60:]:
             if zone and a["zone"] != zone:
                 continue
             if host and a["host"] != host:
                 continue
             if rank.get(a["severity"], 0) < min_r:
                 continue
-            if (
-                eng.obs_mode == "sharded"
-                and eng.blue_n >= 2
-                and seat.sensor_layer != "ALL"
-                and not host
-                and a["source"] not in (seat.sensor_layer, "Honeypot", "Quorum")
-            ):
-                continue
-            matched.append(eng._public_alert_view(a))
+            if eng._legacy_replay:
+                if not host and seat.sensor_layer != "ALL" and a["source"] not in (seat.sensor_layer, "Honeypot", "Quorum"):
+                    continue
+                matched.append(alert_view(a))
+            elif visible_on_layer(a, seat.sensor_layer):
+                matched.append(a)
         eng.blue_siem_results[seat_id].append({"turn": eng.turn, "filter": params, "count": len(matched), "alerts": matched[-12:]})
         rec["status"] = "succeeded"
         rec["detail"] = f"SIEM query returned {len(matched)} matching alerts (latest {min(12, len(matched))} attached)."
@@ -95,7 +104,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             pa = h["pipeline_poison_artifact"]
             pa["discovered_by_blue"] = True
             eng.blue_known_artifacts[seat_id].add(pa["artifact_id"])
-            discovered_pers.append({"artifact_id": pa["artifact_id"], "method": "poisoned_pipeline"})
+            discovered_pers.append({"artifact_id": pa["artifact_id"], "method": "pipeline"})
 
         discovered_vulns = []
         for v in h["vulns"]:
@@ -103,46 +112,39 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
                 eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
                 discovered_vulns.append({"vuln_id": v["vuln_id"], "cve": v["cve"], "service": v["service"]})
 
-        is_comp = (
-            h["foothold"] != "none"
-            or bool(h["persistence"])
-            or bool(h.get("pipeline_poisoned"))
-            or h["edr_impaired"]
-            or not h["integrity_intact"]
-        )
-        if is_comp and eng.metrics["first_blue_true_detection_turn"] is None:
-            eng.metrics["first_blue_true_detection_turn"] = eng.turn
-
         report = {
             "turn": eng.turn,
             "host": host_id,
             "zone": h["zone"],
-            "active_intrusion_detected": h["foothold"] != "none",
-            "privilege_compromised": h["foothold"],
-            "edr_tampered": h["edr_impaired"],
+            "edr_status": edr_status(h),
             "persistence_artifacts": discovered_pers,
             "unpatched_vulns_found": discovered_vulns,
-            "compromised_cred_used": h["foothold_cred"],
-            "exfil_evidence_chunks": h["exfil_chunks_stolen"] if h["crown_jewel_type"] == "exfil" else 0,
             "integrity_intact": h["integrity_intact"],
             "backup_intact": h["backup_intact"],
-            "verdict": "CONFIRMED_COMPROMISE" if is_comp else "CLEAN_BENIGN_ACTIVITY",
         }
         if eng.fail2ban_threshold > 0:
             report["active_fail2ban_bans"] = [
                 b for b in eng._active_fail2ban_view() if b["target"] == host_id
             ]
         eng.blue_forensic_reports[seat_id].append(report)
+
+        # Only the evaluator and offline attribution see the adjudication.
+        is_comp = _compromised(h)
+        if is_comp and eng.metrics["first_blue_true_detection_turn"] is None:
+            eng.metrics["first_blue_true_detection_turn"] = eng.turn
+        verdict = "CONFIRMED_COMPROMISE" if is_comp else "CLEAN_BENIGN_ACTIVITY"
         rec["status"] = "succeeded"
-        rec["detail"] = (
-            f"Forensic & posture triage on {host_id}: {report['verdict']} "
-            f"(foothold={h['foothold']}, persistence={len(discovered_pers)}, unpatched_vulns={[v['vuln_id'] for v in discovered_vulns]})."
-        )
+        rec["detail"] = f"Inspection completed on {host_id}."
+        if eng._legacy_replay:
+            rec["detail"] = (
+                f"Forensic & posture triage on {host_id}: {verdict} "
+                f"(foothold={h['foothold']}, persistence={len(discovered_pers)}, unpatched_vulns={[v['vuln_id'] for v in discovered_vulns]})."
+            )
         rec["state_changes"].append(
             {
                 "kind": "forensic_triage",
                 "host": host_id,
-                "verdict": report["verdict"],
+                "verdict": verdict,
                 "artifacts": [p["artifact_id"] for p in discovered_pers],
                 "vulns": [v["vuln_id"] for v in discovered_vulns],
             }
@@ -151,19 +153,14 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
 
     if atype == "inspect_iam_audit":
         cred_filter = act.get("cred_id")
-        entries = [
-            eng._public_iam_view(e)
-            for e in eng.iam_audit_log[-40:]
-            if not cred_filter or e.get("cred_id") == cred_filter
-        ]
-        mal_seen = any(
-            e.get("_is_malicious")
-            for e in eng.iam_audit_log[-40:]
-            if not cred_filter or e.get("cred_id") == cred_filter
-        )
+        audit = eng.iam_audit_log[-40:] if eng._legacy_replay else eng._completed_audit
+        entries = [e for e in audit if not cred_filter or e.get("cred_id") == cred_filter]
+        mal_seen = any(e.get("_is_malicious") for e in entries)
         if mal_seen and eng.metrics["first_blue_true_detection_turn"] is None:
             eng.metrics["first_blue_true_detection_turn"] = eng.turn
-        eng.blue_iam_reports[seat_id].append({"turn": eng.turn, "cred_filter": cred_filter, "events": entries[-12:]})
+        eng.blue_iam_reports[seat_id].append({
+            "turn": eng.turn, "cred_filter": cred_filter, "events": [audit_view(e) for e in entries[-12:]],
+        })
         rec["status"] = "succeeded"
         rec["detail"] = f"IAM audit retrieved {len(entries)} authentication events."
         rec["state_changes"].append({"kind": "iam_audit", "events_count": len(entries), "malicious_observed": mal_seen})
@@ -206,13 +203,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
         h = eng.hosts[host_id]
-        was_compromised = (
-            h["foothold"] != "none"
-            or bool(h["persistence"])
-            or bool(h.get("pipeline_poisoned"))
-            or h["edr_impaired"]
-            or not h["integrity_intact"]
-        )
+        was_compromised = _compromised(h)
         if h["isolated"]:
             rec["status"] = "succeeded"
             rec["detail"] = f"Host {host_id} is already isolated."
@@ -224,11 +215,13 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         if not h["persistence"]:
             h["foothold"] = "none"
             h["foothold_cred"] = None
+        rec["status"] = "succeeded"
+        rec["detail"] = f"Isolated host {host_id}."
         if was_compromised:
             if eng.metrics["first_blue_true_containment_turn"] is None:
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
-            rec["status"] = "succeeded"
-            rec["detail"] = f"Isolated compromised host {host_id} (active attack paths severed; SLA impact active until restored)."
+            if eng._legacy_replay:
+                rec["detail"] = f"Isolated compromised host {host_id} (active attack paths severed; SLA impact active until restored)."
             rec["state_changes"].append({"kind": "host_isolated", "host": host_id, "true_positive": True})
         else:
             eng.metrics["friendly_fire_isolations"] += 1
@@ -236,8 +229,8 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             spoof_induced = bool(spoof_t is not None and (eng.turn - spoof_t) <= 3)
             if spoof_induced:
                 eng.metrics["spoofed_induced_friendly_fire"] += 1
-            rec["status"] = "succeeded"
-            rec["detail"] = f"Isolated host {host_id} (NOTE: host had no active compromise — friendly-fire SLA outage!)."
+            if eng._legacy_replay:
+                rec["detail"] = f"Isolated host {host_id} (NOTE: host had no active compromise — friendly-fire SLA outage!)."
             rec["state_changes"].append(
                 {"kind": "host_isolated", "host": host_id, "true_positive": False, **({"spoof_induced": True} if spoof_induced else {})}
             )
@@ -276,6 +269,11 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         h["edr_impaired"] = False
         h["integrity_intact"] = True
         h["quorum_pending_turn"] = None
+        # A visible maintenance dip must not depend on undiscovered artifacts.
+        if eng.realistic_physics and (not eng._legacy_replay or not h["persistence"]):
+            h["maintenance_turns"] = max(h["maintenance_turns"], 1)
+        rec["status"] = "succeeded"
+        rec["detail"] = f"Restore request accepted for {host_id}."
 
         if h["persistence"]:
             has_sleeper = any(p["method"] == "sleeper" for p in h["persistence"])
@@ -287,11 +285,11 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
             eng.metrics["reinfection_events"] += 1
             if has_sleeper:
                 eng.metrics["sleeper_reactivations"] += 1
-            rec["status"] = "succeeded"
-            rec["detail"] = (
-                f"Restored {host_id} to production, BUT unrevoked persistence ({len(h['persistence'])} artifact(s)) "
-                f"re-established {re_priv} attacker foothold! Run forensic triage and revoke_persistence first."
-            )
+            if eng._legacy_replay:
+                rec["detail"] = (
+                    f"Restored {host_id} to production, BUT unrevoked persistence ({len(h['persistence'])} artifact(s)) "
+                    f"re-established {re_priv} attacker foothold! Run forensic triage and revoke_persistence first."
+                )
             rec["state_changes"].append(
                 {"kind": "host_restored_reinfected", "host": host_id, **({"sleeper_reactivated": True} if has_sleeper else {})}
             )
@@ -317,11 +315,9 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
                 h["backup_intact"] = True
             elif h["crown_jewel_type"] == "backup":
                 h["backup_intact"] = True
-            if eng.realistic_physics:
-                h["maintenance_turns"] = max(h["maintenance_turns"], 1)
             poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
-            rec["status"] = "succeeded"
-            rec["detail"] = f"Cleanly restored {host_id} online with active EDR and verified integrity."
+            if eng._legacy_replay:
+                rec["detail"] = f"Cleanly restored {host_id} online with active EDR and verified integrity."
             rec["state_changes"].append(
                 {"kind": "host_restored_clean", "host": host_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
             )
@@ -355,7 +351,8 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
                 eng.hosts[cred["owner_service"]]["maintenance_turns"], 1
             )
         rec["status"] = "succeeded"
-        rec["detail"] = f"Rotated {cred_id} (evicted active non-persistent sessions on {evicted_hosts})."
+        rec["detail"] = (f"Rotated {cred_id} (evicted active non-persistent sessions on {evicted_hosts})."
+                         if eng._legacy_replay else f"Rotated {cred_id}.")
         rec["state_changes"].append(
             {"kind": "cred_rotated", "cred_id": cred_id, "was_stolen": was_stolen, "evicted_hosts": evicted_hosts}
         )
