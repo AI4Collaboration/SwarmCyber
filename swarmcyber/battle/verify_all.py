@@ -14,7 +14,7 @@ from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
 from swarmcyber.battle.reports import check_summary
 from swarmcyber.battle.turns import ACTION_MODE
-from swarmcyber.usage import add_usage
+from swarmcyber.usage import record_response
 
 
 def _verify(mp: Path) -> None:
@@ -42,9 +42,7 @@ def _verify(mp: Path) -> None:
                 for sid, out in outputs.items():
                     if out["seat_id"] != sid or out["model"] != m["seat_models"][sid]:
                         raise ValueError(f"seat or model mismatch at {path.name}: {sid}")
-                    side = out["side"]
-                    add_usage(usage[side], out.get("usage") or {})
-                    failed[side] += bool(out.get("error"))
+                    record_response(usage, failed, out)
             yield {sid: out["actions"] for sid, out in outputs.items()}
 
     # Records made before batched turns did not store per-turn action counts.

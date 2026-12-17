@@ -61,7 +61,7 @@ from swarmcyber.llm_client import (
 from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
 from swarmcyber.serialization import canonical_digest, compact_json
 from swarmcyber.storage import write_json
-from swarmcyber.usage import add_usage
+from swarmcyber.usage import record_response
 
 
 VALID_TURN_PROTOCOLS = (
@@ -911,9 +911,7 @@ def run_battle_match(
 
         previous = hashlib.sha256(blob).hexdigest()
         for out in outputs.values():
-            add_usage(usage_by_side[out["side"]], out.get("usage") or {})
-            if out.get("error"):
-                failed_responses[out["side"]] += 1
+            record_response(usage_by_side, failed_responses, out)
         return {sid: out["actions"] for sid, out in outputs.items()}
 
     disc_seats = []

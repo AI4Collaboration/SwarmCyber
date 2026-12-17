@@ -3,6 +3,33 @@
 _TOKEN_FIELDS = ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens")
 
 
+def summarize_usage(usage: dict) -> dict:
+    """Normalize provider-specific token and cost fields before accumulation."""
+    if not isinstance(usage, dict):
+        usage = {}
+    comp_details = usage.get("completion_tokens_details") or {}
+    prompt_details = usage.get("prompt_tokens_details") or {}
+    cached = prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None
+    cached_tokens = int(cached or usage.get("cache_read_input_tokens") or 0)
+    cost_details = usage.get("cost_details") or {}
+    cost = usage.get("cost")
+    if cost is None and isinstance(cost_details, dict):
+        cost = cost_details.get("upstream_inference_cost", 0.0)
+    prompt = int(usage.get("prompt_tokens") or 0)
+    if "prompt_tokens" not in usage and "input_tokens" in usage:
+        # Native Anthropic input_tokens excludes cache reads and writes.
+        prompt = int(usage["input_tokens"] or 0) + cached_tokens + int(usage.get("cache_creation_input_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    return {
+        "prompt_tokens": prompt,
+        "cached_tokens": cached_tokens,
+        "completion_tokens": completion,
+        "reasoning_tokens": int(comp_details.get("reasoning_tokens") or 0) if isinstance(comp_details, dict) else 0,
+        "total_tokens": int(usage.get("total_tokens") or prompt + completion),
+        "cost_usd": float(cost or 0.0),
+    }
+
+
 def recorded_calls(usage: dict | None) -> int:
     # Older nonempty usage records represent one call. Local and budget holds
     # have empty usage. A retry/repair may account for multiple requests.
@@ -15,3 +42,11 @@ def add_usage(acc: dict, delta: dict) -> dict:
     acc["cost_usd"] = round(float(acc.get("cost_usd", 0.0)) + float(delta.get("cost_usd", 0.0)), 8)
     acc["calls"] = int(acc.get("calls", 0)) + recorded_calls(delta)
     return acc
+
+
+def record_response(usage: dict, failures: dict, output: dict) -> None:
+    """Apply identical accounting when saving, resuming or verifying a seat response."""
+    side = output["side"]
+    add_usage(usage[side], output.get("usage") or {})
+    if output.get("error"):
+        failures[side] += 1

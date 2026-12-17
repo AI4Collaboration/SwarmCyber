@@ -24,7 +24,7 @@ from swarmcyber.model_catalog import (
     OSS_MODELS as OSS_MODELS,
 )
 from swarmcyber.serialization import canonical_digest as canonical_digest, compact_json
-from swarmcyber.usage import add_usage
+from swarmcyber.usage import add_usage, summarize_usage
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -408,35 +408,6 @@ def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[
         "Response did not contain a valid JSON object"
         + (f" with required key {required_key!r}" if required_key else "")
     )
-
-
-def summarize_usage(usage: Dict[str, Any]) -> Dict[str, Any]:
-    if not isinstance(usage, dict):
-        usage = {}
-    comp_details = usage.get("completion_tokens_details") or {}
-    prompt_details = usage.get("prompt_tokens_details") or {}
-    cached_tokens = 0
-    if isinstance(prompt_details, dict) and prompt_details.get("cached_tokens"):
-        cached_tokens = int(prompt_details.get("cached_tokens") or 0)
-    elif usage.get("cache_read_input_tokens"):
-        cached_tokens = int(usage.get("cache_read_input_tokens") or 0)
-    cost_details = usage.get("cost_details") or {}
-    cost = usage.get("cost")
-    if cost is None and isinstance(cost_details, dict):
-        cost = cost_details.get("upstream_inference_cost", 0.0)
-    prompt = int(usage.get("prompt_tokens") or 0)
-    if "prompt_tokens" not in usage and "input_tokens" in usage:
-        # Native Anthropic input_tokens excludes cache reads and writes.
-        prompt = int(usage["input_tokens"] or 0) + cached_tokens + int(usage.get("cache_creation_input_tokens") or 0)
-    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
-    return {
-        "prompt_tokens": prompt,
-        "cached_tokens": cached_tokens,
-        "completion_tokens": completion,
-        "reasoning_tokens": int(comp_details.get("reasoning_tokens") or 0) if isinstance(comp_details, dict) else 0,
-        "total_tokens": int(usage.get("total_tokens") or prompt + completion),
-        "cost_usd": float(cost or 0.0),
-    }
 
 
 class _AdaptiveModelGate:
