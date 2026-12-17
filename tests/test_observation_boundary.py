@@ -186,6 +186,20 @@ class TestObservationBoundary(unittest.TestCase):
             self.assertEqual(bool(results), seat.sensor_layer == alert["source"])
             self.assertTrue(all(a["source"] == seat.sensor_layer for a in results))
 
+    def test_off_layer_activity_cannot_evict_visible_history(self):
+        left, right = [CyberBattleEngine("it_exfil_pii", blue_n=4, assumed_breach=False) for _ in range(2)]
+        source = left.alerts[0]["source"]
+        observer = next(s.seat_id for s in left.blue_roster if s.sensor_layer == source)
+        other = "IAM" if source != "IAM" else "WAF"
+        for i in range(70):
+            right._emit_alert(turn=1, zone="sample", host=f"fixture-{i}", source=other, severity="medium",
+                              summary="evaluator-only", indicator="evaluator-only", is_true_positive=False)
+        for eng in (left, right):
+            eng.step_turn({})
+            eng.step_turn({observer: [{"type": "query_siem"}]})
+            self.assertTrue(any(a["turn"] == 0 for a in eng.blue_siem_results[observer][-1]["alerts"]))
+        self.assert_same_inputs(left, right, observer)
+
     def test_background_varies_reproducibly_and_policy_is_bound_to_replay(self):
         eng = CyberBattleEngine("it_exfil_pii", max_turns=25, assumed_breach=False)
         turns = [{} for _ in range(25)]

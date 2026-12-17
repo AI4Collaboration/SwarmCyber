@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, TYPE_CHECKING
 
-from swarmcyber.battle.observations import alert_view, audit_view, edr_status, visible_on_layer
+from swarmcyber.battle.observations import alert_view, audit_view, edr_status
 
 if TYPE_CHECKING:
     from swarmcyber.battle.engine import CyberBattleEngine
@@ -70,7 +70,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
         matched = []
         # In-flight events have not yet been mixed with the turn's background.
         # The old raw-log query is needed only to reproduce archived counts.
-        feed = eng.alerts if eng._legacy_replay else eng._published_alerts
+        feed = eng.alerts if eng._legacy_replay else eng._alerts_for(seat)
         for a in feed[-60:]:
             if zone and a["zone"] != zone:
                 continue
@@ -82,7 +82,7 @@ def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any])
                 if not host and seat.sensor_layer != "ALL" and a["source"] not in (seat.sensor_layer, "Honeypot", "Quorum"):
                     continue
                 matched.append(alert_view(a))
-            elif visible_on_layer(a, seat.sensor_layer):
+            else:
                 matched.append(a)
         eng.blue_siem_results[seat_id].append({"turn": eng.turn, "filter": params, "count": len(matched), "alerts": matched[-12:]})
         rec["status"] = "succeeded"

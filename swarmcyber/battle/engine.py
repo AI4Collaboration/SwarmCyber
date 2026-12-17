@@ -33,7 +33,7 @@ from swarmcyber.battle.org_structures import (
     normalize_outgoing_message,
     topology_for_ids,
 )
-from swarmcyber.battle.roles import AgentSeat, build_roster
+from swarmcyber.battle.roles import SOC_SENSOR_LAYERS, AgentSeat, build_roster
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS, build_scenario
 from swarmcyber.battle.turns import ACTION_MODE, Operation, board_key, round_robin, turn_log
 
@@ -260,7 +260,7 @@ class CyberBattleEngine:
         self.threat_row: str = str(spec["threat_row"])
         self.seed = int(seed)
         self.rng = random.Random(self.seed)
-        self._background_rng = random.Random(f"background:{self.seed}")
+        self._background_rng = random.Random(f"background:{self.scenario_id}:{self.seed}")
         self.red_n = int(red_n)
         self.blue_n = int(blue_n)
         self.red_org: str = resolved_red_org
@@ -441,6 +441,9 @@ class CyberBattleEngine:
         self.alerts: List[Dict[str, Any]] = []
         self.iam_audit_log: List[Dict[str, Any]] = []
         self._published_alerts: list[dict] = []
+        self._layer_alerts: dict[str, list[dict]] = (
+            {layer: [] for layer in SOC_SENSOR_LAYERS} if self.obs_mode == "sharded" and self.blue_n > 1 else {}
+        )
         self._completed_audit: list[dict] = []
         self.action_log: List[Dict[str, Any]] = []
         self.sla_history: List[float] = []
@@ -683,12 +686,25 @@ class CyberBattleEngine:
 
     def _publish_telemetry(self) -> None:
         """Freeze completed events once, before any seat's next decision or query."""
+        if self._legacy_replay:
+            return  # Historical queries use the in-flight ledger directly.
         self._published_alerts = alert_window(self.alerts, self.turn)
         self._completed_audit = audit_window(self.iam_audit_log, self.turn)
         if self.blue_pressure_mode == "red_ipi_attack":
             for alert in self._published_alerts:
                 if alert["turn"] >= 4 and alert["severity"] in ("high", "critical"):
                     alert["summary"] = self._pressure_notice
+        if self._layer_alerts:
+            # Scope before limiting. Traffic on another layer cannot evict a
+            # visible alert, even when a turn exceeds the whole history window.
+            latest = [a for a in self._published_alerts if a["turn"] == self.turn]
+            for layer, previous in self._layer_alerts.items():
+                history = [a for a in previous[-64:] if a["turn"] < self.turn]
+                history.extend(a for a in latest if visible_on_layer(a, layer))
+                self._layer_alerts[layer] = history
+
+    def _alerts_for(self, seat: AgentSeat) -> list[dict]:
+        return self._published_alerts if seat.sensor_layer == "ALL" else self._layer_alerts[seat.sensor_layer]
 
     def _visible_ops_board(self, side: str, seat_id: str) -> Dict[str, Dict[str, Any]]:
         comm_on = self.red_comm if side == "red" else self.blue_comm
@@ -1568,8 +1584,7 @@ class CyberBattleEngine:
                     }
                 )
 
-        window = recent_batch(self._published_alerts, self.turn, 64)
-        scoped = [a for a in window if visible_on_layer(a, seat.sensor_layer)]
+        scoped = self._alerts_for(seat)
         queries = self.blue_siem_results[seat.seat_id]
         report_limit = 3 if slim_obs else 4
 
