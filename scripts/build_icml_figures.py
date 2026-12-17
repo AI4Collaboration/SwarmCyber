@@ -1,28 +1,14 @@
-"""Generate ICML Best-Paper-style pure-vector SVG figures (-> infinite-zoom PDF & 300-DPI PNG):
-  - Flat, crisp print-native academic design (NO drop shadows, NO glossy web gradients, tight rx=5 corners)
-  - Disciplined 2-hue academic palette (Muted Crimson Offense + Deep Academic Navy Defense + Neutral Slate + Sage-Teal)
-  - Refined flat-vector SwarmHarm-style robot heads (shield eyes on Blue defenders, no crowns)
-  - Uniform solid arrows everywhere, zero (a)/(b) labels, zero internal titles, zero benchmark numbers
-
-Outputs (assets/paper/):
-  - fig1_overview.{svg,pdf,png}
-  - fig2_curation_pipeline.{svg,pdf,png}
-  - fig3_emergent_modes.{svg,pdf,png}
-"""
+"""Write the three SwarmCyber paper figures as SVG, PDF and PNG under assets/paper/."""
 
 from __future__ import annotations
 
 import html
 from pathlib import Path
-import sys
 
 import cairosvg
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 ROOT = Path(__file__).resolve().parent.parent
 PAPER_DIR = ROOT / "assets" / "paper"
-ARTIFACT_DIR = Path("/opt/cursor/artifacts/assets")
 
 # Disciplined ICML Print-Native Academic Palette (flat matte ink, no rainbow clutter)
 P = dict(
@@ -102,19 +88,15 @@ def svg_doc(w: int, h: int, body: str, title: str = "") -> str:
 </svg>'''
 
 
-def save_svg_outputs(svg_str: str, stem: str, art_name: str, *, scale: float = 2.5) -> None:
+def save_svg_outputs(svg_str: str, stem: str, *, scale: float = 2.5) -> None:
     PAPER_DIR.mkdir(parents=True, exist_ok=True)
     svg_p = PAPER_DIR / f"{stem}.svg"
     pdf_p = PAPER_DIR / f"{stem}.pdf"
     png_p = PAPER_DIR / f"{stem}.png"
-    svg_p.write_text(svg_str, encoding="utf-8")
-    cairosvg.svg2pdf(bytestring=svg_str.encode("utf-8"), write_to=str(pdf_p))
-    cairosvg.svg2png(bytestring=svg_str.encode("utf-8"), write_to=str(png_p), scale=scale)
-    try:
-        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-        (ARTIFACT_DIR / art_name).write_bytes(png_p.read_bytes())
-    except OSError as exc:
-        print(f"Warning: skipped optional artifact mirror ({exc})")
+    svg = svg_str.encode("utf-8")
+    svg_p.write_bytes(svg)
+    cairosvg.svg2pdf(bytestring=svg, write_to=str(pdf_p))
+    cairosvg.svg2png(bytestring=svg, write_to=str(png_p), scale=scale)
     print(f"Saved {pdf_p.relative_to(ROOT)} ({pdf_p.stat().st_size:,} B) & {png_p.relative_to(ROOT)}")
 
 
@@ -436,7 +418,7 @@ def build_fig1() -> None:
     ]:
         b.append(_matrix_card(ox, y_row2, P["white"], P["rule"], ibg, ibd, otitle, icon_obj(ox + 43, y_row2 + 36, ok)))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview"), "fig1_overview", "icml_bp_fig1_overview.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "SwarmCyber Overview"), "fig1_overview")
 
 
 # ===========================================================================
@@ -477,7 +459,7 @@ def build_fig2() -> None:
         b.append(f'<text x="{sx + sw/2}" y="{yy + 16.2}" text-anchor="middle" font-size="10.2" font-weight="600" fill="{P["blue_dk"]}">{lbl}</text>')
 
     # Stage 2: Clean flat schematic filter funnel
-    sx = xs[1]; cx = sx + sw / 2
+    cx = xs[1] + sw / 2
     b.append(f'<polygon points="{cx-54},68 {cx+54},68 {cx+18},134 {cx-18},134" fill="{P["white"]}" stroke="{P["slate"]}" stroke-width="1.2" stroke-linejoin="round"/>')
     b.append(f'<text x="{cx}" y="105" text-anchor="middle" font-size="10.6" font-weight="700" fill="{P["ink"]}">Scope Filter</text>')
     b.append(f'<line x1="{cx-10}" y1="136" x2="{cx-36}" y2="176" stroke="{P["red"]}" stroke-width="1.7" marker-end="url(#arr-red)"/>')
@@ -486,7 +468,8 @@ def build_fig2() -> None:
     b.append(tag_box(cx + 43, 184, "Remote CVEs", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=8.9, h=20, pad_x=6))
 
     # Stage 3: Builder robot head -> 4-zone host topology
-    sx = xs[2]; cx = sx + sw / 2
+    sx = xs[2]
+    cx = sx + sw / 2
     b.append(robot_head(cx, 94, s=1.12, theme="slate", mood="calm"))
     b.append(f'<line x1="{cx}" y1="120" x2="{cx}" y2="152" stroke="{P["ink2"]}" stroke-width="1.7" marker-end="url(#arr-ink)"/>')
     for idx, lbl in enumerate(["DMZ", "App", "IAM", "Core"]):
@@ -495,7 +478,7 @@ def build_fig2() -> None:
         b.append(f'<text x="{bx + 17}" y="183" text-anchor="middle" font-size="9.4" font-weight="700" fill="{P["ink2"]}">{lbl}</text>')
 
     # Stage 4: Telemetry & Asset Grounding
-    sx = xs[3]; cx = sx + sw / 2
+    sx = xs[3]
     for ti, (tlbl, tbg, tec, ttc) in enumerate([
         ("IAM & Credentials", P["white"], P["rule"], P["ink2"]),
         ("Benign SIEM Noise", P["white"], P["rule"], P["ink2"]),
@@ -507,7 +490,8 @@ def build_fig2() -> None:
         b.append(f'<text x="{cx}" y="{yy + 16.2}" text-anchor="middle" font-size="10.2" font-weight="600" fill="{ttc}">{esc(tlbl)}</text>')
 
     # Stage 5: Shield-eye checker robot + 3 verification invariants
-    sx = xs[4]; cx = sx + sw / 2
+    sx = xs[4]
+    cx = sx + sw / 2
     b.append(robot_head(cx, 85, s=0.94, theme="teal", mood="happy", shield_eyes=True))
     for gi, glbl in enumerate(["Reachable Paths", "CVE Grounding", "Replay Check"]):
         gy_g = 119 + gi * 30
@@ -516,7 +500,8 @@ def build_fig2() -> None:
         b.append(f'<text x="{sx + 40}" y="{gy_g + 15.2}" font-size="10.1" font-weight="600" fill="{P["teal_dk"]}">{glbl}</text>')
 
     # Stage 6: Frozen Verified Release
-    sx = xs[5]; cx = sx + sw / 2
+    sx = xs[5]
+    cx = sx + sw / 2
     b.append(f'<rect x="{sx + 18}" y="72" width="{sw - 36}" height="56" rx="4.5" fill="{P["white"]}" stroke="{P["blue_bd"]}" stroke-width="1.05"/>')
     b.append(f'<text x="{cx}" y="97" text-anchor="middle" font-size="11.4" font-weight="700" fill="{P["blue_dk"]}">Quarterly Release</text>')
     b.append(f'<text x="{cx}" y="114" text-anchor="middle" font-size="9.6" fill="{P["slate"]}">Zero Split Overlap</text>')
@@ -530,7 +515,7 @@ def build_fig2() -> None:
              f'fill="none" stroke="{P["red"]}" stroke-width="1.9" marker-end="url(#arr-red)"/>')
     b.append(tag_box((x3 + x5) / 2, 296, "Automated Repair Loop", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2, h=23))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Continual Real-CVE Scenario Curation Pipeline"), "fig2_curation_pipeline", "icml_bp_fig2_curation_pipeline.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Continual Real-CVE Scenario Curation Pipeline"), "fig2_curation_pipeline")
 
 
 # ===========================================================================
@@ -631,7 +616,7 @@ def build_fig3() -> None:
     b.append(tag_box(x0 + 166, y0 + 202, "Flat Team: Order Propagates", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2))
     b.append(tag_box(x0 + 422, y0 + 202, "Hierarchy: Blocked Safely", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Emergent Multi-Agent Cyber Combat Modes"), "fig3_emergent_modes", "icml_bp_fig3_emergent_modes.png")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Emergent Multi-Agent Cyber Combat Modes"), "fig3_emergent_modes")
 
 
 def main() -> None:
