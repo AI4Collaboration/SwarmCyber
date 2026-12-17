@@ -25,6 +25,7 @@ from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import model_groups
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
+from swarmcyber.battle.turns import ACTION_MODE
 from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
@@ -337,7 +338,8 @@ def run_suite_jobs(
     export: bool = True,
 ) -> Tuple[int, int]:
     plan = _resolved_calls(jobs, client)
-    print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | models={sorted(plan)} ===", flush=True)
+    print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | "
+          f"action count={ACTION_MODE} | models={sorted(plan)} ===", flush=True)
     if dry_run:
         print(f"Fresh run: {sum(plan.values()):,} model calls (excluding preflight, retries and backups): {dict(plan)}")
         for i, j in enumerate(jobs[:12], 1):
@@ -539,6 +541,7 @@ def run_adaptive_breakpoint_suite(
         "blue_model": resolve_model_id(blue_model, model_map=model_map),
         "max_r": max_r,
         "max_turns": DEFAULT_MAX_TURNS,
+        "budget_mode": ACTION_MODE,
         "filter": filter_str,
         "exclude_filter": exclude_str,
         "early_stop": early_stop,

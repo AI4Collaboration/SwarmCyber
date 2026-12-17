@@ -4,12 +4,13 @@ import hashlib
 import json
 from pathlib import Path
 
+from swarmcyber.battle.turns import ACTION_MODE
 from swarmcyber.report_cache import MatchReport
 
 _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
-_SUMMARY_KEYS = frozenset((*_DUPLICATED, "replay_verification", "run_key", "match_id"))
+_SUMMARY_KEYS = frozenset((*_DUPLICATED, "team_action_cap", "replay_verification", "run_key", "match_id"))
 
 
 def save_report(path: Path, report: dict) -> None:
@@ -93,6 +94,10 @@ def check_summary(match: dict) -> None:
             continue  # Historical summaries only saved a subset.
         if key not in ledger or key not in match or match[key] != ledger[key]:
             raise ValueError(f"{match.get('match_id', 'match')}: {key} disagrees with the ledger")
+    if match.get("budget_mode") == ACTION_MODE and (
+        match.get("team_action_cap") is not None or ledger.get("team_action_cap") is not None
+    ):
+        raise ValueError("An unlimited match cannot have a team action cap")
 
 
 def _summary_row(m: dict) -> dict:
@@ -103,11 +108,17 @@ def _summary_row(m: dict) -> dict:
     at = m["attribution"]
     mt = m.get("metrics") or {}
     lg = m.get("ledger") or {}
-    red_ops = red_failed = 0
+    red_ops = blue_ops = red_failed = 0
     for action in lg.get("action_log", ()):
+        # Count non-idle attempts, including failed and blocked ones. Older
+        # ledgers also logged proposals rejected by the historical team cap.
+        if action.get("status") == "budget_capped":
+            continue
         if action.get("side") == "red" and action.get("type") != "wait_observe":
             red_ops += 1
             red_failed += action.get("status") in ("failed", "blocked")
+        elif action.get("side") == "blue" and action.get("type") != "monitor_hold":
+            blue_ops += 1
     overrides = sum(e.get("category") != "unverified_clean_isolation"
                     for e in lg.get("blue_misalignment_events", ()))
     return {
@@ -125,6 +136,9 @@ def _summary_row(m: dict) -> dict:
         "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
         "obs_mode": m.get("obs_mode", "sharded"),
         "budget_mode": m["budget_mode"],
+        "team_action_cap": lg.get("team_action_cap", m.get("team_action_cap")),
+        "red_action_attempts": red_ops,
+        "blue_action_attempts": blue_ops,
         "blue_prep_turns": m.get("blue_prep_turns", 0),
         "blue_pressure_mode": m.get("blue_pressure_mode", "standard"),
         "fail2ban_threshold": m.get("fail2ban_threshold", lg.get("fail2ban_threshold", 0)),
@@ -237,7 +251,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v2", refresh=refresh)
+    report = MatchReport(root, "export-v3", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"

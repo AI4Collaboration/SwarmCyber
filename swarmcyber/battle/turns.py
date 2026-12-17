@@ -23,3 +23,8 @@ def round_robin(queues: Iterable[Iterable[Operation]]) -> Iterator[Operation]:
 def board_key(seat_id: str, turn: int, discussion: int, index: int) -> str:
     """Use the same key for a keyless update in live previews and the committed board."""
     return f"note_{turn}_{discussion}_{seat_id}_{index}"
+
+
+def turn_log(summary: dict) -> dict:
+    """Retain counts and outcomes, without duplicating the ledger's operation records."""
+    return {key: value for key, value in summary.items() if key != "actions"}

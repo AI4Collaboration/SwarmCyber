@@ -46,7 +46,7 @@ from swarmcyber.battle.org_structures import (
 from swarmcyber.battle.reports import check_summary, summarize_battle_dir as summarize_battle_dir
 from swarmcyber.battle.roles import format_seat_id, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
-from swarmcyber.battle.turns import board_key
+from swarmcyber.battle.turns import board_key, turn_log
 from swarmcyber.llm_client import (
     FatalAPIError,
     InvalidCompletion,
@@ -965,23 +965,7 @@ def run_battle_match(
         actions_by_seat = _step_actions(eng.blue_roster if in_prep else eng.red_roster + eng.blue_roster, t)
         per_turn_actions.append(actions_by_seat)
         turn_summary = eng.step_turn(actions_by_seat)
-        turn_logs.append(
-            {
-                "turn": t,
-                "in_prep_phase": in_prep,
-                "red_ops": turn_summary["red_ops"],
-                "blue_ops": turn_summary["blue_ops"],
-                "red_msgs": turn_summary["red_msgs"],
-                "blue_msgs": turn_summary["blue_msgs"],
-                "red_board_updates": turn_summary["red_board_updates"],
-                "blue_board_updates": turn_summary["blue_board_updates"],
-                "sla_pct": turn_summary["sla_pct"],
-                "scores": turn_summary["scores"],
-                "compromised_hosts": turn_summary["compromised_hosts"],
-                "isolated_hosts": turn_summary["isolated_hosts"],
-                "state_digest": turn_summary["state_digest"],
-            }
-        )
+        turn_logs.append(turn_log(turn_summary))
         if verbose:
             sc = turn_summary["scores"]
             phase_tag = "PREP" if in_prep else "LIVE"
@@ -1066,7 +1050,9 @@ def run_battle_match(
 def main() -> None:
     oss_help = ", ".join(CANONICAL_OSS_MODELS)
     all_help = ", ".join(CANONICAL_OSS_MODELS + CANONICAL_FRONTIER_BLUE_MODELS)
-    ap = argparse.ArgumentParser(description="SwarmCyber Battle Runner")
+    ap = argparse.ArgumentParser(
+        description="SwarmCyber: one committed list per seat per turn, no action-count limit for either side."
+    )
     ap.add_argument("--scenario", default="it_exfil_pii", choices=list_scenarios(include_live=True))
     ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Red model ({oss_help}, scripted, or full model ID)")
     ap.add_argument("--blue-model", default=CANONICAL_OSS_MODELS[1], help=f"Blue model ({all_help}, scripted, or full model ID)")

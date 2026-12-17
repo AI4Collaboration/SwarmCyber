@@ -27,7 +27,7 @@ from swarmcyber.battle.org_structures import (
 )
 from swarmcyber.battle.roles import AgentSeat, build_roster
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS, build_scenario
-from swarmcyber.battle.turns import ACTION_MODE, Operation, board_key, round_robin
+from swarmcyber.battle.turns import ACTION_MODE, Operation, board_key, round_robin, turn_log
 
 
 RED_OPERATIONAL_ACTIONS = {
@@ -2236,6 +2236,8 @@ def replay_and_verify(
     per_discuss_actions: Optional[Iterable[Dict[str, List[Dict[str, Any]]]]] = None,
     *,
     check_ledger: bool = False,
+    expected_turn_logs: Optional[List[dict]] = None,
+    expected_discuss_logs: Optional[List[dict]] = None,
 ) -> Dict[str, Any]:
     """Replay one record at a time. Modern offline checks also compare the entire saved ledger."""
     eng = CyberBattleEngine(
@@ -2279,10 +2281,18 @@ def replay_and_verify(
         eng.team_action_cap = int(cap) if cap is not None else (6 if mode == "capped" else None)
     elif mode != ACTION_MODE or cap is not None:
         raise ValueError(f"Invalid recorded action policy: {mode!r}, team_action_cap={cap!r}")
+    if expected_discuss_logs is not None and len(expected_discuss_logs) != eng.pre_discuss_rounds:
+        raise ValueError("Discussion log length mismatch")
+    if expected_turn_logs is not None and len(expected_turn_logs) != ledger["turns_completed"]:
+        raise ValueError("Turn log length mismatch")
     for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):
-        eng.step_discussion_round(d_acts, discuss_round=d_idx)
-    for actions_by_seat in per_turn_actions:
-        eng.step_turn(actions_by_seat)
+        discussion = eng.step_discussion_round(d_acts, discuss_round=d_idx)
+        if expected_discuss_logs is not None and expected_discuss_logs[d_idx - 1] != discussion:
+            raise ValueError(f"Discussion log mismatch at round {d_idx}")
+    for index, actions_by_seat in enumerate(per_turn_actions):
+        summary = eng.step_turn(actions_by_seat)
+        if expected_turn_logs is not None and expected_turn_logs[index] != turn_log(summary):
+            raise ValueError(f"Turn log mismatch at turn {index + 1}")
 
     if check_ledger:
         replayed = eng.export_full_ledger()

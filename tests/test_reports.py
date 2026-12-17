@@ -178,6 +178,19 @@ class TestReports(unittest.TestCase):
         verified.unlink()
         self.assertIn("N/A", self.capture())
 
+    def test_summary_does_not_pool_different_turn_policies(self):
+        for i, (mode, cap) in enumerate((("unlimited", None), ("linear", None), ("capped", 1), ("capped", 6))):
+            path = self.write_match(str(i), i)
+            record = json.loads(path.read_bytes())
+            record["budget_mode"] = record["ledger"]["budget_mode"] = mode
+            record["ledger"]["team_action_cap"] = cap
+            path.write_text(json.dumps(record))
+        initial = self.capture()
+        self.assertEqual(initial, self.capture())
+        self.assertEqual(initial.count("n=  1"), 4)
+        for label in ("unlimited", "linear", "capped:1", "capped:6"):
+            self.assertIn(f"suite [{label}]", initial)
+
     def test_audit_counts_requests_not_local_outputs_and_reuses_unchanged_rows(self):
         directory = self.root / "suite" / "a"
         directory.mkdir(parents=True)
@@ -344,7 +357,7 @@ class TestReports(unittest.TestCase):
             self.capture()
             for i in (1, 3, 6, 10, 16):
                 self.write_match(f"row-{i:02d}", i + 100)
-            report = report_cache.MatchReport(self.root, "scores-v2")
+            report = report_cache.MatchReport(self.root, analyze.SCORES_VIEW)
             with patch.object(analyze, "_scores", wraps=analyze._scores) as project:
                 values = [row[0] for _, row in report.rows(project, workers=2)]
                 self.assertEqual(project.call_count, 5)

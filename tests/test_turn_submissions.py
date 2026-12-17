@@ -6,11 +6,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from swarmcyber.battle import runner
 from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
+from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.battle.verify_all import verify_battle_directory
+from swarmcyber.llm_client import LLMClient
 
 
 def holds(side, count):
@@ -29,6 +31,13 @@ def notes(count):
 class TestTurnSubmissions(unittest.TestCase):
     def engine(self, **options):
         return CyberBattleEngine("it_exfil_pii", assumed_breach=False, **options)
+
+    def test_standard_start_never_grants_root_to_solo_or_team(self):
+        for scenario in list_scenarios(include_live=True):
+            for n, assumed in ((1, True), (8, True), (8, False)):
+                eng = CyberBattleEngine(scenario, red_n=n, assumed_breach=assumed)
+                levels = [h["foothold"] for h in eng.hosts.values() if h["foothold"] != "none"]
+                self.assertEqual(levels, ["user"] if assumed else [], (scenario, n, assumed))
 
     def test_solo_can_submit_more_than_the_opposing_team_on_either_side(self):
         for solo in ("red", "blue"):
@@ -92,6 +101,40 @@ class TestTurnSubmissions(unittest.TestCase):
         result = eng.step_turn({"blue_01": [op], "blue_02": [op]})
         self.assertEqual(result["actions"][1]["duplicate_of_teammate"], "blue_01")
         self.assertEqual(eng.metrics["blue_duplicate_actions"], 1)
+
+    def test_one_response_counts_many_attempts_separately_from_calls_and_idle_actions(self):
+        client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", max_api_calls=2)
+
+        def response(payload, *_args, **_kwargs):
+            request = json.loads(payload)
+            side = request["model"]
+            batch = holds(side, 3) + messages(6)
+            if side == "blue":
+                batch += [{"type": "inspect_iam_audit"}] * 16
+            body = {"choices": [{"message": {"content": json.dumps({"actions": batch})}}]}
+            return 200, {}, json.dumps(body)
+
+        client._post_raw = Mock(side_effect=response)
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            options = dict(scenario_id="it_exfil_pii", red_n=1, blue_n=1, assumed_breach=False,
+                           red_model="red", blue_model="blue", client=client, max_turns=1, out_dir=root / "a")
+            match = runner.run_battle_match(**options)
+            self.assertEqual(client.calls_started, 2)
+            self.assertEqual(match["budget_mode"], "unlimited")
+            self.assertEqual(match["turn_logs"][0]["blue_ops"], 19)
+            self.assertEqual(match["turn_logs"][0]["red_ops"], 3)
+            self.assertEqual(verify_battle_directory(root), 0)
+            row, = runner.summarize_battle_dir(root)
+            self.assertEqual((row["red_action_attempts"], row["blue_action_attempts"]), (0, 16))
+            self.assertEqual((row["red_calls"], row["blue_calls"]), (1, 1))
+            path = root / "a" / "match.json"
+            path.unlink()
+            self.assertEqual(runner.run_battle_match(**options)["turn_logs"], match["turn_logs"])
+            self.assertEqual(client.calls_started, 2)
+            match["turn_logs"][0]["blue_ops"] = 1
+            path.write_text(json.dumps(match))
+            self.assertEqual(verify_battle_directory(root), 1)
 
     def test_legacy_ledger_replays_raw_untrimmed_submissions_under_old_rules(self):
         eng = self.engine(pre_discuss_rounds=1)

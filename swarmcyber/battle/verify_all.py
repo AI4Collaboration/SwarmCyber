@@ -13,6 +13,7 @@ from typing import Iterator, Tuple
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
 from swarmcyber.battle.reports import check_summary
+from swarmcyber.battle.turns import ACTION_MODE
 from swarmcyber.usage import add_usage
 
 
@@ -46,10 +47,16 @@ def _verify(mp: Path) -> None:
                     failed[side] += bool(out.get("error"))
             yield {sid: out["actions"] for sid, out in outputs.items()}
 
+    # Records made before batched turns did not store per-turn action counts.
+    check_logs = bound and ledger["budget_mode"] == ACTION_MODE
+    if check_logs and (not isinstance(m.get("turn_logs"), list) or not isinstance(m.get("discuss_logs", []), list)):
+        raise ValueError("Invalid turn or discussion logs")
     ver = replay_and_verify(
         ledger, steps("turn", ledger["turns_completed"]),
         per_discuss_actions=steps("discuss", ledger.get("pre_discuss_rounds", 0)),
         check_ledger=bound,
+        expected_turn_logs=m["turn_logs"] if check_logs else None,
+        expected_discuss_logs=m.get("discuss_logs", []) if check_logs else None,
     )
     if previous != m.get("last_checkpoint"):
         raise ValueError("final checkpoint digest mismatch")

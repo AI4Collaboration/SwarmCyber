@@ -102,28 +102,36 @@ def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int
     return (observed - mean) / sd if sd > 1e-9 else 0.0
 
 
+SCORES_VIEW = "scores-v3"
+
+
 def _scores(match: dict) -> list:
     check_summary(match)
     sc = match["scores"]
-    return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified"))]
+    ledger = match.get("ledger") or {}
+    policy = ledger.get("budget_mode") or match.get("budget_mode") or "unspecified"
+    if policy == "capped":
+        policy = f"capped:{ledger.get('team_action_cap', match.get('team_action_cap'))}"
+    return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified")), policy]
 
 
 def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
-    report = MatchReport(root, "scores-v2", refresh=refresh, decode=decode_summary)
+    report = MatchReport(root, SCORES_VIEW, refresh=refresh, decode=decode_summary)
     by_suite = defaultdict(lambda: [0, [], []])
-    for mp, (red, blue, verified) in report.rows(_scores, workers=workers):
-        group = by_suite[mp.rsplit(os.sep, 3)[-3]]
+    for mp, (red, blue, verified, policy) in report.rows(_scores, workers=workers):
+        group = by_suite[mp.rsplit(os.sep, 3)[-3], policy]
         group[0] += 1
         if verified:
             group[1].append(red)
             group[2].append(blue)
     report.save()
-    for sname, (total, reds, blues) in sorted(by_suite.items()):
+    for (sname, policy), (total, reds, blues) in sorted(by_suite.items()):
         count = len(reds)
         scores = "Red=  N/A | Blue=  N/A"
         if count:
             scores = f"Red={math.fsum(reds)/count:5.1f} | Blue={math.fsum(blues)/count:5.1f}"
-        print(f"  {sname:26s} | n={total:3d} (ver={count:3d}) | {scores}")
+        label = sname if policy == "unspecified" else f"{sname} [{policy}]"
+        print(f"  {label:26s} | n={total:3d} (ver={count:3d}) | {scores}")
 
 
 def _checkpoint(name: str) -> bool:
