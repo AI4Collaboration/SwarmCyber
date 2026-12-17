@@ -232,7 +232,7 @@ class TestRunCosts(unittest.TestCase):
     def test_hedge_does_not_queue_or_spend_when_a_slot_is_unavailable(self):
         from threading import Event
 
-        for total, per_model in ((1, 2), (2, 1)):
+        def check_limit(total, per_model):
             client = LLMClient(api_key="mock", base_url=self.client.endpoint, max_concurrency=total,
                                per_model_concurrency=per_model, hedge_after_s=0.001)
             gate = client._get_model_gate("mock")
@@ -257,6 +257,10 @@ class TestRunCosts(unittest.TestCase):
             self.assertEqual(client.calls_started, 1)
             self.assertEqual(gate._in_flight, 0)
             client._post_raw.assert_called_once()
+
+        for total, per_model in ((1, 2), (2, 1)):
+            with self.subTest(total=total, per_model=per_model):
+                check_limit(total, per_model)
 
     def test_slow_request_keeps_its_permit_after_backup_wins(self):
         from threading import Event
@@ -309,9 +313,9 @@ class TestRunCosts(unittest.TestCase):
 
         result = subprocess.run(
             [sys.executable, "-B", "-S", "-c",
-             "import sys; from swarmcyber.battle import batch; batch.main(); "
-             "print(sorted({'http.client', 'urllib.request', 'urllib3', 'swarmcyber.battle.engine', "
-             "'swarmcyber.battle.runner', 'concurrent.futures.thread'} & sys.modules.keys()))",
+             ("import sys; from swarmcyber.battle import batch; batch.main(); "
+              "print(sorted({'http.client', 'urllib.request', 'urllib3', 'swarmcyber.battle.engine', "
+              "'swarmcyber.battle.runner', 'concurrent.futures.thread'} & sys.modules.keys()))"),
              "--suite", "smoke", "--dry-run"],
             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
         )

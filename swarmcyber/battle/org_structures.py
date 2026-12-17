@@ -199,18 +199,12 @@ def build_ruler_sitrep(
     org_topology: Dict[str, Dict[str, Any]],
     alerts: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Build a strictly O(1)-in-N aggregated situation report for the single root Ruler.
-
-    Summarizes ONLY the team's own recent action outcomes (grouped by cohort, action_type, target, status)
-    and for Blue, deduplicated SIEM alert counts across sensor layers — ZERO ground-truth leakage,
-    strictly bounded size whether N=4 or N=1000!
-    """
-    prev_turn = turn
+    """Summarize team outcomes and public alert counts with a fixed output size."""
     action_counts: Counter = Counter()
     cohort_activity: Counter = Counter()
 
     for rec in action_log:
-        if rec.get("side") != side or rec.get("turn") != prev_turn:
+        if rec.get("side") != side or rec.get("turn") != turn:
             continue
         actor = rec.get("actor", "")
         info = org_topology.get(actor) or {}
@@ -223,25 +217,25 @@ def build_ruler_sitrep(
         cohort_activity[cohort] += 1
 
     grouped_ops = [
-        {"cohort": c, "action": a, "target": t, "status": s, "count": cnt}
-        for (c, a, t, s), cnt in action_counts.most_common(16)
+        {"cohort": cohort, "action": action, "target": target, "status": status, "count": count}
+        for (cohort, action, target, status), count in action_counts.most_common(16)
     ]
 
     sitrep: Dict[str, Any] = {
-        "turn_summarized": prev_turn,
+        "turn_summarized": turn,
         "cohort_action_totals": dict(sorted(cohort_activity.items())),
         "top_grouped_outcomes": grouped_ops,
     }
 
     if side == "blue" and alerts is not None:
-        # Deduplicated cross-layer SIEM summary for the last 2 turns (bounded to top 14 host/layer pairs)
+        # Count the most recent two completed turns, excluding initialization.
         alert_counts: Counter = Counter()
-        for al in alerts:
-            if int(al.get("turn", 0)) >= max(1, prev_turn - 1):
-                alert_counts[(al.get("host", ""), al.get("source", ""), al.get("severity", ""))] += 1
+        for alert in alerts:
+            if int(alert.get("turn", 0)) >= max(1, turn - 1):
+                alert_counts[(alert.get("host", ""), alert.get("source", ""), alert.get("severity", ""))] += 1
         sitrep["cross_layer_siem_rollup"] = [
-            {"host": h, "sensor_layer": l, "severity": sev, "count": cnt}
-            for (h, l, sev), cnt in alert_counts.most_common(14)
+            {"host": host, "sensor_layer": layer, "severity": severity, "count": count}
+            for (host, layer, severity), count in alert_counts.most_common(14)
         ]
 
     return sitrep

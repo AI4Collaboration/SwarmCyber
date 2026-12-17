@@ -412,14 +412,14 @@ def _select_stratified_kevs(
     for v in ordered:
         by_layer[v["_arch_layer"]].append(v)
     layer_names = list(by_layer.keys())
-    ptr = {l: 0 for l in layer_names}
+    ptr = {layer: 0 for layer in layer_names}
     while len(picked) < target_count:
         progressed = False
-        for l in layer_names:
-            items = by_layer[l]
-            while ptr[l] < len(items):
-                cand = items[ptr[l]]
-                ptr[l] += 1
+        for layer in layer_names:
+            items = by_layer[layer]
+            while ptr[layer] < len(items):
+                cand = items[ptr[layer]]
+                ptr[layer] += 1
                 cid = cand["cveID"]
                 vname = cand.get("vendorProject", "")
                 if cid not in seen_ids and vendor_cnt[vname] < 2:

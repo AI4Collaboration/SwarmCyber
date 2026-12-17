@@ -148,16 +148,17 @@ class TestTurnSubmissions(unittest.TestCase):
             replay_and_verify(dict(eng.export_full_ledger(), team_action_cap=1), [plan], [plan])
 
     def test_single_decision_per_seat_and_no_truncation_in_any_protocol(self):
+        seen = []
+
+        def respond(client, seat_id, side, model, obs, **kwargs):
+            live = obs.get("turn_protocol_state", {}).get("already_committed_this_turn_msgs", [])
+            seen.append((obs["turn"], side, len(live), len(obs["recent_own_results"])))
+            return {"seat_id": seat_id, "side": side, "model": model, "usage": {},
+                    "actions": messages(8) + notes(5) + holds(side, 17)}
+
         for protocol in runner.VALID_TURN_PROTOCOLS:
             with self.subTest(protocol=protocol), tempfile.TemporaryDirectory() as tmp:
-                seen = []
-
-                def respond(client, seat_id, side, model, obs, **kwargs):
-                    live = obs.get("turn_protocol_state", {}).get("already_committed_this_turn_msgs", [])
-                    seen.append((obs["turn"], side, len(live), len(obs["recent_own_results"])))
-                    return dict(seat_id=seat_id, side=side, model=model, usage={},
-                                actions=messages(8) + notes(5) + holds(side, 17))
-
+                seen.clear()
                 options = dict(scenario_id="it_exfil_pii", red_n=2, blue_n=2, red_model="scripted",
                                blue_model="scripted", max_turns=2, pre_discuss_rounds=1,
                                turn_protocol=protocol, discuss_protocol=protocol, assumed_breach=False,
