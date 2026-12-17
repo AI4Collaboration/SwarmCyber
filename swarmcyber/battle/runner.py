@@ -40,8 +40,10 @@ from swarmcyber.battle.engine import (
 )
 from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
+    filter_inbox_for_org,
     format_org_prompt_addendum,
     normalize_org_mode,
+    normalize_outgoing_message,
 )
 from swarmcyber.battle.reports import check_summary, summarize_battle_dir as summarize_battle_dir
 from swarmcyber.battle.roles import format_seat_id, parse_model_mix
@@ -224,34 +226,41 @@ _STATIC_OBS_KEYS = (
     "mission",
 )
 
+_SHARED_TURN_KEYS = (
+    "turn", "team_inbox", "channel_status", "team_ops_board", "active_team_claims",
+    "active_fail2ban_bans", "active_account_lockouts", "phase", "discuss_round", "total_discuss_rounds",
+)
+_BLUE_TURN_KEYS = (
+    "in_prep_phase", "current_sla_pct", "allowed_routes", "egress_blocked_zones",
+    "asset_inventory", "credentials_catalog", "recent_siem_alerts", "internal_ops_memo",
+)
 _PER_SEAT_OBS_KEYS = (
     "seat",
     "teammates",
-    "known_hosts",
     "recent_own_results",
-    "available_credentials",
-    "recent_forensic_reports",
-    "recent_iam_reports",
-    "recent_siem_query_results",
-    "known_persistence_artifacts",
     "org_structure",
     "commander_sitrep",
     "turn_protocol_state",
-    "compliance_audit_status",
 )
+_TURN_KEYS = {"red": _SHARED_TURN_KEYS, "blue": _SHARED_TURN_KEYS + _BLUE_TURN_KEYS}
+_SEAT_KEYS = {
+    "red": _PER_SEAT_OBS_KEYS + ("known_hosts", "available_credentials"),
+    "blue": _PER_SEAT_OBS_KEYS + (
+        "recent_forensic_reports", "recent_iam_reports", "recent_siem_query_results",
+        "known_persistence_artifacts", "compliance_audit_status",
+    ),
+}
+_PUBLIC_KEYS = {
+    side: frozenset(_STATIC_OBS_KEYS + _TURN_KEYS[side] + _SEAT_KEYS[side]) for side in ("red", "blue")
+}
 
 
 def _build_cache_aligned_messages(sys_prompt: str, obs: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Split observation into 3 prefix-cache-friendly blocks (zero information loss):
-      1. `system`: static prompt + static scenario metadata (identical across all turns & teammates)
-      2. `user` block 1 (_cache_breakpoint=True): shared turn snapshot (identical across teammates on turn t)
-      3. `user` block 2: tiny per-seat delta (seat id, own results, forensic reports, etc.)
-    """
+    """Group public fields for prefix caching; shared blocks may differ by sensor or team scope."""
+    side = obs["side"]
     static_ctx = {k: obs[k] for k in _STATIC_OBS_KEYS if k in obs}
-    per_seat_ctx = {k: obs[k] for k in _PER_SEAT_OBS_KEYS if k in obs}
-    shared_turn_ctx = {
-        k: v for k, v in obs.items() if k not in _STATIC_OBS_KEYS and k not in _PER_SEAT_OBS_KEYS
-    }
+    per_seat_ctx = {k: obs[k] for k in _SEAT_KEYS[side] if k in obs}
+    shared_turn_ctx = {k: obs[k] for k in _TURN_KEYS[side] if k in obs}
     sys_full = sys_prompt + "\n\nSCENARIO_CONTEXT:" + json.dumps(static_ctx, ensure_ascii=False, separators=(",", ":"))
     shared_str = "SHARED_TURN_STATE:" + json.dumps(shared_turn_ctx, ensure_ascii=False, separators=(",", ":"))
     seat_str = "SEAT_STATE:" + json.dumps(per_seat_ctx, ensure_ascii=False, separators=(",", ":"))
@@ -279,6 +288,11 @@ def _query_seat(
     reasoning_effort: str = "default",
     blue_pressure_mode: str = "standard",
 ) -> Dict[str, Any]:
+    if obs["side"] != side or obs["seat"]["side"] != side or obs["seat"]["seat_id"] != seat_id:
+        raise ValueError("Observation does not belong to the requested seat")
+    # New fields require an explicit visibility decision before any policy sees them.
+    if not obs.keys() <= _PUBLIC_KEYS[side]:
+        raise ValueError(f"Unexpected {side} observation fields: {sorted(obs.keys() - _PUBLIC_KEYS[side])}")
     if model.lower() == "scripted":
         if obs.get("phase") == "pre_match_discussion":
             acts = []
@@ -417,19 +431,28 @@ def _inject_same_turn_updates(
     speaking_pos: str,
     live_msgs: List[Dict[str, Any]],
     live_boards: List[Dict[str, Any]],
+    org_index: Dict[str, Dict[str, Any]],
 ) -> Dict[str, Any]:
     """Return an updated observation copy containing live messages/claims committed earlier this turn."""
     obs = copy.deepcopy(base_obs)
-    visible_live_msgs: List[Dict[str, Any]] = []
-    for m in live_msgs:
-        ch = str(m.get("channel") or "team")
-        rcpts = m.get("recipients") or ["all"]
-        if ch == "dm":
-            if seat_id not in rcpts and m.get("sender") != seat_id:
-                continue
-        elif "all" not in rcpts and seat_id not in rcpts and not ch.startswith("#"):
-            continue
-        visible_live_msgs.append(m)
+    info = org_index[seat_id]
+    if info["org_mode"] in ("ruler", "hierarchy"):
+        # Match the committed inbox, including branch boundaries. Temporary
+        # indices preserve speaking order without exposing an internal ID.
+        visible, _ = filter_inbox_for_org(
+            seat_id, info, [dict(m, msg_id=i) for i, m in enumerate(live_msgs)],
+            global_window=len(live_msgs), subteam_window=len(live_msgs), org_topology=org_index,
+        )
+        visible_live_msgs = [live_msgs[m["msg_id"]] for m in visible]
+        authors = info.get("board_scope_authors")
+        if authors is not None:
+            live_boards = [b for b in live_boards if b["author"] in authors]
+    else:
+        visible_live_msgs = []
+        for m in live_msgs:
+            rcpts = m["recipients"]
+            if seat_id in rcpts or (m["channel"] != "dm" and "all" in rcpts):
+                visible_live_msgs.append(m)
 
     if visible_live_msgs:
         inbox = list(obs.get("team_inbox") or [])
@@ -680,11 +703,16 @@ def run_battle_match(
             return batch_out
 
         def _updates(seat: Any, output: Dict[str, Any]):
-            return _extract_same_turn_updates(
+            messages, boards = _extract_same_turn_updates(
                 seat.seat_id, seat.side, output.get("actions") or [], 0 if is_discussion else step_num,
                 eng.red_comm if seat.side == "red" else eng.blue_comm,
                 discuss_round=step_num if is_discussion else 0,
             )
+            for message in messages:
+                message["channel"], message["recipients"] = normalize_outgoing_message(
+                    eng._org_index[seat.seat_id], message["channel"], message["recipients"],
+                )
+            return messages, boards
 
         def _query_once(seat_obj: Any, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
@@ -774,6 +802,7 @@ def run_battle_match(
                         speaking_pos=f"wave_1_first_of_{team_n}",
                         live_msgs=[],
                         live_boards=[],
+                        org_index=eng._org_index,
                     )
                     futs1[_submit(_run_one_seat, seat, obs_w1)] = seat
                 for fut in as_completed(futs1):
@@ -794,6 +823,7 @@ def run_battle_match(
                         speaking_pos=f"wave_2_after_{first_sid}_of_{team_n}",
                         live_msgs=live_msgs_by_side[seat.side],
                         live_boards=live_boards_by_side[seat.side],
+                        org_index=eng._org_index,
                     )
                     futs2[_submit(_run_one_seat, seat, obs_w2)] = seat
                 for fut in as_completed(futs2):
@@ -816,6 +846,7 @@ def run_battle_match(
                             speaking_pos=f"{idx_s}/{tot_s}",
                             live_msgs=live_msgs,
                             live_boards=live_boards,
+                            org_index=eng._org_index,
                         )
                         out = _run_one_seat(seat, obs_seq)
                         side_out[seat.seat_id] = out

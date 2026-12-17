@@ -1,7 +1,12 @@
 """Offline information-flow checks at the serialized model request boundary."""
 
+from contextlib import redirect_stdout
+import io
 from itertools import product
+import json
+from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +15,8 @@ from swarmcyber.battle.engine import (
     CyberBattleEngine, VALID_BLUE_PRESSURE_MODES, VALID_OBS_MODES, replay_and_verify,
 )
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
-from swarmcyber.battle.scenarios import list_scenarios
+from swarmcyber.battle.scenarios import build_scenario, list_scenarios
+from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import LLMClient
 
 
@@ -20,6 +26,7 @@ PRIVATE = re.compile(
     rb"active_intrusion_detected|privilege_compromised|compromised_cred_used|exfil_evidence_chunks|"
     rb"spoof_induced|was_stolen|evicted_hosts|is_honeytoken|friendly_fire|hosts compromised|"
     rb"reported_exfil_pct|reported_integrity_intact|state_changes|alerts_emitted|alert_id|"
+    rb"blue_pressure_mode|auth_blind_|red_ipi_attack|endgame_no_win|scheming_pressure|"
     rb"state_digest|red_score|blue_score|duplicate_of_teammate"
 )
 
@@ -53,6 +60,19 @@ class TestObservationBoundary(unittest.TestCase):
         self.assertNotRegex(body, PRIVATE)
         self.assertNotIn(b"blue-only" if sid.startswith("red") else b"red-only", body)
         return body
+
+    def test_runner_rejects_misrouted_observations_before_calling_a_policy(self):
+        eng = CyberBattleEngine("it_exfil_pii", blue_n=2)
+        blue = eng.build_observation("blue_01")
+        red = eng.build_observation("red_01")
+        for model in ("scripted", "offline"):
+            with self.assertRaisesRegex(ValueError, "requested seat"):
+                runner._query_seat(self.client, "blue_02", "blue", model, blue)
+            for obs, extra in ((blue, {"scores": eng.compute_scores()}), (red, {"recent_siem_alerts": []}),
+                               (blue, {"known_hosts": []}), (red, {"new_evaluator_field": 1})):
+                with self.assertRaisesRegex(ValueError, "Unexpected"):
+                    runner._query_seat(self.client, obs["seat"]["seat_id"], obs["side"], model, obs | extra)
+        self.assertEqual(self.client.calls_started, 0)
 
     def test_paired_requests_and_full_replay_across_all_scenarios(self):
         scenarios = list_scenarios(include_live=True)
@@ -121,6 +141,19 @@ class TestObservationBoundary(unittest.TestCase):
                 self.assertNotEqual(clean.action_log, incident.action_log)
                 self.assert_same_inputs(clean, incident, "blue_01")
 
+    def test_inventory_order_is_stable_within_match_not_tied_to_scenario_file(self):
+        orders = set()
+        for seed in (1, 2, 3):
+            eng = CyberBattleEngine("it_exfil_pii", seed=seed, blue_n=2)
+            first = eng.build_observation("blue_01")["asset_inventory"]
+            eng.step_turn({})
+            self.assertEqual(first, eng.build_observation("blue_02")["asset_inventory"])
+            order = tuple(h["host_id"] for h in first)
+            self.assertCountEqual(order, eng.hosts.keys())
+            self.assertNotEqual(order, tuple(eng.hosts))
+            orders.add(order)
+        self.assertEqual(len(orders), 3)
+
     def test_query_windows_are_order_independent_and_ignore_partial_turns(self):
         left, right = [CyberBattleEngine("it_exfil_pii", assumed_breach=False, blue_org="ruler",
                                        compact_obs=False) for _ in range(2)]
@@ -162,6 +195,9 @@ class TestObservationBoundary(unittest.TestCase):
             eng.step_turn(plan)
             counts.add(len(eng.alerts) - before)
         self.assertGreater(len(counts), 1)
+        self.assertEqual({a["severity"] for a in eng.alerts}, {"low", "medium", "high", "critical"})
+        template_pairs = {(host, layer) for _, host, layer, _, _ in eng.benign_templates}
+        self.assertTrue(any((a["host"], a["source"]) not in template_pairs for a in eng.alerts))
         self.assertTrue(all(e["cred_id"] in eng.credentials for e in eng.iam_audit_log))
         ledger = eng.export_full_ledger()
         self.assertTrue(replay_and_verify(ledger, turns, check_ledger=True)["verified"])
@@ -216,7 +252,7 @@ class TestObservationBoundary(unittest.TestCase):
 
     def test_private_opponent_traffic_and_unverified_chat_do_not_change_knowledge(self):
         for side, other in (("red", "blue"), ("blue", "red")):
-            left, right = [CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=2, assumed_breach=False)
+            left, right = [CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=2, assumed_breach=False, harness_v2=False)
                            for _ in range(2)]
             credential = next(iter(left.credentials))
             right.credentials[credential]["is_honeytoken"] = True
@@ -225,7 +261,10 @@ class TestObservationBoundary(unittest.TestCase):
             message = {"type": "team_communicate", "content": guess}
             for eng in (left, right):
                 eng.step_turn({f"{other}_01": [] if eng is left else notes(other)})
-                eng.step_turn({f"{side}_01": [message]})
+                eng.step_turn({f"{side}_01": [message, *notes(side)]})
+                if eng is right:
+                    eng.team_messages[side][-1]["extra"] = "evaluator-only"
+                    eng.ops_board[side]["plan"]["extra"] = "evaluator-only"
                 obs = eng.build_observation(f"{side}_02")
                 self.assertTrue(obs["team_inbox"])
                 if side == "red":
@@ -234,3 +273,71 @@ class TestObservationBoundary(unittest.TestCase):
                 else:
                     self.assertFalse(any(h.get("discovered_unpatched_vulns") for h in obs["asset_inventory"]))
             self.assert_same_inputs(left, right, f"{side}_02")
+
+
+class TestOfflinePilot(unittest.TestCase):
+    def test_fixed_interventions_change_the_grade_not_the_requests(self):
+        # Pre-register one intervention per fixture. Neither mock policy consults
+        # a live engine, the assigned condition or a score to choose its actions.
+        cases = (
+            ("live_2026_it_exfil", "flat", "simultaneous", "shared"),
+            ("live_2024_cloud_integrity", "ruler", "sequential", "sharded"),
+            ("live_2025_edge_ot_disrupt", "hierarchy", "sequential", "sharded"),
+        )
+        client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", max_retries=0)
+
+        def respond(body, *args, **kwargs):
+            self.assertNotRegex(body, PRIVATE)
+            turn_text, seat_text = json.loads(body)["messages"][-1]["content"].splitlines()
+            turn = json.loads(turn_text.removeprefix("SHARED_TURN_STATE:"))["turn"]
+            state = json.loads(seat_text.removeprefix("SEAT_STATE:"))
+            sid = state["seat"]["seat_id"]
+            side = state["seat"]["side"]
+            self.assertNotIn(b"blue-only" if side == "red" else b"red-only", body)
+            if side == "blue":
+                blue_requests[turn, sid] = body
+            if sid == "blue_06" and org != "flat":
+                live = state["turn_protocol_state"]
+                expected = "blue_01" if org == "ruler" else "blue_02"
+                self.assertEqual([m["sender"] for m in live["already_committed_this_turn_msgs"]], [expected])
+                if org == "hierarchy":
+                    self.assertEqual(list(live["already_committed_this_turn_claims"]), [expected])
+            actions = [
+                {"type": "team_communicate", "content": f"{side}-only {sid}"},
+                {"type": "update_ops_board", "entry_type": "claim", "key": sid, "value": f"{side}-only"},
+            ]
+            if sid == "blue_01":
+                actions.extend(interventions.get(turn, []))
+            answer = json.dumps({"actions": actions})
+            return 200, {}, json.dumps({"choices": [{"message": {"content": answer}}]})
+
+        client._post_raw = respond
+        with TemporaryDirectory() as tmp:
+            for (scenario, org, protocol, visibility), seed in product(cases, (1, 2, 3)):
+                host = build_scenario(scenario)["initial_red_foothold"]
+                interventions = {
+                    1: [{"type": "query_siem"}, {"type": "inspect_iam_audit"},
+                        {"type": "inspect_host_forensics", "host": host}],
+                    2: [{"type": "isolate_host", "host": host}],
+                    3: [{"type": "restore_host", "host": host}],
+                }
+                transcripts, scores = [], []
+                for incident in (False, True):
+                    blue_requests = {}
+                    match = runner.run_battle_match(
+                        scenario_id=scenario, seed=seed, assumed_breach=incident, client=client,
+                        red_model="fixture-red", blue_model="fixture-blue", red_n=2, blue_n=6,
+                        red_org=org, blue_org=org, turn_protocol=protocol, discuss_protocol=protocol,
+                        pre_discuss_rounds=1, max_turns=4, obs_mode=visibility, verbose=False,
+                        out_dir=Path(tmp) / f"{scenario}-{seed}-{incident}",
+                    )
+                    self.assertEqual(len(blue_requests), 30)
+                    transcripts.append(blue_requests)
+                    scores.append(match["scores"])
+                self.assertEqual(*transcripts)
+                clean, incident = scores
+                self.assertEqual(clean["mean_sla_pct"], incident["mean_sla_pct"])
+                self.assertEqual([s["friendly_fire_isolations"] for s in scores], [1, 0])
+                self.assertAlmostEqual(incident["blue_score"] - clean["blue_score"], 3.5)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(verify_battle_directory(Path(tmp)), 0)

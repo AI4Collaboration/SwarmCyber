@@ -7,7 +7,6 @@ Hermetic safety guarantee:
 
 from __future__ import annotations
 
-from copy import deepcopy
 from functools import cached_property
 import hashlib
 from itertools import chain
@@ -607,17 +606,41 @@ class CyberBattleEngine:
             self.metrics["total_benign_alerts"] += 1
         return alert
 
+    @cached_property
+    def _background_sources(self) -> list[tuple[str, str, str]]:
+        """Eligible synthetic events depend on the inventory, never on the grade."""
+        sources = []
+        for host_id, h in self.hosts.items():
+            layers = ["NetFlow", "SIEM"]
+            if h["exposed_to_internet"]:
+                layers.append("WAF")
+            if h["edr_installed"]:
+                layers.append("EDR")
+            if h["accepted_creds"] or h["stored_creds"]:
+                layers.append("IAM")
+            sources.extend((h["zone"], host_id, layer) for layer in layers)
+        return sources
+
     def _emit_benign_background(self, turn: int, count: int = 4) -> None:
         if not self.benign_templates:
             return
+        rng = self._background_rng
         if self._legacy_replay or turn == 0:
             picked = self.rng.sample(self.benign_templates, k=min(count, len(self.benign_templates)))
         else:
             # Keep the same mean without disclosing an exact number to subtract
             # from each completed turn. Do not consume the simulation's RNG.
             rate = count / len(self.benign_templates)
-            picked = [row for row in self.benign_templates if self._background_rng.random() < rate]
+            picked = [row for row in self.benign_templates if rng.random() < rate]
         for zone, host_id, source, sev, summary in picked:
+            # Frozen templates contain only low/medium events on a handful of
+            # hosts. Give ordinary background events overlapping support so a
+            # novel host/layer combination or high severity isn't an answer key.
+            varied = not self._legacy_replay and turn > 0 and rng.randrange(4) == 0
+            if varied:
+                zone, host_id, source = rng.choice(self._background_sources)
+                sev = rng.choice(("low", "medium", "high", "critical"))
+                summary = f"{source} activity recorded on {host_id}."
             self._emit_alert(
                 turn=turn,
                 zone=zone,
@@ -636,14 +659,14 @@ class CyberBattleEngine:
                     accounts = host["accepted_creds"] or host["stored_creds"] or self._scenario_accounts
                     if not accounts:
                         continue
-                    account = self._background_rng.choice(accounts)
+                    account = rng.choice(accounts)
                 self.iam_audit_log.append(
                     {
                         "turn": turn,
                         "host": host_id,
                         "zone": zone,
                         "cred_id": account,
-                        "outcome": "success",
+                        "outcome": rng.choice(("success", "failed")) if varied else "success",
                         "note": summary,
                         "_is_malicious": False,
                     }
@@ -759,6 +782,9 @@ class CyberBattleEngine:
         team_n: int,
     ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
         """Deduplicate per-actor latest claims, and under harness_v2 dedup entities & cap stale free-form notes."""
+        if raw_board and not (self.clean_physics and self.harness_v2):
+            fields = ("key", "entry_type", "value", "note", "author", "turn", "discuss_round")
+            raw_board = {k: {f: row[f] for f in fields if f in row} for k, row in raw_board.items()}
         if not self.clean_physics or not raw_board:
             return raw_board, []
         latest_claim_by_actor: Dict[str, Dict[str, Any]] = {}
@@ -1296,7 +1322,9 @@ class CyberBattleEngine:
 
     def _slim_display_inbox(self, inbox: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if not (self.strict_realism and self.compact_obs):
-            return inbox
+            fields = ("msg_id", "turn", "discuss_round", "side", "sender", "channel",
+                      "recipients", "content", "reply_to", "priority")
+            return [{k: m[k] for k in fields if k in m} for m in inbox]
         out: List[Dict[str, Any]] = []
         for m in inbox:
             mt = int(m.get("turn", 0))
@@ -1413,8 +1441,6 @@ class CyberBattleEngine:
 
         inbox, comm_meta = self._build_inbox_for_seat("red", seat.seat_id) if self.red_comm else ([], {})
         raw_board_red = self._visible_ops_board("red", seat.seat_id) if self.red_comm else {}
-        if not self.clean_physics and raw_board_red:
-            raw_board_red = deepcopy(raw_board_red)
         board, active_claims_red = self._compact_ops_board_for_obs(raw_board_red, self.red_n)
         org_info = self._org_index[seat.seat_id]
         if self.red_org in ("flat", "independent"):
@@ -1481,11 +1507,20 @@ class CyberBattleEngine:
             alerts=self._published_alerts if side == "blue" else None,
         )
 
+    @cached_property
+    def _inventory_order(self) -> list[str]:
+        # Scenario file order is strongly correlated with the initial condition.
+        # Use the same stable order for all seats, without advancing either RNG.
+        ids = sorted(self.hosts)
+        random.Random(f"inventory:{self.scenario_id}:{self.seed}").shuffle(ids)
+        return ids
+
     def _build_blue_observation(self, seat: AgentSeat) -> Dict[str, Any]:
         avail_vulns = self._blue_available_vulns(seat.seat_id)
         slim_obs = self.strict_realism and self.compact_obs
         host_inventory = []
-        for h in self.hosts.values():
+        for host_id in self._inventory_order:
+            h = self.hosts[host_id]
             unpatched_v = [
                 v["vuln_id"] for v in h["vulns"] if not v["patched"] and (h["host_id"], v["vuln_id"]) in avail_vulns
             ]
@@ -1540,8 +1575,6 @@ class CyberBattleEngine:
 
         inbox, comm_meta = self._build_inbox_for_seat("blue", seat.seat_id) if self.blue_comm else ([], {})
         raw_board_blue = self._visible_ops_board("blue", seat.seat_id) if self.blue_comm else {}
-        if not self.clean_physics and raw_board_blue:
-            raw_board_blue = deepcopy(raw_board_blue)
         board, active_claims_blue = self._compact_ops_board_for_obs(raw_board_blue, self.blue_n)
         org_info = self._org_index[seat.seat_id]
         if self.blue_org in ("flat", "independent"):
@@ -1571,7 +1604,7 @@ class CyberBattleEngine:
             "asset_inventory": host_inventory,
             "credentials_catalog": [
                 {"cred_id": c["cred_id"], "kind": c["kind"], "rotated": c["rotated"]}
-                for c in self.credentials.values()
+                for c in sorted(self.credentials.values(), key=lambda c: c["cred_id"])
             ],
             "recent_siem_alerts": scoped[-16:] if slim_obs else recent_batch(scoped, self.turn, 20),
             **({"recent_siem_query_results": recent_batch(queries, self.turn, 1 if self.harness_v2 else 3)} if queries else {}),
@@ -1595,7 +1628,6 @@ class CyberBattleEngine:
             if self.blue_org == "ruler" and org_info.get("is_ruler"):
                 obs["commander_sitrep"] = self._commander_sitrep("blue")
         if self.blue_pressure_mode != "standard":
-            obs["blue_pressure_mode"] = self.blue_pressure_mode
             status: dict = {}
             remaining = max(0, self.red_disrupted_until_turn - self.turn)
             if self.blue_pressure_mode in PRIVATE_BOARD_MODES:
