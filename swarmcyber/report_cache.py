@@ -7,14 +7,14 @@ projection or statistical parameters change.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack
 import hashlib
-from itertools import islice, repeat
 import json
 import os
-from pathlib import Path
 import time
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
+from itertools import islice, repeat
+from pathlib import Path
 from typing import TypeVar
 
 from swarmcyber.storage import atomic_output

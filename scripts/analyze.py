@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import math
+import os
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
 from functools import lru_cache
-import hashlib
 from itertools import islice
-import json
-import math
 from operator import add
-import os
 from pathlib import Path
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.reports import check_summary, decode_summary
-from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
+from swarmcyber.model_catalog import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
+)
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import recorded_calls
 
@@ -268,6 +271,7 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
 
 def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_file: str | None) -> None:
     from concurrent.futures import ThreadPoolExecutor
+
     from swarmcyber.battle.engine import CyberBattleEngine
     from swarmcyber.battle.runner import _query_seat
     from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS

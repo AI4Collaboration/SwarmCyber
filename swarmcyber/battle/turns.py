@@ -4,7 +4,6 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-
 ACTION_MODE = "unlimited"
 Operation = tuple[str, dict[str, Any]]
 

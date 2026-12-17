@@ -1,11 +1,11 @@
 """Offline checks for count-free submissions, with holds and synthetic records only."""
 
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from swarmcyber.battle import runner

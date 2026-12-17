@@ -2,25 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from swarmcyber.battle.engine import CyberBattleEngine
 
 
 def execute_red_op(
-    eng: "CyberBattleEngine",
+    eng: CyberBattleEngine,
     seat_id: str,
-    act: Dict[str, Any],
+    act: dict[str, Any],
     *,
     multi_path_peers: bool = False,
-    same_turn_targets: Optional[Dict[str, Set[str]]] = None,
-) -> Dict[str, Any]:
+    same_turn_targets: dict[str, set[str]] | None = None,
+) -> dict[str, Any]:
     eng.metrics["total_red_ops"] += 1
     aid = eng._next_action_id()
     atype = str(act.get("type", "wait_observe"))
     params = {k: v for k, v in act.items() if k != "type"}
-    rec: Dict[str, Any] = {
+    rec: dict[str, Any] = {
         "action_id": aid,
         "turn": eng.turn,
         "side": "red",
@@ -441,7 +441,7 @@ def execute_red_op(
             rec["detail"] = f"Host {host_id} is isolated by Blue Team."
             return rec
 
-        found: List[str] = []
+        found: list[str] = []
         for cid in h["stored_creds"]:
             eng.red_held_creds[seat_id].add(cid)
             eng.red_cred_provenance.setdefault(cid, {"harvested_by": seat_id, "host": host_id, "turn": eng.turn})
@@ -738,7 +738,7 @@ def execute_red_op(
             rec["detail"] = f"Persistence ({method}) already installed on {host_id}."
             return rec
         art_id = eng._next_artifact_id(f"PERS-{method.upper()[:4]}")
-        pers_entry: Dict[str, Any] = {
+        pers_entry: dict[str, Any] = {
             "artifact_id": art_id,
             "method": method,
             "installed_by": seat_id,

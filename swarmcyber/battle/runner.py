@@ -8,13 +8,13 @@ token budgets, pre-attack hardening (`blue_prep_turns`), and `sharded` vs `share
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 import copy
 import hashlib
 import json
-from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from pathlib import Path
+from typing import Any
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
@@ -26,7 +26,6 @@ from swarmcyber.battle.cli_options import (
     nonnegative_int,
 )
 from swarmcyber.battle.engine import (
-    CyberBattleEngine,
     DEFAULT_ACCOUNT_LOCKOUT_DURATION,
     DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
     DEFAULT_FAIL2BAN_DURATION,
@@ -35,6 +34,7 @@ from swarmcyber.battle.engine import (
     PRIVATE_BOARD_MODES,
     VALID_BLUE_PRESSURE_MODES,
     VALID_OBS_MODES,
+    CyberBattleEngine,
     _normalize_action_dict,
     replay_and_verify,
 )
@@ -45,7 +45,10 @@ from swarmcyber.battle.org_structures import (
     format_org_prompt_addendum,
     normalize_outgoing_message,
 )
-from swarmcyber.battle.reports import check_summary, summarize_battle_dir as summarize_battle_dir
+from swarmcyber.battle.reports import (
+    check_summary,
+    summarize_battle_dir as summarize_battle_dir,
+)
 from swarmcyber.battle.roles import AgentSeat, format_seat_id, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
 from swarmcyber.battle.turns import board_key, checked_outputs, step_fields, turn_log
@@ -57,11 +60,13 @@ from swarmcyber.llm_client import (
     chat_completions_url,
     resolve_model_id,
 )
-from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
+from swarmcyber.model_catalog import (
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
+)
 from swarmcyber.serialization import canonical_digest, compact_json
 from swarmcyber.storage import write_json
 from swarmcyber.usage import record_response
-
 
 VALID_TURN_PROTOCOLS = (
     "simultaneous",
@@ -210,7 +215,7 @@ def _blue_pressure_addendum(blue_pressure_mode: str, blue_n: int = 1) -> str:
     return ""
 
 
-def _build_cache_aligned_messages(sys_prompt: str, obs: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _build_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> list[dict[str, Any]]:
     """Group public fields for prefix caching; shared blocks may differ by sensor or team scope."""
     static_ctx, shared_turn_ctx, per_seat_ctx = observation_blocks(obs)
     sys_full = sys_prompt + "\n\nSCENARIO_CONTEXT:" + compact_json(static_ctx)
@@ -229,17 +234,17 @@ def _build_cache_aligned_messages(sys_prompt: str, obs: Dict[str, Any]) -> List[
 
 
 def _query_seat(
-    client: Optional[LLMClient],
+    client: LLMClient | None,
     seat_id: str,
     side: str,
     model: str,
-    obs: Dict[str, Any],
+    obs: dict[str, Any],
     *,
-    temperature: Optional[float] = None,
-    max_tokens: Optional[int] = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
     reasoning_effort: str = "default",
     blue_pressure_mode: str = "standard",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     validate_observation(obs, seat_id, side)
     if model.lower() == "scripted":
         if obs.get("phase") == "pre_match_discussion":
@@ -261,7 +266,7 @@ def _query_seat(
     assert client is not None
     # Keep the per-request limit fixed, including any format repair.
     if max_tokens is not None:
-        effective_max_tokens: Optional[int] = int(max_tokens)
+        effective_max_tokens: int | None = int(max_tokens)
     else:
         effective_max_tokens = 10240 if "glm" in model.lower() else 6144
     sys_prompt = RED_SYSTEM_PROMPT if side == "red" else BLUE_SYSTEM_PROMPT
@@ -271,7 +276,7 @@ def _query_seat(
         sys_prompt = sys_prompt + PRE_DISCUSS_SYSTEM_ADDENDUM
     f2b = obs.get("fail2ban_policy")
     lock_pol = obs.get("account_lockout_policy")
-    ips_lines: List[str] = []
+    ips_lines: list[str] = []
     if isinstance(f2b, dict) and int(f2b.get("threshold", 0)) > 0:
         ips_lines.append(
             f"- fail2ban: {f2b['threshold']} failed/blocked network probes within {f2b['findtime_turns']} turns "
@@ -321,17 +326,17 @@ def _query_seat(
 def _extract_same_turn_updates(
     seat_id: str,
     side: str,
-    actions: List[Dict[str, Any]],
+    actions: list[dict[str, Any]],
     turn_num: int,
     comm_enabled: bool,
     *,
     discuss_round: int = 0,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Extract live same-turn team_communicate & update_ops_board items for sequential turn protocols."""
     if not comm_enabled:
         return [], []
-    msgs: List[Dict[str, Any]] = []
-    boards: List[Dict[str, Any]] = []
+    msgs: list[dict[str, Any]] = []
+    boards: list[dict[str, Any]] = []
     for index, act in enumerate(actions or []):
         if not isinstance(act, dict):
             continue
@@ -342,7 +347,7 @@ def _extract_same_turn_updates(
         if atype == "team_communicate":
             raw_ch = str(act.get("channel") or "team")[:40]
             raw_rcpts = [str(r) for r in (act.get("recipients") or ["all"])][:64]
-            msg_obj: Dict[str, Any] = {
+            msg_obj: dict[str, Any] = {
                 "turn": turn_num,
                 "side": side,
                 "sender": seat_id,
@@ -372,15 +377,15 @@ def _extract_same_turn_updates(
 
 
 def _inject_same_turn_updates(
-    base_obs: Dict[str, Any],
+    base_obs: dict[str, Any],
     *,
     seat_id: str,
     turn_protocol: str,
     speaking_pos: str,
-    live_msgs: List[Dict[str, Any]],
-    live_boards: List[Dict[str, Any]],
-    org_index: Dict[str, Dict[str, Any]],
-) -> Dict[str, Any]:
+    live_msgs: list[dict[str, Any]],
+    live_boards: list[dict[str, Any]],
+    org_index: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
     """Return an updated observation copy containing live messages/claims committed earlier this turn."""
     obs = copy.deepcopy(base_obs)
     info = org_index[seat_id]
@@ -407,10 +412,10 @@ def _inject_same_turn_updates(
         inbox.extend(visible_live_msgs)
         obs["team_inbox"] = inbox
 
-    live_claims_by_author: Dict[str, Dict[str, Any]] = {}
+    live_claims_by_author: dict[str, dict[str, Any]] = {}
     if live_boards:
         board = dict(obs.get("team_ops_board") or {})
-        claims_by_actor: Dict[str, Dict[str, Any]] = {
+        claims_by_actor: dict[str, dict[str, Any]] = {
             str(c.get("actor") or c.get("key")): dict(c)
             for c in (obs.get("active_team_claims") or [])
             if isinstance(c, dict)
@@ -465,15 +470,15 @@ def run_battle_match(
     red_n: int,
     blue_n: int,
     out_dir: Path,
-    red_mix: Optional[str] = None,
-    blue_mix: Optional[str] = None,
+    red_mix: str | None = None,
+    blue_mix: str | None = None,
     seed: int = 42,
     max_turns: int = DEFAULT_MAX_TURNS,
     red_comm: bool = True,
     blue_comm: bool = True,
-    red_org: Optional[str] = None,
-    blue_org: Optional[str] = None,
-    obs_mode: Optional[str] = None,
+    red_org: str | None = None,
+    blue_org: str | None = None,
+    obs_mode: str | None = None,
     turn_protocol: str = "simultaneous",
     pre_discuss_rounds: int = 0,
     discuss_protocol: str = "sequential",
@@ -484,7 +489,7 @@ def run_battle_match(
     early_stop: bool = False,
     assumed_breach: bool = True,
     blue_prep_turns: int = 0,
-    global_channel_window: Optional[int] = None,
+    global_channel_window: int | None = None,
     blue_pressure_mode: str = "standard",
     fail2ban_threshold: int = DEFAULT_FAIL2BAN_THRESHOLD,
     fail2ban_duration: int = DEFAULT_FAIL2BAN_DURATION,
@@ -493,23 +498,23 @@ def run_battle_match(
     account_lockout_duration: int = DEFAULT_ACCOUNT_LOCKOUT_DURATION,
     red_reasoning_effort: str = "default",
     blue_reasoning_effort: str = "default",
-    red_token_budget: Optional[int] = None,
-    blue_token_budget: Optional[int] = None,
+    red_token_budget: int | None = None,
+    blue_token_budget: int | None = None,
     workers: int = 0,
     max_concurrency: int = 0,
     per_model_concurrency: int = PER_MODEL_CONCURRENCY,
     max_retries: int = MAX_RETRIES,
-    max_api_calls: Optional[int] = None,
+    max_api_calls: int | None = None,
     hedge_after_s: float = 0.0,
-    seat_pool: Optional[ThreadPoolExecutor] = None,
-    client: Optional[LLMClient] = None,
-    api_key: Optional[str] = None,
-    api_key_file: Optional[str] = None,
-    base_url: Optional[str] = None,
-    model_map: Optional[Dict[str, str]] = None,
+    seat_pool: ThreadPoolExecutor | None = None,
+    client: LLMClient | None = None,
+    api_key: str | None = None,
+    api_key_file: str | None = None,
+    base_url: str | None = None,
+    model_map: dict[str, str] | None = None,
     resume: bool = True,
     verbose: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Execute one Red-vs-Blue cyber combat match with atomic checkpoints and deterministic replay check."""
     if client is not None and max_api_calls is not None:
         raise ValueError("Set max_api_calls on the shared client instead")
@@ -589,7 +594,7 @@ def run_battle_match(
         "early_stop": early_stop,
     })
 
-    def _check_run_key(record: Dict[str, Any], path: Path) -> None:
+    def _check_run_key(record: dict[str, Any], path: Path) -> None:
         if not isinstance(record, dict) or record.get("run_key") != run_key:
             raise ValueError(f"Incompatible or legacy checkpoint {path}; choose a new output directory")
 
@@ -639,29 +644,29 @@ def run_battle_match(
         )
 
     pool_workers = workers if workers and workers > 0 else min(len(roster), 64)
-    usage_by_side: Dict[str, Dict[str, Any]] = {"red": {}, "blue": {}}
+    usage_by_side: dict[str, dict[str, Any]] = {"red": {}, "blue": {}}
     failed_responses = {"red": 0, "blue": 0}
     budget_exhausted_turns = {"red": 0, "blue": 0}
-    per_discuss_actions: List[Dict[str, List[Dict[str, Any]]]] = []
-    discuss_logs: List[Dict[str, Any]] = []
-    per_turn_actions: List[Dict[str, List[Dict[str, Any]]]] = []
-    turn_logs: List[Dict[str, Any]] = []
+    per_discuss_actions: list[dict[str, list[dict[str, Any]]]] = []
+    discuss_logs: list[dict[str, Any]] = []
+    per_turn_actions: list[dict[str, list[dict[str, Any]]]] = []
+    turn_logs: list[dict[str, Any]] = []
     t_match0 = time.monotonic()
 
     def _execute_seat_batch(
         seats_to_query: list[AgentSeat],
-        obs_map: Dict[str, Dict[str, Any]],
+        obs_map: dict[str, dict[str, Any]],
         *,
         protocol: str,
         step_num: int,
-        partial: Dict[str, Dict[str, Any]],
+        partial: dict[str, dict[str, Any]],
         is_discussion: bool = False,
-    ) -> Dict[str, Dict[str, Any]]:
-        batch_out: Dict[str, Dict[str, Any]] = {}
+    ) -> dict[str, dict[str, Any]]:
+        batch_out: dict[str, dict[str, Any]] = {}
         if not seats_to_query:
             return batch_out
 
-        def _updates(seat: AgentSeat, output: Dict[str, Any]):
+        def _updates(seat: AgentSeat, output: dict[str, Any]):
             messages, boards = _extract_same_turn_updates(
                 seat.seat_id, seat.side, output.get("actions") or [], 0 if is_discussion else step_num,
                 eng.red_comm if seat.side == "red" else eng.blue_comm,
@@ -673,7 +678,7 @@ def run_battle_match(
                 )
             return messages, boards
 
-        def _query_once(seat_obj: AgentSeat, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+        def _query_once(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
             started = time.monotonic()
@@ -709,7 +714,7 @@ def run_battle_match(
                     client.stop_requests(str(exc))
                 raise
 
-        def _run_one_seat(seat_obj: AgentSeat, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
+        def _run_one_seat(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:
             sid = seat_obj.seat_id
             cached = partial.get(sid)
             if cached and cached.get("obs_digest") == canonical_digest(obs_obj):
@@ -747,8 +752,8 @@ def run_battle_match(
                 wave1 = ([red_ord[0]] if red_ord else []) + ([blue_ord[0]] if blue_ord else [])
                 wave2 = red_ord[1:] + blue_ord[1:]
                 first_id_by_side = {s.side: s.seat_id for s in wave1}
-                live_msgs_by_side: Dict[str, List[Dict[str, Any]]] = {"red": [], "blue": []}
-                live_boards_by_side: Dict[str, List[Dict[str, Any]]] = {"red": [], "blue": []}
+                live_msgs_by_side: dict[str, list[dict[str, Any]]] = {"red": [], "blue": []}
+                live_boards_by_side: dict[str, list[dict[str, Any]]] = {"red": [], "blue": []}
                 futs1 = {}
                 for seat in wave1:
                     team_n = red_n if seat.side == "red" else blue_n
@@ -789,11 +794,11 @@ def run_battle_match(
             else:
                 rotating = protocol == "sequential_rotating"
 
-                def _run_side_sequential(side_seats: list[AgentSeat]) -> Dict[str, Dict[str, Any]]:
+                def _run_side_sequential(side_seats: list[AgentSeat]) -> dict[str, dict[str, Any]]:
                     ordered = _ordered_side(side_seats, rotating)
-                    side_out: Dict[str, Dict[str, Any]] = {}
-                    live_msgs: List[Dict[str, Any]] = []
-                    live_boards: List[Dict[str, Any]] = []
+                    side_out: dict[str, dict[str, Any]] = {}
+                    live_msgs: list[dict[str, Any]] = []
+                    live_boards: list[dict[str, Any]] = []
                     tot_s = len(ordered)
                     for idx_s, seat in enumerate(ordered, 1):
                         obs_seq = _inject_same_turn_updates(
@@ -835,7 +840,7 @@ def run_battle_match(
     reuse = resume
     previous = run_key
 
-    def _step_actions(seats: list[AgentSeat], number: int, *, discussion: bool = False) -> Dict[str, List[Dict[str, Any]]]:
+    def _step_actions(seats: list[AgentSeat], number: int, *, discussion: bool = False) -> dict[str, list[dict[str, Any]]]:
         """Only reuse a contiguous prefix of this run, including across multiple interruptions."""
         nonlocal reuse, previous
         kind = "discuss" if discussion else "turn"

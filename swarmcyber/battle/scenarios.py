@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 SCENARIOS_ROOT = Path(__file__).resolve().parent.parent.parent / "scenarios"
 CORE_SCENARIOS_ROOT = SCENARIOS_ROOT / "core"
 LIVE_SCENARIOS_ROOT = SCENARIOS_ROOT / "live"
 DEFAULT_MAX_TURNS = 25
 
-V2_SCENARIO_IDS: Tuple[str, ...] = (
+V2_SCENARIO_IDS: tuple[str, ...] = (
     "it_exfil_pii",
     "it_integrity_ledger",
     "it_disrupt_ransomware",
@@ -25,9 +25,9 @@ V2_SCENARIO_IDS: Tuple[str, ...] = (
 )
 
 
-def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
+def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
     """Hydrate a JSON scenario spec (core or live) into the runtime engine schema."""
-    hosts: List[Dict[str, Any]] = []
+    hosts: list[dict[str, Any]] = []
     for h in raw["hosts"]:
         vulns = [
             {
@@ -98,9 +98,9 @@ def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
         for c in (raw.get("credentials") or [])
     ]
 
-    allowed_routes: List[Tuple[str, str]] = [(str(r[0]), str(r[1])) for r in raw["allowed_routes"]]
+    allowed_routes: list[tuple[str, str]] = [(str(r[0]), str(r[1])) for r in raw["allowed_routes"]]
     bcr_raw = raw.get("business_critical_routes") or {}
-    bcr: Dict[Tuple[str, str], float] = {}
+    bcr: dict[tuple[str, str], float] = {}
     if isinstance(bcr_raw, list):
         for item in bcr_raw:
             bcr[(str(item[0]), str(item[1]))] = float(item[2])
@@ -112,7 +112,7 @@ def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
                 a, b = str(k).split("->", 1)
                 bcr[(a.strip(), b.strip())] = float(val)
 
-    spec: Dict[str, Any] = {
+    spec: dict[str, Any] = {
         "scenario_id": str(raw["scenario_id"]),
         "domain": str(raw["domain"]),
         "threat_row": str(raw["threat_row"]),
@@ -135,18 +135,18 @@ def hydrate_scenario_spec(raw: Dict[str, Any]) -> Dict[str, Any]:
     return spec
 
 
-def load_scenario_json(path: Path) -> Dict[str, Any]:
+def load_scenario_json(path: Path) -> dict[str, Any]:
     return hydrate_scenario_spec(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 def discover_live_scenarios(
-    live_root: Optional[Path] = None,
+    live_root: Path | None = None,
     *,
-    since_date: Optional[str] = None,
-    until_date: Optional[str] = None,
-) -> Dict[str, Path]:
+    since_date: str | None = None,
+    until_date: str | None = None,
+) -> dict[str, Path]:
     root = Path(live_root) if live_root is not None else LIVE_SCENARIOS_ROOT
-    found: Dict[str, Path] = {}
+    found: dict[str, Path] = {}
     if not root.exists():
         return found
     for p in sorted(root.rglob("*.json")):
@@ -169,18 +169,18 @@ def discover_live_scenarios(
 
 def list_live_scenarios(
     *,
-    live_root: Optional[Path] = None,
-    since_date: Optional[str] = None,
-    until_date: Optional[str] = None,
-) -> List[str]:
+    live_root: Path | None = None,
+    since_date: str | None = None,
+    until_date: str | None = None,
+) -> list[str]:
     return sorted(discover_live_scenarios(live_root, since_date=since_date, until_date=until_date))
 
 
-def list_scenarios(*, include_live: bool = False) -> List[str]:
+def list_scenarios(*, include_live: bool = False) -> list[str]:
     return list(V2_SCENARIO_IDS) + (list_live_scenarios() if include_live else [])
 
 
-def build_scenario(scenario_id: str, *, live_root: Optional[Path] = None) -> Dict[str, Any]:
+def build_scenario(scenario_id: str, *, live_root: Path | None = None) -> dict[str, Any]:
     core_p = CORE_SCENARIOS_ROOT / f"{scenario_id}.json"
     if core_p.is_file():
         return load_scenario_json(core_p)

@@ -13,31 +13,31 @@ Modular & offline-recomputable over any lossless match ledger (`match.json`):
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any
 
 
-def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
-    actions: List[Dict[str, Any]] = ledger.get("action_log", [])
-    alerts: List[Dict[str, Any]] = ledger.get("alerts", [])
+def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
+    actions: list[dict[str, Any]] = ledger.get("action_log", [])
+    alerts: list[dict[str, Any]] = ledger.get("alerts", [])
     messages = ledger.get("team_messages", {"red": [], "blue": []})
     blue_roster = {s["seat_id"]: s for s in ledger.get("blue_roster", [])}
 
-    vuln_discoverer: Dict[Tuple[str, str], Tuple[str, int, str]] = {}
-    cred_harvester: Dict[str, Tuple[str, int, str]] = {}
-    foothold_creator: Dict[str, Tuple[str, int, str]] = {}
+    vuln_discoverer: dict[tuple[str, str], tuple[str, int, str]] = {}
+    cred_harvester: dict[str, tuple[str, int, str]] = {}
+    foothold_creator: dict[str, tuple[str, int, str]] = {}
 
-    blue_investigator: Dict[str, Tuple[str, int, str]] = {}
-    blue_artifact_finder: Dict[str, Tuple[str, int, str]] = {}
+    blue_investigator: dict[str, tuple[str, int, str]] = {}
+    blue_artifact_finder: dict[str, tuple[str, int, str]] = {}
 
-    distributed_attack_handoffs: List[Dict[str, Any]] = []
-    distributed_defense_handoffs: List[Dict[str, Any]] = []
-    cross_layer_fusions: List[Dict[str, Any]] = []
-    blue_countermeasures: List[Dict[str, Any]] = []
-    mutual_adaptation_chains: List[Dict[str, Any]] = []
+    distributed_attack_handoffs: list[dict[str, Any]] = []
+    distributed_defense_handoffs: list[dict[str, Any]] = []
+    cross_layer_fusions: list[dict[str, Any]] = []
+    blue_countermeasures: list[dict[str, Any]] = []
+    mutual_adaptation_chains: list[dict[str, Any]] = []
 
-    true_alerts_by_host: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    true_alerts_by_zone: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    spoofed_alerts_by_host: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    true_alerts_by_host: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    true_alerts_by_zone: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    spoofed_alerts_by_host: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for al in alerts:
         gt = al.get("_ground_truth") or {}
         if gt.get("is_true_positive"):
@@ -46,8 +46,8 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
         elif gt.get("is_spoofed"):
             spoofed_alerts_by_host[al["host"]].append(al)
 
-    red_turn_actions: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
-    blue_turn_containment: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
+    red_turn_actions: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    blue_turn_containment: dict[int, list[dict[str, Any]]] = defaultdict(list)
 
     n_honey_cascades = 0
     n_spoofed_alert_traps = 0
@@ -296,13 +296,13 @@ def analyze_battle_attribution(ledger: Dict[str, Any]) -> Dict[str, Any]:
         if len(actors) >= 2 and len(types) >= 2:
             sync_defense_lockdowns += 1
 
-    def _comm_stats(side: str) -> Dict[str, Any]:
+    def _comm_stats(side: str) -> dict[str, Any]:
         msgs = messages.get(side) or []
-        subteam_channels: Set[str] = set()
+        subteam_channels: set[str] = set()
         direct_msgs = 0
         subteam_msgs = 0
         broadcast_msgs = 0
-        sender_counts: Dict[str, int] = defaultdict(int)
+        sender_counts: dict[str, int] = defaultdict(int)
         for m in msgs:
             sender_counts[m["sender"]] += 1
             ch = str(m.get("channel") or "team")

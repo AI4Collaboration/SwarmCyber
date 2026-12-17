@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from swarmcyber.battle.observations import alert_view, audit_view, edr_status
 
@@ -21,8 +21,8 @@ def _new_honeytoken_cred(
     cred_id: str,
     host_id: str,
     seat_id: str,
-    crown_targets: List[str],
-) -> Dict[str, Any]:
+    crown_targets: list[str],
+) -> dict[str, Any]:
     return {
         "cred_id": cred_id,
         "kind": "api_token",
@@ -38,13 +38,13 @@ def _new_honeytoken_cred(
     }
 
 
-def execute_blue_op(eng: "CyberBattleEngine", seat_id: str, act: Dict[str, Any]) -> Dict[str, Any]:
+def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -> dict[str, Any]:
     eng.metrics["total_blue_ops"] += 1
     aid = eng._next_action_id()
     atype = str(act.get("type", "monitor_hold"))
     params = {k: v for k, v in act.items() if k != "type"}
     seat = eng.seats_by_id[seat_id]
-    rec: Dict[str, Any] = {
+    rec: dict[str, Any] = {
         "action_id": aid,
         "turn": eng.turn,
         "side": "blue",

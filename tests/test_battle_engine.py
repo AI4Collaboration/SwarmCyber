@@ -20,18 +20,27 @@ from __future__ import annotations
 
 import ast
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from swarmcyber.battle import runner
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
-from swarmcyber.battle.org_structures import TREE_BRANCHING, VALID_ORG_MODES, build_org_topology
+from swarmcyber.battle.org_structures import (
+    TREE_BRANCHING,
+    VALID_ORG_MODES,
+    build_org_topology,
+)
 from swarmcyber.battle.roles import build_roster, parse_model_mix
 from swarmcyber.battle.runner import run_battle_match
-from swarmcyber.battle.scenarios import V2_SCENARIO_IDS, build_scenario, list_live_scenarios, list_scenarios
+from swarmcyber.battle.scenarios import (
+    V2_SCENARIO_IDS,
+    build_scenario,
+    list_live_scenarios,
+    list_scenarios,
+)
 from swarmcyber.battle.verify_all import verify_battle_directory
 
 
@@ -1449,7 +1458,10 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_cache_aligned_messages_and_containment_check(self):
         """Check a shared prompt prefix and the containment predicate on a clean network."""
-        from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
+        from swarmcyber.battle.baselines import (
+            scripted_blue_policy,
+            scripted_red_policy,
+        )
 
         # 1. Verify prefix-cache identity across teammates on the same turn
         eng = CyberBattleEngine("live_2026_it_exfil", red_n=8, blue_n=4, seed=42, max_turns=25, strict_realism=True)

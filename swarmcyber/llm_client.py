@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, nullcontext
 import json
 import os
-from pathlib import Path
 import queue
 import random
 import re
 import threading
 import time
 import urllib.parse
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
+from contextlib import ExitStack, nullcontext
+from pathlib import Path
+from typing import Any
 
 from swarmcyber import __version__
+
 # Retain the original public catalog imports for callers of this module.
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS as CANONICAL_FRONTIER_BLUE_MODELS,
@@ -42,7 +44,7 @@ class FatalAPIError(RuntimeError):
 class RequestFailed(RuntimeError):
     """All retries spent. Preserve any provider-reported usage for the caller."""
 
-    def __init__(self, message: str, usage: Dict[str, Any]) -> None:
+    def __init__(self, message: str, usage: dict[str, Any]) -> None:
         super().__init__(message)
         self.usage = usage
 
@@ -52,14 +54,14 @@ class InvalidCompletion(RequestFailed):
 
 
 _CAP_LOCK = threading.Lock()
-_CAPABILITIES: Dict[Tuple[str, str], Dict[str, Any]] = {}
+_CAPABILITIES: dict[tuple[str, str], dict[str, Any]] = {}
 _COOLDOWN_LOCK = threading.Lock()
-_COOLDOWN_UNTIL: Dict[Tuple[str, str], float] = {}
+_COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 _MODEL_MAP_LOCK = threading.Lock()
-_RUNTIME_MODEL_MAP: Dict[str, str] = {}
+_RUNTIME_MODEL_MAP: dict[str, str] = {}
 
 
-def parse_model_map(raw: Optional[str]) -> Dict[str, str]:
+def parse_model_map(raw: str | None) -> dict[str, str]:
     """Parse SWARMCYBER_MODEL_MAP / --model-map (JSON object or comma-separated 'alias=model_id')."""
     if not raw or not raw.strip():
         return {}
@@ -69,7 +71,7 @@ def parse_model_map(raw: Optional[str]) -> Dict[str, str]:
         if not isinstance(parsed, dict):
             raise ValueError("Model map JSON must be an object mapping alias -> model_id")
         return {str(k).strip().lower(): str(v).strip() for k, v in parsed.items() if str(v).strip()}
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     for item in s.split(","):
         item = item.strip()
         if not item:
@@ -82,7 +84,7 @@ def parse_model_map(raw: Optional[str]) -> Dict[str, str]:
     return out
 
 
-def set_model_map(mapping: Optional[Dict[str, str]]) -> None:
+def set_model_map(mapping: dict[str, str] | None) -> None:
     """Register process-wide model aliases for programmatic callers."""
     normalized = {str(k).strip().lower(): str(v).strip() for k, v in (mapping or {}).items() if k and v}
     with _MODEL_MAP_LOCK:
@@ -90,7 +92,7 @@ def set_model_map(mapping: Optional[Dict[str, str]]) -> None:
         _RUNTIME_MODEL_MAP.update(normalized)
 
 
-def _effective_model_map() -> Dict[str, str]:
+def _effective_model_map() -> dict[str, str]:
     env_raw = os.environ.get("SWARMCYBER_MODEL_MAP")
     merged = parse_model_map(env_raw) if env_raw else {}
     with _MODEL_MAP_LOCK:
@@ -98,7 +100,7 @@ def _effective_model_map() -> Dict[str, str]:
     return merged
 
 
-def resolve_model_id(name: str, *, model_map: Optional[Dict[str, str]] = None) -> str:
+def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> str:
     raw = name.strip()
     key = raw.lower()
     if key == "scripted":
@@ -127,10 +129,10 @@ def _is_local_endpoint(url: str) -> bool:
 
 
 def resolve_api_key(
-    api_key: Optional[str] = None,
-    api_key_file: Optional[str] = None,
+    api_key: str | None = None,
+    api_key_file: str | None = None,
     *,
-    base_url: Optional[str] = None,
+    base_url: str | None = None,
 ) -> str:
     if api_key and api_key.strip():
         return api_key.strip()
@@ -162,7 +164,7 @@ def resolve_api_key(
     )
 
 
-def chat_completions_url(base_url: Optional[str] = None) -> str:
+def chat_completions_url(base_url: str | None = None) -> str:
     raw = (
         base_url
         or os.environ.get("OPENAI_BASE_URL")
@@ -179,7 +181,7 @@ def chat_completions_url(base_url: Optional[str] = None) -> str:
     return normalized + "/chat/completions"
 
 
-def _sanitize(text: Any, secret: Optional[str]) -> str:
+def _sanitize(text: Any, secret: str | None) -> str:
     cleaned = str(text)
     if secret:
         cleaned = cleaned.replace(secret, "[REDACTED]")
@@ -206,7 +208,7 @@ def _record_cooldown(endpoint: str, model: str, seconds: float) -> None:
             _COOLDOWN_UNTIL[key] = target
 
 
-def _get_caps(endpoint: str, model: str) -> Dict[str, Any]:
+def _get_caps(endpoint: str, model: str) -> dict[str, Any]:
     with _CAP_LOCK:
         return dict(_CAPABILITIES.get((endpoint, model), {}))
 
@@ -217,7 +219,7 @@ def _update_caps(endpoint: str, model: str, **updates: Any) -> None:
         entry.update(updates)
 
 
-def _parse_reset_duration(raw: Optional[str]) -> Optional[float]:
+def _parse_reset_duration(raw: str | None) -> float | None:
     if not raw:
         return None
     s = str(raw).strip().lower()
@@ -245,11 +247,11 @@ def _parse_reset_duration(raw: Optional[str]) -> Optional[float]:
 
 def _retry_delay(
     attempt: int,
-    retry_after: Optional[str],
+    retry_after: str | None,
     timeout: float,
-    reset_header: Optional[str] = None,
+    reset_header: str | None = None,
 ) -> float:
-    sec: Optional[float] = None
+    sec: float | None = None
     if retry_after:
         try:
             v = float(retry_after)
@@ -280,7 +282,7 @@ def _retry_delay(
 
 
 def _read_with_deadline(response: Any, deadline: float, timeout: float) -> str:
-    chunks: List[bytes] = []
+    chunks: list[bytes] = []
     sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
     reader = getattr(response, "read1", response.read)
     while True:
@@ -320,7 +322,7 @@ def _is_fatal_err(err_lower: str) -> bool:
     )
 
 
-def _negotiate_400(endpoint: str, model: str, payload: Dict[str, Any], err_lower: str) -> bool:
+def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower: str) -> bool:
     if _is_fatal_err(err_lower):
         return False
     if "cache_control" in err_lower:
@@ -349,7 +351,7 @@ def _negotiate_400(endpoint: str, model: str, payload: Dict[str, Any], err_lower
     return False
 
 
-def extract_message_text(message: Dict[str, Any]) -> str:
+def extract_message_text(message: dict[str, Any]) -> str:
     content = message.get("content")
     if isinstance(content, str):
         text = content.strip()
@@ -368,7 +370,7 @@ def extract_message_text(message: Dict[str, Any]) -> str:
     return text
 
 
-def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[str, Dict[str, Any]]:
+def extract_json_object(text: str, required_key: str | None = None) -> tuple[str, dict[str, Any]]:
     """Extract a JSON object from raw text, handling <think> blocks and markdown fences."""
     segments = []
     matches = list(THINK_END_RE.finditer(text))
@@ -418,7 +420,7 @@ class _AdaptiveModelGate:
     other models while keeping steady high throughput.
     """
 
-    def __init__(self, max_limit: int, *, min_limit: Optional[int] = None) -> None:
+    def __init__(self, max_limit: int, *, min_limit: int | None = None) -> None:
         self.max_limit = max(1, int(max_limit))
         default_min = min(self.max_limit, max(6, self.max_limit // 8))
         self.min_limit = min(self.max_limit, max(1, int(min_limit))) if min_limit is not None else default_min
@@ -474,7 +476,7 @@ class _AdaptiveModelGate:
         with self._cond:
             self.errors += 1
 
-    def __enter__(self) -> "_AdaptiveModelGate":
+    def __enter__(self) -> _AdaptiveModelGate:
         self.acquire()
         return self
 
@@ -488,13 +490,13 @@ class LLMClient:
     def __init__(
         self,
         *,
-        api_key: Optional[str] = None,
-        api_key_file: Optional[str] = None,
-        base_url: Optional[str] = None,
-        model_map: Optional[Dict[str, str]] = None,
+        api_key: str | None = None,
+        api_key_file: str | None = None,
+        base_url: str | None = None,
+        model_map: dict[str, str] | None = None,
         timeout: float = 180.0,
         max_retries: int = 8,
-        max_api_calls: Optional[int] = None,
+        max_api_calls: int | None = None,
         max_concurrency: int = 0,
         per_model_concurrency: int = 0,
         hedge_after_s: float = 0.0,
@@ -509,14 +511,14 @@ class LLMClient:
         self.sleep_fn = sleep_fn
         self._limiter = threading.Semaphore(max_concurrency) if max_concurrency and max_concurrency > 0 else None
         self._per_model_max = max(0, int(per_model_concurrency))
-        self._model_gates: Dict[str, _AdaptiveModelGate] = {}
-        self._model_latencies: Dict[str, List[float]] = {}
+        self._model_gates: dict[str, _AdaptiveModelGate] = {}
+        self._model_latencies: dict[str, list[float]] = {}
         self._gates_lock = threading.Lock()
         if max_api_calls is not None and max_api_calls < 0:
             raise ValueError("max_api_calls must be non-negative")
         self.max_api_calls = max_api_calls
         self.calls_started = 0
-        self._stop_reason: Optional[str] = None
+        self._stop_reason: str | None = None
         # Help, offline reports and cost previews don't need an HTTP transport.
         try:
             import urllib3
@@ -548,7 +550,7 @@ class LLMClient:
             self.calls_started += 1
             return True
 
-    def _get_model_gate(self, resolved_model: str) -> Optional[_AdaptiveModelGate]:
+    def _get_model_gate(self, resolved_model: str) -> _AdaptiveModelGate | None:
         if self._per_model_max <= 0:
             return None
         with self._gates_lock:
@@ -558,7 +560,7 @@ class LLMClient:
                 self._model_gates[resolved_model] = g
             return g
 
-    def stats_summary(self) -> Dict[str, Dict[str, int]]:
+    def stats_summary(self) -> dict[str, dict[str, int]]:
         with self._gates_lock:
             return {
                 m.split("/")[-1]: {
@@ -609,16 +611,16 @@ class LLMClient:
             return max(self.hedge_after_s, 95.0)
         return self.hedge_after_s
 
-    def preflight_check(self, models: List[str]) -> Dict[str, Dict[str, Any]]:
+    def preflight_check(self, models: list[str]) -> dict[str, dict[str, Any]]:
         """Verify endpoint connectivity, auth, and model readiness in parallel before a sweep."""
         from concurrent.futures import ThreadPoolExecutor
 
         unique = sorted({resolve_model_id(m, model_map=self.model_map) for m in models if m} - {"scripted"})
-        results: Dict[str, Dict[str, Any]] = {}
+        results: dict[str, dict[str, Any]] = {}
         if not unique:
             return results
 
-        def _ping(mdl: str) -> Tuple[str, Dict[str, Any]]:
+        def _ping(mdl: str) -> tuple[str, dict[str, Any]]:
             t0 = time.monotonic()
             resp = self.chat(
                 model=mdl,
@@ -639,13 +641,13 @@ class LLMClient:
     def _post_raw_hedged(
         self,
         body_bytes: bytes,
-        headers: Dict[str, str],
+        headers: dict[str, str],
         *,
         read_timeout: float,
         hedge_delay: float,
-        usage: Optional[Dict[str, Any]] = None,
-        model_gate: Optional[_AdaptiveModelGate] = None,
-    ) -> Tuple[int, Dict[str, str], str]:
+        usage: dict[str, Any] | None = None,
+        model_gate: _AdaptiveModelGate | None = None,
+    ) -> tuple[int, dict[str, str], str]:
         """Cap actual in-flight POSTs, including a losing request that is still running."""
         if hedge_delay <= 0.0 or hedge_delay >= read_timeout:
             with model_gate or nullcontext(), self._limiter or nullcontext():
@@ -653,7 +655,7 @@ class LLMClient:
                 if usage is not None:
                     usage["calls"] += 1
                 return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
-        out_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue()
+        out_q: queue.Queue[tuple[bool, Any]] = queue.Queue()
 
         def _worker(slots: ExitStack) -> None:
             try:
@@ -699,8 +701,8 @@ class LLMClient:
             if ok:
                 return val
             raise val
-        first_err: Optional[BaseException] = None
-        first_bad_http: Optional[Tuple[int, Dict[str, str], str]] = None
+        first_err: BaseException | None = None
+        first_bad_http: tuple[int, dict[str, str], str] | None = None
         for _ in range(2):
             ok, val = out_q.get()
             if ok:
@@ -717,7 +719,7 @@ class LLMClient:
         assert first_err is not None
         raise first_err
 
-    def _post_raw(self, body_bytes: bytes, headers: Dict[str, str], *, read_timeout: Optional[float] = None) -> Tuple[int, Dict[str, str], str]:
+    def _post_raw(self, body_bytes: bytes, headers: dict[str, str], *, read_timeout: float | None = None) -> tuple[int, dict[str, str], str]:
         """Execute HTTP POST via persistent urllib3 keep-alive pool (or stdlib urllib fallback)."""
         eff_timeout = float(read_timeout if read_timeout is not None else self.timeout)
         if self._http_pool is not None:
@@ -764,20 +766,20 @@ class LLMClient:
         self,
         *,
         model: str,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
-        tool_choice: Optional[Any] = None,
-        response_format: Optional[Dict[str, Any]] = None,
-        temperature: Optional[float] = None,
-        max_tokens: Optional[int] = None,
-        reasoning_effort: Optional[str] = None,
-        reasoning_max_tokens: Optional[int] = None,
-        require_json_key: Optional[str] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any | None = None,
+        response_format: dict[str, Any] | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        reasoning_max_tokens: int | None = None,
+        require_json_key: str | None = None,
         actor: str = "agent",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Send a single Chat Completions request with automatic retries and capability negotiation."""
-        from http.client import HTTPException
         import uuid
+        from http.client import HTTPException
 
         resolved_model = resolve_model_id(model, model_map=self.model_map)
         headers = {
@@ -814,7 +816,7 @@ class LLMClient:
                 and not caps.get("no_cache_control")
                 and ("openrouter.ai" in self.endpoint or "anthropic.com" in self.endpoint)
             )
-            cleaned_messages: List[Dict[str, Any]] = []
+            cleaned_messages: list[dict[str, Any]] = []
             for m in wire_messages:
                 role = m.get("role")
                 content = m.get("content")
@@ -841,7 +843,7 @@ class LLMClient:
                 else:
                     cleaned_messages.append(m)
             wire_messages = cleaned_messages
-            payload: Dict[str, Any] = {
+            payload: dict[str, Any] = {
                 "model": resolved_model,
                 "messages": wire_messages,
             }

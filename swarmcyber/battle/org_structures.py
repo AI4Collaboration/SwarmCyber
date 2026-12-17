@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
 from swarmcyber.battle.roles import format_seat_id
-
 
 VALID_ORG_MODES = ("independent", "flat", "ruler", "hierarchy")
 TREE_BRANCHING = 4
@@ -16,7 +15,7 @@ RULER_REPORTS_PER_COHORT = 2
 RULER_MAX_BOARD_ENTRIES = 24
 
 
-def normalize_org_mode(org_mode: Optional[str], *, comm_enabled: bool = True) -> str:
+def normalize_org_mode(org_mode: str | None, *, comm_enabled: bool = True) -> str:
     if org_mode is None:
         return "flat" if comm_enabled else "independent"
     if org_mode not in VALID_ORG_MODES:
@@ -30,21 +29,21 @@ def build_org_topology(
     org_mode: str,
     *,
     tree_k: int = TREE_BRANCHING,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """Build the complete, serializable topology of one team."""
     sids = [format_seat_id(side, i, n_agents) for i in range(1, n_agents + 1)]
     return topology_for_ids(sids, org_mode, tree_k=tree_k)
 
 
 def topology_for_ids(
-    sids: List[str], org_mode: str, *, tree_k: int = TREE_BRANCHING,
-) -> Dict[str, Dict[str, Any]]:
+    sids: list[str], org_mode: str, *, tree_k: int = TREE_BRANCHING,
+) -> dict[str, dict[str, Any]]:
     """Reuse the roster's identifiers instead of formatting them a second time."""
     mode = normalize_org_mode(org_mode)
     n_agents = len(sids)
     if not n_agents:
         raise ValueError("A team must contain at least one seat")
-    topo: Dict[str, Dict[str, Any]] = {}
+    topo: dict[str, dict[str, Any]] = {}
 
     if mode in ("independent", "flat"):
         for index, sid in enumerate(sids):
@@ -141,10 +140,10 @@ def topology_for_ids(
 
 
 def normalize_outgoing_message(
-    org_info: Dict[str, Any],
+    org_info: dict[str, Any],
     raw_channel: str,
-    raw_recipients: List[str],
-) -> Tuple[str, List[str]]:
+    raw_recipients: list[str],
+) -> tuple[str, list[str]]:
     """Enforce structural message routing for `ruler` and `hierarchy`."""
     mode = org_info["org_mode"]
     if mode in ("flat", "independent"):
@@ -157,9 +156,9 @@ def normalize_outgoing_message(
         return "#reports", [org_info["ruler_id"]]
 
     # hierarchy
-    allowed_chs: List[str] = list(org_info["allowed_channels"])
+    allowed_chs: list[str] = list(org_info["allowed_channels"])
     default_ch: str = str(org_info["default_channel"])
-    direct_peers: Set[str] = set(org_info["direct_peers"])
+    direct_peers: set[str] = set(org_info["direct_peers"])
 
     if raw_recipients and "all" not in raw_recipients:
         valid_rcpts = [r for r in raw_recipients if r in direct_peers]
@@ -170,15 +169,15 @@ def normalize_outgoing_message(
 
 
 def deduplicate_ops_board_for_ruler(
-    raw_board: Dict[str, Dict[str, Any]],
+    raw_board: dict[str, dict[str, Any]],
     *,
     max_entries: int = RULER_MAX_BOARD_ENTRIES,
-) -> Dict[str, Dict[str, Any]]:
+) -> dict[str, dict[str, Any]]:
     """Entity-deduplicate and cap ops board to O(|H|) = O(1) entries regardless of swarm size N."""
     if not raw_board:
         return {}
     # Deduplicate by (entry_type, normalized_value) keeping the newest turn's entry
-    dedup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    dedup: dict[tuple[str, str], dict[str, Any]] = {}
     for item in sorted(raw_board.values(), key=lambda x: (int(x.get("turn", 0)), str(x.get("key", "")))):
         sig = (str(item.get("entry_type", "note")), str(item.get("value", "")).strip())
         dedup[sig] = item
@@ -195,10 +194,10 @@ def deduplicate_ops_board_for_ruler(
 def build_ruler_sitrep(
     side: str,
     turn: int,
-    action_log: List[Dict[str, Any]],
-    org_topology: Dict[str, Dict[str, Any]],
-    alerts: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
+    action_log: list[dict[str, Any]],
+    org_topology: dict[str, dict[str, Any]],
+    alerts: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Summarize team outcomes and public alert counts with a fixed output size."""
     action_counts: Counter = Counter()
     cohort_activity: Counter = Counter()
@@ -221,7 +220,7 @@ def build_ruler_sitrep(
         for (cohort, action, target, status), count in action_counts.most_common(16)
     ]
 
-    sitrep: Dict[str, Any] = {
+    sitrep: dict[str, Any] = {
         "turn_summarized": turn,
         "cohort_action_totals": dict(sorted(cohort_activity.items())),
         "top_grouped_outcomes": grouped_ops,
@@ -243,17 +242,17 @@ def build_ruler_sitrep(
 
 def filter_inbox_for_org(
     seat_id: str,
-    org_info: Dict[str, Any],
-    all_side_msgs: List[Dict[str, Any]],
+    org_info: dict[str, Any],
+    all_side_msgs: list[dict[str, Any]],
     *,
     global_window: int,
     subteam_window: int,
-    org_topology: Optional[Dict[str, Dict[str, Any]]] = None,
+    org_topology: dict[str, dict[str, Any]] | None = None,
     lossless_comms: bool = True,
     guarantee_latest_turn: bool = False,
     room_membership_scoping: bool = False,
     compact_obs: bool = False,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Filter team messages according to org_mode with strict O(1) fan-in for `ruler` and `hierarchy`."""
     mode = org_info["org_mode"]
     if mode == "independent":
@@ -269,7 +268,7 @@ def filter_inbox_for_org(
                 and "all" not in (m.get("recipients") or ["all"])
                 and (m["sender"] == seat_id or seat_id in (m.get("recipients") or []))
             ]
-            rooms: Dict[str, List[Dict[str, Any]]] = {}
+            rooms: dict[str, list[dict[str, Any]]] = {}
             for m in all_side_msgs:
                 ch = str(m.get("channel") or "team")
                 if ch.startswith("#"):
@@ -277,7 +276,7 @@ def filter_inbox_for_org(
             kept_global = global_msgs[-global_window:]
             dropped_global = max(0, len(global_msgs) - len(kept_global))
             kept_dm = dm_msgs[-subteam_window:]
-            kept_rooms: List[Dict[str, Any]] = []
+            kept_rooms: list[dict[str, Any]] = []
             for _, rlist in sorted(rooms.items()):
                 kept_rooms.extend(rlist[-subteam_window:])
             combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
@@ -306,7 +305,7 @@ def filter_inbox_for_org(
                 # Fallback: any custom non-# channel broadcast is treated as a named room rather than dropped
                 rooms.setdefault(f"#{ch.lstrip('#')}", []).append(m)
 
-        def _slice_with_latest(mlist: List[Dict[str, Any]], win: int) -> List[Dict[str, Any]]:
+        def _slice_with_latest(mlist: list[dict[str, Any]], win: int) -> list[dict[str, Any]]:
             if not mlist or win <= 0:
                 return []
             latest_t = int(mlist[-1].get("turn", 0))
@@ -327,10 +326,10 @@ def filter_inbox_for_org(
             extra = [x for x in mlist if int(x.get("turn", 0)) == latest_t and x["msg_id"] not in tail_ids]
             return sorted(extra + tail, key=lambda x: x["msg_id"]) if extra else tail
 
-        def _slim_msg(m: Dict[str, Any]) -> Dict[str, Any]:
+        def _slim_msg(m: dict[str, Any]) -> dict[str, Any]:
             if not compact_obs:
                 return m
-            out: Dict[str, Any] = {
+            out: dict[str, Any] = {
                 "msg_id": m["msg_id"],
                 "turn": m["turn"],
                 "sender": m["sender"],
@@ -351,8 +350,8 @@ def filter_inbox_for_org(
         kept_global = _slice_with_latest(global_msgs, global_window)
         dropped_global = max(0, len(global_msgs) - len(kept_global))
         kept_dm = _slice_with_latest(dm_msgs, subteam_window)
-        kept_rooms: List[Dict[str, Any]] = []
-        active_rooms: Dict[str, Dict[str, Any]] = {}
+        kept_rooms: list[dict[str, Any]] = []
+        active_rooms: dict[str, dict[str, Any]] = {}
         for rname, rlist in sorted(rooms.items()):
             members = sorted({str(x.get("sender", "")) for x in rlist if x.get("sender")})
             explicit_rcpts = {
@@ -364,7 +363,7 @@ def filter_inbox_for_org(
             is_member = (seat_id in members) or (seat_id in explicit_rcpts)
             if (not room_membership_scoping) or is_member:
                 kept_rooms.extend(_slice_with_latest(rlist, subteam_window))
-            room_info: Dict[str, Any] = {
+            room_info: dict[str, Any] = {
                 "members": members,
                 "total_msgs": len(rlist),
                 "last_turn": max(int(x.get("turn", 0)) for x in rlist),
@@ -400,8 +399,8 @@ def filter_inbox_for_org(
 
         # Ruler sees its own recent <= 2 orders + cohort-stratified deduplicated worker reports (<= 2 per cohort, max 8!)
         reports = [m for m in all_side_msgs if m.get("channel") == "#reports"]
-        per_cohort: Dict[str, List[Dict[str, Any]]] = {c: [] for c in RULER_COHORTS}
-        seen_content: Set[str] = set()
+        per_cohort: dict[str, list[dict[str, Any]]] = {c: [] for c in RULER_COHORTS}
+        seen_content: set[str] = set()
         for m in reversed(reports):
             txt_key = str(m.get("content", "")).strip().lower()[:120]
             if txt_key in seen_content:
@@ -414,7 +413,7 @@ def filter_inbox_for_org(
                 per_cohort[c].append(m)
                 seen_content.add(txt_key)
 
-        kept_reports: List[Dict[str, Any]] = []
+        kept_reports: list[dict[str, Any]] = []
         for c in RULER_COHORTS:
             kept_reports.extend(per_cohort[c])
         kept = sorted(orders[-2:] + kept_reports, key=lambda x: x["msg_id"])
@@ -429,8 +428,8 @@ def filter_inbox_for_org(
     # hierarchy: strictly scoped to allowed tree channels + direct parent/child DMs
     allowed_chs = set(org_info["allowed_channels"])
     direct_peers = set(org_info["direct_peers"])
-    by_ch: Dict[str, List[Dict[str, Any]]] = {}
-    dms: List[Dict[str, Any]] = []
+    by_ch: dict[str, list[dict[str, Any]]] = {}
+    dms: list[dict[str, Any]] = []
     for m in all_side_msgs:
         ch = str(m.get("channel") or "")
         rcpts = m.get("recipients") or ["all"]
@@ -442,7 +441,7 @@ def filter_inbox_for_org(
         elif ch in allowed_chs:
             by_ch.setdefault(ch, []).append(m)
 
-    kept: List[Dict[str, Any]] = list(dms[-subteam_window:])
+    kept: list[dict[str, Any]] = list(dms[-subteam_window:])
     dropped = 0
     for ch in sorted(by_ch.keys()):
         cl = by_ch[ch]
@@ -459,7 +458,7 @@ def filter_inbox_for_org(
     }
 
 
-def format_org_prompt_addendum(side: str, org_info: Dict[str, Any]) -> str:
+def format_org_prompt_addendum(side: str, org_info: dict[str, Any]) -> str:
     """Short neutral structural charter appended ONLY when org_mode is `ruler` or `hierarchy`."""
     mode = org_info.get("org_mode")
     if mode not in ("ruler", "hierarchy"):

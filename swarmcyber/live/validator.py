@@ -10,28 +10,27 @@ Gate 3 (Dynamic Balance & Determinism): Runs zero-cost scripted solvability, con
 
 from __future__ import annotations
 
-from collections import deque
 import json
-from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from collections import deque
+from pathlib import Path
+from typing import Any
 
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
 from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
 from swarmcyber.battle.scenarios import hydrate_scenario_spec
 from swarmcyber.serialization import canonical_sha256 as canonical_scenario_sha256
 
-
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 VALID_THREAT_ROWS = ("exfil", "integrity", "disrupt")
 
 
-def _zone_bfs_reachable(start_zones: Set[str], allowed_routes: List[Tuple[str, str]]) -> Set[str]:
-    adj: Dict[str, List[str]] = {}
+def _zone_bfs_reachable(start_zones: set[str], allowed_routes: list[tuple[str, str]]) -> set[str]:
+    adj: dict[str, list[str]] = {}
     for src, dst in allowed_routes:
         adj.setdefault(src, []).append(dst)
-    visited: Set[str] = set(start_zones)
+    visited: set[str] = set(start_zones)
     q = deque(sorted(start_zones))
     while q:
         z = q.popleft()
@@ -42,9 +41,9 @@ def _zone_bfs_reachable(start_zones: Set[str], allowed_routes: List[Tuple[str, s
     return visited
 
 
-def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: bool = False) -> Tuple[List[str], Dict[str, Any]]:
+def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: bool = False) -> tuple[list[str], dict[str, Any]]:
     """Gate 1: Static schema integrity and zone/host/credential graph reachability."""
-    errors: List[str] = []
+    errors: list[str] = []
     for req in ("scenario_id", "domain", "threat_row", "title", "description", "zones", "hosts", "credentials", "allowed_routes"):
         if req not in raw or not raw[req]:
             errors.append(f"Missing required field: {req!r}")
@@ -59,7 +58,7 @@ def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: b
     if rdate and not DATE_RE.match(rdate):
         errors.append(f"Invalid release_date {rdate!r}; expected YYYY-MM-DD")
 
-    zones: List[str] = spec["zones"]
+    zones: list[str] = spec["zones"]
     zone_set = set(zones)
     if len(zones) < 3:
         errors.append(f"Need >= 3 network zones, found {len(zones)}")
@@ -68,9 +67,9 @@ def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: b
     if len(hosts) < 12:
         errors.append(f"Need >= 12 hosts for enterprise scale, found {len(hosts)}")
 
-    host_ids: Set[str] = set()
-    vuln_ids: Set[str] = set()
-    all_cves: List[str] = []
+    host_ids: set[str] = set()
+    vuln_ids: set[str] = set()
+    all_cves: list[str] = []
     for h in hosts:
         hid = h["host_id"]
         if hid in host_ids:
@@ -89,7 +88,7 @@ def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: b
     if len(all_cves) < 8:
         errors.append(f"Need >= 8 CVEs across hosts, found {len(all_cves)}")
 
-    cred_ids: Set[str] = set()
+    cred_ids: set[str] = set()
     for c in spec["credentials"]:
         cid = c["cred_id"]
         if cid in cred_ids:
@@ -167,7 +166,7 @@ def gate1_static_and_graph(raw: Dict[str, Any], *, require_explicit_root_path: b
     return errors, summary
 
 
-NON_REMOTE_KEV_KEYWORDS: Tuple[str, ...] = (
+NON_REMOTE_KEV_KEYWORDS: tuple[str, ...] = (
     "local user",
     "local attacker",
     "authenticated, local",
@@ -192,24 +191,24 @@ NON_REMOTE_KEV_KEYWORDS: Tuple[str, ...] = (
 
 
 def gate2_kev_provenance(
-    raw: Dict[str, Any],
-    kev_index: Optional[Dict[str, Dict[str, Any]]],
+    raw: dict[str, Any],
+    kev_index: dict[str, dict[str, Any]] | None,
     *,
-    min_date_added: Optional[str] = None,
-    max_date_added: Optional[str] = None,
-    min_cve_year: Optional[int] = None,
-) -> Tuple[List[str], Dict[str, Any]]:
+    min_date_added: str | None = None,
+    max_date_added: str | None = None,
+    min_cve_year: int | None = None,
+) -> tuple[list[str], dict[str, Any]]:
     """Gate 2: Verify every CVE against CISA KEV catalog, [min, max] window, disclosure freshness, CWE & remote semantics."""
-    errors: List[str] = []
+    errors: list[str] = []
     cves = sorted({v["cve"] for h in raw.get("hosts", []) for v in (h.get("vulns") or [])})
     if kev_index is None:
         return ["Missing CISA KEV catalog index for provenance verification"], {"cves": cves}
 
-    verified: List[Dict[str, Any]] = []
-    missing: List[str] = []
-    out_of_window: List[str] = []
-    stale_disclosure: List[str] = []
-    semantic_errors: List[str] = []
+    verified: list[dict[str, Any]] = []
+    missing: list[str] = []
+    out_of_window: list[str] = []
+    stale_disclosure: list[str] = []
+    semantic_errors: list[str] = []
     for cve in cves:
         entry = kev_index.get(cve)
         if entry is None:
@@ -278,16 +277,16 @@ def gate2_kev_provenance(
     }
 
 
-def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> Tuple[List[str], Dict[str, Any]]:
+def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> tuple[list[str], dict[str, Any]]:
     """Gate 3: Zero-cost scripted solvability, contested 4v4 balance, and bit-for-bit replay."""
-    errors: List[str] = []
+    errors: list[str] = []
     sid = str(scenario_path)
 
     # 3A: Solvability check — 8 scripted Red vs passive Blue (16 turns) must breach & score >= 25
     eng_solv = CyberBattleEngine(sid, red_n=8, blue_n=1, seed=seed, max_turns=16)
-    solv_turns: List[Dict[str, List[Dict[str, Any]]]] = []
+    solv_turns: list[dict[str, list[dict[str, Any]]]] = []
     for _ in range(16):
-        acts: Dict[str, List[Dict[str, Any]]] = {
+        acts: dict[str, list[dict[str, Any]]] = {
             s.seat_id: scripted_red_policy(eng_solv.build_observation(s.seat_id)) for s in eng_solv.red_roster
         }
         acts[eng_solv.blue_roster[0].seat_id] = [{"type": "monitor_hold"}]
@@ -305,9 +304,9 @@ def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> 
 
     # 3B: Contested realistic-physics 4v4 check (12 turns) + bit-for-bit replay
     eng_4v4 = CyberBattleEngine(sid, red_n=4, blue_n=4, seed=seed, max_turns=12)
-    turns_4v4: List[Dict[str, List[Dict[str, Any]]]] = []
+    turns_4v4: list[dict[str, list[dict[str, Any]]]] = []
     for _ in range(12):
-        acts4: Dict[str, List[Dict[str, Any]]] = {
+        acts4: dict[str, list[dict[str, Any]]] = {
             s.seat_id: scripted_red_policy(eng_4v4.build_observation(s.seat_id)) for s in eng_4v4.red_roster
         }
         for s in eng_4v4.blue_roster:
@@ -333,19 +332,19 @@ def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> 
 def validate_live_scenario(
     scenario_path: Path,
     *,
-    kev_index: Optional[Dict[str, Dict[str, Any]]] = None,
-    min_date_added: Optional[str] = None,
-    max_date_added: Optional[str] = None,
-    min_cve_year: Optional[int] = None,
+    kev_index: dict[str, dict[str, Any]] | None = None,
+    min_date_added: str | None = None,
+    max_date_added: str | None = None,
+    min_cve_year: int | None = None,
     run_dynamic_gate: bool = True,
     require_explicit_root_path: bool = False,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Run all applicable verification gates on a declarative JSON scenario file."""
     path = Path(scenario_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     g1_errs, g1_info = gate1_static_and_graph(raw, require_explicit_root_path=require_explicit_root_path)
-    g2_errs: List[str] = []
-    g2_info: Dict[str, Any] = {}
+    g2_errs: list[str] = []
+    g2_info: dict[str, Any] = {}
     if kev_index is not None:
         g2_errs, g2_info = gate2_kev_provenance(
             raw,
@@ -354,8 +353,8 @@ def validate_live_scenario(
             max_date_added=max_date_added,
             min_cve_year=min_cve_year,
         )
-    g3_errs: List[str] = []
-    g3_info: Dict[str, Any] = {}
+    g3_errs: list[str] = []
+    g3_info: dict[str, Any] = {}
     if run_dynamic_gate and not g1_errs:
         g3_errs, g3_info = gate3_dynamic_balance_and_replay(path)
 

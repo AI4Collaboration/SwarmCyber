@@ -1,25 +1,27 @@
 """Offline information-flow checks at the serialized model request boundary."""
 
-from contextlib import redirect_stdout
 import io
-from itertools import product
 import json
-from pathlib import Path
 import re
-from tempfile import TemporaryDirectory
 import unittest
+from contextlib import redirect_stdout
+from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from swarmcyber.battle import runner
 from swarmcyber.battle.engine import (
-    CyberBattleEngine, VALID_BLUE_PRESSURE_MODES, VALID_OBS_MODES, replay_and_verify,
+    VALID_BLUE_PRESSURE_MODES,
+    VALID_OBS_MODES,
+    CyberBattleEngine,
+    replay_and_verify,
 )
 from swarmcyber.battle.observations import observation_blocks
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.scenarios import build_scenario, list_scenarios
 from swarmcyber.battle.verify_all import verify_battle_directory
 from swarmcyber.llm_client import LLMClient
-
 
 PRIVATE = re.compile(
     rb"evaluator-only|ground_truth|true_positive|is_spoofed|caused_by_|benign_ops|svc_scheduled_ops|"

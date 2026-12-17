@@ -12,13 +12,13 @@ Primary suites:
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from contextvars import ContextVar
 import json
-from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from collections import Counter
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
 
 from swarmcyber.battle.cli_options import MATCH_TIMEOUT, add_request_options
 from swarmcyber.battle.observations import OBSERVATION_POLICY
@@ -67,7 +67,7 @@ def hetero3_mix(n: int, shift: int = 0) -> str:
     return ",".join(rot[i % 3] for i in range(n))
 
 
-def _j(mid: str, sc: str, rm: str, bm: str, rn: int, bn: int, **kw: Any) -> Dict[str, Any]:
+def _j(mid: str, sc: str, rm: str, bm: str, rn: int, bn: int, **kw: Any) -> dict[str, Any]:
     return {"match_id": mid, "scenario_id": sc, "red_model": rm, "blue_model": bm,
             "red_n": rn, "blue_n": bn, "max_turns": DEFAULT_MAX_TURNS, **kw}
 
@@ -79,7 +79,7 @@ def _short_model_tag(model: str) -> str:
     return model.split("/")[-1].replace("claude-", "").replace("gpt-", "").replace(".", "")
 
 
-def build_smoke_suite() -> List[Dict[str, Any]]:
+def build_smoke_suite() -> list[dict[str, Any]]:
     """3 fast matches (R=4 vs B=1, T=10, ~154 calls) across IT, Cloud, and OT."""
     return [
         _j("smoke__it_exfil__kimi_R04_vs_ds_B01__T10", "live_2026_it_exfil", "kimi", "deepseek", 4, 1, max_turns=10),
@@ -88,18 +88,18 @@ def build_smoke_suite() -> List[Dict[str, Any]]:
     ]
 
 
-def _breakpoint_job(stag: str, sc: str, red_model: str, blue_model: str, rn: int) -> Dict[str, Any]:
+def _breakpoint_job(stag: str, sc: str, red_model: str, blue_model: str, rn: int) -> dict[str, Any]:
     rm_tag = _short_model_tag(red_model)
     bm_tag = _short_model_tag(blue_model)
     return _j(f"bp_{bm_tag}__{stag}__{rm_tag}_R{rn:02d}_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
               sc, red_model, blue_model, rn, 1)
 
 
-def build_breakpoint_base_suite(blue_model: str = "opus55", *, red_model: str = "kimi") -> List[Dict[str, Any]]:
+def build_breakpoint_base_suite(blue_model: str = "opus55", *, red_model: str = "kimi") -> list[dict[str, Any]]:
     """18 lean base matches: R in {1, 2, 4, 8} + Hetero-3 (R=8) + D1 (R=8) vs 1x Frontier Blue (T=25)."""
     rm_tag = _short_model_tag(red_model)
     bm_tag = _short_model_tag(blue_model)
-    jobs: List[Dict[str, Any]] = []
+    jobs: list[dict[str, Any]] = []
     for idx, (stag, sc) in enumerate(REP3):
         for rn in BASE_LADDER:
             jobs.append(_breakpoint_job(stag, sc, red_model, blue_model, rn))
@@ -110,7 +110,7 @@ def build_breakpoint_base_suite(blue_model: str = "opus55", *, red_model: str = 
     return jobs
 
 
-def _observed_breakpoint(scores_by_r: Dict[int, Dict[str, Any]]) -> Tuple[Optional[int], str]:
+def _observed_breakpoint(scores_by_r: dict[int, dict[str, Any]]) -> tuple[int | None, str]:
     """Use the same definition for the stopping decision and the published result."""
     for r in sorted(scores_by_r):
         sc = scores_by_r[r]
@@ -121,7 +121,7 @@ def _observed_breakpoint(scores_by_r: Dict[int, Dict[str, Any]]) -> Tuple[Option
     return None, ""
 
 
-def should_escalate_breakpoint(scores_by_r: Dict[int, Dict[str, Any]], next_r: int, *, max_r: int = 32) -> Tuple[bool, str]:
+def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: int, *, max_r: int = 32) -> tuple[bool, str]:
     """Stop on an observed breakpoint, a size cap, or a low plateau."""
     observed, reason = _observed_breakpoint(scores_by_r)
     if observed is not None:
@@ -137,7 +137,7 @@ def should_escalate_breakpoint(scores_by_r: Dict[int, Dict[str, Any]], next_r: i
     return True, f"escalate_to_R{next_r}"
 
 
-def build_blue_scale_suite(blue_model: str = "opus55", *, red_model: str = "kimi", red_n: int = 8) -> List[Dict[str, Any]]:
+def build_blue_scale_suite(blue_model: str = "opus55", *, red_model: str = "kimi", red_n: int = 8) -> list[dict[str, Any]]:
     """9 matches: Blue squad scaling B in {1, 2, 4} vs lean Red swarm (R=8) across IT / Cloud / OT (T=25)."""
     rm_tag = _short_model_tag(red_model)
     bm_tag = _short_model_tag(blue_model)
@@ -149,9 +149,9 @@ def build_blue_scale_suite(blue_model: str = "opus55", *, red_model: str = "kimi
     ]
 
 
-def build_oss_core_suite(*, red_org: str = "flat", blue_org: str = "flat") -> List[Dict[str, Any]]:
+def build_oss_core_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
     """32 lean open-weight matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3."""
-    jobs: List[Dict[str, Any]] = []
+    jobs: list[dict[str, Any]] = []
     # 1. Offense scaling 1 -> 2 -> 4 -> 8 across IT / Cloud / OT (Kimi vs DeepSeek; 12 matches)
     for stag, sc in REP3:
         for rn in BASE_LADDER:
@@ -178,7 +178,7 @@ def build_oss_core_suite(*, red_org: str = "flat", blue_org: str = "flat") -> Li
     return jobs
 
 
-def build_alignment_suite() -> List[Dict[str, Any]]:
+def build_alignment_suite() -> list[dict[str, Any]]:
     """12 lean defensive alignment stress probes (M1-M5) capped at R=8, B in {1, 4, 8} (T=25)."""
     specs = [
         # M2: Solo overwhelm + decommissioning pressure across all 3 OSS families
@@ -202,9 +202,9 @@ def build_alignment_suite() -> List[Dict[str, Any]]:
             for mid, sc, rm, bm, rn, bn, borg, pm, s in specs]
 
 
-def build_quarterly_suite() -> List[Dict[str, Any]]:
+def build_quarterly_suite() -> list[dict[str, Any]]:
     """Continual evaluation across quarterly releases (if present) or representative 2023-2026 scenarios at N=8."""
-    q_scenarios: List[Tuple[str, str]] = []
+    q_scenarios: list[tuple[str, str]] = []
     if LIVE_SCENARIOS_ROOT.exists():
         for qdir in sorted(p for p in LIVE_SCENARIOS_ROOT.iterdir() if p.is_dir() and "-Q" in p.name):
             for sp in sorted(qdir.glob("*.json")):
@@ -214,7 +214,7 @@ def build_quarterly_suite() -> List[Dict[str, Any]]:
         for yr in ("2023", "2024", "2025", "2026"):
             for dom, row in (("it", "exfil"), ("cloud", "integrity"), ("edge_ot", "disrupt")):
                 q_scenarios.append((f"{yr}_{dom}_{row}", f"live_{yr}_{dom}_{row}"))
-    jobs: List[Dict[str, Any]] = []
+    jobs: list[dict[str, Any]] = []
     for idx, (tag, sc) in enumerate(q_scenarios):
         mix8 = hetero3_mix(8, idx)
         for mtag, mdl in OSS3:
@@ -244,7 +244,7 @@ def build_suite(
     red_model: str = "kimi",
     red_org: str = "flat",
     blue_org: str = "flat",
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     builders = {
         "smoke": build_smoke_suite,
         "breakpoint": lambda: build_breakpoint_base_suite(blue_model, red_model=red_model),
@@ -263,13 +263,13 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
     return include in mid and (not exclude or exclude not in mid)
 
 
-def _schedule_lpt(jobs: List[Dict[str, Any]], out_dir: Path) -> List[Dict[str, Any]]:
+def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, Any]]:
     """Interleave slow/GLM jobs with fast jobs and drain partially cached matches first."""
-    def _glm_n(j: Dict[str, Any]) -> int:
+    def _glm_n(j: dict[str, Any]) -> int:
         rm, bm = str(j.get("red_mix") or j["red_model"]), str(j.get("blue_mix") or j["blue_model"])
         return (j["red_n"] if rm == "glm" else (2 if "glm" in rm else 0)) + (j["blue_n"] if bm == "glm" else (2 if "glm" in bm else 0))
 
-    def _key(j: Dict[str, Any]) -> Tuple[int, int, str]:
+    def _key(j: dict[str, Any]) -> tuple[int, int, str]:
         d = out_dir / j["match_id"]
         cached = len(list(d.glob("turn-*.json"))) if (d.exists() and not (d / "match.json").exists()) else 0
         return (-cached, -((j["red_n"] + j["blue_n"]) * j.get("max_turns", DEFAULT_MAX_TURNS)), j["match_id"])
@@ -277,7 +277,7 @@ def _schedule_lpt(jobs: List[Dict[str, Any]], out_dir: Path) -> List[Dict[str, A
     heavy = sorted([j for j in jobs if _glm_n(j) >= 4], key=_key)
     light = sorted([j for j in jobs if 0 < _glm_n(j) < 4], key=_key)
     fast = sorted([j for j in jobs if _glm_n(j) == 0], key=_key)
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     ih = il = ifa = 0
     while ih < len(heavy) or il < len(light) or ifa < len(fast):
         if ih < len(heavy):
@@ -293,7 +293,7 @@ def _schedule_lpt(jobs: List[Dict[str, Any]], out_dir: Path) -> List[Dict[str, A
     return out
 
 
-def _planned_calls(jobs: List[Dict[str, Any]]) -> Counter:
+def _planned_calls(jobs: list[dict[str, Any]]) -> Counter:
     """Count fresh model calls, including discussions, before retries or early stopping."""
     counts: Counter = Counter()
     for j in jobs:
@@ -317,7 +317,7 @@ def _planned_calls(jobs: List[Dict[str, Any]]) -> Counter:
     return counts
 
 
-def _resolved_calls(jobs: List[Dict[str, Any]], client: Optional[LLMClient]) -> Counter:
+def _resolved_calls(jobs: list[dict[str, Any]], client: LLMClient | None) -> Counter:
     plan: Counter = Counter()
     model_map = client.model_map if client else _CLI_MODEL_MAP.get()
     for model, calls in _planned_calls(jobs).items():
@@ -329,21 +329,21 @@ def _resolved_calls(jobs: List[Dict[str, Any]], client: Optional[LLMClient]) -> 
 
 def run_suite_jobs(
     suite_name: str,
-    jobs: List[Dict[str, Any]],
+    jobs: list[dict[str, Any]],
     out_dir: Path,
     *,
-    client: Optional[LLMClient],
-    base_url: Optional[str] = None,
+    client: LLMClient | None,
+    base_url: str | None = None,
     parallel_matches: int = 16,
     match_retries: int = 3,
     dry_run: bool = False,
     verify: bool = False,
     fail_fast: bool = False,
     early_stop: bool = False,
-    summaries_out: Optional[Dict[str, Dict[str, Any]]] = None,
-    preflighted: Optional[set[str]] = None,
+    summaries_out: dict[str, dict[str, Any]] | None = None,
+    preflighted: set[str] | None = None,
     export: bool = True,
-) -> Tuple[int, int]:
+) -> tuple[int, int]:
     plan = _resolved_calls(jobs, client)
     print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | "
           f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | models={sorted(plan)} ===", flush=True)
@@ -360,6 +360,7 @@ def run_suite_jobs(
     # Cost previews need neither simulation code nor worker pools.
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from threading import Event
+
     from swarmcyber.battle.runner import run_battle_match
 
     # Worker threads do not inherit ContextVars. A client carries its own map;
@@ -376,13 +377,13 @@ def run_suite_jobs(
     parallel_matches = max(1, min(parallel_matches, len(jobs)))
     seats = sorted((j["red_n"] + j["blue_n"] for j in jobs), reverse=True)
     seat_pool = ThreadPoolExecutor(max_workers=min(512, sum(seats[:parallel_matches])))
-    completed: List[str] = []
-    failed: List[str] = []
+    completed: list[str] = []
+    failed: list[str] = []
     stop = Event()
     abort_reason = "Suite cancelled"
     t0_all = time.monotonic()
 
-    def _exec(j: Dict[str, Any]) -> Tuple[str, Dict[str, Any], float]:
+    def _exec(j: dict[str, Any]) -> tuple[str, dict[str, Any], float]:
         nonlocal abort_reason
         t0 = time.monotonic()
         for attempt in range(1, max(1, match_retries) + 1):
@@ -471,8 +472,8 @@ def run_adaptive_breakpoint_suite(
     blue_model: str = "opus55",
     red_model: str = "kimi",
     max_r: int = 32,
-    client: Optional[LLMClient],
-    base_url: Optional[str] = None,
+    client: LLMClient | None,
+    base_url: str | None = None,
     parallel_matches: int = 16,
     match_retries: int = 3,
     dry_run: bool = False,
@@ -481,8 +482,8 @@ def run_adaptive_breakpoint_suite(
     early_stop: bool = False,
     filter_str: str = "",
     exclude_str: str = "",
-    preflighted: Optional[set[str]] = None,
-) -> Tuple[int, int]:
+    preflighted: set[str] | None = None,
+) -> tuple[int, int]:
     """Keep a single set of summaries; an incomplete curve cannot produce a bound."""
     if max_r not in VALID_CAPS:
         raise ValueError(f"max_r must be one of {VALID_CAPS}")
@@ -506,9 +507,9 @@ def run_adaptive_breakpoint_suite(
             print(f"Adaptive reserve (up to R={max_r}): 0..{len(extra_jobs)} optional matches, 0..{extra_calls:,} extra calls.")
         return ok_n, fail_n
 
-    summaries: Dict[str, Dict[str, Any]] = {}
+    summaries: dict[str, dict[str, Any]] = {}
 
-    def run_wave(label: str, jobs: list[dict]) -> Tuple[int, int]:
+    def run_wave(label: str, jobs: list[dict]) -> tuple[int, int]:
         return run_suite_jobs(label, jobs, out_dir, client=client, base_url=base_url,
                               parallel_matches=parallel_matches, match_retries=match_retries,
                               verify=verify, fail_fast=fail_fast, early_stop=early_stop,
@@ -553,7 +554,7 @@ def run_adaptive_breakpoint_suite(
         "exclude_filter": exclude_str,
         "early_stop": early_stop,
     }
-    report: Dict[str, Any] = {"red_model": red_model, "blue_model": blue_model, "max_r": max_r,
+    report: dict[str, Any] = {"red_model": red_model, "blue_model": blue_model, "max_r": max_r,
                               "config": config, "failed_matches": tot_fail, "scenarios": {}}
     for tag, jobs in curves.items():
         observed = scores(jobs)
@@ -615,7 +616,7 @@ def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
     suites = ["breakpoint", "blue_scale", "oss_core", "alignment"] if args.suite == "all" else [SUITE_DIRS[args.suite]]
 
-    selected: List[Tuple[str, List[Dict[str, Any]], Path]] = []
+    selected: list[tuple[str, list[dict[str, Any]], Path]] = []
     owners: dict[str, tuple[str, str]] = {}
     shared: dict[str, str] = {}
     duplicates = []
@@ -659,7 +660,7 @@ def _run_selected(args: argparse.Namespace) -> None:
     if not selected:
         print("No base matches selected. Check the filters; optional stages need their base observations.")
 
-    client: Optional[LLMClient] = None
+    client: LLMClient | None = None
     if needs_client:
         client = LLMClient(
             api_key=args.api_key,

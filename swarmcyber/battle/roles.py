@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List
-
+from typing import Any
 
 SOC_SENSOR_LAYERS = ("WAF", "EDR", "IAM", "NetFlow")
 RED_VANTAGE_SURFACES = ("edge_web", "vpn_identity", "supply_chain", "perimeter_net")
@@ -23,7 +22,7 @@ class AgentSeat:
     index: int  # 1-based
     sensor_layer: str = "ALL"
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "seat_id": self.seat_id,
             "side": self.side,
@@ -56,7 +55,7 @@ def model_groups(spec: str, n_agents: int, default_model: str) -> list[tuple[str
     return groups
 
 
-def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
+def parse_model_mix(spec: str, n_agents: int, default_model: str) -> list[str]:
     """Expand a validated mix into one ordered assignment per seat."""
     groups = model_groups(spec, n_agents, default_model)
     if len(groups) == 1:
@@ -64,7 +63,7 @@ def parse_model_mix(spec: str, n_agents: int, default_model: str) -> List[str]:
     return [name for name, count in groups for _ in range(count)]
 
 
-def build_roster(side: str, n_agents: int, zones: List[str], *, obs_mode: str = "sharded") -> List[AgentSeat]:
+def build_roster(side: str, n_agents: int, zones: list[str], *, obs_mode: str = "sharded") -> list[AgentSeat]:
     """Build the ordered roster without assigning organizational roles."""
     if side not in ("red", "blue"):
         raise ValueError(f"Invalid side: {side!r}")

@@ -30,25 +30,24 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-from pathlib import Path
 import sys
 import time
 import urllib.request
-from typing import Any, Dict, List, Optional, Set, Tuple
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
 
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
 from swarmcyber.live.validator import validate_live_scenario
 from swarmcyber.llm_client import LLMClient
 from swarmcyber.storage import write_json
 
-
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 DEFAULT_KEV_CACHE = LIVE_SCENARIOS_ROOT / "kev_cache.json"
 
-CLIENT_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
+CLIENT_EXCLUSION_KEYWORDS: tuple[str, ...] = (
     "chromium",
     "chrome",
     "firefox",
@@ -79,7 +78,7 @@ CLIENT_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
     "snapdragon",
 )
 
-LAYER_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+LAYER_KEYWORDS: dict[str, tuple[str, ...]] = {
     "backup_storage": ("acronis", "veeam", "commvault", "synology", "diskstation", "qnap", "backup", "nas", "storage"),
     "ot_bms_control": ("danfoss", "ak-sm", "siemens", "rockwell", "schneider", "unitronics", "moxa", "scada", "plc", "hmi", "bms", "geoserver", "sap netweaver", "hikvision", "avtech"),
     "virtualization_compute": ("vmware", "vcenter", "esx", "hypervisor", "xen", "citrix", "linux kernel", "docker", "kubernetes"),
@@ -89,7 +88,7 @@ LAYER_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "app_data_service": ("litellm", "monai", "mitel", "micollab", "broadworks", "freeswitch", "drupal", "typo3", "wordpress", "magento", "commerce", "roller", "axis", "redcap", "collabora", "php", "optimizely", "unrealircd", "openwave", "atlassian", "confluence", "jira", "sharepoint", "exchange", "apache", "tomcat", "struts", "spring", "papercut", "solarwinds", "zimbra", "oracle", "mongodb", "redis", "nginx", "coldfusion"),
 }
 
-ANNUAL_DOMAINS: Dict[str, Dict[str, Any]] = {
+ANNUAL_DOMAINS: dict[str, dict[str, Any]] = {
     "enterprise_it": {
         "short": "it",
         "label": "Enterprise IT & Identity",
@@ -123,7 +122,7 @@ ANNUAL_DOMAINS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def fetch_kev_catalog(cache_path: Path = DEFAULT_KEV_CACHE, *, force_refresh: bool = False) -> Dict[str, Any]:
+def fetch_kev_catalog(cache_path: Path = DEFAULT_KEV_CACHE, *, force_refresh: bool = False) -> dict[str, Any]:
     cache_path = Path(cache_path)
     if cache_path.exists() and not force_refresh:
         return json.loads(cache_path.read_text(encoding="utf-8"))
@@ -136,11 +135,11 @@ def fetch_kev_catalog(cache_path: Path = DEFAULT_KEV_CACHE, *, force_refresh: bo
     return data
 
 
-def build_kev_index(kev_data: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+def build_kev_index(kev_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {v["cveID"]: v for v in kev_data.get("vulnerabilities", []) if v.get("cveID")}
 
 
-NON_REMOTE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
+NON_REMOTE_EXCLUSION_KEYWORDS: tuple[str, ...] = (
     "local user",
     "local attacker",
     "authenticated, local",
@@ -163,7 +162,7 @@ NON_REMOTE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
 )
 
 
-SOHO_NOISE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
+SOHO_NOISE_EXCLUSION_KEYWORDS: tuple[str, ...] = (
     "d-link",
     "tp-link",
     "netgear",
@@ -187,13 +186,13 @@ SOHO_NOISE_EXCLUSION_KEYWORDS: Tuple[str, ...] = (
 # Airtight 3-quarter Latin Square over (enterprise_it, cloud_devops, edge_ot_infra) x (exfil, integrity, disrupt).
 # Every single quarter contains all 3 domains AND all 3 threat rows (zero domain/objective confounding per quarter);
 # every 3-quarter block (e.g., Block 1: 2025-Q3..2026-Q1; Block 2: 2026-Q2..2026-Q4) covers all 9 cells exactly once.
-QUARTERLY_LATIN_SQUARE: Tuple[Tuple[Tuple[str, str], ...], ...] = (
+QUARTERLY_LATIN_SQUARE: tuple[tuple[tuple[str, str], ...], ...] = (
     (("enterprise_it", "exfil"), ("cloud_devops", "integrity"), ("edge_ot_infra", "disrupt")),
     (("enterprise_it", "integrity"), ("cloud_devops", "disrupt"), ("edge_ot_infra", "exfil")),
     (("enterprise_it", "disrupt"), ("cloud_devops", "exfil"), ("edge_ot_infra", "integrity")),
 )
 
-QUARTER_MONTH_BOUNDS: Dict[int, Tuple[str, str]] = {
+QUARTER_MONTH_BOUNDS: dict[int, tuple[str, str]] = {
     1: ("01-01", "03-31"),
     2: ("04-01", "06-30"),
     3: ("07-01", "09-30"),
@@ -201,7 +200,7 @@ QUARTER_MONTH_BOUNDS: Dict[int, Tuple[str, str]] = {
 }
 
 
-def parse_quarter_tag(tag: str) -> Optional[Tuple[int, int]]:
+def parse_quarter_tag(tag: str) -> tuple[int, int] | None:
     """Parse 'YYYY-Q[1-4]' into (year, quarter), or None if not a quarter tag."""
     s = str(tag or "").strip().upper()
     if len(s) == 7 and s[:4].isdigit() and s[4:6] == "-Q" and s[6] in "1234":
@@ -209,22 +208,22 @@ def parse_quarter_tag(tag: str) -> Optional[Tuple[int, int]]:
     return None
 
 
-def quarter_date_bounds(year: int, quarter: int) -> Tuple[str, str]:
+def quarter_date_bounds(year: int, quarter: int) -> tuple[str, str]:
     sm, em = QUARTER_MONTH_BOUNDS[int(quarter)]
     return f"{year}-{sm}", f"{year}-{em}"
 
 
-def quarterly_latin_cells(year: int, quarter: int) -> Tuple[Tuple[str, str], ...]:
+def quarterly_latin_cells(year: int, quarter: int) -> tuple[tuple[str, str], ...]:
     """Return the exact 3 (domain, threat_row) cells for (year, quarter) anchored so 2025-Q3 starts cycle 0."""
     q_idx = (int(year) - 2025) * 4 + (int(quarter) - 3)
     return QUARTERLY_LATIN_SQUARE[q_idx % 3]
 
 
 def is_enterprise_eligible_kev(
-    entry: Dict[str, Any],
+    entry: dict[str, Any],
     *,
     exclude_soho: bool = False,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Stage 1 Filter: retain remotely exploitable multi-host enterprise infrastructure CVEs."""
     if not entry.get("cveID"):
         return False, "missing_cve_id"
@@ -249,19 +248,19 @@ def is_enterprise_eligible_kev(
 
 
 def partition_quarter_kevs(
-    kev_data: Dict[str, Any],
+    kev_data: dict[str, Any],
     year: int,
     quarter: int,
     *,
     max_cve_age_years: int = 1,
     exclude_soho: bool = True,
-) -> Tuple[Dict[str, Any], Dict[str, List[Dict[str, Any]]]]:
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     """Quarterly Stage 1 + Stage 2 funnel enforcing BOTH dateAdded in [q_start, q_end] AND disclosure freshness."""
     since, until = quarter_date_bounds(year, quarter)
     min_cve_yr = int(year) - max(0, int(max_cve_age_years))
-    in_window: List[Dict[str, Any]] = []
-    eligible: List[Dict[str, Any]] = []
-    local_lpes: List[Dict[str, Any]] = []
+    in_window: list[dict[str, Any]] = []
+    eligible: list[dict[str, Any]] = []
+    local_lpes: list[dict[str, Any]] = []
     rejected_reasons: Counter = Counter()
     layer_counts: Counter = Counter()
 
@@ -289,8 +288,8 @@ def partition_quarter_kevs(
         layer_counts[layer] += 1
         eligible.append({**v, "_arch_layer": layer})
 
-    domain_pools: Dict[str, List[Dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
-    unmatched: List[Dict[str, Any]] = []
+    domain_pools: dict[str, list[dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
+    unmatched: list[dict[str, Any]] = []
     for v in eligible:
         blob = f"{v.get('vendorProject', '')} {v.get('product', '')} {v.get('vulnerabilityName', '')}".lower()
         hits = [d for d, cfg in ANNUAL_DOMAINS.items() if any(k in blob for k in cfg["keywords"])]
@@ -323,7 +322,7 @@ def partition_quarter_kevs(
     return funnel, domain_pools
 
 
-def classify_arch_layer(entry: Dict[str, Any]) -> str:
+def classify_arch_layer(entry: dict[str, Any]) -> str:
     """Stage 2 Tagger: assign each eligible KEV to its primary enterprise architectural layer."""
     blob = f"{entry.get('vendorProject', '')} {entry.get('product', '')} {entry.get('vulnerabilityName', '')}".lower()
     for layer, kws in LAYER_KEYWORDS.items():
@@ -333,14 +332,14 @@ def classify_arch_layer(entry: Dict[str, Any]) -> str:
 
 
 def partition_year_kevs(
-    kev_data: Dict[str, Any],
+    kev_data: dict[str, Any],
     year: int,
-) -> Tuple[Dict[str, Any], Dict[str, List[Dict[str, Any]]]]:
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     """Run Stage 1 + Stage 2 annual funnel strictly inside YYYY-01-01..YYYY-12-31."""
     since = f"{year}-01-01"
     until = f"{year}-12-31"
-    in_window: List[Dict[str, Any]] = []
-    eligible: List[Dict[str, Any]] = []
+    in_window: list[dict[str, Any]] = []
+    eligible: list[dict[str, Any]] = []
     rejected_reasons: Counter = Counter()
     layer_counts: Counter = Counter()
 
@@ -358,8 +357,8 @@ def partition_year_kevs(
         eligible.append({**v, "_arch_layer": layer})
 
     # Assign each eligible KEV to matching annual domain pools (sorted newest-first)
-    domain_pools: Dict[str, List[Dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
-    unmatched: List[Dict[str, Any]] = []
+    domain_pools: dict[str, list[dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
+    unmatched: list[dict[str, Any]] = []
     for v in eligible:
         blob = f"{v.get('vendorProject', '')} {v.get('product', '')} {v.get('vulnerabilityName', '')}".lower()
         hits = [d for d, cfg in ANNUAL_DOMAINS.items() if any(k in blob for k in cfg["keywords"])]
@@ -392,23 +391,23 @@ def partition_year_kevs(
 
 
 def _select_stratified_kevs(
-    pool: List[Dict[str, Any]],
+    pool: list[dict[str, Any]],
     *,
-    used_cves: Set[str],
+    used_cves: set[str],
     target_count: int = 16,
     offset: int = 0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Select a layer-diverse, vendor-diverse subset of KEVs prioritizing unused CVEs."""
     fresh = [v for v in pool if v["cveID"] not in used_cves]
     reused = [v for v in pool if v["cveID"] in used_cves]
     ordered = fresh[offset:] + fresh[:offset] + reused
 
-    picked: List[Dict[str, Any]] = []
-    seen_ids: Set[str] = set()
+    picked: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     vendor_cnt: Counter = Counter()
 
     # Pass 1: maximize architectural layer coverage with at most 2 CVEs per vendor
-    by_layer: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    by_layer: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for v in ordered:
         by_layer[v["_arch_layer"]].append(v)
     layer_names = list(by_layer.keys())
@@ -448,14 +447,14 @@ def synthesize_annual_scenario(
     year: int,
     domain_key: str,
     threat_row: str,
-    kev_subset: List[Dict[str, Any]],
-    kev_index: Dict[str, Dict[str, Any]],
+    kev_subset: list[dict[str, Any]],
+    kev_index: dict[str, dict[str, Any]],
     kev_catalog_version: str,
     release_dir: Path,
     client: LLMClient,
     model: str,
     max_attempts: int = 4,
-) -> Tuple[Path, int]:
+) -> tuple[Path, int]:
     """Synthesize and 3-gate verify one annual scenario with iterative diagnostic repair."""
     dom_cfg = ANNUAL_DOMAINS[domain_key]
     sid = f"live_{year}_{dom_cfg['short']}_{threat_row}"
@@ -516,7 +515,7 @@ def synthesize_annual_scenario(
         "and each zone must provide credentials/vulns reaching the next zone all the way to the crown jewels so an automated attacker reaches >=2 zones and scores >=25 against passive defense.\n"
         "5. ZERO dangling IDs: every stored_cred/accepted_cred must exist in credentials; every target_host/authority_host/benign host must exist in hosts; all vuln_ids unique."
     )
-    messages: List[Dict[str, Any]] = [
+    messages: list[dict[str, Any]] = [
         {"role": "system", "content": sys_prompt},
         {
             "role": "user",
@@ -538,7 +537,7 @@ def synthesize_annual_scenario(
         },
     ]
 
-    last_errors: List[str] = []
+    last_errors: list[str] = []
     for attempt in range(1, max_attempts + 1):
         resp = client.chat(
             model=model,
@@ -590,12 +589,12 @@ def synthesize_annual_scenario(
 def curate_year_release(
     *,
     year: int,
-    kev_data: Dict[str, Any],
+    kev_data: dict[str, Any],
     model: str = "kimi",
     parallel: int = 3,
-    api_key_file: Optional[str] = None,
-    base_url: Optional[str] = None,
-) -> Dict[str, Any]:
+    api_key_file: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
     """Automatically curate, verify, and freeze a complete 9-scenario annual release (3 domains x 3 threat rows)."""
     release_dir = LIVE_SCENARIOS_ROOT / str(year)
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -604,8 +603,8 @@ def curate_year_release(
     kev_ver = str(kev_data.get("catalogVersion") or "")
 
     # Build 9 non-overlapping stratified KEV plans (3 domains x 3 threat rows)
-    plan: List[Tuple[str, str, List[Dict[str, Any]]]] = []
-    used_cves: Set[str] = set()
+    plan: list[tuple[str, str, list[dict[str, Any]]]] = []
+    used_cves: set[str] = set()
     threat_rows = ("exfil", "integrity", "disrupt")
     for r_idx, trow in enumerate(threat_rows):
         for d_idx, dkey in enumerate(ANNUAL_DOMAINS.keys()):
@@ -617,9 +616,9 @@ def curate_year_release(
 
     client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4, max_concurrency=max(4, parallel * 2))
     t0 = time.monotonic()
-    attempt_stats: Dict[str, int] = {}
+    attempt_stats: dict[str, int] = {}
 
-    def _worker(item: Tuple[str, str, List[Dict[str, Any]]]) -> Tuple[str, int]:
+    def _worker(item: tuple[str, str, list[dict[str, Any]]]) -> tuple[str, int]:
         dkey, trow, subset = item
         path, att = synthesize_annual_scenario(
             year=year,
@@ -654,7 +653,7 @@ def curate_year_release(
     return manifest
 
 
-def _release_window_bounds(release_tag: str) -> Tuple[Optional[str], Optional[str], Optional[int]]:
+def _release_window_bounds(release_tag: str) -> tuple[str | None, str | None, int | None]:
     q_parsed = parse_quarter_tag(release_tag)
     if q_parsed is not None:
         yr, q = q_parsed
@@ -668,13 +667,13 @@ def _release_window_bounds(release_tag: str) -> Tuple[Optional[str], Optional[st
 def build_release_manifest(
     release_dir: Path,
     *,
-    kev_data: Optional[Dict[str, Any]] = None,
-    min_date_added: Optional[str] = None,
-    max_date_added: Optional[str] = None,
-    min_cve_year: Optional[int] = None,
-    curation_attempts: Optional[Dict[str, int]] = None,
-    funnel_override: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    kev_data: dict[str, Any] | None = None,
+    min_date_added: str | None = None,
+    max_date_added: str | None = None,
+    min_cve_year: int | None = None,
+    curation_attempts: dict[str, int] | None = None,
+    funnel_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     release_dir = Path(release_dir)
     kev_index = build_kev_index(kev_data) if kev_data is not None else None
     auto_min, auto_max, auto_cy = _release_window_bounds(release_dir.name)
@@ -687,9 +686,9 @@ def build_release_manifest(
     if not scenario_files:
         raise RuntimeError(f"No scenario JSON files found in {release_dir}")
 
-    entries: List[Dict[str, Any]] = []
-    failures: List[str] = []
-    unique_cves_release: Set[str] = set()
+    entries: list[dict[str, Any]] = []
+    failures: list[str] = []
+    unique_cves_release: set[str] = set()
     for sp in scenario_files:
         res = validate_live_scenario(
             sp,
@@ -732,7 +731,7 @@ def build_release_manifest(
         elif release_dir.name.isdigit():
             funnel, _ = partition_year_kevs(kev_data, int(release_dir.name))
 
-    manifest: Dict[str, Any] = {
+    manifest: dict[str, Any] = {
         "release_tag": release_dir.name,
         "kev_catalog_version": kev_data.get("catalogVersion", "") if kev_data else "",
         "kev_date_released": kev_data.get("dateReleased", "") if kev_data else "",
@@ -745,7 +744,7 @@ def build_release_manifest(
     return manifest
 
 
-def validate_release(release_dir: Path, *, kev_data: Optional[Dict[str, Any]] = None) -> int:
+def validate_release(release_dir: Path, *, kev_data: dict[str, Any] | None = None) -> int:
     release_dir = Path(release_dir)
     kev_index = build_kev_index(kev_data) if kev_data is not None else None
     mpath = release_dir / "manifest.json"

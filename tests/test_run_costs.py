@@ -1,12 +1,12 @@
 """Offline runner checks. No credentials or provider connections are needed."""
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from swarmcyber.battle import batch, runner
@@ -323,6 +323,7 @@ class TestRunCosts(unittest.TestCase):
 
     def test_shared_request_limits_reject_invalid_values_before_running(self):
         from argparse import ArgumentParser
+
         from swarmcyber.battle.cli_options import add_request_options
 
         parser = ArgumentParser()
@@ -788,7 +789,13 @@ class TestRunCosts(unittest.TestCase):
 
     def test_codebase_wide_lineup_and_default_consistency(self):
         import inspect
-        from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS, FRONTIER_BLUE_MODELS, OSS_MODELS
+
+        from swarmcyber.model_catalog import (
+            CANONICAL_FRONTIER_BLUE_MODELS,
+            CANONICAL_OSS_MODELS,
+            FRONTIER_BLUE_MODELS,
+            OSS_MODELS,
+        )
 
         # 1. Batch metadata derives from the same model catalog.
         self.assertEqual([mdl for _, mdl in batch.OSS3], list(CANONICAL_OSS_MODELS))
@@ -807,7 +814,10 @@ class TestRunCosts(unittest.TestCase):
         ]:
             self.assertEqual(batch._short_model_tag(alias), batch._short_model_tag(full_id))
         # 3. Unified T=25 default horizon across scenarios, engine, runner, and batch + clean suite dirs
-        from swarmcyber.battle import engine as battle_engine, scenarios as battle_scenarios
+        from swarmcyber.battle import (
+            engine as battle_engine,
+            scenarios as battle_scenarios,
+        )
 
         self.assertEqual(battle_scenarios.DEFAULT_MAX_TURNS, 25)
         self.assertEqual(battle_engine.DEFAULT_MAX_TURNS, 25)

@@ -1,17 +1,17 @@
 """Opt-in offline benchmark: python3 -S tests/bench_reports.py. No credentials or real logs."""
 
-from contextlib import redirect_stdout
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import random
-from statistics import median
 import sys
+import tracemalloc
+from contextlib import redirect_stdout
+from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
-import tracemalloc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import analyze

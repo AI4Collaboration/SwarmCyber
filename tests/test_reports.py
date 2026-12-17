@@ -1,17 +1,17 @@
 """Check incremental reports against the same inputs recomputed from scratch."""
 
-from collections import Counter
-from contextlib import redirect_stdout
 import csv
 import io
 import json
 import math
 import os
-from pathlib import Path
 import random
 import statistics
 import tempfile
 import unittest
+from collections import Counter
+from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from scripts import analyze

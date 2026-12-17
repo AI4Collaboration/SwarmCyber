@@ -6,9 +6,9 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
-from typing import Iterator, Tuple
+from collections.abc import Iterator
+from pathlib import Path
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
@@ -92,7 +92,7 @@ def _verify(mp: Path) -> None:
                 raise ValueError(f"attribution mismatch: {field}")
 
 
-def _verify_one_match(mp_str: str) -> Tuple[str, bool, str]:
+def _verify_one_match(mp_str: str) -> tuple[str, bool, str]:
     mp = Path(mp_str)
     try:
         _verify(mp)

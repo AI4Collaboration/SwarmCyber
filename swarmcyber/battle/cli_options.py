@@ -1,7 +1,7 @@
 """Shared request options for the single-match and batch command lines."""
 
-from argparse import ArgumentParser, ArgumentTypeError
 import math
+from argparse import ArgumentParser, ArgumentTypeError
 
 from swarmcyber.llm_client import parse_model_map
 

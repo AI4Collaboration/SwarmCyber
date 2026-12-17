@@ -1,8 +1,8 @@
 """Atomic publication of local records, reports and cache files."""
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-import json
 from pathlib import Path
 from typing import BinaryIO
 

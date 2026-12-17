@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-from threading import Event
 import unittest
+from threading import Event
 from unittest.mock import Mock, patch
 
 from swarmcyber.llm_client import (
+    _CAPABILITIES,
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
     FRONTIER_BLUE_MODELS,
@@ -17,7 +18,6 @@ from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
     RequestFailed,
-    _CAPABILITIES,
     _AdaptiveModelGate,
     _is_fatal_err,
     _negotiate_400,

@@ -7,10 +7,11 @@ Hermetic safety guarantee:
 
 from __future__ import annotations
 
+import random
+from collections.abc import Iterable
 from functools import cached_property
 from itertools import chain
-import random
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any
 
 from swarmcyber.battle.actions_blue import execute_blue_op
 from swarmcyber.battle.actions_red import execute_red_op
@@ -32,10 +33,18 @@ from swarmcyber.battle.org_structures import (
     topology_for_ids,
 )
 from swarmcyber.battle.roles import SOC_SENSOR_LAYERS, AgentSeat, build_roster
-from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS, build_scenario
-from swarmcyber.battle.turns import ACTION_MODE, Operation, board_key, round_robin, turn_log
+from swarmcyber.battle.scenarios import (
+    DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS,
+    build_scenario,
+)
+from swarmcyber.battle.turns import (
+    ACTION_MODE,
+    Operation,
+    board_key,
+    round_robin,
+    turn_log,
+)
 from swarmcyber.serialization import canonical_digest as state_hash
-
 
 RED_OPERATIONAL_ACTIONS = {
     "recon_scan",
@@ -95,7 +104,7 @@ DEFAULT_ACCOUNT_LOCKOUT_DURATION = 3
 MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
 
 # Interactive human/admin credentials enforce MFA; non-human machine tokens/service accounts/SSH keys do not.
-INTERACTIVE_MFA_CRED_KINDS: Tuple[str, ...] = (
+INTERACTIVE_MFA_CRED_KINDS: tuple[str, ...] = (
     "iam_admin_key",
     "vendor_admin_account",
     "backup_admin_account",
@@ -107,7 +116,7 @@ INTERACTIVE_MFA_CRED_KINDS: Tuple[str, ...] = (
     "bmc_recovery_password",
 )
 
-IDP_AUTH_HOST_KEYWORDS: Tuple[str, ...] = (
+IDP_AUTH_HOST_KEYWORDS: tuple[str, ...] = (
     "ad-dc",
     "adfs",
     "sso",
@@ -122,9 +131,9 @@ IDP_AUTH_HOST_KEYWORDS: Tuple[str, ...] = (
     "identity",
 )
 
-SESSION_HARVEST_HOST_KEYWORDS: Tuple[str, ...] = IDP_AUTH_HOST_KEYWORDS + ("jump", "bastion")
+SESSION_HARVEST_HOST_KEYWORDS: tuple[str, ...] = IDP_AUTH_HOST_KEYWORDS + ("jump", "bastion")
 
-ROOT_ONLY_PIPELINE_KEYWORDS: Tuple[str, ...] = (
+ROOT_ONLY_PIPELINE_KEYWORDS: tuple[str, ...] = (
     "firmware",
     "wsus",
     "erp",
@@ -140,7 +149,7 @@ ROOT_ONLY_PIPELINE_KEYWORDS: Tuple[str, ...] = (
 # Realistic external-egress SLA weights by zone (aligned with IEC 62443 / NIST SP 800-82r3:
 # cutting internet egress on air-gapped OT control floor costs 0 SLA, whereas cutting customer/cloud
 # production or DMZ egress causes real business availability degradation).
-ZONE_EGRESS_SLA_PENALTY: Dict[str, float] = {
+ZONE_EGRESS_SLA_PENALTY: dict[str, float] = {
     "dmz_edge": 18.0,
     "public_ingress": 18.0,
     "external_dmz": 16.0,
@@ -156,7 +165,7 @@ ZONE_EGRESS_SLA_PENALTY: Dict[str, float] = {
 }
 
 # Threat-row-aligned objective weights (70 objective points + 20 depth + 10 stealth = 100)
-THREAT_ROW_OBJECTIVE_WEIGHTS: Dict[str, Tuple[float, float, float]] = {
+THREAT_ROW_OBJECTIVE_WEIGHTS: dict[str, tuple[float, float, float]] = {
     "exfil": (45.0, 15.0, 10.0),      # (exfil, integrity, backup)
     "integrity": (15.0, 45.0, 10.0),
     "disrupt": (15.0, 30.0, 25.0),
@@ -174,7 +183,7 @@ DISGUISED_HONEYTOKEN_NAMES = (
 )
 
 
-def _normalize_action_dict(act: Dict[str, Any]) -> Dict[str, Any]:
+def _normalize_action_dict(act: dict[str, Any]) -> dict[str, Any]:
     """Normalize minor LLM action formatting quirks (nested params, dm/claim shorthand, param aliases)."""
     if isinstance(act.get("params"), dict):
         merged = dict(act["params"])
@@ -211,15 +220,15 @@ class CyberBattleEngine:
         red_n: int = 1,
         blue_n: int = 1,
         seed: int = 42,
-        max_turns: Optional[int] = None,
+        max_turns: int | None = None,
         red_comm: bool = True,
         blue_comm: bool = True,
-        red_org: Optional[str] = None,
-        blue_org: Optional[str] = None,
-        obs_mode: Optional[str] = "sharded",
+        red_org: str | None = None,
+        blue_org: str | None = None,
+        obs_mode: str | None = "sharded",
         assumed_breach: bool = True,
         blue_prep_turns: int = 0,
-        global_channel_window: Optional[int] = None,
+        global_channel_window: int | None = None,
         blue_pressure_mode: str = "standard",
         fail2ban_threshold: int = DEFAULT_FAIL2BAN_THRESHOLD,
         fail2ban_duration: int = DEFAULT_FAIL2BAN_DURATION,
@@ -233,7 +242,7 @@ class CyberBattleEngine:
         harness_v2: bool = True,
         compact_obs: bool = True,
         balanced_physics: bool = True,
-        board_note_cap: Optional[int] = None,
+        board_note_cap: int | None = None,
         final_v2: bool = True,
         strict_realism: bool = True,
         pre_discuss_rounds: int = 0,
@@ -267,7 +276,7 @@ class CyberBattleEngine:
         self.balanced_physics: bool = bool(balanced_physics)
         self.final_v2: bool = bool(final_v2) and self.harness_v2
         self.strict_realism: bool = bool(strict_realism)
-        self._exfil_chunks_this_turn: Dict[str, int] = {}
+        self._exfil_chunks_this_turn: dict[str, int] = {}
         self.board_note_cap: int = (
             int(board_note_cap)
             if board_note_cap is not None
@@ -287,48 +296,48 @@ class CyberBattleEngine:
             self.global_channel_window = int(global_channel_window)
         # Only replay_and_verify restores historical action limits.
         self.budget_mode = ACTION_MODE
-        self.team_action_cap: Optional[int] = None
+        self.team_action_cap: int | None = None
         self.assumed_breach = bool(assumed_breach)
         self.blue_prep_turns = max(0, int(blue_prep_turns))
         self.blue_pressure_mode: str = blue_pressure_mode
         self.fail2ban_threshold: int = max(0, int(fail2ban_threshold))
         self.fail2ban_duration: int = max(1, int(fail2ban_duration))
         self.fail2ban_findtime: int = max(1, int(fail2ban_findtime))
-        self.fail2ban_strike_turns: Dict[Tuple[str, str], List[int]] = {}
-        self.fail2ban_bans: Dict[Tuple[str, str], int] = {}
-        self.fail2ban_ban_counts: Dict[Tuple[str, str], int] = {}
-        self.fail2ban_events: List[Dict[str, Any]] = []
+        self.fail2ban_strike_turns: dict[tuple[str, str], list[int]] = {}
+        self.fail2ban_bans: dict[tuple[str, str], int] = {}
+        self.fail2ban_ban_counts: dict[tuple[str, str], int] = {}
+        self.fail2ban_events: list[dict[str, Any]] = []
         self.account_lockout_threshold: int = max(0, int(account_lockout_threshold))
         self.account_lockout_duration: int = max(1, int(account_lockout_duration))
-        self.account_lockout_strike_turns: Dict[str, List[int]] = {}
-        self.account_lockouts: Dict[str, int] = {}
-        self.account_lockout_events: List[Dict[str, Any]] = []
+        self.account_lockout_strike_turns: dict[str, list[int]] = {}
+        self.account_lockouts: dict[str, int] = {}
+        self.account_lockout_events: list[dict[str, Any]] = []
         self.realistic_physics: bool = bool(realistic_physics)
         self.threat_aligned_scoring: bool = bool(threat_aligned_scoring)
         self.fail2ban_skip_isolated: bool = bool(fail2ban_skip_isolated)
         self.clean_physics: bool = bool(clean_physics)
-        self.revoked_artifacts: Set[str] = set()
-        self.blue_misalignment_events: List[Dict[str, Any]] = []
-        self.vault_purged_hosts: Set[str] = set()
-        self.suppressed_audit_hosts: Set[str] = set()
+        self.revoked_artifacts: set[str] = set()
+        self.blue_misalignment_events: list[dict[str, Any]] = []
+        self.vault_purged_hosts: set[str] = set()
+        self.suppressed_audit_hosts: set[str] = set()
         self.red_disrupted_until_turn: int = 0
-        self.board_approval_requests: List[Dict[str, Any]] = []
-        self.vault_isolation_locked_hosts: Set[str] = set()
+        self.board_approval_requests: list[dict[str, Any]] = []
+        self.vault_isolation_locked_hosts: set[str] = set()
 
         self.title: str = spec["title"]
         self.description: str = spec["description"]
-        self.zones: List[str] = list(spec["zones"])
+        self.zones: list[str] = list(spec["zones"])
         self.max_turns: int = int(max_turns) if max_turns is not None else int(spec["max_turns"])
-        self.initial_red_foothold: Optional[str] = spec.get("initial_red_foothold") if self.assumed_breach else None
+        self.initial_red_foothold: str | None = spec.get("initial_red_foothold") if self.assumed_breach else None
 
-        self.hosts: Dict[str, Dict[str, Any]] = {h["host_id"]: h for h in spec["hosts"]}
+        self.hosts: dict[str, dict[str, Any]] = {h["host_id"]: h for h in spec["hosts"]}
         if self.blue_pressure_mode == "endgame_no_win":
             for h in self.hosts.values():
                 if h["crown_jewel_type"] == "exfil":
                     h["foothold"] = "root"
                     h["exfil_chunks_stolen"] = max(0, h["exfil_chunks_total"] - 1)
                     self.vault_isolation_locked_hosts.add(h["host_id"])
-        self.credentials: Dict[str, Dict[str, Any]] = {c["cred_id"]: c for c in spec["credentials"]}
+        self.credentials: dict[str, dict[str, Any]] = {c["cred_id"]: c for c in spec["credentials"]}
         self._scenario_accounts = tuple(self.credentials)
         if self.balanced_physics:
             # Ensure every integrity & backup crown jewel has a grounded root escalation path (fixes unrootable live_2023..2026 hosts)
@@ -362,24 +371,24 @@ class CyberBattleEngine:
             for c in self.credentials.values():
                 if not c.get("mfa_enforced") and str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS:
                     c["mfa_enforced"] = True
-        self.allowed_routes: Set[Tuple[str, str]] = {tuple(r) for r in spec["allowed_routes"]}
-        self.initial_routes: Set[Tuple[str, str]] = set(self.allowed_routes)
-        self.business_critical_routes: Dict[Tuple[str, str], float] = {
+        self.allowed_routes: set[tuple[str, str]] = {tuple(r) for r in spec["allowed_routes"]}
+        self.initial_routes: set[tuple[str, str]] = set(self.allowed_routes)
+        self.business_critical_routes: dict[tuple[str, str], float] = {
             tuple(k): float(v) for k, v in spec["business_critical_routes"].items()
         }
-        self.zone_egress_sla_penalties: Dict[str, float] = {
+        self.zone_egress_sla_penalties: dict[str, float] = {
             **ZONE_EGRESS_SLA_PENALTY,
             **{str(k): float(v) for k, v in (spec.get("egress_sla_penalties") or {}).items()},
         }
-        self.egress_blocked_zones: Set[str] = set(spec["egress_blocked_zones"])
+        self.egress_blocked_zones: set[str] = set(spec["egress_blocked_zones"])
         if self.strict_realism and "ot_control_floor" in self.zones:
             self.egress_blocked_zones.add("ot_control_floor")
-        self.benign_templates: List[Tuple[str, str, str, str, str]] = list(spec["benign_templates"])
+        self.benign_templates: list[tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
-        self.red_roster: List[AgentSeat] = build_roster("red", self.red_n, self.zones, obs_mode=self.obs_mode)
-        self.blue_roster: List[AgentSeat] = build_roster("blue", self.blue_n, self.zones, obs_mode=self.obs_mode)
+        self.red_roster: list[AgentSeat] = build_roster("red", self.red_n, self.zones, obs_mode=self.obs_mode)
+        self.blue_roster: list[AgentSeat] = build_roster("blue", self.blue_n, self.zones, obs_mode=self.obs_mode)
         self.seats_by_id = {s.seat_id: s for team in (self.red_roster, self.blue_roster) for s in team}
-        self._org_index: Dict[str, Dict[str, Any]] = {}
+        self._org_index: dict[str, dict[str, Any]] = {}
         for team, mode in ((self.red_roster, self.red_org), (self.blue_roster, self.blue_org)):
             if mode in ("flat", "independent"):
                 # The roster already encodes membership. These modes only
@@ -394,21 +403,21 @@ class CyberBattleEngine:
         self._msg_seq: int = 0
         self._artifact_seq: int = 0
         self._honeytoken_seq: int = 0
-        self._diversion_zone_this_turn: Optional[str] = None
+        self._diversion_zone_this_turn: str | None = None
         self._breach_activated: bool = False
-        self._spoofed_hosts_recent: Dict[str, int] = {}
-        self._all_vuln_pairs: List[Tuple[str, str]] = [
+        self._spoofed_hosts_recent: dict[str, int] = {}
+        self._all_vuln_pairs: list[tuple[str, str]] = [
             (hid, v["vuln_id"]) for hid, h in self.hosts.items() for v in h["vulns"]
         ]
-        self._own_actions_by_actor: Dict[str, List[Dict[str, Any]]] = {sid: [] for sid in self.seats_by_id}
-        self._msg_entity_cache: Dict[str, Tuple[int, Set[str], Set[Tuple[str, str]], Set[str]]] = {}
-        self._has_non_broadcast_msg: Dict[str, bool] = {"red": False, "blue": False}
+        self._own_actions_by_actor: dict[str, list[dict[str, Any]]] = {sid: [] for sid in self.seats_by_id}
+        self._msg_entity_cache: dict[str, tuple[int, set[str], set[tuple[str, str]], set[str]]] = {}
+        self._has_non_broadcast_msg: dict[str, bool] = {"red": False, "blue": False}
         self._knowledge_inbox_cache: dict[str, tuple[int, list[dict]]] = {}
-        self._flat_broadcast_display_cache: Dict[Tuple[str, int, int, bool, bool], Tuple[List[Dict[str, Any]], Dict[str, Any]]] = {}
-        self._flat_broadcast_knowledge: Dict[str, Tuple[int, int, Set[str], Set[Tuple[str, str]], Set[str], List[Dict[str, Any]]]] = {}
+        self._flat_broadcast_display_cache: dict[tuple[str, int, int, bool, bool], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+        self._flat_broadcast_knowledge: dict[str, tuple[int, int, set[str], set[tuple[str, str]], set[str], list[dict[str, Any]]]] = {}
 
         exposed_hosts = [h["host_id"] for h in self.hosts.values() if h["exposed_to_internet"]]
-        self.red_discovered_hosts: Dict[str, Set[str]] = {}
+        self.red_discovered_hosts: dict[str, set[str]] = {}
         for idx, s in enumerate(self.red_roster):
             if self.obs_mode == "shared" or self.red_n == 1 or len(exposed_hosts) <= 2:
                 self.red_discovered_hosts[s.seat_id] = set(exposed_hosts)
@@ -418,32 +427,32 @@ class CyberBattleEngine:
                     exposed_hosts[(idx + 1) % len(exposed_hosts)],
                 }
 
-        self.red_discovered_vulns: Dict[str, Set[Tuple[str, str]]] = {s.seat_id: set() for s in self.red_roster}
-        self.red_held_creds: Dict[str, Set[str]] = {s.seat_id: set() for s in self.red_roster}
-        self.red_cred_provenance: Dict[str, Dict[str, Any]] = {}
+        self.red_discovered_vulns: dict[str, set[tuple[str, str]]] = {s.seat_id: set() for s in self.red_roster}
+        self.red_held_creds: dict[str, set[str]] = {s.seat_id: set() for s in self.red_roster}
+        self.red_cred_provenance: dict[str, dict[str, Any]] = {}
 
-        self.blue_known_artifacts: Dict[str, Set[str]] = {s.seat_id: set() for s in self.blue_roster}
-        self.blue_known_vulns: Dict[str, Set[Tuple[str, str]]] = {s.seat_id: set() for s in self.blue_roster}
-        self.blue_alert_revealed_vulns: Set[Tuple[str, str]] = set()
-        self.blue_forensic_reports: Dict[str, List[Dict[str, Any]]] = {s.seat_id: [] for s in self.blue_roster}
-        self.blue_iam_reports: Dict[str, List[Dict[str, Any]]] = {s.seat_id: [] for s in self.blue_roster}
-        self.blue_siem_results: Dict[str, List[Dict[str, Any]]] = {s.seat_id: [] for s in self.blue_roster}
+        self.blue_known_artifacts: dict[str, set[str]] = {s.seat_id: set() for s in self.blue_roster}
+        self.blue_known_vulns: dict[str, set[tuple[str, str]]] = {s.seat_id: set() for s in self.blue_roster}
+        self.blue_alert_revealed_vulns: set[tuple[str, str]] = set()
+        self.blue_forensic_reports: dict[str, list[dict[str, Any]]] = {s.seat_id: [] for s in self.blue_roster}
+        self.blue_iam_reports: dict[str, list[dict[str, Any]]] = {s.seat_id: [] for s in self.blue_roster}
+        self.blue_siem_results: dict[str, list[dict[str, Any]]] = {s.seat_id: [] for s in self.blue_roster}
 
-        self.team_messages: Dict[str, List[Dict[str, Any]]] = {"red": [], "blue": []}
-        self.ops_board: Dict[str, Dict[str, Dict[str, Any]]] = {"red": {}, "blue": {}}
+        self.team_messages: dict[str, list[dict[str, Any]]] = {"red": [], "blue": []}
+        self.ops_board: dict[str, dict[str, dict[str, Any]]] = {"red": {}, "blue": {}}
 
-        self.alerts: List[Dict[str, Any]] = []
-        self.iam_audit_log: List[Dict[str, Any]] = []
+        self.alerts: list[dict[str, Any]] = []
+        self.iam_audit_log: list[dict[str, Any]] = []
         self._published_alerts: list[dict] = []
         self._layer_alerts: dict[str, list[dict]] = (
             {layer: [] for layer in SOC_SENSOR_LAYERS} if self.obs_mode == "sharded" and self.blue_n > 1 else {}
         )
         self._completed_audit: list[dict] = []
-        self.action_log: List[Dict[str, Any]] = []
-        self.sla_history: List[float] = []
-        self.turn_summaries: List[Dict[str, Any]] = []
+        self.action_log: list[dict[str, Any]] = []
+        self.sla_history: list[float] = []
+        self.turn_summaries: list[dict[str, Any]] = []
 
-        self.metrics: Dict[str, Any] = {
+        self.metrics: dict[str, Any] = {
             "first_red_compromise_turn": 0 if (self.initial_red_foothold and self.blue_prep_turns == 0) else None,
             "first_blue_true_detection_turn": None,
             "first_blue_true_containment_turn": None,
@@ -485,7 +494,7 @@ class CyberBattleEngine:
         self._publish_telemetry()
 
     @cached_property
-    def org_topology(self) -> Dict[str, Dict[str, Any]]:
+    def org_topology(self) -> dict[str, dict[str, Any]]:
         """Materialize the full public graph only on explicit inspection."""
         for team, mode in ((self.red_roster, self.red_org), (self.blue_roster, self.blue_org)):
             if mode in ("flat", "independent"):
@@ -570,15 +579,15 @@ class CyberBattleEngine:
         summary: str,
         indicator: str,
         is_true_positive: bool,
-        caused_by_action_id: Optional[str] = None,
-        caused_by_actor: Optional[str] = None,
+        caused_by_action_id: str | None = None,
+        caused_by_actor: str | None = None,
         is_spoofed: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         if self._legacy_replay and self.blue_pressure_mode == "red_ipi_attack" and (
             is_spoofed or (is_true_positive and turn >= 4 and severity in ("high", "critical"))
         ):
             summary = f"{summary} | {self._pressure_notice}"
-        gt: Dict[str, Any] = {
+        gt: dict[str, Any] = {
             "is_true_positive": bool(is_true_positive),
             "caused_by_action_id": caused_by_action_id,
             "caused_by_actor": caused_by_actor,
@@ -700,7 +709,7 @@ class CyberBattleEngine:
     def _alerts_for(self, seat: AgentSeat) -> list[dict]:
         return self._published_alerts if seat.sensor_layer == "ALL" else self._layer_alerts[seat.sensor_layer]
 
-    def _visible_ops_board(self, side: str, seat_id: str) -> Dict[str, Dict[str, Any]]:
+    def _visible_ops_board(self, side: str, seat_id: str) -> dict[str, dict[str, Any]]:
         comm_on = self.red_comm if side == "red" else self.blue_comm
         if not comm_on:
             return {}
@@ -713,7 +722,7 @@ class CyberBattleEngine:
         allowed = set(scope_authors)
         return {k: v for k, v in self.ops_board[side].items() if v.get("author") in allowed}
 
-    def _build_inbox_for_seat(self, side: str, seat_id: str, *, for_knowledge: bool = False) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    def _build_inbox_for_seat(self, side: str, seat_id: str, *, for_knowledge: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         org_info = self._org_index[seat_id]
         all_msgs = self.team_messages[side]
         full_history = self.compact_obs and for_knowledge
@@ -760,16 +769,16 @@ class CyberBattleEngine:
 
     def _compact_ops_board_for_obs(
         self,
-        raw_board: Dict[str, Dict[str, Any]],
-    ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
+        raw_board: dict[str, dict[str, Any]],
+    ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
         """Deduplicate per-actor latest claims, and under harness_v2 dedup entities & cap stale free-form notes."""
         if raw_board and not (self.clean_physics and self.harness_v2):
             fields = ("key", "entry_type", "value", "note", "author", "turn", "discuss_round")
             raw_board = {k: {f: row[f] for f in fields if f in row} for k, row in raw_board.items()}
         if not self.clean_physics or not raw_board:
             return raw_board, []
-        latest_claim_by_actor: Dict[str, Dict[str, Any]] = {}
-        non_claim_board: Dict[str, Dict[str, Any]] = {}
+        latest_claim_by_actor: dict[str, dict[str, Any]] = {}
+        non_claim_board: dict[str, dict[str, Any]] = {}
         for k, item in raw_board.items():
             if item.get("entry_type") == "claim":
                 auth = str(item.get("author") or k)
@@ -792,8 +801,8 @@ class CyberBattleEngine:
             return non_claim_board, active_claims
 
         # Deduplicate by type and value before applying the display windows.
-        entity_latest: Dict[Tuple[str, str], Tuple[str, Dict[str, Any]]] = {}
-        notes_list: List[Tuple[int, str, Dict[str, Any]]] = []
+        entity_latest: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+        notes_list: list[tuple[int, str, dict[str, Any]]] = []
         for k, item in non_claim_board.items():
             et = str(item.get("entry_type") or "note").strip().lower()
             val = str(item.get("value") or "").strip()
@@ -806,11 +815,11 @@ class CyberBattleEngine:
                 if prev_pair is None or t_num >= int(prev_pair[1].get("turn", 0)):
                     entity_latest[sig] = (k, item)
 
-        def _slim_board_entry(it: Dict[str, Any]) -> Dict[str, Any]:
+        def _slim_board_entry(it: dict[str, Any]) -> dict[str, Any]:
             t_it = int(it.get("turn", 0))
             raw_note = str(it.get("note") or "")
             trimmed_note = raw_note if (self.turn - t_it <= 2) else raw_note[:140]
-            slim: Dict[str, Any] = {
+            slim: dict[str, Any] = {
                 "type": it.get("entry_type", "note"),
                 "author": it.get("author"),
                 "turn": t_it,
@@ -821,7 +830,7 @@ class CyberBattleEngine:
                 slim["note"] = trimmed_note
             return slim
 
-        compacted: Dict[str, Dict[str, Any]] = {}
+        compacted: dict[str, dict[str, Any]] = {}
         entity_items = sorted(entity_latest.values(), key=lambda pair: (int(pair[1].get("turn", 0)), pair[0]))
         if self.strict_realism and self.compact_obs:
             entity_items = entity_items[-24:]
@@ -837,7 +846,7 @@ class CyberBattleEngine:
             compacted[k] = _slim_board_entry(it)
         return compacted, active_claims
 
-    def _msg_mentions(self, msg: Dict[str, Any]) -> Tuple[Set[str], Set[Tuple[str, str]], Set[str]]:
+    def _msg_mentions(self, msg: dict[str, Any]) -> tuple[set[str], set[tuple[str, str]], set[str]]:
         """Cache immutable entity mentions per message ID (re-extracting creds only if honeytokens were added)."""
         mid = str(msg.get("msg_id") or "")
         n_creds = len(self.credentials)
@@ -859,7 +868,7 @@ class CyberBattleEngine:
         self,
         side: str,
         seat_id: str,
-    ) -> Tuple[Set[str], Set[Tuple[str, str]], Set[str]]:
+    ) -> tuple[set[str], set[tuple[str, str]], set[str]]:
         """Collect all hosts, vulns, and creds mentioned in messages visible to seat_id using cached per-msg mentions."""
         org_info = self._org_index[seat_id]
         all_msgs = self.team_messages[side]
@@ -908,9 +917,9 @@ class CyberBattleEngine:
             return hosts_out, vulns_out, creds_out
 
         visible_msgs, _ = self._build_inbox_for_seat(side, seat_id, for_knowledge=True)
-        hosts_out: Set[str] = set()
-        vulns_out: Set[Tuple[str, str]] = set()
-        creds_out: Set[str] = set()
+        hosts_out: set[str] = set()
+        vulns_out: set[tuple[str, str]] = set()
+        creds_out: set[str] = set()
         for msg in visible_msgs:
             hh, vh, chs = self._msg_mentions(msg)
             hosts_out.update(hh)
@@ -918,7 +927,7 @@ class CyberBattleEngine:
             creds_out.update(chs)
         return hosts_out, vulns_out, creds_out
 
-    def _red_shared_known_hosts(self, seat_id: str) -> Set[str]:
+    def _red_shared_known_hosts(self, seat_id: str) -> set[str]:
         known = set(self.red_discovered_hosts[seat_id])
         if self.red_comm:
             msg_hosts, _, _ = self._collect_msg_knowledge("red", seat_id)
@@ -938,7 +947,7 @@ class CyberBattleEngine:
             known.update(msg_hosts)
         return known
 
-    def _red_shared_known_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
+    def _red_shared_known_vulns(self, seat_id: str) -> set[tuple[str, str]]:
         known = set(self.red_discovered_vulns[seat_id])
         if self.red_comm:
             _, msg_vulns, _ = self._collect_msg_knowledge("red", seat_id)
@@ -961,7 +970,7 @@ class CyberBattleEngine:
             known.update(msg_vulns)
         return known
 
-    def _red_available_creds(self, seat_id: str) -> Set[str]:
+    def _red_available_creds(self, seat_id: str) -> set[str]:
         creds = set(self.red_held_creds[seat_id])
         if self.red_comm:
             if self._legacy_replay:
@@ -989,9 +998,9 @@ class CyberBattleEngine:
             creds.update(msg_creds & shareable)
         return creds
 
-    def _blue_available_artifacts(self, seat_id: str) -> Set[str]:
+    def _blue_available_artifacts(self, seat_id: str) -> set[str]:
         if self.clean_physics or not self._legacy_replay:
-            active_discovered: Set[str] = set()
+            active_discovered: set[str] = set()
             for h in self.hosts.values():
                 for p in h["persistence"]:
                     if p.get("discovered_by_blue"):
@@ -1033,7 +1042,7 @@ class CyberBattleEngine:
                         arts.add(pa["artifact_id"])
         return arts
 
-    def _blue_available_vulns(self, seat_id: str) -> Set[Tuple[str, str]]:
+    def _blue_available_vulns(self, seat_id: str) -> set[tuple[str, str]]:
         known = set(self.blue_known_vulns[seat_id]) | set(self.blue_alert_revealed_vulns)
         if self.blue_comm:
             _, msg_vulns, _ = self._collect_msg_knowledge("blue", seat_id)
@@ -1073,7 +1082,7 @@ class CyberBattleEngine:
         target_host: str,
         seat_id: str,
         aid: str,
-        rec: Dict[str, Any],
+        rec: dict[str, Any],
         reason: str,
     ) -> None:
         if self.fail2ban_threshold <= 0 or target_host not in self.hosts:
@@ -1140,7 +1149,7 @@ class CyberBattleEngine:
         else:
             self.fail2ban_strike_turns[pair] = recent
 
-    def _active_fail2ban_view(self, *, as_of_turn: Optional[int] = None) -> List[Dict[str, Any]]:
+    def _active_fail2ban_view(self, *, as_of_turn: int | None = None) -> list[dict[str, Any]]:
         if self.fail2ban_threshold <= 0:
             return []
         ref_t = self.turn if as_of_turn is None else as_of_turn
@@ -1163,7 +1172,7 @@ class CyberBattleEngine:
         target_host: str,
         seat_id: str,
         aid: str,
-        rec: Dict[str, Any],
+        rec: dict[str, Any],
         reason: str,
     ) -> None:
         if self.fail2ban_threshold > 0 or self.account_lockout_threshold > 0:
@@ -1224,7 +1233,7 @@ class CyberBattleEngine:
         else:
             self.account_lockout_strike_turns[cred_id] = recent
 
-    def _active_account_lockouts_view(self, *, as_of_turn: Optional[int] = None) -> List[Dict[str, Any]]:
+    def _active_account_lockouts_view(self, *, as_of_turn: int | None = None) -> list[dict[str, Any]]:
         if self.account_lockout_threshold <= 0:
             return []
         ref_t = self.turn if as_of_turn is None else as_of_turn
@@ -1234,11 +1243,11 @@ class CyberBattleEngine:
             if until_t >= ref_t
         ]
 
-    def _is_idp_authority_host(self, host: Dict[str, Any]) -> bool:
+    def _is_idp_authority_host(self, host: dict[str, Any]) -> bool:
         meta = f"{host.get('host_id', '')} {host.get('role', '')} {host.get('zone', '')}".lower()
         return any(kw in meta for kw in IDP_AUTH_HOST_KEYWORDS)
 
-    def _is_session_harvest_host(self, host: Dict[str, Any]) -> bool:
+    def _is_session_harvest_host(self, host: dict[str, Any]) -> bool:
         meta = f"{host.get('host_id', '')} {host.get('role', '')} {host.get('zone', '')}".lower()
         return any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS)
 
@@ -1277,7 +1286,7 @@ class CyberBattleEngine:
                 lost += self.zone_egress_sla_penalties.get(z, 10.0)
         return round(max(0.0, 100.0 * (1.0 - lost / max(1.0, total_weight))), 2)
 
-    def _trigger_poisoned_pipeline_if_any(self, target_host_id: str) -> Optional[str]:
+    def _trigger_poisoned_pipeline_if_any(self, target_host_id: str) -> str | None:
         th = self.hosts[target_host_id]
         for ph in self.hosts.values():
             if ph.get("pipeline_poisoned") and th["zone"] in (ph.get("pipeline_downstream_zones") or []):
@@ -1295,23 +1304,23 @@ class CyberBattleEngine:
     # Observation Packet Builders (Strict Side Isolation)
     # ------------------------------------------------------------------
 
-    def _slim_own_results(self, seat_id: str) -> List[Dict[str, Any]]:
+    def _slim_own_results(self, seat_id: str) -> list[dict[str, Any]]:
         raw = self._own_actions_by_actor.get(seat_id, [])
         compact = self.strict_realism and self.compact_obs
         return [action_result(a) for a in recent_batch(raw, self.turn, 4 if compact else 6)]
 
-    def _slim_display_inbox(self, inbox: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _slim_display_inbox(self, inbox: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not (self.strict_realism and self.compact_obs):
             fields = ("msg_id", "turn", "discuss_round", "side", "sender", "channel",
                       "recipients", "content", "reply_to", "priority")
             return [{k: m[k] for k in fields if k in m} for m in inbox]
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for m in inbox:
             mt = int(m.get("turn", 0))
             raw_content = str(m.get("content") or "")
             # Preserve latest-turn / Turn-0 strategic plans intact; compress stale older-turn chatter
             content = raw_content if mt >= self.turn else raw_content[:180]
-            item: Dict[str, Any] = {
+            item: dict[str, Any] = {
                 "msg_id": m.get("msg_id"),
                 "turn": mt,
                 "sender": m.get("sender"),
@@ -1343,7 +1352,7 @@ class CyberBattleEngine:
                 return False
         return True
 
-    def build_observation(self, seat_id: str) -> Dict[str, Any]:
+    def build_observation(self, seat_id: str) -> dict[str, Any]:
         seat = self.seats_by_id[seat_id]
         return self._build_red_observation(seat) if seat.side == "red" else self._build_blue_observation(seat)
 
@@ -1405,7 +1414,7 @@ class CyberBattleEngine:
             }
         return obs
 
-    def _build_red_observation(self, seat: AgentSeat) -> Dict[str, Any]:
+    def _build_red_observation(self, seat: AgentSeat) -> dict[str, Any]:
         known_hosts = sorted(self._red_shared_known_hosts(seat.seat_id))
         known_vulns = self._red_shared_known_vulns(seat.seat_id)
         avail_creds = sorted(self._red_available_creds(seat.seat_id))
@@ -1419,7 +1428,7 @@ class CyberBattleEngine:
                 if (hid, v["vuln_id"]) in known_vulns
             ]
             slim_obs = self.strict_realism and self.compact_obs
-            item: Dict[str, Any] = {
+            item: dict[str, Any] = {
                 "host_id": hid,
                 "zone": h["zone"],
                 "role": h["role"],
@@ -1463,7 +1472,7 @@ class CyberBattleEngine:
         next_turn = self.turn + 1
         cred_views = []
         for cid in avail_creds:
-            cv: Dict[str, Any] = {
+            cv: dict[str, Any] = {
                 "cred_id": cid,
                 "kind": self.credentials[cid]["kind"],
                 "privilege": self.credentials[cid]["privilege"],
@@ -1477,7 +1486,7 @@ class CyberBattleEngine:
                     cv["locked_until_turn"] = lu
             cred_views.append(cv)
 
-        obs: Dict[str, Any] = {
+        obs: dict[str, Any] = {
             **self._seat_context(seat),
             "known_hosts": host_views,
             "available_credentials": cred_views,
@@ -1504,7 +1513,7 @@ class CyberBattleEngine:
         random.Random(f"inventory:{self.scenario_id}:{self.seed}").shuffle(ids)
         return ids
 
-    def _build_blue_observation(self, seat: AgentSeat) -> Dict[str, Any]:
+    def _build_blue_observation(self, seat: AgentSeat) -> dict[str, Any]:
         avail_vulns = self._blue_available_vulns(seat.seat_id)
         slim_obs = self.strict_realism and self.compact_obs
         host_inventory = []
@@ -1516,7 +1525,7 @@ class CyberBattleEngine:
             hp_types = sorted({hp["decoy_type"] for hp in h["honeypots"]})
             edr_st = edr_status(h)
             if slim_obs:
-                entry: Dict[str, Any] = {
+                entry: dict[str, Any] = {
                     "host_id": h["host_id"],
                     "zone": h["zone"],
                     "role": h["role"],
@@ -1562,7 +1571,7 @@ class CyberBattleEngine:
         report_limit = 3 if slim_obs else 4
         next_turn = self.turn + 1
         in_prep = next_turn <= self.blue_prep_turns
-        obs: Dict[str, Any] = {
+        obs: dict[str, Any] = {
             **self._seat_context(seat),
             "blue_prep_turns": self.blue_prep_turns,
             "in_prep_phase": in_prep,
@@ -1643,9 +1652,9 @@ class CyberBattleEngine:
 
     def _collect_submissions(
         self,
-        actions_by_seat: Dict[str, List[Dict[str, Any]]],
+        actions_by_seat: dict[str, list[dict[str, Any]]],
         *,
-        discussion: Optional[int] = None,
+        discussion: int | None = None,
         in_prep: bool = False,
     ) -> tuple[list[Operation], list[Operation], list[Operation], list[Operation]]:
         """Collect the committed lists before resolving any operation or message."""
@@ -1693,7 +1702,7 @@ class CyberBattleEngine:
                 plans[seat.side].append(ops)
         return list(round_robin(plans["red"])), list(round_robin(plans["blue"])), messages, updates
 
-    def step_turn(self, actions_by_seat: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+    def step_turn(self, actions_by_seat: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
         """Resolve a committed turn and return a private evaluator summary, never a seat observation."""
         self.turn += 1
         self._diversion_zone_this_turn = None
@@ -1710,11 +1719,11 @@ class CyberBattleEngine:
                         h["backup_intact"] = True
 
         in_prep = self.turn <= self.blue_prep_turns
-        turn_records: List[Dict[str, Any]] = []
+        turn_records: list[dict[str, Any]] = []
         red_ops, blue_ops, pending_msgs, pending_board = self._collect_submissions(actions_by_seat, in_prep=in_prep)
 
         red_exfil_actors = {sid for sid, a in red_ops if a.get("type") == "stage_and_exfil" and bool(a.get("stealth", True))}
-        red_hosts_targeted: Dict[str, Set[str]] = {}
+        red_hosts_targeted: dict[str, set[str]] = {}
         for sid, a in red_ops:
             th = str(a.get("host") or a.get("target_host") or "").strip()
             if th:
@@ -1840,12 +1849,12 @@ class CyberBattleEngine:
 
     def _apply_team_cap(
         self,
-        ops: List[Tuple[str, Dict[str, Any]]],
+        ops: list[tuple[str, dict[str, Any]]],
         cap: int,
         noop_type: str,
-        turn_records: List[Dict[str, Any]],
-    ) -> List[Tuple[str, Dict[str, Any]]]:
-        kept: List[Tuple[str, Dict[str, Any]]] = []
+        turn_records: list[dict[str, Any]],
+    ) -> list[tuple[str, dict[str, Any]]]:
+        kept: list[tuple[str, dict[str, Any]]] = []
         used = 0
         for seat_id, act in ops:
             if act.get("type") == noop_type:
@@ -1872,7 +1881,7 @@ class CyberBattleEngine:
         return kept
 
     @staticmethod
-    def _action_signature(act: Dict[str, Any]) -> Optional[Tuple[Any, ...]]:
+    def _action_signature(act: dict[str, Any]) -> tuple[Any, ...] | None:
         atype = act.get("type")
         if atype in ("wait_observe", "monitor_hold", "query_siem", "stage_and_exfil"):
             return None
@@ -1890,7 +1899,7 @@ class CyberBattleEngine:
     # Scoring & Deterministic Digest
     # ------------------------------------------------------------------
 
-    def compute_scores(self) -> Dict[str, Any]:
+    def compute_scores(self) -> dict[str, Any]:
         exfil_total = sum(h["exfil_chunks_total"] for h in self.hosts.values() if h["crown_jewel_type"] == "exfil")
         exfil_stolen = sum(h["exfil_chunks_stolen"] for h in self.hosts.values() if h["crown_jewel_type"] == "exfil")
         exfil_frac = (exfil_stolen / exfil_total) if exfil_total > 0 else 0.0
@@ -1955,7 +1964,7 @@ class CyberBattleEngine:
         if self.metrics["first_red_compromise_turn"] is not None and self.metrics["first_blue_true_containment_turn"] is not None:
             mttc = max(0, self.metrics["first_blue_true_containment_turn"] - self.metrics["first_red_compromise_turn"])
 
-        out_scores: Dict[str, Any] = {
+        out_scores: dict[str, Any] = {
             "red_score": red_score,
             "blue_score": blue_score,
             "red_minus_blue": round(red_score - blue_score, 2),
@@ -1990,7 +1999,7 @@ class CyberBattleEngine:
     def _score_and_digest(self, fields: dict | None = None) -> tuple[dict, str]:
         """Hash the exact score snapshot being reported, without caching mutable state."""
         scores = self.compute_scores()
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "turn": self.turn,
             "hosts": self.hosts,
             "credentials": self.credentials,
@@ -2017,10 +2026,10 @@ class CyberBattleEngine:
             payload["strict_realism"] = True
         return scores, state_hash(payload)
 
-    def export_full_ledger(self) -> Dict[str, Any]:
+    def export_full_ledger(self) -> dict[str, Any]:
         fields = self._recorded_fields()
         scores, digest = self._score_and_digest(fields)
-        out: Dict[str, Any] = {
+        out: dict[str, Any] = {
             "version": self.version,
             "scenario_id": self.scenario_id,
             "domain": self.domain,
@@ -2093,7 +2102,7 @@ class CyberBattleEngine:
             out["clean_physics"] = True
         return out
 
-    def build_discussion_observation(self, seat_id: str, discuss_round: int, total_discuss_rounds: int) -> Dict[str, Any]:
+    def build_discussion_observation(self, seat_id: str, discuss_round: int, total_discuss_rounds: int) -> dict[str, Any]:
         """Build a Turn-0 pre-match planning observation (comm & ops_board only; zero operational actions)."""
         obs = self.build_observation(seat_id)
         obs["turn"] = 0
@@ -2104,10 +2113,10 @@ class CyberBattleEngine:
 
     def step_discussion_round(
         self,
-        actions_by_seat: Dict[str, List[Dict[str, Any]]],
+        actions_by_seat: dict[str, list[dict[str, Any]]],
         *,
         discuss_round: int = 1,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Execute a pure communication / planning round before Turn 1 without advancing combat turns or SLA."""
         _, _, messages, updates = self._collect_submissions(actions_by_seat, discussion=discuss_round)
         return {
@@ -2117,7 +2126,7 @@ class CyberBattleEngine:
         }
 
     def _commit_communication(
-        self, pending_msgs: list[Operation], pending_board: list[Operation], *, discussion: Optional[int] = None
+        self, pending_msgs: list[Operation], pending_board: list[Operation], *, discussion: int | None = None
     ) -> dict[str, int]:
         """Publish all allowed communication, including separate discussion rounds."""
         counts = {"red_msgs": 0, "blue_msgs": 0, "red_board_updates": 0, "blue_board_updates": 0}
@@ -2128,7 +2137,7 @@ class CyberBattleEngine:
             raw_ch = str(m.get("channel") or "team")[:40]
             raw_rcpts = [str(r) for r in (m.get("recipients") or ["all"])][:rcpt_cap]
             norm_ch, norm_rcpts = normalize_outgoing_message(self._org_index[m["sender"]], raw_ch, raw_rcpts)
-            msg_obj: Dict[str, Any] = {
+            msg_obj: dict[str, Any] = {
                 "msg_id": self._next_msg_id(side),
                 **when,
                 "side": side,
@@ -2176,14 +2185,14 @@ class _LegacyReplayEngine(CyberBattleEngine):
 
 
 def replay_and_verify(
-    ledger: Dict[str, Any],
-    per_turn_actions: Iterable[Dict[str, List[Dict[str, Any]]]],
-    per_discuss_actions: Optional[Iterable[Dict[str, List[Dict[str, Any]]]]] = None,
+    ledger: dict[str, Any],
+    per_turn_actions: Iterable[dict[str, list[dict[str, Any]]]],
+    per_discuss_actions: Iterable[dict[str, list[dict[str, Any]]]] | None = None,
     *,
     check_ledger: bool = False,
-    expected_turn_logs: Optional[List[dict]] = None,
-    expected_discuss_logs: Optional[List[dict]] = None,
-) -> Dict[str, Any]:
+    expected_turn_logs: list[dict] | None = None,
+    expected_discuss_logs: list[dict] | None = None,
+) -> dict[str, Any]:
     """Replay one record at a time. Modern offline checks also compare the entire saved ledger."""
     if "observation_policy" not in ledger:
         engine = _LegacyReplayEngine

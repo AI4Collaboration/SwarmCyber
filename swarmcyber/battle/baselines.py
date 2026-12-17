@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
 
-def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
+def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
     """Deterministic MITRE ATT&CK kill-chain heuristic operating strictly on Red's local observation."""
     seat = obs["seat"]
     idx = int(seat["index"])
@@ -18,7 +18,7 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     compromised = [h for h in known_hosts if h["foothold"] != "none" and not h.get("isolated_suspected")]
     root_hosts = [h for h in compromised if h["foothold"] == "root"]
 
-    extra_comm: List[Dict[str, Any]] = []
+    extra_comm: list[dict[str, Any]] = []
     if comm and creds:
         c0 = creds[(idx - 1) % len(creds)]
         extra_comm.append(
@@ -38,7 +38,10 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
             return [{"type": "tamper_or_disrupt", "host": h["host_id"]}] + extra_comm
 
     # 2. Poison pipeline if holding a pipeline node (root required on firmware/ERP/AD/update relays)
-    from swarmcyber.battle.engine import IDP_AUTH_HOST_KEYWORDS, ROOT_ONLY_PIPELINE_KEYWORDS
+    from swarmcyber.battle.engine import (
+        IDP_AUTH_HOST_KEYWORDS,
+        ROOT_ONLY_PIPELINE_KEYWORDS,
+    )
     for h in compromised:
         if h.get("pipeline_node") and not h.get("pipeline_poisoned"):
             pmeta = f"{h['host_id']} {h.get('role', '')}".lower()
@@ -91,7 +94,7 @@ def scripted_red_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [{"type": "wait_observe"}]
 
 
-def scripted_blue_policy(obs: Dict[str, Any]) -> List[Dict[str, Any]]:
+def scripted_blue_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
     """Deterministic NIST 800-61r3 / D3FEND SOC heuristic operating strictly on Blue's local observation."""
     seat = obs["seat"]
     idx = int(seat["index"])
