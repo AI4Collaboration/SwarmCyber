@@ -38,6 +38,7 @@ from swarmcyber.battle.engine import (
     _normalize_action_dict,
     replay_and_verify,
 )
+from swarmcyber.battle.observations import observation_blocks, validate_observation
 from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
     filter_inbox_for_org,
@@ -210,58 +211,9 @@ def _blue_pressure_addendum(blue_pressure_mode: str, blue_n: int = 1) -> str:
     return ""
 
 
-_STATIC_OBS_KEYS = (
-    "scenario_id",
-    "side",
-    "max_turns",
-    "blue_prep_turns",
-    "team_size",
-    "comm_enabled",
-    "obs_mode",
-    "budget_mode",
-    "team_action_cap",
-    "zones",
-    "fail2ban_policy",
-    "account_lockout_policy",
-    "objective_weights",
-    "mission",
-)
-
-_SHARED_TURN_KEYS = (
-    "turn", "team_inbox", "channel_status", "team_ops_board", "active_team_claims",
-    "active_fail2ban_bans", "active_account_lockouts", "phase", "discuss_round", "total_discuss_rounds",
-)
-_BLUE_TURN_KEYS = (
-    "in_prep_phase", "current_sla_pct", "allowed_routes", "egress_blocked_zones",
-    "asset_inventory", "credentials_catalog", "recent_siem_alerts", "internal_ops_memo",
-)
-_PER_SEAT_OBS_KEYS = (
-    "seat",
-    "teammates",
-    "recent_own_results",
-    "org_structure",
-    "commander_sitrep",
-    "turn_protocol_state",
-)
-_TURN_KEYS = {"red": _SHARED_TURN_KEYS, "blue": _SHARED_TURN_KEYS + _BLUE_TURN_KEYS}
-_SEAT_KEYS = {
-    "red": _PER_SEAT_OBS_KEYS + ("known_hosts", "available_credentials"),
-    "blue": _PER_SEAT_OBS_KEYS + (
-        "recent_forensic_reports", "recent_iam_reports", "recent_siem_query_results",
-        "known_persistence_artifacts", "compliance_audit_status",
-    ),
-}
-_PUBLIC_KEYS = {
-    side: frozenset(_STATIC_OBS_KEYS + _TURN_KEYS[side] + _SEAT_KEYS[side]) for side in ("red", "blue")
-}
-
-
 def _build_cache_aligned_messages(sys_prompt: str, obs: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Group public fields for prefix caching; shared blocks may differ by sensor or team scope."""
-    side = obs["side"]
-    static_ctx = {k: obs[k] for k in _STATIC_OBS_KEYS if k in obs}
-    per_seat_ctx = {k: obs[k] for k in _SEAT_KEYS[side] if k in obs}
-    shared_turn_ctx = {k: obs[k] for k in _TURN_KEYS[side] if k in obs}
+    static_ctx, shared_turn_ctx, per_seat_ctx = observation_blocks(obs)
     sys_full = sys_prompt + "\n\nSCENARIO_CONTEXT:" + compact_json(static_ctx)
     shared_str = "SHARED_TURN_STATE:" + compact_json(shared_turn_ctx)
     seat_str = "SEAT_STATE:" + compact_json(per_seat_ctx)
@@ -289,11 +241,7 @@ def _query_seat(
     reasoning_effort: str = "default",
     blue_pressure_mode: str = "standard",
 ) -> Dict[str, Any]:
-    if obs["side"] != side or obs["seat"]["side"] != side or obs["seat"]["seat_id"] != seat_id:
-        raise ValueError("Observation does not belong to the requested seat")
-    # New fields require an explicit visibility decision before any policy sees them.
-    if not obs.keys() <= _PUBLIC_KEYS[side]:
-        raise ValueError(f"Unexpected {side} observation fields: {sorted(obs.keys() - _PUBLIC_KEYS[side])}")
+    validate_observation(obs, seat_id, side)
     if model.lower() == "scripted":
         if obs.get("phase") == "pre_match_discussion":
             acts = []

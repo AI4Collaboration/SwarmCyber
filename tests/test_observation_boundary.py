@@ -14,6 +14,7 @@ from swarmcyber.battle import runner
 from swarmcyber.battle.engine import (
     CyberBattleEngine, VALID_BLUE_PRESSURE_MODES, VALID_OBS_MODES, replay_and_verify,
 )
+from swarmcyber.battle.observations import observation_blocks
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.scenarios import build_scenario, list_scenarios
 from swarmcyber.battle.verify_all import verify_battle_directory
@@ -73,6 +74,29 @@ class TestObservationBoundary(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unexpected"):
                     runner._query_seat(self.client, obs["seat"]["seat_id"], obs["side"], model, obs | extra)
         self.assertEqual(self.client.calls_started, 0)
+
+    def test_public_blocks_cover_the_observation_once_in_stable_order(self):
+        eng = CyberBattleEngine("it_exfil_pii", blue_n=2, red_n=2, blue_org="ruler", red_org="hierarchy")
+        eng.step_turn({"blue_01": notes("blue"), "red_01": notes("red")})
+        for sid in eng.seats_by_id:
+            obs = eng.build_observation(sid)
+            scenario, turn, seat = observation_blocks(obs)
+            self.assertEqual(scenario | turn | seat, obs)
+            self.assertEqual(len(scenario) + len(turn) + len(seat), len(obs))
+            reordered = dict(reversed(obs.items()))
+            self.assertEqual(runner._build_cache_aligned_messages("test", reordered),
+                             runner._build_cache_aligned_messages("test", obs))
+
+    def test_full_inbox_cache_drops_old_snapshots_without_dropping_messages(self):
+        eng = CyberBattleEngine("it_exfil_pii", blue_n=2, blue_org="hierarchy")
+        for turn in range(1, 13):
+            eng.step_turn({"blue_01": [{"type": "team_communicate", "content": str(turn)}]})
+            for sid in ("blue_01", "blue_02"):
+                history, _ = eng._build_inbox_for_seat("blue", sid, for_knowledge=True)
+                self.assertEqual(len(history), turn)
+                self.assertEqual(history[0]["content"], "1")
+                self.assertEqual(history[-1]["content"], str(turn))
+        self.assertLessEqual(len(eng._knowledge_inbox_cache), len(eng.blue_roster))
 
     def test_paired_requests_and_full_replay_across_all_scenarios(self):
         scenarios = list_scenarios(include_live=True)

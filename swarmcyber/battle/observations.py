@@ -7,6 +7,43 @@ OBSERVATION_POLICY = "evidence-v1"
 _ALERT_FIELDS = ("turn", "host", "zone", "source", "severity")
 _ALERT_ORDER = itemgetter(*_ALERT_FIELDS)
 
+# The same ordered fields define what is allowed and how it is serialized.
+_SCENARIO = (
+    "scenario_id", "side", "max_turns", "blue_prep_turns", "team_size", "comm_enabled",
+    "obs_mode", "budget_mode", "team_action_cap", "zones", "fail2ban_policy",
+    "account_lockout_policy", "objective_weights", "mission",
+)
+_TURN = (
+    "turn", "team_inbox", "channel_status", "team_ops_board", "active_team_claims",
+    "active_fail2ban_bans", "active_account_lockouts", "phase", "discuss_round", "total_discuss_rounds",
+)
+_SEAT = ("seat", "teammates", "recent_own_results", "org_structure", "commander_sitrep", "turn_protocol_state")
+_FIELDS = {
+    "red": (_SCENARIO, _TURN, (*_SEAT, "known_hosts", "available_credentials")),
+    "blue": (
+        _SCENARIO,
+        (*_TURN, "in_prep_phase", "current_sla_pct", "allowed_routes", "egress_blocked_zones",
+         "asset_inventory", "credentials_catalog", "recent_siem_alerts", "internal_ops_memo"),
+        (*_SEAT, "recent_forensic_reports", "recent_iam_reports", "recent_siem_query_results",
+         "known_persistence_artifacts", "compliance_audit_status"),
+    ),
+}
+_PUBLIC_KEYS = {side: frozenset().union(*groups) for side, groups in _FIELDS.items()}
+
+
+def validate_observation(obs: dict, seat_id: str, side: str) -> None:
+    """Check ownership and reject unreviewed fields before any policy sees them."""
+    seat = obs["seat"]
+    if obs["side"] != side or seat["side"] != side or seat["seat_id"] != seat_id:
+        raise ValueError("Observation does not belong to the requested seat")
+    if not obs.keys() <= _PUBLIC_KEYS[side]:
+        raise ValueError(f"Unexpected {side} observation fields: {sorted(obs.keys() - _PUBLIC_KEYS[side])}")
+
+
+def observation_blocks(obs: dict) -> tuple[dict, dict, dict]:
+    """Return scenario, turn and seat blocks in stable prompt order."""
+    return tuple({k: obs[k] for k in fields if k in obs} for fields in _FIELDS[obs["side"]])
+
 
 def _whole_turns(rows: list[dict], limit: int, since: int) -> list[dict]:
     """Include the entire boundary turn: slicing before sorting leaks append order."""
