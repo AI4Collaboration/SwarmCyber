@@ -6,6 +6,7 @@ from pathlib import Path
 
 from swarmcyber.battle.turns import ACTION_MODE
 from swarmcyber.report_cache import MatchReport
+from swarmcyber.serialization import compact_json
 
 _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
@@ -242,7 +243,7 @@ def _export(path: Path, rows: list[dict]) -> str:
                 for start in range(0, len(rows), 128):
                     if start:
                         sink.write(",")
-                    chunk = json.dumps(rows[start:start + 128], separators=(",", ":"), ensure_ascii=False)
+                    chunk = compact_json(rows[start:start + 128])
                     sink.write(chunk[1:-1])
                 sink.write("]")
         tmp.replace(path)

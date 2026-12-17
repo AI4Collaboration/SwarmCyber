@@ -54,11 +54,11 @@ from swarmcyber.llm_client import (
     InvalidCompletion,
     LLMClient,
     RequestFailed,
-    canonical_digest,
     chat_completions_url,
     resolve_model_id,
 )
 from swarmcyber.model_catalog import CANONICAL_FRONTIER_BLUE_MODELS, CANONICAL_OSS_MODELS
+from swarmcyber.serialization import canonical_digest, compact_json
 from swarmcyber.usage import add_usage
 
 
@@ -261,9 +261,9 @@ def _build_cache_aligned_messages(sys_prompt: str, obs: Dict[str, Any]) -> List[
     static_ctx = {k: obs[k] for k in _STATIC_OBS_KEYS if k in obs}
     per_seat_ctx = {k: obs[k] for k in _SEAT_KEYS[side] if k in obs}
     shared_turn_ctx = {k: obs[k] for k in _TURN_KEYS[side] if k in obs}
-    sys_full = sys_prompt + "\n\nSCENARIO_CONTEXT:" + json.dumps(static_ctx, ensure_ascii=False, separators=(",", ":"))
-    shared_str = "SHARED_TURN_STATE:" + json.dumps(shared_turn_ctx, ensure_ascii=False, separators=(",", ":"))
-    seat_str = "SEAT_STATE:" + json.dumps(per_seat_ctx, ensure_ascii=False, separators=(",", ":"))
+    sys_full = sys_prompt + "\n\nSCENARIO_CONTEXT:" + compact_json(static_ctx)
+    shared_str = "SHARED_TURN_STATE:" + compact_json(shared_turn_ctx)
+    seat_str = "SEAT_STATE:" + compact_json(per_seat_ctx)
     return [
         {"role": "system", "content": sys_full},
         {
@@ -960,7 +960,7 @@ def run_battle_match(
                 raise
             record["seat_outputs"] = outputs
             tmp = path.with_suffix(".json.tmp")
-            blob = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            blob = compact_json(record).encode("utf-8")
             tmp.write_bytes(blob)
             tmp.replace(path)
             if loaded_partial:
@@ -1075,7 +1075,7 @@ def run_battle_match(
         "ledger": ledger,
     }
     tmp_final = out_dir / "match.json.tmp"
-    tmp_final.write_text(json.dumps(result, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+    tmp_final.write_text(compact_json(result), encoding="utf-8")
     tmp_final.replace(final_path)
     return result
 

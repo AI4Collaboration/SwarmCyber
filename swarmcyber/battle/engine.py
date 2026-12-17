@@ -8,9 +8,7 @@ Hermetic safety guarantee:
 from __future__ import annotations
 
 from functools import cached_property
-import hashlib
 from itertools import chain
-import json
 import random
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -36,6 +34,7 @@ from swarmcyber.battle.org_structures import (
 from swarmcyber.battle.roles import SOC_SENSOR_LAYERS, AgentSeat, build_roster
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS, build_scenario
 from swarmcyber.battle.turns import ACTION_MODE, Operation, board_key, round_robin, turn_log
+from swarmcyber.serialization import canonical_digest as state_hash
 
 
 RED_OPERATIONAL_ACTIONS = {
@@ -198,11 +197,6 @@ def _normalize_action_dict(act: Dict[str, Any]) -> Dict[str, Any]:
     if norm_t == "revoke_persistence" and not act.get("artifact_id") and act.get("artifact"):
         act = {**act, "artifact_id": act["artifact"]}
     return act
-
-
-def state_hash(obj: Any) -> str:
-    raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 class CyberBattleEngine:

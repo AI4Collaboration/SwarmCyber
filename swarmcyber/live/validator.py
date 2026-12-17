@@ -11,7 +11,6 @@ Gate 3 (Dynamic Balance & Determinism): Runs zero-cost scripted solvability, con
 from __future__ import annotations
 
 from collections import deque
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -20,16 +19,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
 from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
 from swarmcyber.battle.scenarios import hydrate_scenario_spec
+from swarmcyber.serialization import canonical_sha256 as canonical_scenario_sha256
 
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 VALID_THREAT_ROWS = ("exfil", "integrity", "disrupt")
-
-
-def canonical_scenario_sha256(raw: Dict[str, Any]) -> str:
-    payload = json.dumps(raw, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _zone_bfs_reachable(start_zones: Set[str], allowed_routes: List[Tuple[str, str]]) -> Set[str]:

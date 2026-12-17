@@ -31,7 +31,6 @@ from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
     RequestFailed,
-    canonical_digest,
     resolve_model_id,
 )
 from swarmcyber.model_catalog import (
@@ -40,6 +39,7 @@ from swarmcyber.model_catalog import (
     FRONTIER_BLUE_MODELS,
     OSS_MODELS,
 )
+from swarmcyber.serialization import canonical_digest
 
 OSS3 = [("ds" if name == "deepseek" else name, name) for name in CANONICAL_OSS_MODELS]
 FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS)

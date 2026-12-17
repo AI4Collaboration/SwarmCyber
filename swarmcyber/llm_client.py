@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, nullcontext
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +23,7 @@ from swarmcyber.model_catalog import (
     MODEL_ALIASES,
     OSS_MODELS as OSS_MODELS,
 )
+from swarmcyber.serialization import canonical_digest as canonical_digest, compact_json
 from swarmcyber.usage import add_usage
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
@@ -177,11 +177,6 @@ def chat_completions_url(base_url: Optional[str] = None) -> str:
     if normalized.endswith("/chat/completions"):
         return normalized
     return normalized + "/chat/completions"
-
-
-def canonical_digest(obj: Any) -> str:
-    raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()[:16]
 
 
 def _sanitize(text: Any, secret: Optional[str]) -> str:
@@ -391,7 +386,7 @@ def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[
                 try:
                     data = json.loads(cand, strict=strict)
                     if isinstance(data, dict) and (required_key is None or required_key in data):
-                        return json.dumps(data, ensure_ascii=False, separators=(",", ":")), data
+                        return compact_json(data), data
                 except ValueError:
                     pass
         # Fallback: scan for embedded JSON objects
@@ -403,14 +398,14 @@ def extract_json_object(text: str, required_key: Optional[str] = None) -> Tuple[
                 try:
                     data, _ = dec.raw_decode(s, idx)
                     if isinstance(data, dict) and (required_key is None or required_key in data):
-                        found = (json.dumps(data, ensure_ascii=False, separators=(",", ":")), data)
+                        found = (compact_json(data), data)
                 except ValueError:
                     pass
                 idx = s.find("{", idx + 1)
             if found is not None:
                 return found
     raise ValueError(
-        f"Response did not contain a valid JSON object"
+        "Response did not contain a valid JSON object"
         + (f" with required key {required_key!r}" if required_key else "")
     )
 
@@ -906,7 +901,7 @@ class LLMClient:
                 key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
                 payload[key] = eff_max
 
-            body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            body_bytes = compact_json(payload).encode("utf-8")
             model_gate = self._get_model_gate(resolved_model)
 
             try:
