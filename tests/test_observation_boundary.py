@@ -301,11 +301,16 @@ class TestOfflinePilot(unittest.TestCase):
                 expected = "blue_01" if org == "ruler" else "blue_02"
                 self.assertEqual([m["sender"] for m in live["already_committed_this_turn_msgs"]], [expected])
                 if org == "hierarchy":
+                    self.assertEqual(live["already_committed_this_turn_msgs"][0]["channel"], "#cmd_blue_02")
                     self.assertEqual(list(live["already_committed_this_turn_claims"]), [expected])
             actions = [
                 {"type": "team_communicate", "content": f"{side}-only {sid}"},
                 {"type": "update_ops_board", "entry_type": "claim", "key": sid, "value": f"{side}-only"},
             ]
+            if org == "hierarchy" and sid == "blue_02":
+                # The lead's default channel is its parent. Only this separate
+                # branch message should reach its child during the same turn.
+                actions.append({"type": "team_communicate", "channel": "#cmd_blue_02", "content": "blue-only branch"})
             if sid == "blue_01":
                 actions.extend(interventions.get(turn, []))
             answer = json.dumps({"actions": actions})
