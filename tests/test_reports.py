@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from scripts import analyze
 from swarmcyber import report_cache
+from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.reports import check_summary, decode_summary
 from swarmcyber.battle.runner import run_battle_match, summarize_battle_dir
 
@@ -190,6 +191,23 @@ class TestReports(unittest.TestCase):
         self.assertEqual(initial.count("n=  1"), 4)
         for label in ("unlimited", "linear", "capped:1", "capped:6"):
             self.assertIn(f"suite [{label}]", initial)
+
+    def test_summary_keeps_pre_evidence_runs_separate_even_with_unlimited_actions(self):
+        for label, score in (("legacy", 1), ("current", 9)):
+            path = self.write_match(label, score)
+            record = json.loads(path.read_bytes())
+            record["budget_mode"] = record["ledger"]["budget_mode"] = "unlimited"
+            if label == "current":
+                record["observation_policy"] = record["ledger"]["observation_policy"] = OBSERVATION_POLICY
+                record["padding"] = "x" * 300_000
+            path.write_text(json.dumps(record))
+        text = self.capture()
+        self.assertEqual(text.count("n=  1"), 2)
+        self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}]", text)
+        self.assertEqual(self.capture(), text)
+        del record["ledger"]["observation_policy"]
+        with self.assertRaisesRegex(ValueError, "observation_policy"):
+            check_summary(decode_summary(json.dumps(record)))
 
     def test_audit_counts_requests_not_local_outputs_and_reuses_unchanged_rows(self):
         directory = self.root / "suite" / "a"

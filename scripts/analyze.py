@@ -102,7 +102,7 @@ def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int
     return (observed - mean) / sd if sd > 1e-9 else 0.0
 
 
-SCORES_VIEW = "scores-v3"
+SCORES_VIEW = "scores-v4"
 
 
 def _scores(match: dict) -> list:
@@ -112,6 +112,8 @@ def _scores(match: dict) -> list:
     policy = ledger.get("budget_mode") or match.get("budget_mode") or "unspecified"
     if policy == "capped":
         policy = f"capped:{ledger.get('team_action_cap', match.get('team_action_cap'))}"
+    if "observation_policy" in ledger:
+        policy = f"{policy}, {ledger['observation_policy']}"
     return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified")), policy]
 
 

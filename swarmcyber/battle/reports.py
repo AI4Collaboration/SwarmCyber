@@ -10,7 +10,7 @@ from swarmcyber.report_cache import MatchReport
 _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
-_SUMMARY_KEYS = frozenset((*_DUPLICATED, "team_action_cap", "replay_verification", "run_key", "match_id"))
+_SUMMARY_KEYS = frozenset((*_DUPLICATED, "observation_policy", "team_action_cap", "replay_verification", "run_key", "match_id"))
 
 
 def save_report(path: Path, report: dict) -> None:
@@ -94,6 +94,8 @@ def check_summary(match: dict) -> None:
             continue  # Historical summaries only saved a subset.
         if key not in ledger or key not in match or match[key] != ledger[key]:
             raise ValueError(f"{match.get('match_id', 'match')}: {key} disagrees with the ledger")
+    if match.get("observation_policy") != ledger.get("observation_policy"):
+        raise ValueError("observation_policy disagrees with the ledger")
     if match.get("budget_mode") == ACTION_MODE and (
         match.get("team_action_cap") is not None or ledger.get("team_action_cap") is not None
     ):
@@ -136,6 +138,7 @@ def _summary_row(m: dict) -> dict:
         "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
         "obs_mode": m.get("obs_mode", "sharded"),
         "budget_mode": m["budget_mode"],
+        "observation_policy": lg.get("observation_policy", "legacy"),
         "team_action_cap": lg.get("team_action_cap", m.get("team_action_cap")),
         "red_action_attempts": red_ops,
         "blue_action_attempts": blue_ops,
@@ -251,7 +254,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v3", refresh=refresh)
+    report = MatchReport(root, "export-v4", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"
