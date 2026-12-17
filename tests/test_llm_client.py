@@ -307,6 +307,38 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(seen[1]["messages"][1]["content"].startswith("SHARED_BLOCK\nSEAT_DELTA"))
         self.assertEqual(summarize_usage({"prompt_tokens": 500, "cache_read_input_tokens": 400})["cached_tokens"], 400)
 
+    def test_length_truncation_repair_includes_concise_reasoning_hint(self):
+        client = LLMClient(api_key="sk-test-fake", base_url="https://openrouter.ai/api/v1", max_retries=2, sleep_fn=lambda _: None)
+        sent = []
+        replies = iter([
+            (200, {}, json.dumps({
+                "choices": [{"message": {"content": "", "reasoning": "thinking..."}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 128, "total_tokens": 178},
+            })),
+            (200, {}, json.dumps({
+                "choices": [{"message": {"content": '{"actions": []}'}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 70, "completion_tokens": 10, "total_tokens": 80},
+            })),
+        ])
+
+        def _fake_post(body, headers, *, read_timeout=None):
+            sent.append(json.loads(body.decode("utf-8")))
+            return next(replies)
+
+        client._post_raw = _fake_post
+        out = client.chat(
+            model="z-ai/glm-5.3-flash",
+            messages=[{"role": "user", "content": "act"}],
+            response_format={"type": "json_object"},
+            max_tokens=128,
+            require_json_key="actions",
+        )
+        self.assertEqual(out["parsed_json"], {"actions": []})
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]["max_tokens"], 128)
+        self.assertEqual(sent[1]["max_tokens"], 128)
+        self.assertIn("Keep reasoning brief", sent[1]["messages"][-1]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

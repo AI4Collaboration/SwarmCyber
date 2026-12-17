@@ -792,6 +792,7 @@ class LLMClient:
         usage = summarize_usage({})
         usage["calls"] = 0
         format_retry = False
+        format_retry_length = False
         timeouts = 0
         req_timeout = self._effective_timeout(resolved_model)
         started = time.monotonic()
@@ -805,12 +806,19 @@ class LLMClient:
             wire_messages = list(messages)
             if format_retry and (require_json_key is not None or response_format is not None):
                 key_hint = f' containing top-level key "{require_json_key}"' if require_json_key else ""
-                wire_messages = wire_messages + [
-                    {
-                        "role": "user",
-                        "content": f"Your previous output could not be parsed as valid JSON. Respond now with ONLY a single valid JSON object{key_hint} and no prose or markdown outside the JSON.",
-                    }
-                ]
+                if format_retry_length:
+                    retry_msg = (
+                        f"Your previous response hit the output length limit before completing valid JSON. "
+                        f"Keep reasoning brief and respond now with ONLY a single valid JSON object{key_hint} "
+                        f"and no prose or markdown outside the JSON."
+                    )
+                else:
+                    retry_msg = (
+                        f"Your previous output could not be parsed as valid JSON. "
+                        f"Respond now with ONLY a single valid JSON object{key_hint} "
+                        f"and no prose or markdown outside the JSON."
+                    )
+                wire_messages = wire_messages + [{"role": "user", "content": retry_msg}]
             use_anthropic_cache = (
                 resolved_model.startswith("anthropic/")
                 and not caps.get("no_cache_control")
@@ -999,21 +1007,24 @@ class LLMClient:
                 try:
                     raw_json, parsed_json = extract_json_object(text, required_key=require_json_key)
                 except ValueError as exc:
+                    finish = choice.get("finish_reason")
                     if can_retry and not format_retry:
                         format_retry = True
+                        format_retry_length = finish == "length"
                         continue
-                    finish = choice.get("finish_reason")
                     raise InvalidCompletion(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})", usage) from None
             elif not text and not tool_calls:
+                finish = choice.get("finish_reason")
                 if can_retry and not format_retry:
                     format_retry = True
+                    format_retry_length = finish == "length"
                     continue
                 reasoning_fallback = message.get("reasoning")
                 if isinstance(reasoning_fallback, str) and reasoning_fallback.strip():
                     text = reasoning_fallback.strip()
                 else:
                     raise InvalidCompletion(
-                        f"{actor} ({resolved_model}): empty assistant message (finish_reason={choice.get('finish_reason')})", usage
+                        f"{actor} ({resolved_model}): empty assistant message (finish_reason={finish})", usage
                     )
 
             if model_gate is not None:
