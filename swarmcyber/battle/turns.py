@@ -28,3 +28,25 @@ def board_key(seat_id: str, turn: int, discussion: int, index: int) -> str:
 def turn_log(summary: dict) -> dict:
     """Retain counts and outcomes, without duplicating the ledger's operation records."""
     return {key: value for key, value in summary.items() if key != "actions"}
+
+
+def step_fields(kind: str, number: int, prep_turns: int) -> dict:
+    """Identify a checkpoint independently of its file name."""
+    if kind == "discuss":
+        return {"discuss_round": number}
+    return {"turn": number, "in_prep": number <= prep_turns}
+
+
+def checked_outputs(
+    record: dict, name: str, sides: dict[str, str], models: dict[str, str], *, partial: bool = False,
+) -> dict[str, dict]:
+    """Bind saved responses to the expected participants before reuse or accounting."""
+    outputs = record.get("seat_outputs")
+    if not isinstance(outputs, dict) or (not partial and outputs.keys() != sides.keys()):
+        raise ValueError(f"Unexpected seat roster in {name}")
+    for sid, output in outputs.items():
+        if (sid not in sides or sid not in models or not isinstance(output, dict)
+                or output.get("seat_id") != sid or output.get("side") != sides[sid]
+                or output.get("model") != models[sid] or not isinstance(output.get("actions"), list)):
+            raise ValueError(f"Invalid seat output in {name}: {sid}")
+    return outputs

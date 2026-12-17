@@ -48,7 +48,7 @@ from swarmcyber.battle.org_structures import (
 from swarmcyber.battle.reports import check_summary, summarize_battle_dir as summarize_battle_dir
 from swarmcyber.battle.roles import AgentSeat, format_seat_id, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
-from swarmcyber.battle.turns import board_key, turn_log
+from swarmcyber.battle.turns import board_key, checked_outputs, step_fields, turn_log
 from swarmcyber.llm_client import (
     FatalAPIError,
     InvalidCompletion,
@@ -590,14 +590,36 @@ def run_battle_match(
     })
 
     def _check_run_key(record: Dict[str, Any], path: Path) -> None:
-        if record.get("run_key") != run_key:
+        if not isinstance(record, dict) or record.get("run_key") != run_key:
             raise ValueError(f"Incompatible or legacy checkpoint {path}; choose a new output directory")
 
+    def _read_step(
+        path: Path, header: dict, seats: list[AgentSeat], *, partial: bool = False,
+    ) -> tuple[dict, bytes] | None:
+        blob = path.read_bytes()
+        try:
+            saved = json.loads(blob)
+        except ValueError as exc:
+            raise ValueError(f"Invalid checkpoint {path}: {exc}") from exc
+        _check_run_key(saved, path)
+        # A gap invalidates the remaining suffix. A corrupt record in a valid
+        # prefix must not trigger automatic replacement or another paid call.
+        if not isinstance(saved.get("previous"), str):
+            raise ValueError(f"Missing checkpoint chain in {path}")
+        if saved["previous"] != header["previous"]:
+            return None
+        if any(saved.get(k) != value for k, value in header.items()):
+            raise ValueError(f"Checkpoint metadata mismatch in {path}")
+        sides = {s.seat_id: s.side for s in seats}
+        return checked_outputs(saved, path.name, sides, seat_model_map, partial=partial), blob
+
     if resume and final_path.exists():
-        existing = json.loads(final_path.read_text(encoding="utf-8"))
+        existing = json.loads(final_path.read_bytes())
         _check_run_key(existing, final_path)
         if existing.get("replay_verification", {}).get("verified"):
             check_summary(existing)
+            if existing.get("seat_models") != seat_model_map:
+                raise ValueError(f"Seat models disagree with the requested roster in {final_path}")
             if verbose:
                 print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
             return existing
@@ -690,9 +712,7 @@ def run_battle_match(
         def _run_one_seat(seat_obj: AgentSeat, obs_obj: Dict[str, Any]) -> Dict[str, Any]:
             sid = seat_obj.seat_id
             cached = partial.get(sid)
-            if (cached and cached.get("seat_id") == sid and cached.get("side") == seat_obj.side
-                    and cached.get("model") == seat_model_map[sid] and isinstance(cached.get("actions"), list)
-                    and cached.get("obs_digest") == canonical_digest(obs_obj)):
+            if cached and cached.get("obs_digest") == canonical_digest(obs_obj):
                 return cached
             output = _query_once(seat_obj, obs_obj)
             if seat_model_map[sid] != "scripted" and not output.get("error"):
@@ -820,30 +840,9 @@ def run_battle_match(
         nonlocal reuse, previous
         kind = "discuss" if discussion else "turn"
         path = out_dir / f"{kind}-{number:02d}.json"
-        fields = {"discuss_round": number} if discussion else {"turn": number, "in_prep": number <= blue_prep_turns}
-        outputs = None
-        if reuse and path.exists():
-            try:
-                blob = path.read_bytes()
-                saved = json.loads(blob)
-            except ValueError:
-                saved = None
-            if isinstance(saved, dict):
-                _check_run_key(saved, path)
-                candidate = saved.get("seat_outputs")
-                if (
-                    saved.get("previous") == previous
-                    and all(saved.get(k) == v for k, v in fields.items())
-                    and isinstance(candidate, dict)
-                    and set(candidate) == {s.seat_id for s in seats}
-                    and all(
-                        isinstance(out, dict) and out.get("seat_id") == sid
-                        and out.get("side") == eng.seats_by_id[sid].side
-                        and isinstance(out.get("actions"), list)
-                        for sid, out in candidate.items()
-                    )
-                ):
-                    outputs = candidate
+        fields = step_fields(kind, number, blue_prep_turns)
+        record = {**fields, "run_key": run_key, "previous": previous}
+        restored = _read_step(path, record, seats) if reuse and path.exists() else None
 
         over = {side for side, limit in budgets.items()
                 if limit is not None and usage_by_side[side].get("total_tokens", 0) >= limit}
@@ -851,15 +850,13 @@ def run_battle_match(
             for side in over.intersection(s.side for s in seats):
                 budget_exhausted_turns[side] += 1
 
-        if outputs is None:
+        if restored is not None:
+            outputs, blob = restored
+        else:
             pending = out_dir / f"pending-{path.name}"
-            partial = {}
             loaded_partial = reuse and pending.is_file()
-            if loaded_partial:
-                cached = json.loads(pending.read_bytes())
-                _check_run_key(cached, pending)
-                if cached["previous"] == previous:
-                    partial = cached["seat_outputs"]
+            cached = _read_step(pending, record, seats, partial=True) if loaded_partial else None
+            partial = cached[0] if cached else {}
             reuse = False
             outputs = {}
             to_query = []
@@ -883,7 +880,6 @@ def run_battle_match(
                     to_query.append(seat)
                     observations[sid] = (eng.build_discussion_observation(sid, number, pre_discuss_rounds)
                                          if discussion else eng.build_observation(sid))
-            record = {**fields, "run_key": run_key, "previous": previous}
             try:
                 outputs.update(_execute_seat_batch(
                     to_query, observations, protocol=discuss_protocol if discussion else turn_protocol,

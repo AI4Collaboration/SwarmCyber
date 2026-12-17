@@ -126,6 +126,52 @@ class TestRunCosts(unittest.TestCase):
             runner.run_battle_match(**{**self.options, "seed": 7})
         self.client._post_raw.assert_not_called()
 
+    def test_resume_and_verifier_agree_on_checkpoint_identity_before_billing(self):
+        from hashlib import sha256
+
+        options = {**self.options, "max_turns": 1, "red_token_budget": 0}
+        match = runner.run_battle_match(**options)
+        final = self.root / "match.json"
+        path = self.root / "turn-01.json"
+        original = path.read_bytes()
+        self.client._post_raw.reset_mock()
+        for change in ({"model": "other"}, {"side": "red"}, {"seat_id": "blue_02"}, {"actions": {}}):
+            with self.subTest(change=change), redirect_stdout(io.StringIO()) as output:
+                record = json.loads(original)
+                record["seat_outputs"]["blue_01"].update(change)
+                blob = json.dumps(record).encode()
+                path.write_bytes(blob)
+                # Even a consistent byte-level chain cannot excuse a misrouted response.
+                final.write_text(json.dumps({**match, "last_checkpoint": sha256(blob).hexdigest()}))
+                self.assertEqual(verify_battle_directory(self.root), 1)
+                self.assertIn("Invalid seat output", output.getvalue())
+                final.unlink()
+                with self.assertRaisesRegex(ValueError, "Invalid seat output"):
+                    runner.run_battle_match(**options)
+                self.assertEqual(path.read_bytes(), blob)
+                self.assertFalse(final.exists())
+        self.client._post_raw.assert_not_called()
+
+    def test_resumption_preserves_malformed_and_inconsistent_partial_records(self):
+        options = {**self.options, "max_turns": 1, "red_token_budget": 0}
+        runner.run_battle_match(**options)
+        (self.root / "match.json").unlink()
+        path = self.root / "turn-01.json"
+        record = json.loads(path.read_bytes())
+        self.client._post_raw.reset_mock()
+        path.write_bytes(b"{")
+        with self.assertRaisesRegex(ValueError, "Invalid checkpoint"):
+            runner.run_battle_match(**options)
+        self.assertEqual(path.read_bytes(), b"{")
+        path.unlink()
+        pending = self.root / "pending-turn-01.json"
+        record["seat_outputs"]["blue_01"]["model"] = "other"
+        pending.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "pending-turn-01"):
+            runner.run_battle_match(**options)
+        self.assertEqual(json.loads(pending.read_bytes()), record)
+        self.client._post_raw.assert_not_called()
+
     def test_missing_checkpoint_invalidates_later_outputs_even_after_another_interruption(self):
         runner.run_battle_match(**self.options)
         (self.root / "match.json").unlink()

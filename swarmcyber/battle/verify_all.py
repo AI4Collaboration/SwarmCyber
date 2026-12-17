@@ -13,7 +13,7 @@ from typing import Iterator, Tuple
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
 from swarmcyber.battle.reports import check_summary
-from swarmcyber.battle.turns import ACTION_MODE
+from swarmcyber.battle.turns import ACTION_MODE, checked_outputs, step_fields
 from swarmcyber.usage import record_response
 
 
@@ -25,6 +25,20 @@ def _verify(mp: Path) -> None:
     bound = previous is not None
     usage = {"red": {}, "blue": {}}
     failed = {"red": 0, "blue": 0}
+    # Records made before batched turns did not store per-turn action counts.
+    check_logs = bound and ledger["budget_mode"] == ACTION_MODE
+    if check_logs and (not isinstance(m.get("turn_logs"), list) or not isinstance(m.get("discuss_logs", []), list)):
+        raise ValueError("Invalid turn or discussion logs")
+    if bound:
+        sides = {s["seat_id"]: side for side in ("red", "blue") for s in ledger[f"{side}_roster"]}
+        if m["seat_models"].keys() != sides.keys():
+            raise ValueError("Seat models disagree with the recorded roster")
+        prep = {sid: side for sid, side in sides.items() if side == "blue"}
+        discussion = {
+            sid: side for sid, side in sides.items()
+            if ledger[f"{side}_comm"] and ledger[f"{side}_n"] >= 2
+            and m.get("discuss_sides", "both") in (side, "both")
+        }
 
     def steps(kind: str, count: int) -> Iterator[dict]:
         # Replay consumes discussion records first, then turns. Hash and count
@@ -34,21 +48,26 @@ def _verify(mp: Path) -> None:
             path = mp.parent / f"{kind}-{number:02d}.json"
             blob = path.read_bytes()
             record = json.loads(blob)
-            outputs = record["seat_outputs"]
             if bound:
                 if record.get("run_key") != m["run_key"] or record.get("previous") != previous:
                     raise ValueError(f"checkpoint chain mismatch at {path.name}")
+                expected = sides
+                if check_logs:
+                    fields = step_fields(kind, number, ledger.get("blue_prep_turns", 0))
+                    if any(record.get(k) != v for k, v in fields.items()):
+                        raise ValueError(f"checkpoint metadata mismatch at {path.name}")
+                    if kind == "discuss":
+                        expected = discussion
+                    elif fields["in_prep"]:
+                        expected = prep
+                outputs = checked_outputs(record, path.name, expected, m["seat_models"], partial=not check_logs)
                 previous = hashlib.sha256(blob).hexdigest()
-                for sid, out in outputs.items():
-                    if out["seat_id"] != sid or out["model"] != m["seat_models"][sid]:
-                        raise ValueError(f"seat or model mismatch at {path.name}: {sid}")
+                for out in outputs.values():
                     record_response(usage, failed, out)
+            else:
+                outputs = record["seat_outputs"]
             yield {sid: out["actions"] for sid, out in outputs.items()}
 
-    # Records made before batched turns did not store per-turn action counts.
-    check_logs = bound and ledger["budget_mode"] == ACTION_MODE
-    if check_logs and (not isinstance(m.get("turn_logs"), list) or not isinstance(m.get("discuss_logs", []), list)):
-        raise ValueError("Invalid turn or discussion logs")
     ver = replay_and_verify(
         ledger, steps("turn", ledger["turns_completed"]),
         per_discuss_actions=steps("discuss", ledger.get("pre_discuss_rounds", 0)),
