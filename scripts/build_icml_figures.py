@@ -5,8 +5,6 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-import cairosvg
-
 ROOT = Path(__file__).resolve().parent.parent
 PAPER_DIR = ROOT / "assets" / "paper"
 
@@ -89,6 +87,8 @@ def svg_doc(w: int, h: int, body: str, title: str = "") -> str:
 
 
 def save_svg_outputs(svg_str: str, stem: str, *, scale: float = 2.5) -> None:
+    import cairosvg
+
     PAPER_DIR.mkdir(parents=True, exist_ok=True)
     svg_p = PAPER_DIR / f"{stem}.svg"
     pdf_p = PAPER_DIR / f"{stem}.pdf"
@@ -479,6 +479,7 @@ def build_fig2() -> None:
 
     # Stage 4: Telemetry & Asset Grounding
     sx = xs[3]
+    cx = sx + sw / 2
     for ti, (tlbl, tbg, tec, ttc) in enumerate([
         ("IAM & Credentials", P["white"], P["rule"], P["ink2"]),
         ("Benign SIEM Noise", P["white"], P["rule"], P["ink2"]),
