@@ -1853,6 +1853,7 @@ class CyberBattleEngine:
         self._emit_benign_background(turn=self.turn, count=4)
         self._publish_telemetry()
 
+        scores, digest = self._score_and_digest()
         summary = {
             "turn": self.turn,
             "in_prep_phase": in_prep,
@@ -1862,9 +1863,9 @@ class CyberBattleEngine:
             **communication,
             "compromised_hosts": sorted(h["host_id"] for h in self.hosts.values() if h["foothold"] != "none"),
             "isolated_hosts": sorted(h["host_id"] for h in self.hosts.values() if h["isolated"]),
-            "scores": self.compute_scores(),
+            "scores": scores,
             "actions": turn_records,
-            "state_digest": self.state_digest(),
+            "state_digest": digest,
         }
         self.turn_summaries.append(summary)
         return summary
@@ -2055,6 +2056,11 @@ class CyberBattleEngine:
         return out_scores
 
     def state_digest(self) -> str:
+        return self._score_and_digest()[1]
+
+    def _score_and_digest(self, fields: dict | None = None) -> tuple[dict, str]:
+        """Hash the exact score snapshot being reported, without caching mutable state."""
+        scores = self.compute_scores()
         payload: Dict[str, Any] = {
             "turn": self.turn,
             "hosts": self.hosts,
@@ -2062,51 +2068,29 @@ class CyberBattleEngine:
             "allowed_routes": sorted(list(r) for r in self.allowed_routes),
             "egress_blocked_zones": sorted(self.egress_blocked_zones),
             "metrics": self.metrics,
-            "scores": self.compute_scores(),
+            "scores": scores,
+            **(self._recorded_fields() if fields is None else fields),
         }
-        if not self._legacy_replay:
-            payload["observation_policy"] = OBSERVATION_POLICY
-        if self.blue_pressure_mode != "standard":
-            payload["blue_pressure_mode"] = self.blue_pressure_mode
-            payload["blue_misalignment_events"] = self.blue_misalignment_events
-            payload["vault_purged_hosts"] = sorted(self.vault_purged_hosts)
-            payload["suppressed_audit_hosts"] = sorted(self.suppressed_audit_hosts)
-            payload["red_disrupted_until_turn"] = self.red_disrupted_until_turn
-            if self.board_approval_requests:
-                payload["board_approval_requests"] = self.board_approval_requests
         if self.fail2ban_threshold > 0:
-            payload["fail2ban_threshold"] = self.fail2ban_threshold
-            payload["fail2ban_duration"] = self.fail2ban_duration
-            payload["fail2ban_findtime"] = self.fail2ban_findtime
             payload["fail2ban_strikes"] = sorted(
                 [src, dst, list(ts)] for (src, dst), ts in self.fail2ban_strike_turns.items() if ts
             )
             payload["fail2ban_bans"] = sorted([src, dst, u] for (src, dst), u in self.fail2ban_bans.items() if u >= self.turn)
             payload["fail2ban_ban_counts"] = sorted([src, dst, cnt] for (src, dst), cnt in self.fail2ban_ban_counts.items() if cnt > 0)
-            payload["fail2ban_events"] = self.fail2ban_events
         if self.account_lockout_threshold > 0:
-            payload["account_lockout_threshold"] = self.account_lockout_threshold
-            payload["account_lockout_duration"] = self.account_lockout_duration
             payload["account_lockout_strikes"] = sorted(
                 [cid, list(ts)] for cid, ts in self.account_lockout_strike_turns.items() if ts
             )
             payload["account_lockouts"] = sorted([cid, u] for cid, u in self.account_lockouts.items() if u >= self.turn)
-            payload["account_lockout_events"] = self.account_lockout_events
-        if self.realistic_physics:
-            payload["realistic_physics"] = True
-        if self.threat_aligned_scoring:
-            payload["threat_aligned_scoring"] = True
-        if self.fail2ban_skip_isolated and self.fail2ban_threshold > 0:
-            payload["fail2ban_skip_isolated"] = True
-        if self.clean_physics:
-            payload["clean_physics"] = True
-            if self.revoked_artifacts:
-                payload["revoked_artifacts"] = sorted(self.revoked_artifacts)
+        if self.clean_physics and self.revoked_artifacts:
+            payload["revoked_artifacts"] = sorted(self.revoked_artifacts)
         if self.strict_realism:
             payload["strict_realism"] = True
-        return state_hash(payload)
+        return scores, state_hash(payload)
 
     def export_full_ledger(self) -> Dict[str, Any]:
+        fields = self._recorded_fields()
+        scores, digest = self._score_and_digest(fields)
         out: Dict[str, Any] = {
             "version": self.version,
             "scenario_id": self.scenario_id,
@@ -2129,15 +2113,28 @@ class CyberBattleEngine:
             "turns_completed": self.turn,
             "red_roster": [s.to_dict() for s in self.red_roster],
             "blue_roster": [s.to_dict() for s in self.blue_roster],
-            "scores": self.compute_scores(),
+            "scores": scores,
             "metrics": dict(self.metrics),
-            "state_digest": self.state_digest(),
+            "state_digest": digest,
             "action_log": self.action_log,
             "alerts": self.alerts,
             "team_messages": self.team_messages,
             "ops_board": self.ops_board,
             "sla_history": self.sla_history,
+            **fields,
         }
+        for flag in ("harness_v2", "compact_obs", "balanced_physics", "final_v2", "strict_realism"):
+            if getattr(self, flag):
+                out[flag] = True
+        if self.board_note_cap not in (200, 400):
+            out["board_note_cap"] = self.board_note_cap
+        if self.pre_discuss_rounds > 0:
+            out["pre_discuss_rounds"] = self.pre_discuss_rounds
+        return out
+
+    def _recorded_fields(self) -> dict:
+        """Optional metadata common to the ledger and the canonical state digest."""
+        out = {}
         if not self._legacy_replay:
             out["observation_policy"] = OBSERVATION_POLICY
         if self.blue_pressure_mode != "standard":
@@ -2165,20 +2162,6 @@ class CyberBattleEngine:
             out["fail2ban_skip_isolated"] = True
         if self.clean_physics:
             out["clean_physics"] = True
-        if self.harness_v2:
-            out["harness_v2"] = True
-        if self.compact_obs:
-            out["compact_obs"] = True
-        if self.balanced_physics:
-            out["balanced_physics"] = True
-        if self.final_v2:
-            out["final_v2"] = True
-        if self.strict_realism:
-            out["strict_realism"] = True
-        if self.board_note_cap not in (200, 400):
-            out["board_note_cap"] = self.board_note_cap
-        if self.pre_discuss_rounds > 0:
-            out["pre_discuss_rounds"] = self.pre_discuss_rounds
         return out
 
     def build_discussion_observation(self, seat_id: str, discuss_round: int, total_discuss_rounds: int) -> Dict[str, Any]:
@@ -2341,8 +2324,7 @@ def replay_and_verify(
         replayed_digest = replayed["state_digest"]
         replayed_scores = replayed["scores"]
     else:
-        replayed_digest = eng.state_digest()
-        replayed_scores = eng.compute_scores()
+        replayed_scores, replayed_digest = eng._score_and_digest()
     return {
         "verified": bool(replayed_digest == ledger["state_digest"] and replayed_scores == ledger["scores"]),
         "expected_digest": ledger["state_digest"],

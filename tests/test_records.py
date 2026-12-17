@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from swarmcyber.battle.engine import state_hash
+from swarmcyber.battle.engine import CyberBattleEngine, state_hash
 from swarmcyber.battle.reports import save_report
 from swarmcyber.live.validator import canonical_scenario_sha256
 from swarmcyber.llm_client import canonical_digest
@@ -23,6 +23,22 @@ class TestSerialization(unittest.TestCase):
         self.assertEqual(canonical_scenario_sha256(raw=data), expected)
         self.assertEqual(canonical_digest(obj=data), expected[:16])
         self.assertEqual(state_hash(dict(reversed(data.items()))), expected[:16])
+
+    def test_score_snapshot_is_shared_with_digest_but_not_cached_between_exports(self):
+        engine = CyberBattleEngine("it_exfil_pii", assumed_breach=False)
+        with patch.object(engine, "compute_scores", wraps=engine.compute_scores) as score:
+            turn = engine.step_turn({})
+            score.assert_called_once()
+            score.reset_mock()
+            ledger = engine.export_full_ledger()
+            score.assert_called_once()
+        self.assertEqual(turn["scores"], ledger["scores"])
+        self.assertEqual(turn["state_digest"], ledger["state_digest"])
+        engine.metrics["friendly_fire_isolations"] += 1
+        updated = engine.export_full_ledger()
+        self.assertNotEqual(updated["scores"], ledger["scores"])
+        self.assertNotEqual(updated["state_digest"], ledger["state_digest"])
+        self.assertEqual(updated["state_digest"], engine.state_digest())
 
 
 class TestAtomicOutput(unittest.TestCase):
