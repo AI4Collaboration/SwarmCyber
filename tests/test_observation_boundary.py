@@ -167,6 +167,25 @@ class TestObservationBoundary(unittest.TestCase):
                 self.assertNotEqual(clean.action_log, incident.action_log)
                 self.assert_same_inputs(clean, incident, "blue_01")
 
+    def test_operational_cost_states_and_staged_patches_never_leak_hidden_labels(self):
+        clean, incident = [CyberBattleEngine("live_2026_it_exfil", assumed_breach=v) for v in (False, True)]
+        hosts = list(clean.hosts)
+        t1 = {
+            "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in hosts[:4]]
+            + [{"type": "deploy_honeypot", "host": h, "decoy_type": "cred_canary"} for h in hosts[:3]]
+        }
+        for eng in (clean, incident):
+            eng.step_turn(t1)
+        self.assert_same_inputs(clean, incident, "blue_01")
+        vulns = [(h, v["vuln_id"]) for h in hosts[:4] for v in clean.hosts[h]["vulns"]]
+        t2 = {"blue_01": [{"type": "patch_vuln", "host": h, "vuln_id": v} for h, v in vulns[:4]]}
+        for eng in (clean, incident):
+            eng.step_turn(t2)
+        self.assert_same_inputs(clean, incident, "blue_01")
+        for eng in (clean, incident):
+            eng.step_turn({})
+        self.assert_same_inputs(clean, incident, "blue_01")
+
     def test_inventory_order_is_stable_within_match_not_tied_to_scenario_file(self):
         orders = set()
         for seed in (1, 2, 3):

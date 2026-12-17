@@ -108,9 +108,14 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
 
         discovered_vulns = []
         for v in h["vulns"]:
-            if not v["patched"]:
+            if not v["patched"] and not v.get("pending_patch_turns", 0):
                 eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
                 discovered_vulns.append({"vuln_id": v["vuln_id"], "cve": v["cve"], "service": v["service"]})
+
+        if eng.operational_costs:
+            eng._forensic_hosts_this_turn.add(host_id)
+            load_turns = 2 if len(eng._forensic_hosts_this_turn) > eng.FORENSIC_ROLLING_CONCURRENCY else 1
+            h["forensic_load_turns"] = max(h.get("forensic_load_turns", 0), load_turns)
 
         report = {
             "turn": eng.turn,
@@ -187,6 +192,23 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["status"] = "succeeded"
             rec["detail"] = f"{vuln_id} on {host_id} is already patched."
             return rec
+        if eng.operational_costs and vuln.get("pending_patch_turns", 0) > 0:
+            rec["status"] = "succeeded"
+            rec["detail"] = f"{vuln_id} on {host_id} is already staged for rollout."
+            return rec
+        if eng.operational_costs:
+            eng._patches_this_turn += 1
+            if eng._patches_this_turn > eng.PATCH_ROLLING_CONCURRENCY:
+                vuln["pending_patch_turns"] = 1
+                h["maintenance_turns"] = max(h["maintenance_turns"], 2)
+                h["change_collision_turns"] = max(h.get("change_collision_turns", 0), 2)
+                rec["status"] = "succeeded"
+                rec["detail"] = (
+                    f"Staged {vuln_id} ({vuln['cve']}) on {host_id} "
+                    f"(concurrent change overload: completes next turn with 2-turn heavy maintenance SLA impact)."
+                )
+                rec["state_changes"].append({"kind": "vuln_patch_staged", "host": host_id, "vuln_id": vuln_id})
+                return rec
         vuln["patched"] = True
         h["maintenance_turns"] = max(h["maintenance_turns"], 1)
         poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
@@ -488,6 +510,8 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 "triggered": False,
             }
         )
+        if eng.operational_costs:
+            h["maintenance_turns"] = max(h["maintenance_turns"], 1)
         rec["status"] = "succeeded"
         rec["detail"] = f"Deployed {decoy_type} ({hp_id}) on {host_id}" + (f" (lure cred: {decoy_cred_id})." if decoy_cred_id else ".")
         rec["state_changes"].append(

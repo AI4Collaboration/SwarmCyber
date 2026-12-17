@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.reports import check_summary, decode_summary
+from swarmcyber.battle.turns import OPERATIONAL_COST_POLICY
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
@@ -105,7 +106,7 @@ def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int
     return (observed - mean) / sd if sd > 1e-9 else 0.0
 
 
-SCORES_VIEW = "scores-v4"
+SCORES_VIEW = "scores-v5"
 
 
 def _scores(match: dict) -> list:
@@ -117,6 +118,8 @@ def _scores(match: dict) -> list:
         policy = f"capped:{ledger.get('team_action_cap', match.get('team_action_cap'))}"
     if "observation_policy" in ledger:
         policy = f"{policy}, {ledger['observation_policy']}"
+    if ledger.get("operational_costs"):
+        policy = f"{policy}, {OPERATIONAL_COST_POLICY}"
     return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified")), policy]
 
 

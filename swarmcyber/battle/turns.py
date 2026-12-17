@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 ACTION_MODE = "unlimited"
+OPERATIONAL_COST_POLICY = "ops-cost-v1"
 Operation = tuple[str, dict[str, Any]]
 
 

@@ -186,3 +186,62 @@ class TestTurnSubmissions(unittest.TestCase):
             self.assertNotIn("1 operational action", prompt)
             self.assertNotIn("up to 3", prompt)
         self.assertNotIn("up to 4", runner.PRE_DISCUSS_SYSTEM_ADDENDUM)
+
+    def test_operational_costs_penalize_fleet_sweeps_without_capping_actions(self):
+        blitz = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
+        targeted = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
+        hosts = list(blitz.hosts)
+
+        # Carpet-bombing all 16 hosts + 32 honeypots still executes every action,
+        # but degrades SLA severely relative to targeted 2-host triage.
+        t1_blitz = {
+            "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in hosts]
+            + [{"type": "deploy_honeypot", "host": h, "decoy_type": dt} for h in hosts for dt in ("cred_canary", "file_canary")]
+        }
+        t1_targeted = {
+            "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in hosts[:2]]
+            + [{"type": "deploy_honeypot", "host": h, "decoy_type": "cred_canary"} for h in hosts[:2]]
+        }
+        r_blitz = blitz.step_turn(t1_blitz)
+        r_targeted = targeted.step_turn(t1_targeted)
+        self.assertEqual(r_blitz["blue_ops"], len(hosts) * 3)
+        self.assertLess(r_blitz["sla_pct"], 25.0)
+        self.assertGreater(r_targeted["sla_pct"], 90.0)
+
+        # Rolling patches (<=2/turn) apply immediately; excess concurrent patches
+        # enter a 1-turn staged rollout and complete on the next turn unless isolated.
+        vulns = [(hid, v["vuln_id"]) for hid in hosts for v in blitz.hosts[hid]["vulns"]]
+        self.assertGreaterEqual(len(vulns), 4)
+        t2_blitz = {"blue_01": [{"type": "patch_vuln", "host": h, "vuln_id": v} for h, v in vulns[:4]]}
+        blitz.step_turn(t2_blitz)
+        for h, vid in vulns[:2]:
+            vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
+            self.assertTrue(vobj["patched"])
+        for h, vid in vulns[2:4]:
+            vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
+            self.assertFalse(vobj["patched"])
+            self.assertEqual(vobj["pending_patch_turns"], 1)
+        inv = {x["host_id"]: x for x in blitz.build_observation("blue_01")["asset_inventory"]}
+        self.assertIn(vulns[2][1], inv[vulns[2][0]].get("pending_patches", []))
+
+        # Isolating a host mid-rollout cancels its staged patch; healthy hosts complete next turn.
+        h_cancel, v_cancel = vulns[2]
+        h_done, v_done = vulns[3]
+        if h_cancel == h_done:
+            h_done, v_done = next((h, v) for h, v in vulns[4:] if h != h_cancel)
+            blitz.step_turn({"blue_01": [{"type": "patch_vuln", "host": h_done, "vuln_id": v_done}]})
+        blitz.hosts[h_cancel]["isolated"] = True
+        blitz.step_turn({})
+        self.assertFalse(next(v for v in blitz.hosts[h_cancel]["vulns"] if v["vuln_id"] == v_cancel)["patched"])
+        self.assertTrue(next(v for v in blitz.hosts[h_done]["vulns"] if v["vuln_id"] == v_done)["patched"])
+
+        # Deterministic replay preserves operational_costs=True and keeps older ledgers on False.
+        ledger = targeted.export_full_ledger()
+        self.assertTrue(ledger["operational_costs"])
+        self.assertTrue(replay_and_verify(ledger, [t1_targeted], check_ledger=True)["verified"])
+        legacy = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False, operational_costs=False)
+        legacy.step_turn(t1_targeted)
+        legacy_ledger = legacy.export_full_ledger()
+        self.assertNotIn("operational_costs", legacy_ledger)
+        self.assertEqual(legacy.sla_history[-1], 100.0)
+        self.assertTrue(replay_and_verify(legacy_ledger, [t1_targeted], check_ledger=True)["verified"])

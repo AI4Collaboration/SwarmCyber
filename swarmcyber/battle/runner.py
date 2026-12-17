@@ -143,11 +143,11 @@ Available operational actions:
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}
    - Queries completed turns on your visible sensor layers. `recent_siem_query_results` mixes incident, background and potentially misleading reports. Within-turn order carries no timing information.
 2. {"type": "inspect_host_forensics", "host": "<host_id>"}
-   - `recent_forensic_reports` lists observed sensor and service status, unpatched CVEs, active bans and discovered artifact IDs. An empty report does not establish that a host is safe.
+   - `recent_forensic_reports` lists observed sensor and service status, unpatched CVEs, active bans and discovered artifact IDs. An empty report does not establish that a host is safe. Live triage incurs 20% host SLA load for 1 turn; inspecting >2 distinct hosts in the same turn triggers 2-turn host load plus 2.5% enterprise SLA collector congestion per excess host.
 3. {"type": "inspect_iam_audit", "cred_id": "<optional cred_id>"}
    - `recent_iam_reports` shows account, host and authentication outcome from completed turns.
 4. {"type": "patch_vuln", "host": "<host_id>", "vuln_id": "<V-...>"}
-   - Patches a discovered vulnerability (1-turn minor maintenance SLA dip).
+   - Patches a discovered vulnerability. Rolling capacity is 2 patches/turn (immediate, 1-turn 20% host maintenance SLA dip); >2 patches in the same turn enter a 1-turn staged rollout (completing next turn) with 2-turn heavy maintenance (50% host SLA) plus 4% enterprise change-collision SLA penalty per excess patch.
 5. {"type": "isolate_host", "host": "<host_id>"}
    - Quarantines a host. Service interruptions reduce uptime and unnecessary isolation reduces response precision.
 6. {"type": "restore_host", "host": "<host_id>"}
@@ -159,7 +159,7 @@ Available operational actions:
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
    - Tightens zone-to-zone segmentation or blocks external data egress (for `block_egress`/`unblock_egress`, specify the enterprise zone via `"zone"` or `"src_zone"`; blocking business-critical routes or business-facing zone egress hurts Business SLA).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
-    - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host at zero SLA cost (max 1 per decoy type per host); triggers CRITICAL alert if touched/used.
+    - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host (max 1 per decoy type per host); triggers CRITICAL alert if touched/used. Deployment incurs a 1-turn host maintenance SLA dip plus 1.5% ongoing enterprise SLA upkeep per active decoy per turn — place decoys selectively on likely pivot hosts rather than every host.
 11. {"type": "monitor_hold"}
 
 Optional team communication actions (only when comm_enabled is true):
@@ -977,6 +977,7 @@ def run_battle_match(
         **({"harness_v2": True} if harness_v2 else {}),
         "budget_mode": ledger["budget_mode"],
         "observation_policy": ledger["observation_policy"],
+        "operational_costs": ledger["operational_costs"],
         "team_action_cap": ledger["team_action_cap"],
         "blue_prep_turns": blue_prep_turns,
         "global_channel_window": ledger["global_channel_window"],

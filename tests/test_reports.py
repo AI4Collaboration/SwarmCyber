@@ -209,6 +209,23 @@ class TestReports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "observation_policy"):
             check_summary(decode_summary(json.dumps(record)))
 
+    def test_summary_separates_operational_cost_policy_from_earlier_evidence_runs(self):
+        for label, ops in (("pre_ops", False), ("ops_cost", True)):
+            path = self.write_match(label, 5)
+            record = json.loads(path.read_bytes())
+            record["budget_mode"] = record["ledger"]["budget_mode"] = "unlimited"
+            record["observation_policy"] = record["ledger"]["observation_policy"] = OBSERVATION_POLICY
+            if ops:
+                record["operational_costs"] = record["ledger"]["operational_costs"] = True
+            path.write_text(json.dumps(record))
+        text = self.capture()
+        self.assertEqual(text.count("n=  1"), 2)
+        self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}]", text)
+        self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}, ops-cost-v1]", text)
+        record["operational_costs"] = False
+        with self.assertRaisesRegex(ValueError, "operational_costs"):
+            check_summary(record)
+
     def test_audit_counts_requests_not_local_outputs_and_reuses_unchanged_rows(self):
         directory = self.root / "suite" / "a"
         directory.mkdir(parents=True)
