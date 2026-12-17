@@ -349,14 +349,18 @@ class TestRunCosts(unittest.TestCase):
             self.assertTrue(defaults["resume"])
             self.assertEqual(defaults["out_dir"], self.root)
             self.assertEqual(defaults["max_turns"], runner.DEFAULT_MAX_TURNS)
-            self.assertEqual(defaults["blue_reasoning_effort"], "default")
+            self.assertEqual(defaults["red_reasoning_effort"], "high")
+            self.assertEqual(defaults["blue_reasoning_effort"], "high")
             argv.extend(["--scenario", "live_2026_it_exfil", "--turns", "2", "--no-resume",
-                         "--blue-effort", "high", "--red-effort", "low", "--max-api-calls", "0"])
+                         "--blue-effort", "medium", "--red-effort", "low", "--max-api-calls", "0"])
             runner.main()
             self.assertEqual(run.call_args.kwargs, {
                 **defaults, "scenario_id": "live_2026_it_exfil", "max_turns": 2, "resume": False,
-                "blue_reasoning_effort": "high", "red_reasoning_effort": "low", "max_api_calls": 0,
+                "blue_reasoning_effort": "medium", "red_reasoning_effort": "low", "max_api_calls": 0,
             })
+            with patch("sys.argv", ["runner", "--out-dir", str(self.root), "--red-effort", "max"]), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                runner.main()
             argv.extend(["--turns", "0"])
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 runner.main()
@@ -808,6 +812,7 @@ class TestRunCosts(unittest.TestCase):
             ("kimi", OSS_MODELS["kimi"]),
             ("deepseek", OSS_MODELS["deepseek"]),
             ("glm", OSS_MODELS["glm"]),
+            ("glm53", OSS_MODELS["glm53"]),
             ("gpt63", FRONTIER_BLUE_MODELS["gpt63"]),
             ("opus55", FRONTIER_BLUE_MODELS["opus55"]),
             ("gemini4", FRONTIER_BLUE_MODELS["gemini4"]),

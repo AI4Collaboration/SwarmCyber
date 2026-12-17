@@ -5,6 +5,10 @@ _OPEN = {
     "deepseek": ("deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017"),
     "glm": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
 }
+_OPEN_EXTRA = {
+    "glm53": ("glm-5.3", "z-ai/glm-5.3"),
+    "glm53-flash": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
+}
 _FRONTIER = {
     "gpt63": ("gpt-6.3-astra", "openai/gpt-6.3-astra"),
     "opus55": ("claude-opus-5.5", "anthropic/claude-opus-5.5"),
@@ -18,6 +22,6 @@ def _aliases(models: dict[str, tuple[str, str]]) -> dict[str, str]:
 
 CANONICAL_OSS_MODELS = tuple(_OPEN)
 CANONICAL_FRONTIER_BLUE_MODELS = tuple(_FRONTIER)
-OSS_MODELS = _aliases(_OPEN)
+OSS_MODELS = {**_aliases(_OPEN), **_aliases(_OPEN_EXTRA)}
 FRONTIER_BLUE_MODELS = _aliases(_FRONTIER)
 MODEL_ALIASES = {**OSS_MODELS, **FRONTIER_BLUE_MODELS}

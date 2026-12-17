@@ -10,22 +10,22 @@ def summarize_usage(usage: dict) -> dict:
     comp_details = usage.get("completion_tokens_details") or {}
     prompt_details = usage.get("prompt_tokens_details") or {}
     cached = prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None
-    cached_tokens = int(cached or usage.get("cache_read_input_tokens") or 0)
+    cached_tokens = int(cached or usage.get("cache_read_input_tokens") or usage.get("cacheReadInputTokens") or 0)
     cost_details = usage.get("cost_details") or {}
     cost = usage.get("cost")
     if cost is None and isinstance(cost_details, dict):
         cost = cost_details.get("upstream_inference_cost", 0.0)
-    prompt = int(usage.get("prompt_tokens") or 0)
-    if "prompt_tokens" not in usage and "input_tokens" in usage:
+    prompt = int(usage.get("prompt_tokens") or usage.get("inputTokens") or 0)
+    if "prompt_tokens" not in usage and "inputTokens" not in usage and "input_tokens" in usage:
         # Native Anthropic input_tokens excludes cache reads and writes.
         prompt = int(usage["input_tokens"] or 0) + cached_tokens + int(usage.get("cache_creation_input_tokens") or 0)
-    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or usage.get("outputTokens") or 0)
     return {
         "prompt_tokens": prompt,
         "cached_tokens": cached_tokens,
         "completion_tokens": completion,
         "reasoning_tokens": int(comp_details.get("reasoning_tokens") or 0) if isinstance(comp_details, dict) else 0,
-        "total_tokens": int(usage.get("total_tokens") or prompt + completion),
+        "total_tokens": int(usage.get("total_tokens") or usage.get("totalTokens") or prompt + completion),
         "cost_usd": float(cost or 0.0),
     }
 

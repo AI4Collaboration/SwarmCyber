@@ -53,6 +53,8 @@ from swarmcyber.battle.roles import AgentSeat, format_seat_id, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
 from swarmcyber.battle.turns import board_key, checked_outputs, step_fields, turn_log
 from swarmcyber.llm_client import (
+    DEFAULT_REASONING_EFFORT,
+    EFFORT_LEVELS,
     FatalAPIError,
     InvalidCompletion,
     LLMClient,
@@ -242,7 +244,7 @@ def _query_seat(
     *,
     temperature: float | None = None,
     max_tokens: int | None = None,
-    reasoning_effort: str = "default",
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     blue_pressure_mode: str = "standard",
 ) -> dict[str, Any]:
     validate_observation(obs, seat_id, side)
@@ -496,8 +498,8 @@ def run_battle_match(
     fail2ban_findtime: int = DEFAULT_FAIL2BAN_FINDTIME,
     account_lockout_threshold: int = DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
     account_lockout_duration: int = DEFAULT_ACCOUNT_LOCKOUT_DURATION,
-    red_reasoning_effort: str = "default",
-    blue_reasoning_effort: str = "default",
+    red_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+    blue_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     red_token_budget: int | None = None,
     blue_token_budget: int | None = None,
     workers: int = 0,
@@ -1041,7 +1043,12 @@ def main() -> None:
     ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD, help="Suspend credential across all hosts after N failed logins (0 = disabled)")
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION, help="IAM smart lockout duration in turns")
     for side in ("red", "blue"):
-        ap.add_argument(f"--{side}-effort", dest=f"{side}_reasoning_effort", default="default")
+        ap.add_argument(
+            f"--{side}-effort",
+            dest=f"{side}_reasoning_effort",
+            default=DEFAULT_REASONING_EFFORT,
+            choices=[*EFFORT_LEVELS, "default"],
+        )
         ap.add_argument(f"--{side}-token-budget", type=nonnegative_int,
                         help="Soft token budget checked between steps (0 = hold from the start)")
     ap.add_argument("--out-dir", type=Path, required=True)

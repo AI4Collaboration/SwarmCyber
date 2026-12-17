@@ -45,6 +45,7 @@ OSS3 = [("ds" if name == "deepseek" else name, name) for name in CANONICAL_OSS_M
 FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS)
 _CANONICAL_SHORT_TAGS = {
     **{OSS_MODELS[name]: tag for tag, name in OSS3},
+    OSS_MODELS["glm53"]: "glm53",
     **{FRONTIER_BLUE_MODELS[name]: name for name in CANONICAL_FRONTIER_BLUE_MODELS},
 }
 REP3 = [

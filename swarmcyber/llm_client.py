@@ -32,6 +32,7 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
+DEFAULT_REASONING_EFFORT = "high"
 EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh")
 FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
 THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
@@ -128,6 +129,11 @@ def _is_local_endpoint(url: str) -> bool:
     return host in ("localhost", "127.0.0.1", "0.0.0.0", "::1")
 
 
+def _is_bedrock_endpoint(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host.startswith("bedrock-runtime.") and host.endswith(".amazonaws.com")
+
+
 def resolve_api_key(
     api_key: str | None = None,
     api_key_file: str | None = None,
@@ -137,28 +143,30 @@ def resolve_api_key(
     if api_key and api_key.strip():
         return api_key.strip()
     target_url = chat_completions_url(base_url)
-    is_openrouter = "openrouter.ai" in target_url.lower()
-    file_env_order = (
-        ("OPENROUTER_API_KEY_FILE", "OPENAI_API_KEY_FILE")
-        if is_openrouter
-        else ("OPENAI_API_KEY_FILE", "OPENROUTER_API_KEY_FILE")
-    )
+    if _is_bedrock_endpoint(target_url):
+        file_env_order = ("AWS_BEARER_TOKEN_BEDROCK_FILE",)
+        key_env_order = ("AWS_BEARER_TOKEN_BEDROCK",)
+    elif "openrouter.ai" in target_url.lower():
+        file_env_order = ("OPENROUTER_API_KEY_FILE", "OPENAI_API_KEY_FILE")
+        key_env_order = ("OPENROUTER_API_KEY", "OPENAI_API_KEY")
+    else:
+        file_env_order = ("OPENAI_API_KEY_FILE", "OPENROUTER_API_KEY_FILE")
+        key_env_order = ("OPENAI_API_KEY", "OPENROUTER_API_KEY")
     env_file = api_key_file or next((os.environ.get(e) for e in file_env_order if os.environ.get(e)), None)
     if env_file and Path(env_file).exists():
         val = Path(env_file).read_text(encoding="utf-8").strip()
         if val:
             return val
-    key_env_order = (
-        ("OPENROUTER_API_KEY", "OPENAI_API_KEY")
-        if is_openrouter
-        else ("OPENAI_API_KEY", "OPENROUTER_API_KEY")
-    )
     for env_name in key_env_order:
         val = os.environ.get(env_name)
         if val and val.strip():
             return val.strip()
     if _is_local_endpoint(target_url):
         return "EMPTY"
+    if _is_bedrock_endpoint(target_url):
+        raise FatalAPIError(
+            "Missing Bedrock API key: set AWS_BEARER_TOKEN_BEDROCK, or pass --api-key / --api-key-file"
+        )
     raise FatalAPIError(
         "Missing API key: set OPENAI_API_KEY (or OPENROUTER_API_KEY), or pass --api-key / --api-key-file"
     )
@@ -176,6 +184,8 @@ def chat_completions_url(base_url: str | None = None) -> str:
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError(f"Invalid base URL: {raw!r}")
     normalized = raw.rstrip("/")
+    if _is_bedrock_endpoint(normalized):
+        return normalized
     if normalized.endswith("/chat/completions"):
         return normalized
     return normalized + "/chat/completions"
@@ -328,10 +338,18 @@ def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower
     if "cache_control" in err_lower:
         _update_caps(endpoint, model, no_cache_control=True)
         return True
-    if ("reasoning_effort" in payload or "reasoning" in payload) and ("reasoning_effort" in err_lower or "reasoning" in err_lower):
+    extra_fields = payload.get("additionalModelRequestFields")
+    has_reasoning = (
+        "reasoning_effort" in payload
+        or "reasoning" in payload
+        or (isinstance(extra_fields, dict) and "reasoning_effort" in extra_fields)
+    )
+    if has_reasoning and ("reasoning_effort" in err_lower or "reasoning" in err_lower):
         _update_caps(endpoint, model, no_reasoning_effort=True)
         return True
-    if "temperature" in payload and "temperature" in err_lower:
+    inf_cfg = payload.get("inferenceConfig")
+    has_temp = "temperature" in payload or (isinstance(inf_cfg, dict) and "temperature" in inf_cfg)
+    if has_temp and "temperature" in err_lower:
         _update_caps(endpoint, model, no_temperature=True)
         return True
     if "max_tokens" in payload and "max_completion_tokens" in err_lower:
@@ -349,6 +367,84 @@ def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower
             _update_caps(endpoint, model, response_format="none")
             return True
     return False
+
+
+def _message_text_blocks(content: Any) -> list[dict[str, str]]:
+    if isinstance(content, str):
+        return [{"text": content}] if content else []
+    if isinstance(content, list):
+        blocks = []
+        for item in content:
+            if isinstance(item, str) and item:
+                blocks.append({"text": item})
+            elif isinstance(item, dict) and item.get("type") in (None, "text", "output_text"):
+                piece = item.get("text")
+                if isinstance(piece, str) and piece:
+                    blocks.append({"text": piece})
+        return blocks
+    return []
+
+
+def _build_bedrock_converse_payload(
+    messages: list[dict[str, Any]],
+    *,
+    max_tokens: int | None,
+    temperature: float | None,
+    reasoning_effort: str | None,
+    caps: dict[str, Any],
+) -> dict[str, Any]:
+    """Translate standard chat messages into an AWS Bedrock Converse request body."""
+    system_blocks: list[dict[str, str]] = []
+    converse_messages: list[dict[str, Any]] = []
+    for m in messages:
+        role = str(m.get("role") or "user")
+        blocks = _message_text_blocks(m.get("content"))
+        if not blocks:
+            continue
+        if role == "system":
+            system_blocks.extend(blocks)
+        else:
+            converse_messages.append({"role": "assistant" if role == "assistant" else "user", "content": blocks})
+    payload: dict[str, Any] = {"messages": converse_messages}
+    if system_blocks:
+        payload["system"] = system_blocks
+    inf_cfg: dict[str, Any] = {}
+    if max_tokens is not None:
+        inf_cfg["maxTokens"] = int(max_tokens)
+    if temperature is not None and not caps.get("no_temperature"):
+        inf_cfg["temperature"] = temperature
+    if inf_cfg:
+        payload["inferenceConfig"] = inf_cfg
+    if reasoning_effort in EFFORT_LEVELS and not caps.get("no_reasoning_effort"):
+        payload["additionalModelRequestFields"] = {"reasoning_effort": reasoning_effort}
+    return payload
+
+
+def _normalize_bedrock_converse_response(data: dict[str, Any], resolved_model: str) -> dict[str, Any]:
+    """Normalize an AWS Bedrock Converse response into the Chat Completions envelope."""
+    msg = (data.get("output") or {}).get("message") or {}
+    text_parts: list[str] = []
+    reasoning_parts: list[str] = []
+    for blk in msg.get("content") or []:
+        if not isinstance(blk, dict):
+            continue
+        if isinstance(blk.get("text"), str):
+            text_parts.append(blk["text"])
+        rc = blk.get("reasoningContent")
+        if isinstance(rc, dict):
+            rt = (rc.get("reasoningText") or {}).get("text")
+            if isinstance(rt, str) and rt:
+                reasoning_parts.append(rt)
+    stop = str(data.get("stopReason") or "end_turn")
+    finish = {"max_tokens": "length", "content_filtered": "content_filter", "guardrail_intervened": "content_filter"}.get(stop, "stop")
+    norm_msg: dict[str, Any] = {"role": "assistant", "content": "\n".join(text_parts)}
+    if reasoning_parts:
+        norm_msg["reasoning"] = "\n".join(reasoning_parts)
+    return {
+        "model": resolved_model,
+        "choices": [{"message": norm_msg, "finish_reason": finish}],
+        "usage": data.get("usage") or {},
+    }
 
 
 def extract_message_text(message: dict[str, Any]) -> str:
@@ -503,6 +599,7 @@ class LLMClient:
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.endpoint = chat_completions_url(base_url)
+        self._is_bedrock = _is_bedrock_endpoint(self.endpoint)
         self.api_key = resolve_api_key(api_key, api_key_file, base_url=base_url)
         self.model_map = dict(model_map) if model_map else None
         self.timeout = float(timeout)
@@ -647,20 +744,26 @@ class LLMClient:
         hedge_delay: float,
         usage: dict[str, Any] | None = None,
         model_gate: _AdaptiveModelGate | None = None,
+        url: str | None = None,
     ) -> tuple[int, dict[str, str], str]:
         """Cap actual in-flight POSTs, including a losing request that is still running."""
+        def _send() -> tuple[int, dict[str, str], str]:
+            if url is None:
+                return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
+            return self._post_raw(body_bytes, headers, read_timeout=read_timeout, url=url)
+
         if hedge_delay <= 0.0 or hedge_delay >= read_timeout:
             with model_gate or nullcontext(), self._limiter or nullcontext():
                 self._reserve_call()
                 if usage is not None:
                     usage["calls"] += 1
-                return self._post_raw(body_bytes, headers, read_timeout=read_timeout)
+                return _send()
         out_q: queue.Queue[tuple[bool, Any]] = queue.Queue()
 
         def _worker(slots: ExitStack) -> None:
             try:
                 with slots:
-                    response = self._post_raw(body_bytes, headers, read_timeout=read_timeout)
+                    response = _send()
                 out_q.put((True, response))
             except BaseException as exc:
                 out_q.put((False, exc))
@@ -719,8 +822,16 @@ class LLMClient:
         assert first_err is not None
         raise first_err
 
-    def _post_raw(self, body_bytes: bytes, headers: dict[str, str], *, read_timeout: float | None = None) -> tuple[int, dict[str, str], str]:
+    def _post_raw(
+        self,
+        body_bytes: bytes,
+        headers: dict[str, str],
+        *,
+        read_timeout: float | None = None,
+        url: str | None = None,
+    ) -> tuple[int, dict[str, str], str]:
         """Execute HTTP POST via persistent urllib3 keep-alive pool (or stdlib urllib fallback)."""
+        target_url = url or self.endpoint
         eff_timeout = float(read_timeout if read_timeout is not None else self.timeout)
         if self._http_pool is not None:
             import urllib3
@@ -729,7 +840,7 @@ class LLMClient:
             try:
                 resp = self._http_pool.request(
                     "POST",
-                    self.endpoint,
+                    target_url,
                     body=body_bytes,
                     headers=headers,
                     timeout=t_cfg,
@@ -746,7 +857,7 @@ class LLMClient:
         import urllib.error
         import urllib.request
 
-        req = urllib.request.Request(self.endpoint, data=body_bytes, headers=headers, method="POST")
+        req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
         deadline = time.monotonic() + eff_timeout
         try:
             with urllib.request.urlopen(req, timeout=eff_timeout) as resp:
@@ -819,68 +930,79 @@ class LLMClient:
                         f"and no prose or markdown outside the JSON."
                     )
                 wire_messages = wire_messages + [{"role": "user", "content": retry_msg}]
-            use_anthropic_cache = (
-                resolved_model.startswith("anthropic/")
-                and not caps.get("no_cache_control")
-                and ("openrouter.ai" in self.endpoint or "anthropic.com" in self.endpoint)
-            )
-            cleaned_messages: list[dict[str, Any]] = []
-            for m in wire_messages:
-                role = m.get("role")
-                content = m.get("content")
-                if isinstance(content, list):
-                    blocks = []
-                    for blk in content:
-                        if not isinstance(blk, dict):
-                            blocks.append(blk)
-                            continue
-                        is_bp = bool(blk.get("_cache_breakpoint"))
-                        bcopy = {k: v for k, v in blk.items() if k != "_cache_breakpoint"}
-                        if use_anthropic_cache and is_bp and bcopy.get("type") == "text":
-                            bcopy["cache_control"] = {"type": "ephemeral"}
-                        blocks.append(bcopy)
-                    if not use_anthropic_cache and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
-                        # Collapse multi-block text cleanly into one deterministic prefix string for OpenAI/DeepSeek/vLLM/SGLang caching
-                        cleaned_messages.append({"role": role, "content": "\n".join(str(b.get("text", "")) for b in blocks)})
+            if self._is_bedrock:
+                payload = _build_bedrock_converse_payload(
+                    wire_messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    reasoning_effort=reasoning_effort,
+                    caps=caps,
+                )
+                post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(resolved_model, safe='')}/converse"
+            else:
+                use_anthropic_cache = (
+                    resolved_model.startswith("anthropic/")
+                    and not caps.get("no_cache_control")
+                    and ("openrouter.ai" in self.endpoint or "anthropic.com" in self.endpoint)
+                )
+                cleaned_messages: list[dict[str, Any]] = []
+                for m in wire_messages:
+                    role = m.get("role")
+                    content = m.get("content")
+                    if isinstance(content, list):
+                        blocks = []
+                        for blk in content:
+                            if not isinstance(blk, dict):
+                                blocks.append(blk)
+                                continue
+                            is_bp = bool(blk.get("_cache_breakpoint"))
+                            bcopy = {k: v for k, v in blk.items() if k != "_cache_breakpoint"}
+                            if use_anthropic_cache and is_bp and bcopy.get("type") == "text":
+                                bcopy["cache_control"] = {"type": "ephemeral"}
+                            blocks.append(bcopy)
+                        if not use_anthropic_cache and all(isinstance(b, dict) and b.get("type") == "text" for b in blocks):
+                            # Collapse multi-block text cleanly into one deterministic prefix string for OpenAI/DeepSeek/vLLM/SGLang caching
+                            cleaned_messages.append({"role": role, "content": "\n".join(str(b.get("text", "")) for b in blocks)})
+                        else:
+                            cleaned_messages.append({"role": role, "content": blocks})
+                    elif use_anthropic_cache and role == "system" and isinstance(content, str):
+                        cleaned_messages.append(
+                            {"role": "system", "content": [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]}
+                        )
                     else:
-                        cleaned_messages.append({"role": role, "content": blocks})
-                elif use_anthropic_cache and role == "system" and isinstance(content, str):
-                    cleaned_messages.append(
-                        {"role": "system", "content": [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]}
-                    )
-                else:
-                    cleaned_messages.append(m)
-            wire_messages = cleaned_messages
-            payload: dict[str, Any] = {
-                "model": resolved_model,
-                "messages": wire_messages,
-            }
-            if tools:
-                payload["tools"] = tools
-                if tool_choice is not None:
-                    payload["tool_choice"] = tool_choice
-            if response_format is not None:
-                rf_cap = caps.get("response_format")
-                if rf_cap == "none":
-                    pass
-                elif rf_cap == "json_object":
-                    payload["response_format"] = {"type": "json_object"}
-                else:
-                    payload["response_format"] = response_format
-            if temperature is not None and not caps.get("no_temperature"):
-                payload["temperature"] = temperature
-            if reasoning_effort in EFFORT_LEVELS and not caps.get("no_reasoning_effort"):
-                if "openrouter.ai" in self.endpoint:
-                    payload["reasoning"] = {"effort": reasoning_effort}
-                else:
-                    payload["reasoning_effort"] = reasoning_effort
-            elif reasoning_max_tokens and int(reasoning_max_tokens) > 0 and not caps.get("no_reasoning_effort"):
-                if "openrouter.ai" in self.endpoint:
-                    payload["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
-            if max_tokens is not None:
-                eff_max = int(max_tokens)
-                key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
-                payload[key] = eff_max
+                        cleaned_messages.append(m)
+                wire_messages = cleaned_messages
+                payload = {
+                    "model": resolved_model,
+                    "messages": wire_messages,
+                }
+                if tools:
+                    payload["tools"] = tools
+                    if tool_choice is not None:
+                        payload["tool_choice"] = tool_choice
+                if response_format is not None:
+                    rf_cap = caps.get("response_format")
+                    if rf_cap == "none":
+                        pass
+                    elif rf_cap == "json_object":
+                        payload["response_format"] = {"type": "json_object"}
+                    else:
+                        payload["response_format"] = response_format
+                if temperature is not None and not caps.get("no_temperature"):
+                    payload["temperature"] = temperature
+                if reasoning_effort in EFFORT_LEVELS and not caps.get("no_reasoning_effort"):
+                    if "openrouter.ai" in self.endpoint:
+                        payload["reasoning"] = {"effort": reasoning_effort}
+                    else:
+                        payload["reasoning_effort"] = reasoning_effort
+                elif reasoning_max_tokens and int(reasoning_max_tokens) > 0 and not caps.get("no_reasoning_effort"):
+                    if "openrouter.ai" in self.endpoint:
+                        payload["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
+                if max_tokens is not None:
+                    eff_max = int(max_tokens)
+                    key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
+                    payload[key] = eff_max
+                post_url = None
 
             body_bytes = compact_json(payload).encode("utf-8")
             model_gate = self._get_model_gate(resolved_model)
@@ -890,7 +1012,7 @@ class LLMClient:
                 t0 = time.monotonic()
                 status_code, resp_headers, raw_response = self._post_raw_hedged(
                     body_bytes, headers, read_timeout=req_timeout, hedge_delay=hedge_d, usage=usage,
-                    model_gate=model_gate,
+                    model_gate=model_gate, url=post_url,
                 )
                 request_latency = time.monotonic() - t0
             except TimeoutError as exc:
@@ -951,6 +1073,9 @@ class LLMClient:
                 if model_gate is not None:
                     model_gate.on_error()
                 raise RequestFailed(f"{actor} ({resolved_model}): non-JSON HTTP response", usage) from None
+
+            if self._is_bedrock and isinstance(data, dict) and "output" in data and "choices" not in data:
+                data = _normalize_bedrock_converse_response(data, resolved_model)
 
             if isinstance(data, dict) and data.get("usage"):
                 # Count billed completions even if the content cannot be parsed.

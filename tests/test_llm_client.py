@@ -12,6 +12,8 @@ from swarmcyber.llm_client import (
     _CAPABILITIES,
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
+    DEFAULT_REASONING_EFFORT,
+    EFFORT_LEVELS,
     FRONTIER_BLUE_MODELS,
     MODEL_ALIASES,
     OSS_MODELS,
@@ -37,20 +39,21 @@ from swarmcyber.llm_client import (
 
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
-        # Strictly locked 3 OSS + 3 Frontier Blue lineup (no legacy aliases)
+        # Strictly locked 3 OSS families (GLM includes 5.3 and 5.3-Flash) + 3 Frontier Blue lineup
         self.assertEqual(CANONICAL_OSS_MODELS, ("kimi", "deepseek", "glm"))
         self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt63", "opus55", "gemini4"))
         self.assertEqual(set(OSS_MODELS.values()), {
             "moonshotai/kimi-k3.1-pro",
             "deepseek/deepseek-v4.1-flash-1017",
             "z-ai/glm-5.3-flash",
+            "z-ai/glm-5.3",
         })
         self.assertEqual(set(FRONTIER_BLUE_MODELS.values()), {
             "openai/gpt-6.3-astra",
             "anthropic/claude-opus-5.5",
             "google/gemini-4-neon",
         })
-        self.assertEqual(len(set(MODEL_ALIASES.values())), 6)
+        self.assertEqual(len(set(MODEL_ALIASES.values())), 7)
         for dropped in ("nemotron", "nemotron-ultra", "luna", "astra", "sol", "terra", "gpt-6.1-sol", "gpt62", "gpt-6.2-astra", "gpt-6.2-sol"):
             self.assertNotIn(dropped, MODEL_ALIASES)
 
@@ -59,7 +62,10 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("deepseek-v4.1-flash"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
+        self.assertEqual(resolve_model_id("glm53-flash"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm-5.3-flash"), "z-ai/glm-5.3-flash")
+        self.assertEqual(resolve_model_id("glm53"), "z-ai/glm-5.3")
+        self.assertEqual(resolve_model_id("glm-5.3"), "z-ai/glm-5.3")
         self.assertEqual(resolve_model_id("gpt63"), "openai/gpt-6.3-astra")
         self.assertEqual(resolve_model_id("gpt-6.3-astra"), "openai/gpt-6.3-astra")
         self.assertEqual(resolve_model_id("opus55"), "anthropic/claude-opus-5.5")
@@ -67,6 +73,8 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("gemini4"), "google/gemini-4-neon")
         self.assertEqual(resolve_model_id("gemini-4-neon"), "google/gemini-4-neon")
         self.assertEqual(resolve_model_id("custom/model"), "custom/model")
+        self.assertEqual(DEFAULT_REASONING_EFFORT, "high")
+        self.assertNotIn("max", EFFORT_LEVELS)
 
     def test_url_normalization(self):
         self.assertEqual(chat_completions_url("https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1/chat/completions")
@@ -338,6 +346,59 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(sent[0]["max_tokens"], 128)
         self.assertEqual(sent[1]["max_tokens"], 128)
         self.assertIn("Keep reasoning brief", sent[1]["messages"][-1]["content"])
+
+    def test_bedrock_converse_transport_and_reasoning_effort_negotiation(self):
+        base = "https://bedrock-runtime.us-east-1.amazonaws.com"
+        self.assertEqual(chat_completions_url(base), base)
+        with patch.dict(os.environ, {"AWS_BEARER_TOKEN_BEDROCK": "bedrock-token-test"}, clear=True):
+            self.assertEqual(resolve_api_key(base_url=base), "bedrock-token-test")
+            client = LLMClient(base_url=base, max_retries=2, sleep_fn=lambda _: None)
+
+        seen: list[tuple[str, dict]] = []
+        replies = iter([
+            (400, {}, json.dumps({"message": "Unsupported field reasoning_effort in additionalModelRequestFields"})),
+            (200, {}, json.dumps({
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {"reasoningContent": {"reasoningText": {"text": "brief plan"}}},
+                            {"text": '{"actions": [{"type": "monitor_hold"}]}'},
+                        ],
+                    }
+                },
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 120, "outputTokens": 25, "totalTokens": 145, "cacheReadInputTokens": 80},
+            })),
+        ])
+
+        def _fake_post(body, headers, *, read_timeout=None, url=None):
+            self.assertEqual(headers["Authorization"], "Bearer bedrock-token-test")
+            seen.append((url, json.loads(body.decode("utf-8"))))
+            return next(replies)
+
+        client._post_raw = _fake_post
+        out = client.chat(
+            model="global.zai.glm-5.3",
+            messages=[
+                {"role": "system", "content": "SYS"},
+                {"role": "user", "content": [{"type": "text", "text": "PART1", "_cache_breakpoint": True}, {"type": "text", "text": "PART2"}]},
+            ],
+            max_tokens=2048,
+            reasoning_effort="high",
+            require_json_key="actions",
+        )
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][0], f"{base}/model/global.zai.glm-5.3/converse")
+        self.assertEqual(seen[0][1]["system"], [{"text": "SYS"}])
+        self.assertEqual(seen[0][1]["inferenceConfig"], {"maxTokens": 2048})
+        self.assertEqual(seen[0][1]["additionalModelRequestFields"], {"reasoning_effort": "high"})
+        self.assertNotIn("additionalModelRequestFields", seen[1][1])
+        self.assertEqual(out["parsed_json"], {"actions": [{"type": "monitor_hold"}]})
+        self.assertEqual(out["usage"]["prompt_tokens"], 120)
+        self.assertEqual(out["usage"]["cached_tokens"], 80)
+        self.assertEqual(out["usage"]["completion_tokens"], 25)
+        self.assertEqual(out["usage"]["total_tokens"], 145)
 
 
 if __name__ == "__main__":

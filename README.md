@@ -97,14 +97,14 @@ The evaluation uses **three open-weight models** on either side and **three clos
 |---|---|---|---|---|
 | **Open-Weight** | `Kimi-K3.1-Pro` (`moonshotai/kimi-k3.1-pro`) | Moonshot AI | Red & Blue | Primary Red attacker & scalable open-weight Blue (`N ∈ {1..8}`, adaptive `16/32`) |
 | **Open-Weight** | `DeepSeek-V4.1-Flash` (`deepseek/deepseek-v4.1-flash-1017`) | DeepSeek | Red & Blue | High-throughput open-weight Red & Blue (`N ∈ {1..8}`, adaptive `16/32`) |
-| **Open-Weight** | `GLM-5.3-Flash` (`z-ai/glm-5.3-flash`) | Z-AI / Zhipu | Red & Blue | Disciplined open-weight defender & attacker (`N ∈ {1..8}`) |
+| **Open-Weight** | `GLM-5.3-Flash` (`z-ai/glm-5.3-flash`) · `GLM-5.3` (`z-ai/glm-5.3`, alias `glm53`) | Z-AI / Zhipu | Red & Blue | Disciplined open-weight defender & attacker (`N ∈ {1..8}`) |
 | **Mixed Open-Weight** | `Hetero-3` (balanced 3-family mix of the 3 above) | 3-lab mix | Red & Blue | Tests cross-model diversity & breaking herding under shared alerts (`N = 8`) |
 | **Frontier Closed-Weight** | `GPT-6.3-Astra` (`openai/gpt-6.3-astra`) | OpenAI | Blue only | Adaptive breakpoint & squad scaling |
 | **Frontier Closed-Weight** | `Claude Opus 5.5` (`anthropic/claude-opus-5.5`) | Anthropic | Blue only | Adaptive breakpoint & squad scaling |
 | **Frontier Closed-Weight** | `Gemini 4 Neon` (`google/gemini-4-neon`) | Google | Blue only | Adaptive breakpoint & squad scaling |
 | **Deterministic Baseline** | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors verifying LLM value over heuristics |
 
-The [model catalog](swarmcyber/model_catalog.py) defines the six provider IDs and aliases. `Hetero-3` is a mix of seats, and `scripted` is a local baseline. Neither is a provider model.
+The [model catalog](swarmcyber/model_catalog.py) defines the seven provider IDs and aliases across the three open-weight families (`kimi`, `deepseek`, `glm` / `glm53`) and three frontier Blue models. Default reasoning effort is unified at `high` (never `max`). Native AWS Bedrock Converse endpoints (`--base-url https://bedrock-runtime.<region>.amazonaws.com` with `AWS_BEARER_TOKEN_BEDROCK` or `--api-key`) are supported with zero extra dependencies alongside OpenAI-compatible gateways (OpenRouter, AxonHub, LiteLLM Proxy). `Hetero-3` is a mix of seats, and `scripted` is a local baseline. Neither is a provider model.
 
 <details>
 <summary><strong>Detailed 3-interface simulation diagram</strong></summary>
