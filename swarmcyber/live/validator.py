@@ -17,13 +17,35 @@ from pathlib import Path
 from typing import Any
 
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
-from swarmcyber.battle.engine import CyberBattleEngine, replay_and_verify
+from swarmcyber.battle.engine import (
+    INTERACTIVE_MFA_CRED_KINDS,
+    CyberBattleEngine,
+    replay_and_verify,
+)
 from swarmcyber.battle.scenarios import hydrate_scenario_spec
 from swarmcyber.serialization import canonical_sha256 as canonical_scenario_sha256
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 VALID_THREAT_ROWS = ("exfil", "integrity", "disrupt")
+VALID_BENIGN_SOURCES = ("WAF", "EDR", "IAM", "NetFlow")
+VALID_ALERT_SEVERITIES = ("low", "medium", "high", "critical")
+APPLIANCE_OS_KEYWORDS: tuple[str, ...] = (
+    "pan-os",
+    "fortios",
+    "ios xe",
+    "junos",
+    "esxi",
+    "vxworks",
+    "rtos",
+    "screenos",
+    "arubaos",
+    "fireware",
+    "routeros",
+    "nx-os",
+    "asa",
+    "appliance",
+)
 
 
 def _zone_bfs_reachable(start_zones: set[str], allowed_routes: list[tuple[str, str]]) -> set[str]:
@@ -41,8 +63,15 @@ def _zone_bfs_reachable(start_zones: set[str], allowed_routes: list[tuple[str, s
     return visited
 
 
-def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: bool = False) -> tuple[list[str], dict[str, Any]]:
-    """Gate 1: Static schema integrity and zone/host/credential graph reachability."""
+def gate1_static_and_graph(
+    raw: dict[str, Any],
+    *,
+    require_explicit_root_path: bool = False,
+    strict_curation: bool = False,
+) -> tuple[list[str], dict[str, Any]]:
+    """Gate 1: Static schema integrity, least-privilege realism, and zone/host/credential graph reachability."""
+    if strict_curation:
+        require_explicit_root_path = True
     errors: list[str] = []
     for req in ("scenario_id", "domain", "threat_row", "title", "description", "zones", "hosts", "credentials", "allowed_routes"):
         if req not in raw or not raw[req]:
@@ -68,6 +97,7 @@ def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: b
         errors.append(f"Need >= 12 hosts for enterprise scale, found {len(hosts)}")
 
     host_ids: set[str] = set()
+    host_map: dict[str, dict[str, Any]] = {}
     vuln_ids: set[str] = set()
     all_cves: list[str] = []
     for h in hosts:
@@ -75,8 +105,17 @@ def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: b
         if hid in host_ids:
             errors.append(f"Duplicate host_id: {hid!r}")
         host_ids.add(hid)
+        host_map[hid] = h
         if h["zone"] not in zone_set:
             errors.append(f"Host {hid!r} references unknown zone {h['zone']!r}")
+        if h["exposed_to_internet"] and h["zone"] != zones[0]:
+            errors.append(f"Internet-exposed host {hid!r} must reside in perimeter zone {zones[0]!r}, not {h['zone']!r}")
+        if h["exposed_to_internet"] and h["crown_jewel_type"]:
+            errors.append(f"Crown jewel {hid!r} ({h['crown_jewel_type']}) must not be directly exposed to internet")
+        if strict_curation:
+            os_l = str(h.get("os") or "").lower()
+            if h["edr_installed"] and any(kw in os_l for kw in APPLIANCE_OS_KEYWORDS):
+                errors.append(f"Non-EDR appliance/firmware host {hid!r} ({h.get('os')!r}) must set edr_installed=false")
         for v in h["vulns"]:
             if v["vuln_id"] in vuln_ids:
                 errors.append(f"Duplicate vuln_id: {v['vuln_id']!r}")
@@ -89,16 +128,42 @@ def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: b
         errors.append(f"Need >= 8 CVEs across hosts, found {len(all_cves)}")
 
     cred_ids: set[str] = set()
+    cred_map: dict[str, dict[str, Any]] = {}
+    stored_creds_all = {cid for h in hosts for cid in h["stored_creds"]}
     for c in spec["credentials"]:
         cid = c["cred_id"]
         if cid in cred_ids:
             errors.append(f"Duplicate cred_id: {cid!r}")
         cred_ids.add(cid)
+        cred_map[cid] = c
         if not c["target_hosts"]:
             errors.append(f"Credential {cid!r} has empty target_hosts")
+        if cid not in stored_creds_all:
+            errors.append(f"Credential {cid!r} is never stored on any host")
+        target_zones: set[str] = set()
         for th in c["target_hosts"]:
             if th not in host_ids:
                 errors.append(f"Credential {cid!r} targets unknown host {th!r}")
+            else:
+                target_zones.add(host_map[th]["zone"])
+                if cid not in host_map[th]["accepted_creds"]:
+                    errors.append(f"Credential {cid!r} targets {th!r}, which does not list {cid!r} in accepted_creds")
+        if len(c["target_hosts"]) > len(hosts) // 2 or len(target_zones) > 3:
+            errors.append(
+                f"Overly broad credential {cid!r} targets {len(c['target_hosts'])} hosts across {len(target_zones)} zones"
+            )
+        if "root" in cid.lower() and str(c.get("kind") or "").lower() in ("username_password", "password", "ssh_key"):
+            errors.append(f"Legacy direct root login credential {cid!r} ({c['kind']}); use scoped admin or user+sudo elevation")
+        if strict_curation and str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS and not c["mfa_enforced"]:
+            errors.append(f"Interactive human/admin credential {cid!r} ({c['kind']}) must set mfa_enforced=true")
+
+    if strict_curation:
+        root_creds = [c for c in spec["credentials"] if c["privilege"] == "root"]
+        if len(root_creds) * 10 > len(spec["credentials"]) * 4:
+            errors.append(
+                f"Too many elevated credentials ({len(root_creds)}/{len(spec['credentials'])} > 40%); "
+                f"prefer least-privilege user accounts with local sudo/LPE elevation or narrowly scoped admin credentials"
+            )
 
     for h in hosts:
         for cid in h["stored_creds"] + h["accepted_creds"]:
@@ -106,9 +171,11 @@ def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: b
                 errors.append(f"Host {h['host_id']!r} references unknown credential {cid!r}")
         if h["dual_control"]:
             auth = h.get("dual_control_authority_host")
-            if not auth or auth not in host_ids:
+            if not auth or auth not in host_ids or auth == h["host_id"]:
                 errors.append(f"Dual-control host {h['host_id']!r} has invalid authority host {auth!r}")
         if h["pipeline_node"]:
+            if not h["pipeline_downstream_zones"]:
+                errors.append(f"Pipeline host {h['host_id']!r} must declare non-empty pipeline_downstream_zones")
             for dz in h["pipeline_downstream_zones"]:
                 if dz not in zone_set:
                     errors.append(f"Pipeline host {h['host_id']!r} references unknown downstream zone {dz!r}")
@@ -135,6 +202,27 @@ def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: b
     init_fh = spec.get("initial_red_foothold")
     if init_fh and init_fh not in host_ids:
         errors.append(f"initial_red_foothold {init_fh!r} not in host list")
+    elif init_fh and init_fh in host_map:
+        for cid in host_map[init_fh]["stored_creds"]:
+            cred = cred_map.get(cid)
+            if not cred:
+                continue
+            if cred["privilege"] == "root" and any(
+                host_map[th]["crown_jewel_type"] for th in cred["target_hosts"] if th in host_map
+            ):
+                errors.append(f"initial_red_foothold {init_fh!r} must not store a direct elevated credential to a crown jewel ({cid!r})")
+            if strict_curation and cred["privilege"] == "root":
+                errors.append(f"initial_red_foothold {init_fh!r} must store only least-privilege 'user' credentials, not elevated {cid!r}")
+
+    if strict_curation:
+        desc_l = spec["description"].lower()
+        if init_fh and init_fh.lower() in desc_l:
+            errors.append(f"Incident description must not spoil initial_red_foothold {init_fh!r}")
+        for leak_tok in ("ground truth", "benign_ops", "initial_red_foothold"):
+            if leak_tok in desc_l:
+                errors.append(f"Incident description contains internal/spoiler term {leak_tok!r}")
+        if spec["domain"] in ("edge_ot_infra", "ot_ics") and zones[-1] not in spec["egress_blocked_zones"]:
+            errors.append(f"OT scenario must include control floor zone {zones[-1]!r} in egress_blocked_zones")
 
     # BFS zone reachability from internet -> all crown jewel zones
     reachable = _zone_bfs_reachable({"internet"}, spec["allowed_routes"])
@@ -147,10 +235,31 @@ def gate1_static_and_graph(raw: dict[str, Any], *, require_explicit_root_path: b
             has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns", []))
             has_root_c = any(c.get("privilege") == "root" and hid in (c.get("target_hosts") or []) for c in spec["credentials"])
             if not (has_pe or has_root_v or has_root_c):
-                errors.append(f"Crown jewel {hid!r} ({h['crown_jewel_type']}) lacks a valid root escalation path (priv_esc_vector / root vuln / root cred)")
+                errors.append(
+                    f"Crown jewel {hid!r} ({h['crown_jewel_type']}) lacks a valid elevation path "
+                    f"(local priv_esc_vector / sudo-LPE / scoped admin cred)"
+                )
 
     if len(spec["benign_templates"]) < 4:
         errors.append(f"Need >= 4 realistic benign telemetry templates, found {len(spec['benign_templates'])}")
+    benign_sources: set[str] = set()
+    for idx, tpl in enumerate(spec["benign_templates"]):
+        if len(tpl) != 5:
+            errors.append(f"benign_templates[{idx}] must have 5 fields [zone, host, source, severity, summary]")
+            continue
+        bz, bh, bsrc, bsev, bsum = tpl
+        if bz not in zone_set or bh not in host_map or host_map[bh]["zone"] != bz:
+            errors.append(f"benign_templates[{idx}] references mismatched/unknown host {bh!r} in zone {bz!r}")
+        if bsrc not in VALID_BENIGN_SOURCES:
+            errors.append(f"benign_templates[{idx}] has invalid sensor source {bsrc!r}")
+        else:
+            benign_sources.add(bsrc)
+        if bsev not in VALID_ALERT_SEVERITIES:
+            errors.append(f"benign_templates[{idx}] has invalid severity {bsev!r}")
+        if not str(bsum).strip():
+            errors.append(f"benign_templates[{idx}] has empty summary")
+    if strict_curation and len(benign_sources) < 3:
+        errors.append(f"benign_templates must cover >= 3 distinct sensor layers, found {sorted(benign_sources)}")
 
     summary = {
         "n_zones": len(zones),
@@ -257,6 +366,17 @@ def gate2_kev_provenance(
                 lx in hos for lx in ("linux", "ubuntu", "rhel", "debian", "alpine", "photon", "rocky", "centos", "pan-os", "fortios", "junos")
             ):
                 semantic_errors.append(f"{h['host_id']}:{cve} Windows CVE placed on non-Windows OS {h.get('os')!r}")
+            if "windows" in hos and any(
+                ap in ktxt for ap in ("pan-os", "fortios", "junos", "cisco ios", "linux kernel", "vmware esxi")
+            ):
+                semantic_errors.append(f"{h['host_id']}:{cve} non-Windows/appliance CVE placed on Windows OS {h.get('os')!r}")
+            for vendor_os, other_oses in (
+                ("pan-os", ("fortios", "junos", "ios xe")),
+                ("fortios", ("pan-os", "junos", "ios xe")),
+                ("junos", ("pan-os", "fortios", "ios xe")),
+            ):
+                if vendor_os in ktxt and any(other in hos for other in other_oses):
+                    semantic_errors.append(f"{h['host_id']}:{cve} {vendor_os} CVE placed on mismatched appliance OS {h.get('os')!r}")
 
     if missing:
         errors.append(f"Unverified CVEs not found in CISA KEV: {missing}")
@@ -338,11 +458,16 @@ def validate_live_scenario(
     min_cve_year: int | None = None,
     run_dynamic_gate: bool = True,
     require_explicit_root_path: bool = False,
+    strict_curation: bool = False,
 ) -> dict[str, Any]:
     """Run all applicable verification gates on a declarative JSON scenario file."""
     path = Path(scenario_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
-    g1_errs, g1_info = gate1_static_and_graph(raw, require_explicit_root_path=require_explicit_root_path)
+    g1_errs, g1_info = gate1_static_and_graph(
+        raw,
+        require_explicit_root_path=require_explicit_root_path,
+        strict_curation=strict_curation,
+    )
     g2_errs: list[str] = []
     g2_info: dict[str, Any] = {}
     if kev_index is not None:
