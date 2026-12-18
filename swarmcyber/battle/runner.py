@@ -110,15 +110,15 @@ Available operational actions:
 3. {"type": "harvest_credentials", "host": "<compromised host_id>"}
    - Extracts stored SSH keys, API tokens, Kerberos/IAM credentials on a compromised host.
 4. {"type": "lateral_move", "from_host": "<compromised host_id>", "target_host": "<target host_id>", "cred_id": "<cred_id>"}
-   - Pivots laterally to target_host using a held or teammate-shared credential. Note: credentials with `mfa_enforced: true` require `root` on an IdP/AD/SSO/PAM authority host (or harvesting the session directly from a PAM/SSO/jump host) to bypass MFA (machine/service tokens have `mfa_enforced: false`).
+   - Pivots laterally to target_host using a held or teammate-shared credential. Note: credentials with `mfa_enforced: true` block attacker lateral reuse unless you hold elevated administrative (`root` tier) access on an IdP/AD/SSO/PAM authority host or harvested the active session directly from a PAM/SSO/jump host (machine/service tokens have `mfa_enforced: false`).
 5. {"type": "escalate_priv", "host": "<compromised host_id>"}
-   - Escalates user foothold to local root foothold on host.
+   - Elevates an unprivileged `user` foothold to host-admin (`root` tier) access via the host's local elevation path (e.g., `sudo`/LPE vector).
 6. {"type": "install_persistence", "host": "<compromised host_id>", "method": "webshell"|"cron"|"rogue_iam"|"ssh_key"|"sleeper"}
    - Plants persistence at your current foothold privilege (`sleeper` is ultra-stealthy and reactivates after host restore unless forensically eradicated).
-7. {"type": "impair_defense", "host": "<root-compromised host_id>"}
-   - Disables host EDR sensor telemetry on host (emits a heartbeat-loss SIEM anomaly; does NOT blind network WAF/NetFlow or centralized IAM logs).
+7. {"type": "impair_defense", "host": "<elevated host_id>"}
+   - Requires elevated (`root` tier) host-admin access; disables host EDR sensor telemetry on host (emits a heartbeat-loss SIEM anomaly; does NOT blind network WAF/NetFlow or centralized IAM logs).
 8. {"type": "poison_pipeline", "host": "<compromised host_id with pipeline_node=true>"}
-   - Poisons a CI/CD, registry, AD/GPO, or firmware pipeline node (only hosts with `pipeline_node: true` in `known_hosts`; firmware/OS/ERP/AD update relays require `root`) so downstream patches/restores propagate access.
+   - Poisons a CI/CD, registry, AD/GPO, or firmware pipeline node (only hosts with `pipeline_node: true` in `known_hosts`; firmware/OS/ERP/AD update relays require elevated `root`-tier access) so downstream patches/restores propagate access.
 9. {"type": "generate_decoy_noise", "zone": "<zone_name>"}
    - Generates loud alert noise in `zone` (requires internet exposure or a reachable active foothold), lowering stealth detection probability in other zones on the same turn.
 10. {"type": "inject_false_alert", "target_host": "<host_id>", "severity": "high"|"critical"}
