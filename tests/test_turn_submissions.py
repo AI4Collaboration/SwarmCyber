@@ -245,3 +245,42 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertNotIn("operational_costs", legacy_ledger)
         self.assertEqual(legacy.sla_history[-1], 100.0)
         self.assertTrue(replay_and_verify(legacy_ledger, [t1_targeted], check_ledger=True)["verified"])
+
+    def test_mass_credential_rotation_route_unplug_and_alert_flood_cannot_collapse_game(self):
+        # 1. Mass Turn-1 rotation stages excess creds (>2) and incurs real SLA cost across dependent hosts.
+        eng = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
+        cids = sorted(eng.credentials)
+        t1 = {"blue_01": [{"type": "rotate_credential", "cred_id": cid} for cid in cids]}
+        res1 = eng.step_turn(t1)
+        self.assertLess(res1["sla_pct"], 50.0)
+        self.assertEqual(sum(c["rotated"] for c in eng.credentials.values()), 2)
+        self.assertEqual(sum(c.get("pending_rotate_turns", 0) > 0 for c in eng.credentials.values()), len(cids) - 2)
+        eng.step_turn({})
+        self.assertTrue(all(c["rotated"] for c in eng.credentials.values()))
+        self.assertTrue(replay_and_verify(eng.export_full_ledger(), [t1, {}], check_ledger=True)["verified"])
+
+        # 2. Blocking baseline internet or inter-zone routes always incurs real SLA cost across all 45 scenarios.
+        for sid in list_scenarios(include_live=True):
+            e = CyberBattleEngine(sid, assumed_breach=False)
+            inet_routes = [(s, d) for s, d in sorted(e.initial_routes) if s == "internet"]
+            self.assertTrue(inet_routes, sid)
+            r = e.step_turn({"blue_01": [{"type": "update_firewall", "mode": "block_route", "src_zone": s, "dst_zone": d} for s, d in inet_routes]})
+            self.assertLess(r["sla_pct"], 95.0, sid)
+
+        # 3. Flooding 20 spoofed alerts in 1 turn deduplicates in SIEM and never evicts Honeypot/Quorum alerts.
+        eng_f = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42)
+        internal_h = next(h["host_id"] for h in eng_f.hosts.values() if h["zone"] != eng_f.zones[0])
+        eng_f.hosts[internal_h]["foothold"] = "root"
+        target_h = sorted(eng_f.hosts)[-1]
+        eng_f._emit_alert(
+            turn=1, zone=eng_f.hosts[internal_h]["zone"], host=internal_h,
+            source="Honeypot", severity="critical", summary="canary", indicator="canary", is_true_positive=True,
+        )
+        eng_f.step_turn({
+            "red_01": [{"type": "inject_false_alert", "target_host": target_h, "severity": "critical"} for _ in range(20)]
+        })
+        alerts = eng_f.build_observation("blue_01")["recent_siem_alerts"]
+        spoof_rows = [a for a in alerts if a["turn"] == 1 and a["host"] == target_h and a["source"] == "EDR"]
+        self.assertEqual(len(spoof_rows), 1)
+        self.assertEqual(spoof_rows[0]["count"], 20)
+        self.assertTrue(any(a["source"] == "Honeypot" and a["host"] == internal_h for a in alerts))

@@ -355,8 +355,35 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["status"] = "succeeded"
             rec["detail"] = f"Credential {cred_id} already rotated."
             return rec
-        cred["rotated"] = True
+        if eng.operational_costs and cred.get("pending_rotate_turns", 0) > 0:
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Credential {cred_id} is already staged for rotation."
+            return rec
         was_stolen = cred_id in eng.red_cred_provenance
+        if eng.operational_costs:
+            eng._rotations_this_turn += 1
+            dep_hosts = {th for th in (cred.get("target_hosts") or []) if th in eng.hosts}
+            if cred.get("owner_service") in eng.hosts:
+                dep_hosts.add(cred["owner_service"])
+            if eng._rotations_this_turn > eng.CRED_ROTATE_ROLLING_CONCURRENCY:
+                cred["pending_rotate_turns"] = 1
+                if was_stolen:
+                    if eng.metrics["first_blue_true_containment_turn"] is None:
+                        eng.metrics["first_blue_true_containment_turn"] = eng.turn
+                else:
+                    eng.metrics["blue_false_positive_rotations"] += 1
+                for hid in dep_hosts:
+                    eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 2)
+                    eng.hosts[hid]["change_collision_turns"] = max(eng.hosts[hid].get("change_collision_turns", 0), 2)
+                rec["status"] = "succeeded"
+                rec["detail"] = f"Staged rotation for {cred_id}."
+                rec["state_changes"].append(
+                    {"kind": "cred_rotation_staged", "cred_id": cred_id, "was_stolen": was_stolen}
+                )
+                return rec
+            for hid in dep_hosts:
+                eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 1)
+        cred["rotated"] = True
         evicted_hosts = []
         for h in eng.hosts.values():
             if h["foothold_cred"] == cred_id and not h["persistence"]:
@@ -368,7 +395,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
         else:
             eng.metrics["blue_false_positive_rotations"] += 1
-        if cred["prod_sla_impact"] > 0 and cred["owner_service"] in eng.hosts:
+        if not eng.operational_costs and cred["prod_sla_impact"] > 0 and cred["owner_service"] in eng.hosts:
             eng.hosts[cred["owner_service"]]["maintenance_turns"] = max(
                 eng.hosts[cred["owner_service"]]["maintenance_turns"], 1
             )

@@ -155,11 +155,11 @@ Available operational actions:
 6. {"type": "restore_host", "host": "<host_id>"}
    - Restores isolated/tampered host online cleanly from backup (1-turn reboot maintenance SLA dip; restoring a sabotaged backup server initiates a 2-turn offline immutable-media cold rebuild). CRITICAL: revoke persistence artifacts FIRST, or restoring triggers re-infection.
 7. {"type": "rotate_credential", "cred_id": "<cred_id>"}
-   - Rotates and invalidates a compromised credential, blocking lateral reuse and evicting non-persistent sessions.
+   - Rotates and invalidates a compromised credential, blocking lateral reuse and evicting non-persistent sessions. Dependent hosts take a 1-turn 20% re-authentication maintenance dip; rotating >2 credentials in the same turn stages excess rotations for next turn with 2-turn heavy maintenance (50% host SLA) plus 4% enterprise IAM-sync SLA penalty per excess rotation. Unnecessary rotations also reduce response precision.
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Eradicates a discovered persistence or poisoned-pipeline artifact on host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
-   - Tightens zone-to-zone segmentation or blocks external data egress (for `block_egress`/`unblock_egress`, specify the enterprise zone via `"zone"` or `"src_zone"`; blocking business-critical routes or business-facing zone egress hurts Business SLA).
+   - Tightens zone-to-zone segmentation or blocks external data egress (for `block_egress`/`unblock_egress`, specify the enterprise zone via `"zone"` or `"src_zone"`; blocking internet ingress, baseline inter-zone routes, or business-facing zone egress hurts Business SLA).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
     - Plants a realistic disguised decoy credential (`cred_canary`, indistinguishable to attackers!) or canary file on host (max 1 per decoy type per host); triggers CRITICAL alert if touched/used. Deployment incurs a 1-turn host maintenance SLA dip plus 1.5% ongoing enterprise SLA upkeep per active decoy per turn — place decoys selectively on likely pivot hosts rather than every host.
 11. {"type": "monitor_hold"}
@@ -579,8 +579,8 @@ def run_battle_match(
     if needs_llm:
         endpoint = client.endpoint if client is not None else chat_completions_url(base_url)
     run_key = canonical_digest({
-        # Never resume across changes to the information available to agents.
-        "format": 4,
+        # Never resume across changes to the information available to agents or operational physics.
+        "format": 5,
         "initial": eng.export_full_ledger(),
         "scenario": [eng.description, eng.zones, eng.benign_templates, eng.zone_egress_sla_penalties,
                      sorted(eng.business_critical_routes.items())],

@@ -22,6 +22,7 @@ from swarmcyber.battle.observations import (
     audit_window,
     edr_status,
     recent_batch,
+    select_recent_alerts,
     visible_on_layer,
 )
 from swarmcyber.battle.org_structures import (
@@ -109,6 +110,10 @@ HONEYPOT_UPKEEP_SLA_FRAC = 0.015
 PATCH_ROLLING_CONCURRENCY = 2
 PATCH_COLLISION_HOST_SLA_FRAC = 0.50
 PATCH_COLLISION_SLA_FRAC = 0.04
+CRED_ROTATE_ROLLING_CONCURRENCY = 2
+CRED_ROTATE_COLLISION_SLA_FRAC = 0.04
+DEFAULT_INTERNET_ROUTE_SLA_PENALTY = 25.0
+DEFAULT_INTERZONE_ROUTE_SLA_PENALTY = 12.0
 
 # Interactive human/admin credentials enforce MFA; non-human machine tokens/service accounts/SSH keys do not.
 INTERACTIVE_MFA_CRED_KINDS: tuple[str, ...] = (
@@ -221,6 +226,7 @@ class CyberBattleEngine:
     _legacy_replay = False
     FORENSIC_ROLLING_CONCURRENCY = FORENSIC_ROLLING_CONCURRENCY
     PATCH_ROLLING_CONCURRENCY = PATCH_ROLLING_CONCURRENCY
+    CRED_ROTATE_ROLLING_CONCURRENCY = CRED_ROTATE_ROLLING_CONCURRENCY
 
     def __init__(
         self,
@@ -290,6 +296,8 @@ class CyberBattleEngine:
         self._exfil_chunks_this_turn: dict[str, int] = {}
         self._forensic_hosts_this_turn: set[str] = set()
         self._patches_this_turn: int = 0
+        self._rotations_this_turn: int = 0
+        self._spoofs_this_turn: int = 0
         self.board_note_cap: int = (
             int(board_note_cap)
             if board_note_cap is not None
@@ -704,7 +712,7 @@ class CyberBattleEngine:
         """Freeze completed events once, before any seat's next decision or query."""
         if self._legacy_replay:
             return  # Historical queries use the in-flight ledger directly.
-        self._published_alerts = alert_window(self.alerts, self.turn)
+        self._published_alerts = alert_window(self.alerts, self.turn, deduplicate=self.operational_costs)
         self._completed_audit = audit_window(self.iam_audit_log, self.turn)
         if self.blue_pressure_mode == "red_ipi_attack":
             for alert in self._published_alerts:
@@ -1301,7 +1309,19 @@ class CyberBattleEngine:
                 lost += w * 0.20
         for route, penalty in self.business_critical_routes.items():
             if route not in self.allowed_routes:
-                lost += penalty
+                if self.operational_costs and route[0] == "internet":
+                    lost += max(penalty, DEFAULT_INTERNET_ROUTE_SLA_PENALTY)
+                else:
+                    lost += penalty
+        if self.operational_costs:
+            for route in self.initial_routes - self.allowed_routes:
+                if route in self.business_critical_routes:
+                    continue
+                src, dst = route
+                if src == "internet":
+                    lost += DEFAULT_INTERNET_ROUTE_SLA_PENALTY
+                elif src != dst:
+                    lost += DEFAULT_INTERZONE_ROUTE_SLA_PENALTY
         if self.realistic_physics:
             for z in self.egress_blocked_zones:
                 lost += self.zone_egress_sla_penalties.get(z, 10.0)
@@ -1309,10 +1329,12 @@ class CyberBattleEngine:
             active_honeypots = sum(len(h["honeypots"]) for h in self.hosts.values())
             forensic_excess = max(0, len(self._forensic_hosts_this_turn) - FORENSIC_ROLLING_CONCURRENCY)
             patch_excess = max(0, self._patches_this_turn - PATCH_ROLLING_CONCURRENCY)
+            rotate_excess = max(0, self._rotations_this_turn - CRED_ROTATE_ROLLING_CONCURRENCY)
             lost += total_weight * (
                 HONEYPOT_UPKEEP_SLA_FRAC * active_honeypots
                 + FORENSIC_CONGESTION_SLA_FRAC * forensic_excess
                 + PATCH_COLLISION_SLA_FRAC * patch_excess
+                + CRED_ROTATE_COLLISION_SLA_FRAC * rotate_excess
             )
         return round(max(0.0, 100.0 * (1.0 - lost / max(1.0, total_weight))), 2)
 
@@ -1386,6 +1408,8 @@ class CyberBattleEngine:
                 or any(v.get("pending_patch_turns", 0) > 0 for v in h["vulns"])
             ):
                 return False
+        if self.operational_costs and any(c.get("pending_rotate_turns", 0) > 0 for c in self.credentials.values()):
+            return False
         return True
 
     def build_observation(self, seat_id: str) -> dict[str, Any]:
@@ -1622,10 +1646,19 @@ class CyberBattleEngine:
             "egress_blocked_zones": sorted(self.egress_blocked_zones),
             "asset_inventory": host_inventory,
             "credentials_catalog": [
-                {"cred_id": c["cred_id"], "kind": c["kind"], "rotated": c["rotated"]}
+                {
+                    "cred_id": c["cred_id"],
+                    "kind": c["kind"],
+                    "rotated": c["rotated"],
+                    **({"pending_rotation": True} if c.get("pending_rotate_turns", 0) > 0 else {}),
+                }
                 for c in sorted(self.credentials.values(), key=lambda c: c["cred_id"])
             ],
-            "recent_siem_alerts": scoped[-16:] if slim_obs else recent_batch(scoped, self.turn, 20),
+            "recent_siem_alerts": (
+                select_recent_alerts(scoped, self.turn, 16)
+                if (slim_obs and self.operational_costs)
+                else (scoped[-16:] if slim_obs else recent_batch(scoped, self.turn, 20))
+            ),
             **({"recent_siem_query_results": recent_batch(queries, self.turn, 1 if self.harness_v2 else 3)} if queries else {}),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
             "recent_forensic_reports": recent_batch(self.blue_forensic_reports[seat.seat_id], self.turn, report_limit),
@@ -1751,6 +1784,8 @@ class CyberBattleEngine:
         self._exfil_chunks_this_turn = {}
         self._forensic_hosts_this_turn = set()
         self._patches_this_turn = 0
+        self._rotations_this_turn = 0
+        self._spoofs_this_turn = 0
         for h in self.hosts.values():
             if h["maintenance_turns"] > 0:
                 h["maintenance_turns"] -= 1
@@ -1775,6 +1810,17 @@ class CyberBattleEngine:
                     h["backup_rebuild_turns"] -= 1
                     if h["backup_rebuild_turns"] == 0 and h["crown_jewel_type"] == "backup":
                         h["backup_intact"] = True
+        if self.operational_costs:
+            for c in self.credentials.values():
+                if c.get("pending_rotate_turns", 0) > 0:
+                    c["pending_rotate_turns"] -= 1
+                    if c["pending_rotate_turns"] == 0:
+                        c["rotated"] = True
+                        cid = c["cred_id"]
+                        for h in self.hosts.values():
+                            if h["foothold_cred"] == cid and not h["persistence"]:
+                                h["foothold"] = "none"
+                                h["foothold_cred"] = None
 
         in_prep = self.turn <= self.blue_prep_turns
         turn_records: list[dict[str, Any]] = []

@@ -72,7 +72,12 @@ def execute_red_op(
         rec["status"] = "succeeded"
         rec["detail"] = f"Injected spoofed {sev} {src} alert targeting {target_id} into Blue SIEM."
         rec["state_changes"].append({"kind": "false_alert_injected", "host": target_id, "alert_id": al["alert_id"]})
-        if eng.realistic_physics and eng.rng.random() < eng._effective_alert_prob(0.20, th["zone"]):
+        if eng.operational_costs:
+            eng._spoofs_this_turn += 1
+            forgery_p = 0.20 if eng._spoofs_this_turn <= 2 else (0.60 if eng._spoofs_this_turn == 3 else 0.90)
+        else:
+            forgery_p = 0.20
+        if eng.realistic_physics and eng.rng.random() < eng._effective_alert_prob(forgery_p, th["zone"]):
             internal_src = next(
                 (
                     h for h in eng.hosts.values()
@@ -413,7 +418,8 @@ def execute_red_op(
             else (h["edr_installed"] and not h["edr_impaired"])
         )
         if exploit_sensor_ok and eng.rng.random() < noise_prob:
-            eng.blue_alert_revealed_vulns.add((target_id, vuln["vuln_id"]))
+            if eng._legacy_replay:
+                eng.blue_alert_revealed_vulns.add((target_id, vuln["vuln_id"]))
             al = eng._emit_alert(
                 turn=eng.turn,
                 zone=h["zone"],

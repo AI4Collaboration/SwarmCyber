@@ -231,7 +231,7 @@ def build_ruler_sitrep(
         alert_counts: Counter = Counter()
         for alert in alerts:
             if int(alert.get("turn", 0)) >= max(1, turn - 1):
-                alert_counts[(alert.get("host", ""), alert.get("source", ""), alert.get("severity", ""))] += 1
+                alert_counts[(alert.get("host", ""), alert.get("source", ""), alert.get("severity", ""))] += int(alert.get("count", 1))
         sitrep["cross_layer_siem_rollup"] = [
             {"host": host, "sensor_layer": layer, "severity": severity, "count": count}
             for (host, layer, severity), count in alert_counts.most_common(14)

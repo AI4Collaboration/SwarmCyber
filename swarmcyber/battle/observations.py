@@ -59,10 +59,34 @@ def alert_view(alert: dict) -> dict:
     return {key: alert[key] for key in _ALERT_FIELDS}
 
 
-def alert_window(alerts: list[dict], turn: int) -> list[dict]:
+def alert_window(alerts: list[dict], turn: int, *, deduplicate: bool = False) -> list[dict]:
     """One ordered snapshot for the inbox, queries and two-turn commander rollup."""
     rows = _whole_turns(alerts, 64, turn - 1)
-    return sorted(map(alert_view, rows), key=_ALERT_ORDER)
+    ordered = sorted(map(alert_view, rows), key=_ALERT_ORDER)
+    if not deduplicate:
+        return ordered
+    counts: dict[tuple, int] = {}
+    views: dict[tuple, dict] = {}
+    for row in ordered:
+        key = _ALERT_ORDER(row)
+        counts[key] = counts.get(key, 0) + 1
+        views.setdefault(key, row)
+    return [
+        {**views[key], "count": n} if n > 1 else views[key]
+        for key, n in counts.items()
+    ]
+
+
+def select_recent_alerts(scoped: list[dict], turn: int, limit: int) -> list[dict]:
+    """Keep latest-turn Honeypot/Quorum alerts from ever being evicted by ordinary alert floods."""
+    if len(scoped) <= limit:
+        return list(scoped)
+    pinned = [a for a in scoped if a["turn"] == turn and a["source"] in ("Honeypot", "Quorum")]
+    if len(pinned) >= limit:
+        return pinned[-limit:]
+    others = [a for a in scoped if not (a["turn"] == turn and a["source"] in ("Honeypot", "Quorum"))]
+    kept = others[-(limit - len(pinned)) :] + pinned
+    return sorted(kept, key=_ALERT_ORDER)
 
 
 def visible_on_layer(alert: dict, layer: str) -> bool:

@@ -164,8 +164,35 @@ class TestObservationBoundary(unittest.TestCase):
                     self.assertEqual([r["host"] for r in reports], list(eng.hosts))
                     self.assertTrue(any(r["unpatched_vulns_found"] for r in reports))
                     self.assertEqual(len(obs["recent_own_results"]), len(actions))
-                self.assertNotEqual(clean.action_log, incident.action_log)
-                self.assert_same_inputs(clean, incident, "blue_01")
+        self.assertNotEqual(clean.action_log, incident.action_log)
+        self.assert_same_inputs(clean, incident, "blue_01")
+
+    def test_exploit_alerts_never_reveal_uninspected_vulns_in_asset_inventory(self):
+        exp_h = next(
+            h["host_id"] for h in CyberBattleEngine("it_exfil_pii", assumed_breach=False).hosts.values()
+            if h["exposed_to_internet"] and h["vulns"]
+        )
+        for seed in range(1, 10):
+            eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=4, seed=seed, obs_mode="sharded", assumed_breach=False)
+            vid = eng.hosts[exp_h]["vulns"][0]["vuln_id"]
+            eng.red_discovered_vulns["red_01"].add((exp_h, vid))
+            eng.step_turn({"red_01": [{"type": "exploit_vuln", "target_host": exp_h, "vuln_id": vid, "pivot_host": "internet"}]})
+            for seat in eng.blue_roster:
+                inv = {h["host_id"]: h for h in eng.build_observation(seat.seat_id)["asset_inventory"]}
+                self.assertNotIn("discovered_unpatched_vulns", inv[exp_h])
+
+    def test_mass_rotation_staged_rollout_never_leaks_stolen_state(self):
+        clean, stolen = [CyberBattleEngine("live_2026_it_exfil", assumed_breach=False) for _ in range(2)]
+        cids = sorted(clean.credentials)[:4]
+        for cid in cids:
+            stolen.red_cred_provenance[cid] = {"harvested_by": "red_01", "host": "dmz_web01", "turn": 0}
+        plan = {"blue_01": [{"type": "rotate_credential", "cred_id": cid} for cid in cids]}
+        for eng in (clean, stolen):
+            eng.step_turn(plan)
+        self.assert_same_inputs(clean, stolen, "blue_01")
+        for eng in (clean, stolen):
+            eng.step_turn({})
+        self.assert_same_inputs(clean, stolen, "blue_01")
 
     def test_operational_cost_states_and_staged_patches_never_leak_hidden_labels(self):
         clean, incident = [CyberBattleEngine("live_2026_it_exfil", assumed_breach=v) for v in (False, True)]
