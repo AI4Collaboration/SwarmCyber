@@ -829,3 +829,13 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(inspect.signature(runner.run_battle_match).parameters["max_turns"].default, 25)
         self.assertEqual(batch.DEFAULT_MAX_TURNS, 25)
         self.assertEqual(batch.SUITE_DIRS["smoke"], "smoke")
+
+        # 4. Every model receives the exact same default output token cap (no model-specific special casing)
+        eng = battle_engine.CyberBattleEngine("it_exfil_pii", assumed_breach=False)
+        obs = eng.build_observation("blue_01")
+        caps_seen = {}
+        for alias in ("kimi", "deepseek", "glm", "glm53", "gpt63", "opus55", "gemini4"):
+            self.client._post_raw.reset_mock()
+            runner._query_seat(self.client, "blue_01", "blue", alias, obs)
+            caps_seen[alias] = json.loads(self.client._post_raw.call_args.args[0])["max_tokens"]
+        self.assertEqual(set(caps_seen.values()), {runner.DEFAULT_MAX_TOKENS})

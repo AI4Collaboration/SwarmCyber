@@ -104,7 +104,7 @@ The evaluation uses **three open-weight models** on either side and **three clos
 | **Frontier Closed-Weight** | `Gemini 4 Neon` (`google/gemini-4-neon`) | Google | Blue only | Adaptive breakpoint & squad scaling |
 | **Deterministic Baseline** | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors verifying LLM value over heuristics |
 
-The [model catalog](swarmcyber/model_catalog.py) defines the seven provider IDs and aliases across the three open-weight families (`kimi`, `deepseek`, `glm` / `glm53`) and three frontier Blue models. Default reasoning effort is unified at `high` (never `max`). Native AWS Bedrock Converse endpoints (`--base-url https://bedrock-runtime.<region>.amazonaws.com` with `AWS_BEARER_TOKEN_BEDROCK` or `--api-key`) are supported with zero extra dependencies alongside OpenAI-compatible gateways (OpenRouter, AxonHub, LiteLLM Proxy). `Hetero-3` is a mix of seats, and `scripted` is a local baseline. Neither is a provider model.
+The [model catalog](swarmcyber/model_catalog.py) defines the seven provider IDs and aliases across the three open-weight families (`kimi`, `deepseek`, `glm` / `glm53`) and three frontier Blue models. All models share the same default output ceiling (`max_tokens=8192`) and reasoning effort (`high`, never `max`). Native AWS Bedrock Converse endpoints (`--base-url https://bedrock-runtime.<region>.amazonaws.com` with `AWS_BEARER_TOKEN_BEDROCK` or `--api-key`) are supported with zero extra dependencies alongside OpenAI-compatible gateways (OpenRouter, AxonHub, LiteLLM Proxy). `Hetero-3` is a mix of seats, and `scripted` is a local baseline. Neither is a provider model.
 
 <details>
 <summary><strong>Detailed 3-interface simulation diagram</strong></summary>

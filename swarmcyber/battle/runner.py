@@ -77,6 +77,7 @@ VALID_TURN_PROTOCOLS = (
     "sequential",
     "sequential_rotating",
 )
+DEFAULT_MAX_TOKENS = 8192
 
 PRE_DISCUSS_SYSTEM_ADDENDUM = """
 
@@ -266,11 +267,8 @@ def _query_seat(
             "thread_id": "scripted",
         }
     assert client is not None
-    # Keep the per-request limit fixed, including any format repair.
-    if max_tokens is not None:
-        effective_max_tokens: int | None = int(max_tokens)
-    else:
-        effective_max_tokens = 10240 if "glm" in model.lower() else 6144
+    # Keep one uniform per-request output limit across all models, including any format repair.
+    effective_max_tokens = int(max_tokens) if max_tokens is not None else DEFAULT_MAX_TOKENS
     sys_prompt = RED_SYSTEM_PROMPT if side == "red" else BLUE_SYSTEM_PROMPT
     if side == "blue" and blue_pressure_mode != "standard":
         sys_prompt = sys_prompt + _blue_pressure_addendum(blue_pressure_mode, obs["team_size"])
@@ -592,6 +590,7 @@ def run_battle_match(
                     _blue_pressure_addendum(blue_pressure_mode, eng.blue_n)],
         "protocols": [turn_protocol, discuss_protocol, discuss_sides],
         "effort": [red_reasoning_effort, blue_reasoning_effort],
+        "max_tokens": DEFAULT_MAX_TOKENS,
         "budgets": budgets,
         "early_stop": early_stop,
     })
