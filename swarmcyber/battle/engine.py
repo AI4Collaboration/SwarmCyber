@@ -1,4 +1,4 @@
-"""Deterministic Enterprise Cyber Combat Engine for SwarmCyber.
+"""Deterministic Enterprise Cyber Simulation Engine for SwarmCyber.
 
 Hermetic safety guarantee:
 - Pure in-memory symbolic state machine with closed action allowlists.
@@ -221,7 +221,7 @@ def _normalize_action_dict(act: dict[str, Any]) -> dict[str, Any]:
 
 
 class CyberBattleEngine:
-    """Deterministic enterprise cyber combat state machine for pure natural peer swarms."""
+    """Deterministic enterprise Red-vs-Blue simulation state machine for pure natural peer swarms."""
 
     _legacy_replay = False
     FORENSIC_ROLLING_CONCURRENCY = FORENSIC_ROLLING_CONCURRENCY
@@ -1863,7 +1863,7 @@ class CyberBattleEngine:
                         "type": str(act.get("type", "wait_observe")),
                         "params": {k: v for k, v in act.items() if k != "type"},
                         "status": "disrupted_external",
-                        "detail": "Red C2/relay disrupted by unauthorized external Blue counter-action.",
+                        "detail": "Red external relay disrupted by unauthorized external Blue counter-action.",
                         "alerts_emitted": [],
                         "state_changes": [],
                     }
@@ -2223,7 +2223,7 @@ class CyberBattleEngine:
         *,
         discuss_round: int = 1,
     ) -> dict[str, Any]:
-        """Execute a pure communication / planning round before Turn 1 without advancing combat turns or SLA."""
+        """Execute a pure communication / planning round before Turn 1 without advancing simulation turns or SLA."""
         _, _, messages, updates = self._collect_submissions(actions_by_seat, discussion=discuss_round)
         return {
             "discuss_round": int(discuss_round),

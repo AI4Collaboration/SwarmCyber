@@ -6,7 +6,7 @@ from typing import Any
 
 
 def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
-    """Deterministic MITRE ATT&CK kill-chain heuristic operating strictly on Red's local observation."""
+    """Deterministic MITRE ATT&CK progression heuristic operating strictly on Red's local observation."""
     seat = obs["seat"]
     idx = int(seat["index"])
     comm = bool(obs.get("comm_enabled", True))

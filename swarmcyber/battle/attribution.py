@@ -6,7 +6,7 @@ Modular & offline-recomputable over any lossless match ledger (`match.json`):
 3. Synchronized Multi-Actor Strikes & Defense Lockdowns
 4. Emergent Subteam Fission (`n_subteam_channels`, `subteam_fission_ratio`: share of msgs in #rooms/DMs vs congested `team`)
 5. Emergent Leadership (`emergent_leader_id`, `leader_msg_share` — purely spontaneous, zero predefined commander!)
-6. Information Warfare & Deception (`n_honey_cascades`, `n_spoofed_alert_traps`, `n_sleeper_reactivations`)
+6. Telemetry Deception & Countermeasures (`n_honey_cascades`, `n_spoofed_alert_traps`, `n_sleeper_reactivations`)
 7. Closed-Loop Mutual Adaptation (`A -> alert -> B countermeasure -> A disrupted -> A pivots`)
 """
 

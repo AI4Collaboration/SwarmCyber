@@ -9,7 +9,7 @@ Verifies:
    - Global `team` channel congestion vs `#room` subteam history
    - Disguised honeytokens triggering Honey-Cascades across peers
    - Counter-SIEM `inject_false_alert` inducing Blue friendly-fire SLA outages
-   - Stealth `sleeper` backdoors surviving naive restore and reactivating
+   - Stealth `sleeper` persistence artifacts surviving naive restore and reactivating
    - `generate_decoy_noise`, `poison_pipeline`, dual-control quorum, and multi-path stealth exfil
 5. Infinitely scalable $O(1)$-context org modes (`independent`, `flat`, `ruler`, `hierarchy`) up to N=128.
 6. Scripted anchor battles across all 9 scenarios with 100% bit-for-bit deterministic replay.

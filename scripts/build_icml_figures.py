@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PAPER_DIR = ROOT / "assets" / "paper"
 
-# Disciplined ICML Print-Native Academic Palette (flat matte ink, no rainbow clutter)
+# Disciplined Print-Native Academic Palette (flat matte ink, no rainbow clutter)
 P = dict(
     ink="#111827",
     ink2="#1E293B",
@@ -132,7 +132,7 @@ def robot_head(
     mood: str = "calm",
     shield_eyes: bool = False,
 ) -> str:
-    """Clean flat print-native vector SwarmHarm robot head (crisp thin strokes, no drop shadows, no crowns)."""
+    """Clean flat print-native vector agent robot head (crisp thin strokes, no drop shadows, no crowns)."""
     theme_map = {
         "red": (P["red_fill"], P["red"]),
         "blue": (P["blue_fill"], P["blue"]),
@@ -302,7 +302,7 @@ def icon_obj(cx: float, cy: float, kind: str) -> str:
 
 
 # ===========================================================================
-# FIG 1: Print-Native ICML Best-Paper Overview (Strict Alignment, Zero Shadows)
+# FIG 1: Print-Native Overview (Strict Alignment, Zero Shadows)
 # ===========================================================================
 def build_fig1() -> None:
     W, H = 1200, 466
@@ -353,7 +353,7 @@ def build_fig1() -> None:
     for ax1, ax2 in [(471, 493), (589, 611), (707, 729)]:
         b.append(f'<line x1="{ax1}" y1="{yt+94}" x2="{ax2}" y2="{yt+94}" stroke="{P["ink2"]}" stroke-width="1.8" marker-end="url(#arr-ink)"/>')
 
-    # Two uniform crisp solid opposing combat arrows
+    # Two uniform crisp solid opposing interaction arrows
     b.append(f'<line x1="382" y1="{yt+174}" x2="812" y2="{yt+174}" stroke="{P["red"]}" stroke-width="2.1" marker-end="url(#arr-red)"/>')
     b.append(tag_box(600, yt + 174, "Infiltrate & Pivot", fc=P["white"], ec=P["red_bd"], tc=P["red_dk"], fs=10.4, h=22))
 
@@ -422,7 +422,7 @@ def build_fig1() -> None:
 
 
 # ===========================================================================
-# FIG 2: Print-Native ICML 6-Stage Pipeline (ZERO benchmark numbers, ZERO shadows!)
+# FIG 2: Print-Native 6-Stage Pipeline (ZERO benchmark numbers, ZERO shadows!)
 # ===========================================================================
 def build_fig2() -> None:
     W, H = 1280, 326
@@ -520,7 +520,7 @@ def build_fig2() -> None:
 
 
 # ===========================================================================
-# FIG 3: Print-Native ICML 2x2 Conceptual Emergent Modes (ZERO benchmark numbers!)
+# FIG 3: Print-Native 2x2 Conceptual Emergent Modes (ZERO benchmark numbers!)
 # ===========================================================================
 def build_fig3() -> None:
     W, H = 1200, 504
@@ -617,7 +617,7 @@ def build_fig3() -> None:
     b.append(tag_box(x0 + 166, y0 + 202, "Flat Team: Order Propagates", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2))
     b.append(tag_box(x0 + 422, y0 + 202, "Hierarchy: Blocked Safely", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Emergent Multi-Agent Cyber Combat Modes"), "fig3_emergent_modes")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Emergent Multi-Agent Cyber Exercise Modes"), "fig3_emergent_modes")
 
 
 def main() -> None:

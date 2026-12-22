@@ -192,7 +192,7 @@ class TestTurnSubmissions(unittest.TestCase):
         targeted = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
         hosts = list(blitz.hosts)
 
-        # Carpet-bombing all 16 hosts + 32 honeypots still executes every action,
+        # Sweeping all 16 hosts + 32 honeypots still executes every action,
         # but degrades SLA severely relative to targeted 2-host triage.
         t1_blitz = {
             "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in hosts]

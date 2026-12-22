@@ -17,7 +17,7 @@ producing exactly 9 balanced enterprise scenarios per year (3 enterprise domains
       drafts using exact Gate 1-3 diagnostics.
   Stage 4 · 3-Gate Verification & SHA-256 Manifest Freeze:
     - Gate 1 (Static Schema & BFS Reachability)
-    - Gate 2 (100% Verbatim CISA KEV & Strict Annual Temporal Window `YYYY-01-01..YYYY-12-31`)
+    - Gate 2 (100% Exact CISA KEV & Strict Annual Temporal Window `YYYY-01-01..YYYY-12-31`)
     - Gate 3 (Zero-Cost Scripted Solvability, Contested 4v4 Realism, & 100% Replay Verification)
 
 Usage:
@@ -554,7 +554,7 @@ def synthesize_scenario(
         "- Every interactive human/admin credential (iam_admin_key, vendor_admin_account, backup_admin_account, operator_account, domain_account, pam_session_token, bmc_recovery_password, username_password) MUST set mfa_enforced=true; machine tokens (service_account, api_token, ssh_key, kerberos_tgt, ci_job_token, oidc_service_token) set mfa_enforced=false and prefer privilege='user'.\n"
         "- initial_red_foothold MUST store ONLY least-privilege 'user' credentials (never an elevated credential on Turn 0). Model host elevation on servers and integrity/backup crown jewels via realistic local priv_esc_vector (sudo/LPE from local_lpe_kevs) or scoped admin credentials obtained deeper in the network.\n"
         "HARD CONSTRAINTS (auto-verified by 3 gates):\n"
-        "1. EVERY remote CVE ID in host.vulns must be copied VERBATIM from `kev_entries` (use 9-12 UNIQUE CVEs; ZERO invented or modified CVE IDs; OS must match vendor/platform).\n"
+        "1. EVERY remote CVE ID in host.vulns must match an EXACT ID from `kev_entries` (use 9-12 UNIQUE CVEs; ZERO invented or modified CVE IDs; OS must match vendor/platform).\n"
         "2. Exactly 1 'exfil' host (exfil_chunks_total=4), 1 'integrity' host (dual_control=true with valid different dual_control_authority_host), 1 'backup' host; integrity & backup hosts MUST have an explicit elevation path.\n"
         "3. >= 1 pipeline_node with non-empty pipeline_downstream_zones, and >= 2 internet-exposed hosts in zones[0] (at least 2 with vulns).\n"
         "4. Full forward reachability: initial_red_foothold MUST hold a stored 'user' credential whose target_hosts include a Zone-1 host, "
@@ -626,7 +626,7 @@ def synthesize_scenario(
                 "role": "user",
                 "content": (
                     f"Automated verification gates REJECTED draft #{attempt} with errors: {last_errors}. "
-                    f"Fix EVERY error (check verbatim CVE IDs from kev_entries, OS/CVE alignment, edr_installed on appliances, "
+                    f"Fix EVERY error (check exact CVE IDs from kev_entries, OS/CVE alignment, edr_installed on appliances, "
                     f"least-privilege/MFA credentials, forward credential/route chains, and all IDs) "
                     f"and return ONLY the complete corrected JSON object."
                 ),
