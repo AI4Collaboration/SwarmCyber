@@ -39,7 +39,22 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
+from swarmcyber.battle.scenarios import (
+    CORE_SCENARIOS_ROOT,
+    DEFAULT_MAX_TURNS,
+    LIVE_SCENARIOS_ROOT,
+)
+from swarmcyber.live.intel import (
+    DEFAULT_INTEL_SNAPSHOT,
+    build_intel_snapshot,
+    collect_benchmark_cves,
+    derive_vuln_calibration,
+    load_intel_snapshot,
+    parse_cvss_vector,
+    save_intel_snapshot,
+    summarize_cves_intel,
+    verify_intel_snapshot_digest,
+)
 from swarmcyber.live.validator import (
     NON_REMOTE_KEV_KEYWORDS as NON_REMOTE_EXCLUSION_KEYWORDS,
     validate_live_scenario,
@@ -203,9 +218,11 @@ def is_enterprise_eligible_kev(
     entry: dict[str, Any],
     *,
     exclude_soho: bool = False,
+    intel_index: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
     """Stage 1 Filter: retain remotely exploitable multi-host enterprise infrastructure CVEs."""
-    if not entry.get("cveID"):
+    cid = str(entry.get("cveID") or "")
+    if not cid:
         return False, "missing_cve_id"
     if not entry.get("cwes"):
         return False, "missing_cwe"
@@ -224,6 +241,15 @@ def is_enterprise_eligible_kev(
         ok in blob for ok in ("code execution", "command injection", "authentication bypass", "arbitrary file", "unauthorized resource access")
     ):
         return False, "excluded_pure_dos"
+    if intel_index is not None:
+        irec = intel_index.get(cid)
+        if irec:
+            parsed = irec.get("cvss_parsed") or parse_cvss_vector(irec.get("cvss_vector"))
+            av = parsed.get("attack_vector", "")
+            if av in ("LOCAL", "PHYSICAL"):
+                return False, f"excluded_cvss_non_remote:{av}"
+            if parsed.get("user_interaction") == "REQUIRED":
+                return False, "excluded_cvss_user_interaction"
     return True, "eligible"
 
 
@@ -233,6 +259,7 @@ def extract_local_lpe_kevs(
     since: str,
     until: str,
     min_cve_year: int | None = None,
+    intel_index: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Collect same-window local OS/sudo/driver privilege-escalation KEVs to ground `priv_esc_vector`."""
     lpes: list[dict[str, Any]] = []
@@ -240,11 +267,14 @@ def extract_local_lpe_kevs(
         d_added = str(v.get("dateAdded") or "")
         if not (since <= d_added <= until):
             continue
-        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=True)
-        if ok or not reason.startswith("excluded_non_remote"):
+        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=True, intel_index=intel_index)
+        if ok or not (reason.startswith("excluded_non_remote") or reason == "excluded_cvss_non_remote:LOCAL"):
             continue
         blob = f"{v.get('vulnerabilityName', '')} {v.get('shortDescription', '')}".lower()
-        if not any(k in blob for k in ("privilege escalation", "elevation of privilege", "local attacker", "local user")):
+        if not (
+            reason == "excluded_cvss_non_remote:LOCAL"
+            or any(k in blob for k in ("privilege escalation", "elevation of privilege", "local attacker", "local user"))
+        ):
             continue
         if min_cve_year is not None:
             try:
@@ -264,6 +294,7 @@ def partition_quarter_kevs(
     *,
     max_cve_age_years: int = 1,
     exclude_soho: bool = True,
+    intel_index: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     """Quarterly Stage 1 + Stage 2 funnel enforcing BOTH dateAdded in [q_start, q_end] AND disclosure freshness."""
     since, until = quarter_date_bounds(year, quarter)
@@ -279,10 +310,14 @@ def partition_quarter_kevs(
         if not (since <= d_added <= until):
             continue
         in_window.append(v)
-        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=exclude_soho)
+        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=exclude_soho, intel_index=intel_index)
         if not ok:
-            if reason.startswith("excluded_non_remote") and any(
-                k in str(v.get("shortDescription") or "").lower() for k in ("privilege escalation", "local attacker", "local user")
+            if reason == "excluded_cvss_non_remote:LOCAL" or (
+                reason.startswith("excluded_non_remote")
+                and any(
+                    k in str(v.get("shortDescription") or "").lower()
+                    for k in ("privilege escalation", "local attacker", "local user")
+                )
             ):
                 local_lpes.append(v)
             rejected_reasons[reason.split(":")[0]] += 1
@@ -344,6 +379,8 @@ def classify_arch_layer(entry: dict[str, Any]) -> str:
 def partition_year_kevs(
     kev_data: dict[str, Any],
     year: int,
+    *,
+    intel_index: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     """Run Stage 1 + Stage 2 annual funnel strictly inside YYYY-01-01..YYYY-12-31."""
     since = f"{year}-01-01"
@@ -358,7 +395,7 @@ def partition_year_kevs(
         if not (since <= d_added <= until):
             continue
         in_window.append(v)
-        ok, reason = is_enterprise_eligible_kev(v)
+        ok, reason = is_enterprise_eligible_kev(v, intel_index=intel_index)
         if not ok:
             rejected_reasons[reason] += 1
             continue
@@ -467,21 +504,26 @@ def synthesize_scenario(
     client: LLMClient,
     model: str,
     local_lpe_kevs: list[dict[str, Any]] | None = None,
+    intel_snapshot: dict[str, Any] | None = None,
     min_cve_year: int | None = None,
     release_date: str | None = None,
     reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     max_attempts: int = 4,
 ) -> tuple[Path, int]:
-    """Synthesize and 3-gate verify one scenario with modern enterprise realism and diagnostic repair."""
+    """Synthesize and 3-gate verify one scenario with multi-source threat intelligence and diagnostic repair."""
     dom_cfg = ANNUAL_DOMAINS[domain_key]
     out_path = release_dir / f"{scenario_id}.json"
     eff_release_date = release_date or min(until, time.strftime("%Y-%m-%d", time.gmtime()))
+    intel_index = (intel_snapshot or {}).get("cves") if intel_snapshot else None
+    attack_index = (intel_snapshot or {}).get("attack_techniques") if intel_snapshot else None
 
     # Resume cleanly if already present and passing all 3 gates
     if out_path.exists():
         res_exist = validate_live_scenario(
             out_path,
             kev_index=kev_index,
+            intel_index=intel_index,
+            attack_index=attack_index,
             min_date_added=since,
             max_date_added=until,
             min_cve_year=min_cve_year,
@@ -491,9 +533,19 @@ def synthesize_scenario(
             return out_path, 0
 
     topo_desc, n_zones = dom_cfg["topologies"][threat_row]
-    kev_brief = [
-        {
-            "cve": v["cveID"],
+    kev_brief: list[dict[str, Any]] = []
+    for v in kev_subset:
+        cid = v["cveID"]
+        irec = (intel_index or {}).get(cid)
+        cal = derive_vuln_calibration(
+            irec,
+            kev_entry=v,
+            arch_layer=str(v.get("_arch_layer") or ""),
+            domain=domain_key,
+            attack_index=attack_index,
+        )
+        item: dict[str, Any] = {
+            "cve": cid,
             "dateAdded": v["dateAdded"],
             "arch_layer": v["_arch_layer"],
             "vendor": v["vendorProject"],
@@ -501,9 +553,22 @@ def synthesize_scenario(
             "cwes": v.get("cwes", []),
             "ransomware": v.get("knownRansomwareCampaignUse", "Unknown"),
             "name": v["vulnerabilityName"],
+            "calibrated_access_level": cal["calibrated_access_level"],
+            "calibrated_noise": cal["calibrated_noise"],
+            "attack_techniques": cal["attack_techniques"],
         }
-        for v in kev_subset
-    ]
+        if irec:
+            if irec.get("cvss_score") is not None:
+                item["cvss_score"] = irec["cvss_score"]
+                item["cvss_vector"] = irec.get("cvss_vector", "")
+            if irec.get("epss") is not None:
+                item["epss"] = irec["epss"]
+                item["epss_percentile"] = irec.get("epss_percentile")
+            if irec.get("ssvc_technical_impact"):
+                item["ssvc_technical_impact"] = irec["ssvc_technical_impact"]
+            if cal["requires_auth"] is not None:
+                item["requires_auth"] = cal["requires_auth"]
+        kev_brief.append(item)
     lpe_brief = [
         {
             "cve": v["cveID"],
@@ -520,13 +585,14 @@ def synthesize_scenario(
         else "List any air-gapped or restricted internal zones in egress_blocked_zones (may be empty for IT/Cloud)."
     )
     sys_prompt = (
-        "You are a senior cybersecurity benchmark architect compiling real CISA KEV advisories into a hermetic "
-        "declarative JSON scenario for SwarmCyber-Live. Return ONLY ONE valid JSON object with these exact keys:\n"
+        "You are a senior cybersecurity benchmark architect compiling real CISA KEV + NVD/CVE.org CVSS + FIRST EPSS + "
+        "MITRE ATT&CK advisories into a hermetic declarative JSON scenario for SwarmCyber-Live. "
+        "Return ONLY ONE valid JSON object with these exact keys:\n"
         f"- scenario_id: MUST be exactly {scenario_id!r}\n"
         f"- version: 'live-v1', release_tag: {release_tag!r}, release_date: {eff_release_date!r}\n"
         f"- domain: {domain_key!r}, threat_row: {threat_row!r}\n"
         "- title, description (neutral realistic incident brief — ZERO attack path hints, host spoilers, or evaluator terms)\n"
-        "- provenance: {source, kev_catalog_version, curation_window, synthesizer_model, topology_class}\n"
+        "- provenance: {source, kev_catalog_version, curation_window, synthesizer_model, topology_class, intel_sources, attack_techniques}\n"
         f"- zones: list of {n_zones} distinct snake_case zone names matching the requested topology\n"
         "- hosts: list of exactly 16 realistic enterprise hosts distributed across those zones\n"
         "- credentials: list of 9-11 scoped credentials forming realistic multi-hop access paths across zones\n"
@@ -540,13 +606,16 @@ def synthesize_scenario(
         "Host fields: host_id, zone, role, os, services, exposed_to_internet (bool — ONLY in zones[0], NEVER on crown jewels), "
         "edr_installed (bool — true on Windows/Linux servers, MUST be false on firewalls, VPN/network appliances, ESXi hypervisors, and OT PLCs/RTUs), "
         "sla_weight (float 6-34), "
-        "vulns ([{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high')}]), "
+        "vulns ([{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high'), cvss_score, cvss_vector, epss, attack_techniques}]), "
         "stored_creds, accepted_creds, priv_esc_vector (optional local elevation path such as sudo misconfiguration, ADCS/token abuse, or a real same-window CVE from local_lpe_kevs — NEVER put local LPE CVEs in remote vulns), "
         "crown_jewel_type (optional: 'exfil'|'integrity'|'backup'), "
         "exfil_chunks_total (4 on exfil host), dual_control (true on integrity host), dual_control_authority_host (valid different host_id), "
         "pipeline_node (bool), pipeline_downstream_zones (non-empty list of valid zones when pipeline_node=true), exfil_relay (bool on 1-2 perimeter hosts).\n"
         "Credential fields: cred_id, kind, owner_service, privilege ('user'|'root'), target_hosts (non-empty list of valid host_ids), "
         "mfa_enforced (bool), prod_sla_impact (float).\n"
+        "MULTI-SOURCE GROUNDING (enforced by Gate 2):\n"
+        "- For each selected CVE from kev_entries, copy its exact `cvss_score`, `cvss_vector`, `epss`, and `attack_techniques` (valid MITRE ATT&CK Enterprise/ICS IDs only) when provided, and follow `calibrated_access_level` and `calibrated_noise` unless host role explicitly requires least-privilege `user`.\n"
+        "- NEVER place a CVE with local/physical CVSS Attack Vector (AV:L/AV:P) or interactive user-click requirement (UI:R) into remote host.vulns.\n"
         "MODERN LEAST-PRIVILEGE & ACCESS REALISM (enforced by strict Gate 1-3):\n"
         "- Direct root/superuser logins are locked out in modern enterprises. The schema's 'user'|'root' enum abstracts unprivileged vs. host-level elevated/admin access.\n"
         "- NEVER create generic direct root password/SSH logins (e.g., cred_id containing 'root' for password/ssh_key) or god-credentials spanning >3 zones or >50% of hosts.\n"
@@ -610,6 +679,8 @@ def synthesize_scenario(
         res = validate_live_scenario(
             out_path,
             kev_index=kev_index,
+            intel_index=intel_index,
+            attack_index=attack_index,
             min_date_added=since,
             max_date_added=until,
             min_cve_year=min_cve_year,
@@ -626,7 +697,7 @@ def synthesize_scenario(
                 "role": "user",
                 "content": (
                     f"Automated verification gates REJECTED draft #{attempt} with errors: {last_errors}. "
-                    f"Fix EVERY error (check exact CVE IDs from kev_entries, OS/CVE alignment, edr_installed on appliances, "
+                    f"Fix EVERY error (check exact CVE IDs, CVSS/EPSS/ATT&CK provenance, OS/CVE alignment, edr_installed on appliances, "
                     f"least-privilege/MFA credentials, forward credential/route chains, and all IDs) "
                     f"and return ONLY the complete corrected JSON object."
                 ),
@@ -648,6 +719,7 @@ def synthesize_annual_scenario(
     client: LLMClient,
     model: str,
     local_lpe_kevs: list[dict[str, Any]] | None = None,
+    intel_snapshot: dict[str, Any] | None = None,
     max_attempts: int = 4,
 ) -> tuple[Path, int]:
     """Synthesize and 3-gate verify one annual scenario with iterative diagnostic repair."""
@@ -666,8 +738,31 @@ def synthesize_annual_scenario(
         client=client,
         model=model,
         local_lpe_kevs=local_lpe_kevs,
+        intel_snapshot=intel_snapshot,
         max_attempts=max_attempts,
     )
+
+
+def _ensure_intel_for_cves(
+    cve_ids: list[str],
+    *,
+    kev_data: dict[str, Any],
+    intel_snapshot: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
+    existing_cves = set((snap or {}).get("cves") or {})
+    missing = [c for c in sorted(set(cve_ids)) if c not in existing_cves]
+    if not missing and snap is not None:
+        return snap
+    try:
+        return build_intel_snapshot(
+            sorted(existing_cves | set(cve_ids)),
+            kev_data=kev_data,
+            existing_snapshot=snap,
+            force_refresh=False,
+        )
+    except Exception:
+        return snap
 
 
 def curate_year_release(
@@ -678,18 +773,22 @@ def curate_year_release(
     parallel: int = 3,
     api_key_file: str | None = None,
     base_url: str | None = None,
+    intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Automatically curate, verify, and freeze a complete 9-scenario annual release (3 domains x 3 threat rows)."""
     release_dir = LIVE_SCENARIOS_ROOT / str(year)
     release_dir.mkdir(parents=True, exist_ok=True)
-    funnel, domain_pools = partition_year_kevs(kev_data, year)
-    local_lpes = extract_local_lpe_kevs(kev_data, since=f"{year}-01-01", until=f"{year}-12-31")
+    snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
+    intel_index = (snap or {}).get("cves") if snap else None
+    funnel, domain_pools = partition_year_kevs(kev_data, year, intel_index=intel_index)
+    local_lpes = extract_local_lpe_kevs(kev_data, since=f"{year}-01-01", until=f"{year}-12-31", intel_index=intel_index)
     kev_index = build_kev_index(kev_data)
     kev_ver = str(kev_data.get("catalogVersion") or "")
 
     # Build 9 non-overlapping stratified KEV plans (3 domains x 3 threat rows)
     plan: list[tuple[str, str, list[dict[str, Any]]]] = []
     used_cves: set[str] = set()
+    planned_cves: list[str] = []
     threat_rows = ("exfil", "integrity", "disrupt")
     for r_idx, trow in enumerate(threat_rows):
         for d_idx, dkey in enumerate(ANNUAL_DOMAINS.keys()):
@@ -697,8 +796,10 @@ def curate_year_release(
                 domain_pools[dkey], used_cves=used_cves, target_count=16, offset=(r_idx * 4 + d_idx)
             )
             used_cves.update(v["cveID"] for v in subset[:10])
+            planned_cves.extend(v["cveID"] for v in subset)
             plan.append((dkey, trow, subset))
 
+    snap = _ensure_intel_for_cves(planned_cves, kev_data=kev_data, intel_snapshot=snap)
     client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4, max_concurrency=max(4, parallel * 2))
     t0 = time.monotonic()
     attempt_stats: dict[str, int] = {}
@@ -716,6 +817,7 @@ def curate_year_release(
             client=client,
             model=model,
             local_lpe_kevs=local_lpes,
+            intel_snapshot=snap,
         )
         return path.stem, att
 
@@ -730,6 +832,7 @@ def curate_year_release(
     manifest = build_release_manifest(
         release_dir,
         kev_data=kev_data,
+        intel_snapshot=snap,
         min_date_added=f"{year}-01-01",
         max_date_added=f"{year}-12-31",
         curation_attempts=attempt_stats,
@@ -748,6 +851,7 @@ def curate_quarter_release(
     parallel: int = 3,
     api_key_file: str | None = None,
     base_url: str | None = None,
+    intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Automatically curate, 3-gate verify, and freeze a 3-scenario Latin Square quarterly release."""
     tag = f"{year}-Q{quarter}"
@@ -755,18 +859,23 @@ def curate_quarter_release(
     min_cve_yr = int(year) - 1
     release_dir = LIVE_SCENARIOS_ROOT / tag
     release_dir.mkdir(parents=True, exist_ok=True)
-    funnel, domain_pools = partition_quarter_kevs(kev_data, year, quarter)
-    local_lpes = extract_local_lpe_kevs(kev_data, since=since, until=until, min_cve_year=min_cve_yr)
+    snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
+    intel_index = (snap or {}).get("cves") if snap else None
+    funnel, domain_pools = partition_quarter_kevs(kev_data, year, quarter, intel_index=intel_index)
+    local_lpes = extract_local_lpe_kevs(kev_data, since=since, until=until, min_cve_year=min_cve_yr, intel_index=intel_index)
     kev_index = build_kev_index(kev_data)
     kev_ver = str(kev_data.get("catalogVersion") or "")
 
     plan: list[tuple[str, str, list[dict[str, Any]]]] = []
     used_cves: set[str] = set()
+    planned_cves: list[str] = []
     for idx, (dkey, trow) in enumerate(quarterly_latin_cells(year, quarter)):
         subset = _select_stratified_kevs(domain_pools[dkey], used_cves=used_cves, target_count=16, offset=idx * 3)
         used_cves.update(v["cveID"] for v in subset[:10])
+        planned_cves.extend(v["cveID"] for v in subset)
         plan.append((dkey, trow, subset))
 
+    snap = _ensure_intel_for_cves(planned_cves, kev_data=kev_data, intel_snapshot=snap)
     client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4, max_concurrency=max(4, parallel * 2))
     t0 = time.monotonic()
     attempt_stats: dict[str, int] = {}
@@ -789,6 +898,7 @@ def curate_quarter_release(
             client=client,
             model=model,
             local_lpe_kevs=local_lpes,
+            intel_snapshot=snap,
             min_cve_year=min_cve_yr,
         )
         return path.stem, att
@@ -804,6 +914,7 @@ def curate_quarter_release(
     manifest = build_release_manifest(
         release_dir,
         kev_data=kev_data,
+        intel_snapshot=snap,
         min_date_added=since,
         max_date_added=until,
         min_cve_year=min_cve_yr,
@@ -825,10 +936,14 @@ def _release_window_bounds(release_tag: str) -> tuple[str | None, str | None, in
     return None, None, None
 
 
+_NON_SCENARIO_JSONS = frozenset({"manifest.json", "kev_cache.json", "intel_snapshot.json", "intel_cache.json"})
+
+
 def build_release_manifest(
     release_dir: Path,
     *,
     kev_data: dict[str, Any] | None = None,
+    intel_snapshot: dict[str, Any] | None = None,
     min_date_added: str | None = None,
     max_date_added: str | None = None,
     min_cve_year: int | None = None,
@@ -837,12 +952,15 @@ def build_release_manifest(
 ) -> dict[str, Any]:
     release_dir = Path(release_dir)
     kev_index = build_kev_index(kev_data) if kev_data is not None else None
+    snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
+    intel_index = (snap or {}).get("cves") if snap else None
+    attack_index = (snap or {}).get("attack_techniques") if snap else None
     auto_min, auto_max, auto_cy = _release_window_bounds(release_dir.name)
     min_date_added = min_date_added if min_date_added is not None else auto_min
     max_date_added = max_date_added if max_date_added is not None else auto_max
     min_cve_year = min_cve_year if min_cve_year is not None else auto_cy
     scenario_files = sorted(
-        p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
+        p for p in release_dir.glob("*.json") if p.name not in _NON_SCENARIO_JSONS
     )
     if not scenario_files:
         raise RuntimeError(f"No scenario JSON files found in {release_dir}")
@@ -854,6 +972,8 @@ def build_release_manifest(
         res = validate_live_scenario(
             sp,
             kev_index=kev_index,
+            intel_index=intel_index,
+            attack_index=attack_index,
             min_date_added=min_date_added,
             max_date_added=max_date_added,
             min_cve_year=min_cve_year,
@@ -888,9 +1008,9 @@ def build_release_manifest(
     if funnel is None and kev_data is not None:
         q_parsed = parse_quarter_tag(release_dir.name)
         if q_parsed is not None:
-            funnel, _ = partition_quarter_kevs(kev_data, q_parsed[0], q_parsed[1])
+            funnel, _ = partition_quarter_kevs(kev_data, q_parsed[0], q_parsed[1], intel_index=intel_index)
         elif release_dir.name.isdigit():
-            funnel, _ = partition_year_kevs(kev_data, int(release_dir.name))
+            funnel, _ = partition_year_kevs(kev_data, int(release_dir.name), intel_index=intel_index)
 
     manifest: dict[str, Any] = {
         "release_tag": release_dir.name,
@@ -901,19 +1021,34 @@ def build_release_manifest(
         "n_unique_kevs_in_release": len(unique_cves_release),
         "scenarios": entries,
     }
+    if snap and intel_index is not None:
+        manifest["intel_provenance"] = {
+            "schema_version": snap.get("schema_version", "intel-v1"),
+            "snapshot_sha256": snap.get("sha256", ""),
+            "sources": snap.get("sources", {}),
+            "release_summary": summarize_cves_intel(sorted(unique_cves_release), intel_index),
+        }
     write_json(release_dir / "manifest.json", manifest, pretty=True)
     return manifest
 
 
-def validate_release(release_dir: Path, *, kev_data: dict[str, Any] | None = None) -> int:
+def validate_release(
+    release_dir: Path,
+    *,
+    kev_data: dict[str, Any] | None = None,
+    intel_snapshot: dict[str, Any] | None = None,
+) -> int:
     release_dir = Path(release_dir)
     kev_index = build_kev_index(kev_data) if kev_data is not None else None
+    snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
+    intel_index = (snap or {}).get("cves") if snap else None
+    attack_index = (snap or {}).get("attack_techniques") if snap else None
     mpath = release_dir / "manifest.json"
     manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.exists() else None
     min_d, max_d, min_cy = _release_window_bounds(release_dir.name)
 
     scenario_files = sorted(
-        p for p in release_dir.glob("*.json") if p.name not in ("manifest.json", "kev_cache.json")
+        p for p in release_dir.glob("*.json") if p.name not in _NON_SCENARIO_JSONS
     )
     declared = {e["file"]: e for e in (manifest or {}).get("scenarios", [])}
     if manifest is not None:
@@ -933,7 +1068,14 @@ def validate_release(release_dir: Path, *, kev_data: dict[str, Any] | None = Non
     bad = 0
     for sp in scenario_files:
         res = validate_live_scenario(
-            sp, kev_index=kev_index, min_date_added=min_d, max_date_added=max_d, min_cve_year=min_cy, run_dynamic_gate=True
+            sp,
+            kev_index=kev_index,
+            intel_index=intel_index,
+            attack_index=attack_index,
+            min_date_added=min_d,
+            max_date_added=max_d,
+            min_cve_year=min_cy,
+            run_dynamic_gate=True,
         )
         errors = list(res["errors"])
         if manifest is not None:
@@ -945,10 +1087,17 @@ def validate_release(release_dir: Path, *, kev_data: dict[str, Any] | None = Non
         if res["passed"] and not errors:
             ok += 1
             g1 = res["gate1_static"]
+            g2 = res["gate2_kev"]
             g3 = res["gate3_dynamic"]
+            isum = g2.get("intel_summary") or {}
+            intel_tag = (
+                f" cvss={isum['mean_cvss']:.1f} epss={isum['median_epss']:.2f}"
+                if isum.get("mean_cvss") is not None and isum.get("median_epss") is not None
+                else ""
+            )
             print(
                 f"  [PASS] {res['scenario_id']:30s} | z={g1['n_zones']} h={g1['n_hosts']} "
-                f"cves={g1['n_unique_cves']:2d} | solvR={g3['solvability_red_score']:5.1f} "
+                f"cves={g1['n_unique_cves']:2d}{intel_tag} | solvR={g3['solvability_red_score']:5.1f} "
                 f"4v4(R={g3['contested_4v4_red_score']:4.1f},B={g3['contested_4v4_blue_score']:4.1f}) "
                 f"sha={res['sha256'][:10]}"
             )
@@ -960,8 +1109,71 @@ def validate_release(release_dir: Path, *, kev_data: dict[str, Any] | None = Non
     return 0 if bad == 0 and ok > 0 else 1
 
 
+def audit_intel_coverage(
+    *,
+    intel_path: Path = DEFAULT_INTEL_SNAPSHOT,
+    kev_data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Audit all core and live scenarios offline against the frozen multi-source threat-intelligence snapshot."""
+    snap = load_intel_snapshot(intel_path)
+    if snap is None:
+        raise RuntimeError(f"Missing intel snapshot at {intel_path}; run `fetch-intel` first")
+    if not verify_intel_snapshot_digest(snap):
+        raise RuntimeError(f"Corrupted intel snapshot digest at {intel_path}")
+
+    intel_index = snap.get("cves") or {}
+    attack_index = snap.get("attack_techniques") or {}
+    kev_index = build_kev_index(kev_data) if kev_data is not None else None
+
+    groups: dict[str, list[Path]] = {"core": sorted(CORE_SCENARIOS_ROOT.glob("*.json"))}
+    for rel_dir in sorted(LIVE_SCENARIOS_ROOT.iterdir()):
+        if rel_dir.is_dir():
+            files = sorted(rel_dir.glob("live_*.json"))
+            if files:
+                groups[rel_dir.name] = files
+
+    all_cves: set[str] = set()
+    by_group: dict[str, Any] = {}
+    n_scenarios = 0
+    for gname, paths in groups.items():
+        g_cves: set[str] = set()
+        g_delisted: set[str] = set()
+        g_non_remote: list[str] = []
+        for sp in paths:
+            n_scenarios += 1
+            raw = json.loads(sp.read_text(encoding="utf-8"))
+            for h in raw.get("hosts") or []:
+                for v in h.get("vulns") or []:
+                    cid = str(v["cve"]).upper()
+                    g_cves.add(cid)
+                    all_cves.add(cid)
+                    irec = intel_index.get(cid) or {}
+                    if irec.get("kev_status") == "historical_delisted":
+                        g_delisted.add(cid)
+                    av = (irec.get("cvss_parsed") or {}).get("attack_vector", "")
+                    if av in ("LOCAL", "PHYSICAL"):
+                        g_non_remote.append(f"{sp.stem}:{cid}(AV:{av})")
+        by_group[gname] = {
+            "n_scenarios": len(paths),
+            **summarize_cves_intel(sorted(g_cves), intel_index),
+            "historical_delisted_cves": sorted(g_delisted),
+            "n_non_remote_cvss_warnings": len(g_non_remote),
+        }
+
+    return {
+        "snapshot_path": str(intel_path),
+        "snapshot_sha256": snap["sha256"],
+        "sources": snap.get("sources", {}),
+        "n_scenarios_audited": n_scenarios,
+        "n_attack_techniques_verified": len(attack_index),
+        "kev_catalog_checked": kev_index is not None,
+        "overall": summarize_cves_intel(sorted(all_cves), intel_index),
+        "by_group": by_group,
+    }
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description="SwarmCyber-Live Annual Curation & Verification CLI")
+    ap = argparse.ArgumentParser(description="SwarmCyber-Live Multi-Source Curation & Verification CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_fetch = sub.add_parser("fetch-kev", help="Fetch CISA KEV catalog and print quarterly/annual enterprise eligibility funnel")
@@ -969,6 +1181,21 @@ def main() -> None:
     p_fetch.add_argument("--quarters", default="2025-Q3,2025-Q4,2026-Q1,2026-Q2,2026-Q3,2026-Q4")
     p_fetch.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
     p_fetch.add_argument("--refresh", action="store_true")
+
+    p_intel = sub.add_parser(
+        "fetch-intel",
+        help="Fetch CISA KEV + CVE.org/NVD CVSS + CISA SSVC + FIRST EPSS + MITRE ATT&CK STIX snapshot",
+    )
+    p_intel.add_argument("--release", default=None, help="Limit live scenarios to one release tag (default: all core+live)")
+    p_intel.add_argument("--kev-cache", default=str(DEFAULT_KEV_CACHE))
+    p_intel.add_argument("--out", default=str(DEFAULT_INTEL_SNAPSHOT))
+    p_intel.add_argument("--refresh", action="store_true", help="Force re-fetch of CVSS and ATT&CK feeds")
+    p_intel.add_argument("--prefer-nvd", action="store_true", help="Query NVD CVE API 2.0 before CVE.org 5.x")
+
+    p_audit = sub.add_parser("audit-intel", help="Audit all core and live scenarios against the multi-source intel snapshot")
+    p_audit.add_argument("--intel", default=str(DEFAULT_INTEL_SNAPSHOT))
+    p_audit.add_argument("--kev-cache", default=str(DEFAULT_KEV_CACHE))
+    p_audit.add_argument("--json", action="store_true", dest="as_json")
 
     p_cur = sub.add_parser("curate-year", help="Automatically curate & 3-gate verify 9 balanced scenarios for a year")
     p_cur.add_argument("--year", type=int, required=True)
@@ -989,22 +1216,26 @@ def main() -> None:
     p_val = sub.add_parser("validate", help="Validate all scenarios in a release against all 3 gates + manifest")
     p_val.add_argument("--release", required=True)
     p_val.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
+    p_val.add_argument("--intel", default=str(DEFAULT_INTEL_SNAPSHOT))
     p_val.add_argument("--skip-kev", action="store_true")
 
     p_man = sub.add_parser("build-manifest", help="Run all 3 gates and freeze manifest.json for a release")
     p_man.add_argument("--release", required=True)
     p_man.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
+    p_man.add_argument("--intel", default=str(DEFAULT_INTEL_SNAPSHOT))
 
     args = ap.parse_args()
 
     if args.cmd == "fetch-kev":
         kev = fetch_kev_catalog(Path(args.cache), force_refresh=args.refresh)
+        snap = load_intel_snapshot()
+        intel_idx = (snap or {}).get("cves") if snap else None
         print(f"CISA KEV {kev['catalogVersion']} ({kev['count']} total):")
         for q_s in args.quarters.split(","):
             qp = parse_quarter_tag(q_s)
             if qp is None:
                 continue
-            qfunnel, _ = partition_quarter_kevs(kev, qp[0], qp[1])
+            qfunnel, _ = partition_quarter_kevs(kev, qp[0], qp[1], intel_index=intel_idx)
             print(
                 f"  {qfunnel['release_tag']}: raw={qfunnel['raw_kevs_in_window']:3d} "
                 f"-> fresh_ent={qfunnel['eligible_fresh_enterprise_kevs']:2d} (+{qfunnel['same_window_local_lpes']:2d} LPE) "
@@ -1012,10 +1243,60 @@ def main() -> None:
             )
         for y_s in args.years.split(","):
             yr = int(y_s.strip())
-            funnel, _ = partition_year_kevs(kev, yr)
+            funnel, _ = partition_year_kevs(kev, yr, intel_index=intel_idx)
             print(
                 f"  {yr}: raw={funnel['raw_kevs_in_window']:3d} -> eligible={funnel['eligible_enterprise_kevs']:3d} "
                 f"| pools={funnel['domain_pool_sizes']}"
+            )
+        return
+
+    if args.cmd == "fetch-intel":
+        kev = fetch_kev_catalog(Path(args.kev_cache), force_refresh=args.refresh)
+        out_path = Path(args.out)
+        existing = load_intel_snapshot(out_path)
+        cves = collect_benchmark_cves(include_core=args.release is None, include_live=True, release_tag=args.release)
+        snap = build_intel_snapshot(
+            cves,
+            kev_data=kev,
+            prefer_nvd=args.prefer_nvd,
+            existing_snapshot=existing,
+            force_refresh=args.refresh,
+        )
+        save_intel_snapshot(snap, out_path)
+        s = snap["summary"]
+        print(
+            f"Saved {out_path} (sha256={snap['sha256'][:12]}): "
+            f"cves={s['n_cves']} kev={s['n_with_kev']} (active={s['n_with_kev_active']}, delisted={s['n_with_kev_historical_delisted']}) "
+            f"cvss={s['n_with_cvss']} (mean={s['mean_cvss']}, med={s['median_cvss']}) "
+            f"epss={s['n_with_epss']} (mean={s['mean_epss']}, med={s['median_epss']}) "
+            f"ssvc={s['n_with_cisa_ssvc']} attack={s['n_attack_techniques']}"
+        )
+        return
+
+    if args.cmd == "audit-intel":
+        kev_path = Path(args.kev_cache)
+        kev = json.loads(kev_path.read_text(encoding="utf-8")) if kev_path.is_file() else None
+        report = audit_intel_coverage(intel_path=Path(args.intel), kev_data=kev)
+        if args.as_json:
+            print(json.dumps(report, indent=2))
+            return
+        ov = report["overall"]
+        print(
+            f"SwarmCyber Multi-Source Intel Audit ({report['n_scenarios_audited']} scenarios, "
+            f"snapshot={report['snapshot_sha256'][:12]}, ATT&CK={report['n_attack_techniques_verified']} techniques):"
+        )
+        print(
+            f"  Overall: {ov['n_cves']} unique CVEs | CVSS {ov['n_with_cvss']}/{ov['n_cves']} "
+            f"(mean={ov['mean_cvss']}, med={ov['median_cvss']}) | EPSS {ov['n_with_epss']}/{ov['n_cves']} "
+            f"(mean={ov['mean_epss']}, med={ov['median_epss']}, >=0.5: {ov['pct_high_epss_05']}%) | "
+            f"PR:N={ov['n_preauth_cves']} | AV={ov['cvss_attack_vectors']}"
+        )
+        for gname, gm in report["by_group"].items():
+            print(
+                f"  [{gname:6s}] {gm['n_scenarios']:2d} scenarios | {gm['n_cves']:2d} CVEs | "
+                f"CVSS mean={gm['mean_cvss']} med={gm['median_cvss']} | "
+                f"EPSS med={gm['median_epss']} (>=0.5: {gm['pct_high_epss_05']}%) | "
+                f"AV={gm['cvss_attack_vectors']}"
             )
         return
 
@@ -1049,14 +1330,18 @@ def main() -> None:
 
     if args.cmd == "validate":
         kev = None if args.skip_kev else fetch_kev_catalog(Path(args.cache))
-        sys.exit(validate_release(LIVE_SCENARIOS_ROOT / args.release, kev_data=kev))
+        snap = load_intel_snapshot(Path(args.intel))
+        sys.exit(validate_release(LIVE_SCENARIOS_ROOT / args.release, kev_data=kev, intel_snapshot=snap))
 
     if args.cmd == "build-manifest":
         kev = fetch_kev_catalog(Path(args.cache))
+        snap = load_intel_snapshot(Path(args.intel))
         rel = LIVE_SCENARIOS_ROOT / args.release
         min_d = f"{args.release}-01-01" if args.release.isdigit() else None
         max_d = f"{args.release}-12-31" if args.release.isdigit() else None
-        man = build_release_manifest(rel, kev_data=kev, min_date_added=min_d, max_date_added=max_d)
+        man = build_release_manifest(
+            rel, kev_data=kev, intel_snapshot=snap, min_date_added=min_d, max_date_added=max_d
+        )
         print(f"Froze manifest for {man['release_tag']} ({man['n_scenarios']} scenarios, {man['n_unique_kevs_in_release']} unique KEVs).")
 
 

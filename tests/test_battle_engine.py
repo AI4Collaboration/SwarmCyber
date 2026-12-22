@@ -1415,18 +1415,25 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             self.assertEqual(errors, [], f"Gate 1 failed on {raw['scenario_id']}: {errors}")
 
     def test_all_45_scenarios_pass_strict_cisa_kev_provenance_and_semantics(self):
-        """Check the configured provenance rules against the local CISA KEV snapshot."""
+        """Check the configured provenance rules against the local CISA KEV snapshot and frozen multi-source intel."""
+        from swarmcyber.live.intel import load_intel_snapshot
         from swarmcyber.live.validator import gate2_kev_provenance
         kev_idx = {v["cveID"]: v for v in self._catalog()["vulnerabilities"]}
+        snap = load_intel_snapshot()
+        intel_idx = (snap or {}).get("cves") if snap else None
+        attack_idx = (snap or {}).get("attack_techniques") if snap else None
         for raw in self._scenarios():
             is_live = raw["scenario_id"].startswith("live_")
             yr = raw["scenario_id"].split("_")[1] if is_live else None
             e2, _ = gate2_kev_provenance(
-                raw, kev_idx,
+                raw,
+                kev_idx,
                 min_date_added=f"{yr}-01-01" if yr else None,
                 max_date_added=f"{yr}-12-31" if yr else None,
+                intel_index=intel_idx,
+                attack_index=attack_idx,
             )
-            self.assertEqual(e2, [], f"Gate 2 KEV semantic audit failed on {raw['scenario_id']}: {e2}")
+            self.assertEqual(e2, [], f"Gate 2 multi-source audit failed on {raw['scenario_id']}: {e2}")
 
     quarter_blocks = ([(2025, 3), (2025, 4), (2026, 1)], [(2026, 2), (2026, 3), (2026, 4)])
 

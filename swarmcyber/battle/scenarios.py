@@ -29,8 +29,9 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
     """Hydrate a JSON scenario spec (core or live) into the runtime engine schema."""
     hosts: list[dict[str, Any]] = []
     for h in raw["hosts"]:
-        vulns = [
-            {
+        vulns = []
+        for v in h.get("vulns") or []:
+            vdict: dict[str, Any] = {
                 "vuln_id": v["vuln_id"],
                 "cve": v["cve"],
                 "cwe": v["cwe"],
@@ -41,8 +42,10 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
                 "noise": v.get("noise", "medium"),
                 "patched": bool(v.get("patched", False)),
             }
-            for v in (h.get("vulns") or [])
-        ]
+            for opt_k in ("cvss_score", "cvss_vector", "epss", "epss_percentile", "attack_techniques"):
+                if opt_k in v:
+                    vdict[opt_k] = deepcopy(v[opt_k])
+            vulns.append(vdict)
         hosts.append(
             {
                 "host_id": h["host_id"],
@@ -150,7 +153,7 @@ def discover_live_scenarios(
     if not root.exists():
         return found
     for p in sorted(root.rglob("*.json")):
-        if p.name in ("manifest.json", "kev_cache.json"):
+        if p.name in ("manifest.json", "kev_cache.json", "intel_snapshot.json", "intel_cache.json"):
             continue
         try:
             raw = json.loads(p.read_text(encoding="utf-8"))

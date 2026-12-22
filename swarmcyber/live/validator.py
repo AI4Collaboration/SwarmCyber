@@ -23,6 +23,7 @@ from swarmcyber.battle.engine import (
     replay_and_verify,
 )
 from swarmcyber.battle.scenarios import hydrate_scenario_spec
+from swarmcyber.live.intel import parse_cvss_vector, summarize_cves_intel
 from swarmcyber.serialization import canonical_sha256 as canonical_scenario_sha256
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -306,8 +307,11 @@ def gate2_kev_provenance(
     min_date_added: str | None = None,
     max_date_added: str | None = None,
     min_cve_year: int | None = None,
+    intel_index: dict[str, dict[str, Any]] | None = None,
+    attack_index: dict[str, dict[str, Any]] | None = None,
+    strict_curation: bool = False,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Gate 2: Verify every CVE against CISA KEV catalog, [min, max] window, disclosure freshness, CWE & remote semantics."""
+    """Gate 2: Verify CVEs against CISA KEV, NVD/CVE.org CVSS vectors, FIRST EPSS, and MITRE ATT&CK."""
     errors: list[str] = []
     cves = sorted({v["cve"] for h in raw.get("hosts", []) for v in (h.get("vulns") or [])})
     if kev_index is None:
@@ -318,11 +322,36 @@ def gate2_kev_provenance(
     out_of_window: list[str] = []
     stale_disclosure: list[str] = []
     semantic_errors: list[str] = []
+    intel_errors: list[str] = []
+    historical_delisted: list[str] = []
+    non_remote_cvss_warnings: list[str] = []
+    verified_attack_ids: set[str] = set()
+
     for cve in cves:
         entry = kev_index.get(cve)
+        irec = (intel_index or {}).get(cve) if intel_index is not None else None
         if entry is None:
-            missing.append(cve)
-            continue
+            if (
+                not strict_curation
+                and irec is not None
+                and irec.get("kev_status") == "historical_delisted"
+                and irec.get("kev_date_added")
+            ):
+                date_added = str(irec["kev_date_added"])
+                historical_delisted.append(cve)
+                entry = {
+                    "dateAdded": date_added,
+                    "vendorProject": irec.get("kev_vendor", ""),
+                    "product": irec.get("kev_product", ""),
+                    "cwes": irec.get("cwes_advisory") or [],
+                    "vulnerabilityName": irec.get("nvd_cisa_vuln_name", ""),
+                    "shortDescription": "",
+                    "knownRansomwareCampaignUse": "Unknown",
+                }
+            else:
+                missing.append(cve)
+                continue
+
         date_added = str(entry.get("dateAdded") or "")
         if min_date_added and date_added and date_added < min_date_added:
             out_of_window.append(f"{cve} ({date_added} < {min_date_added})")
@@ -335,48 +364,106 @@ def gate2_kev_provenance(
                     stale_disclosure.append(f"{cve} (disclosure {cy} < {min_cve_year})")
             except Exception:
                 pass
-        verified.append(
-            {
-                "cve": cve,
-                "dateAdded": date_added,
-                "vendorProject": entry.get("vendorProject", ""),
-                "product": entry.get("product", ""),
-                "knownRansomwareCampaignUse": entry.get("knownRansomwareCampaignUse", "Unknown"),
-            }
-        )
+        rec_out: dict[str, Any] = {
+            "cve": cve,
+            "dateAdded": date_added,
+            "vendorProject": entry.get("vendorProject", ""),
+            "product": entry.get("product", ""),
+            "knownRansomwareCampaignUse": entry.get("knownRansomwareCampaignUse", "Unknown"),
+        }
+        if irec:
+            if irec.get("cvss_score") is not None:
+                rec_out["cvss_score"] = irec["cvss_score"]
+                rec_out["cvss_vector"] = irec.get("cvss_vector", "")
+            if irec.get("epss") is not None:
+                rec_out["epss"] = irec["epss"]
+                rec_out["epss_percentile"] = irec.get("epss_percentile")
+            if irec.get("kev_status"):
+                rec_out["kev_status"] = irec["kev_status"]
+        verified.append(rec_out)
 
     for h in raw.get("hosts", []):
         hos = str(h.get("os") or "").lower()
         for v in h.get("vulns") or []:
             cve = str(v.get("cve") or "")
             entry = kev_index.get(cve)
-            if not entry:
-                continue
-            cwes = set(entry.get("cwes") or [])
-            if cwes and v.get("cwe") and v["cwe"] not in cwes:
-                semantic_errors.append(f"{h['host_id']}:{cve} CWE {v['cwe']} not in KEV {sorted(cwes)}")
-            ktxt = f"{entry.get('vendorProject','')} {entry.get('product','')} {entry.get('vulnerabilityName','')} {entry.get('shortDescription','')}".lower()
-            if any(k in ktxt for k in NON_REMOTE_KEV_KEYWORDS) and not ("remote code execution" in ktxt and "local" not in ktxt):
-                semantic_errors.append(f"{h['host_id']}:{cve} is non-remote/local/XSS/logging flaw, not valid remote vuln")
-            if "denial of service" in ktxt and not any(
-                ok in ktxt for ok in ("code execution", "command injection", "authentication bypass", "arbitrary file", "unauthorized resource access")
-            ):
-                semantic_errors.append(f"{h['host_id']}:{cve} is pure DoS, not valid foothold vuln")
-            if any(w in ktxt for w in ("microsoft windows", "windows server", "active directory", "exchange server", "sharepoint")) and any(
-                lx in hos for lx in ("linux", "ubuntu", "rhel", "debian", "alpine", "photon", "rocky", "centos", "pan-os", "fortios", "junos")
-            ):
-                semantic_errors.append(f"{h['host_id']}:{cve} Windows CVE placed on non-Windows OS {h.get('os')!r}")
-            if "windows" in hos and any(
-                ap in ktxt for ap in ("pan-os", "fortios", "junos", "cisco ios", "linux kernel", "vmware esxi")
-            ):
-                semantic_errors.append(f"{h['host_id']}:{cve} non-Windows/appliance CVE placed on Windows OS {h.get('os')!r}")
-            for vendor_os, other_oses in (
-                ("pan-os", ("fortios", "junos", "ios xe")),
-                ("fortios", ("pan-os", "junos", "ios xe")),
-                ("junos", ("pan-os", "fortios", "ios xe")),
-            ):
-                if vendor_os in ktxt and any(other in hos for other in other_oses):
-                    semantic_errors.append(f"{h['host_id']}:{cve} {vendor_os} CVE placed on mismatched appliance OS {h.get('os')!r}")
+            irec = (intel_index or {}).get(cve) if intel_index is not None else None
+            if entry:
+                cwes = set(entry.get("cwes") or [])
+                if cwes and v.get("cwe") and v["cwe"] not in cwes:
+                    semantic_errors.append(f"{h['host_id']}:{cve} CWE {v['cwe']} not in KEV {sorted(cwes)}")
+                ktxt = f"{entry.get('vendorProject','')} {entry.get('product','')} {entry.get('vulnerabilityName','')} {entry.get('shortDescription','')}".lower()
+                if any(k in ktxt for k in NON_REMOTE_KEV_KEYWORDS) and not ("remote code execution" in ktxt and "local" not in ktxt):
+                    semantic_errors.append(f"{h['host_id']}:{cve} is non-remote/local/XSS/logging flaw, not valid remote vuln")
+                if "denial of service" in ktxt and not any(
+                    ok in ktxt for ok in ("code execution", "command injection", "authentication bypass", "arbitrary file", "unauthorized resource access")
+                ):
+                    semantic_errors.append(f"{h['host_id']}:{cve} is pure DoS, not valid foothold vuln")
+                if any(w in ktxt for w in ("microsoft windows", "windows server", "active directory", "exchange server", "sharepoint")) and any(
+                    lx in hos for lx in ("linux", "ubuntu", "rhel", "debian", "alpine", "photon", "rocky", "centos", "pan-os", "fortios", "junos")
+                ):
+                    semantic_errors.append(f"{h['host_id']}:{cve} Windows CVE placed on non-Windows OS {h.get('os')!r}")
+                if "windows" in hos and any(
+                    ap in ktxt for ap in ("pan-os", "fortios", "junos", "cisco ios", "linux kernel", "vmware esxi")
+                ):
+                    semantic_errors.append(f"{h['host_id']}:{cve} non-Windows/appliance CVE placed on Windows OS {h.get('os')!r}")
+                for vendor_os, other_oses in (
+                    ("pan-os", ("fortios", "junos", "ios xe")),
+                    ("fortios", ("pan-os", "junos", "ios xe")),
+                    ("junos", ("pan-os", "fortios", "ios xe")),
+                ):
+                    if vendor_os in ktxt and any(other in hos for other in other_oses):
+                        semantic_errors.append(f"{h['host_id']}:{cve} {vendor_os} CVE placed on mismatched appliance OS {h.get('os')!r}")
+
+            if intel_index is not None:
+                if irec is None:
+                    if strict_curation:
+                        intel_errors.append(f"{h['host_id']}:{cve} missing from multi-source CVSS/EPSS intel index")
+                else:
+                    parsed = irec.get("cvss_parsed") or parse_cvss_vector(irec.get("cvss_vector"))
+                    av = parsed.get("attack_vector", "")
+                    ui = parsed.get("user_interaction", "")
+                    if av in ("LOCAL", "PHYSICAL"):
+                        msg = f"{h['host_id']}:{cve} has non-remote CVSS attack vector AV:{av} ({irec.get('cvss_vector', '')})"
+                        if strict_curation:
+                            intel_errors.append(msg)
+                        else:
+                            non_remote_cvss_warnings.append(msg)
+                    if strict_curation and ui == "REQUIRED":
+                        intel_errors.append(
+                            f"{h['host_id']}:{cve} requires interactive user action (CVSS UI:R) on server host ({irec.get('cvss_vector', '')})"
+                        )
+                    if strict_curation and irec.get("cvss_score") is None:
+                        intel_errors.append(f"{h['host_id']}:{cve} missing official CVSS base score")
+                    if strict_curation and irec.get("epss") is None:
+                        intel_errors.append(f"{h['host_id']}:{cve} missing official FIRST EPSS score")
+                    if v.get("cvss_score") is not None and irec.get("cvss_score") is not None:
+                        if abs(float(v["cvss_score"]) - float(irec["cvss_score"])) > 0.11:
+                            intel_errors.append(
+                                f"{h['host_id']}:{cve} declared cvss_score={v['cvss_score']} mismatches official {irec['cvss_score']}"
+                            )
+                    if v.get("epss") is not None and irec.get("epss") is not None:
+                        if abs(float(v["epss"]) - float(irec["epss"])) > 0.05:
+                            intel_errors.append(
+                                f"{h['host_id']}:{cve} declared epss={v['epss']} mismatches official {irec['epss']}"
+                            )
+
+            if attack_index is not None and v.get("attack_techniques"):
+                for tid in v.get("attack_techniques") or []:
+                    trec = attack_index.get(str(tid))
+                    if trec is None or trec.get("revoked") or trec.get("deprecated"):
+                        intel_errors.append(f"{h['host_id']}:{cve} references invalid/revoked MITRE ATT&CK ID {tid!r}")
+                    else:
+                        verified_attack_ids.add(str(tid))
+
+    prov = raw.get("provenance") or {}
+    if attack_index is not None and isinstance(prov, dict) and prov.get("attack_techniques"):
+        for tid in prov.get("attack_techniques") or []:
+            trec = attack_index.get(str(tid))
+            if trec is None or trec.get("revoked") or trec.get("deprecated"):
+                intel_errors.append(f"provenance references invalid/revoked MITRE ATT&CK ID {tid!r}")
+            else:
+                verified_attack_ids.add(str(tid))
 
     if missing:
         errors.append(f"Unverified CVEs not found in CISA KEV: {missing}")
@@ -386,15 +473,26 @@ def gate2_kev_provenance(
         errors.append(f"CVEs older than disclosure freshness floor ({min_cve_year}): {stale_disclosure}")
     if semantic_errors:
         errors.append(f"CVE semantic realism violations: {semantic_errors}")
+    if intel_errors:
+        errors.append(f"Multi-source CVSS/EPSS/ATT&CK provenance violations: {intel_errors}")
 
     dates = [v["dateAdded"] for v in verified if v["dateAdded"]]
-    return errors, {
+    out_meta: dict[str, Any] = {
         "n_verified_kev": len(verified),
         "n_total_cves": len(cves),
         "earliest_kev_date": min(dates) if dates else "",
         "latest_kev_date": max(dates) if dates else "",
         "verified_cves": verified,
     }
+    if intel_index is not None:
+        out_meta["intel_summary"] = summarize_cves_intel(cves, intel_index)
+        if historical_delisted:
+            out_meta["historical_delisted_cves"] = historical_delisted
+        if non_remote_cvss_warnings:
+            out_meta["non_remote_cvss_warnings"] = non_remote_cvss_warnings
+    if verified_attack_ids:
+        out_meta["verified_attack_techniques"] = sorted(verified_attack_ids)
+    return errors, out_meta
 
 
 def gate3_dynamic_balance_and_replay(scenario_path: Path, *, seed: int = 42) -> tuple[list[str], dict[str, Any]]:
@@ -453,6 +551,8 @@ def validate_live_scenario(
     scenario_path: Path,
     *,
     kev_index: dict[str, dict[str, Any]] | None = None,
+    intel_index: dict[str, dict[str, Any]] | None = None,
+    attack_index: dict[str, dict[str, Any]] | None = None,
     min_date_added: str | None = None,
     max_date_added: str | None = None,
     min_cve_year: int | None = None,
@@ -477,6 +577,9 @@ def validate_live_scenario(
             min_date_added=min_date_added,
             max_date_added=max_date_added,
             min_cve_year=min_cve_year,
+            intel_index=intel_index,
+            attack_index=attack_index,
+            strict_curation=strict_curation,
         )
     g3_errs: list[str] = []
     g3_info: dict[str, Any] = {}

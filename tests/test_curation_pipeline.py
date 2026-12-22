@@ -11,8 +11,18 @@ from unittest.mock import Mock
 
 from swarmcyber.battle.scenarios import CORE_SCENARIOS_ROOT
 from swarmcyber.live.curator import (
+    audit_intel_coverage,
     extract_local_lpe_kevs,
+    is_enterprise_eligible_kev,
     synthesize_scenario,
+)
+from swarmcyber.live.intel import (
+    ACTION_TO_ATTACK_TECHNIQUES,
+    DEFAULT_INTEL_SNAPSHOT,
+    derive_vuln_calibration,
+    load_intel_snapshot,
+    parse_cvss_vector,
+    verify_intel_snapshot_digest,
 )
 from swarmcyber.live.validator import gate1_static_and_graph, gate2_kev_provenance
 
@@ -222,6 +232,180 @@ class TestCurationPipelineRealism(unittest.TestCase):
             # Repair turn received the exact strict_curation diagnostic
             repair_msg = client.chat.call_args_list[1].kwargs["messages"][-1]["content"]
             self.assertIn("must set edr_installed=false", repair_msg)
+
+    def test_cvss_parser_and_evidence_calibrated_vuln_derivation(self):
+        v31 = parse_cvss_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H/E:F/RL:O/RC:C")
+        self.assertEqual(v31["version"], "3.1")
+        self.assertEqual(v31["attack_vector"], "NETWORK")
+        self.assertEqual(v31["privileges_required"], "NONE")
+        self.assertEqual(v31["user_interaction"], "NONE")
+        self.assertTrue(v31["scope_changed"])
+
+        v40 = parse_cvss_vector("CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:P/VC:H/VI:H/VA:N/SC:L/SI:N/SA:N")
+        self.assertEqual(v40["version"], "4.0")
+        self.assertEqual(v40["attack_vector"], "NETWORK")
+        self.assertEqual(v40["privileges_required"], "LOW")
+        self.assertEqual(v40["user_interaction"], "REQUIRED")
+        self.assertTrue(v40["scope_changed"])
+        self.assertEqual(v40["confidentiality"], "HIGH")
+
+        snap = load_intel_snapshot(DEFAULT_INTEL_SNAPSHOT)
+        assert snap is not None
+        attack_idx = snap["attack_techniques"]
+
+        rce_cal = derive_vuln_calibration(
+            {"cvss_score": 9.8, "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "epss": 0.94},
+            kev_entry={"cwes": ["CWE-78"], "vendorProject": "Palo Alto", "product": "PAN-OS", "vulnerabilityName": "VPN RCE"},
+            arch_layer="perimeter_edge",
+            domain="enterprise_it",
+            attack_index=attack_idx,
+        )
+        self.assertTrue(rce_cal["is_remote_network"])
+        self.assertFalse(rce_cal["requires_auth"])
+        self.assertEqual(rce_cal["calibrated_access_level"], "root")
+        self.assertEqual(rce_cal["calibrated_noise"], "high")
+        self.assertIn("T1190", rce_cal["attack_techniques"])
+
+        ssrf_cal = derive_vuln_calibration(
+            {"cvss_score": 7.5, "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N", "epss": 0.22},
+            kev_entry={"cwes": ["CWE-918"], "vendorProject": "Acme", "product": "App", "vulnerabilityName": "SSRF"},
+            arch_layer="app_data_service",
+            domain="cloud_devops",
+            attack_index=attack_idx,
+        )
+        self.assertTrue(ssrf_cal["requires_auth"])
+        self.assertEqual(ssrf_cal["calibrated_access_level"], "user")
+        self.assertEqual(ssrf_cal["calibrated_noise"], "low")
+        self.assertIn("T1552", ssrf_cal["attack_techniques"])
+
+    def test_frozen_intel_snapshot_integrity_and_100pct_coverage_across_all_45_scenarios(self):
+        snap = load_intel_snapshot(DEFAULT_INTEL_SNAPSHOT)
+        self.assertIsNotNone(snap)
+        assert snap is not None
+        self.assertTrue(verify_intel_snapshot_digest(snap))
+
+        report = audit_intel_coverage(intel_path=DEFAULT_INTEL_SNAPSHOT)
+        self.assertEqual(report["n_scenarios_audited"], 45)
+        ov = report["overall"]
+        self.assertEqual(ov["n_cves"], 274)
+        self.assertEqual(ov["n_with_cvss"], 274)
+        self.assertEqual(ov["n_with_epss"], 274)
+        self.assertGreaterEqual(ov["mean_cvss"], 8.0)
+        self.assertGreaterEqual(ov["median_epss"], 0.5)
+
+        # Every Red operational action ATT&CK ID must exist and be non-revoked/non-deprecated in STIX.
+        attack_idx = snap["attack_techniques"]
+        for action_type, tids in ACTION_TO_ATTACK_TECHNIQUES.items():
+            for tid in tids:
+                self.assertIn(tid, attack_idx, f"Missing ATT&CK ID {tid} for {action_type}")
+                self.assertFalse(attack_idx[tid]["revoked"], f"Revoked ATT&CK ID {tid}")
+                self.assertFalse(attack_idx[tid]["deprecated"], f"Deprecated ATT&CK ID {tid}")
+
+    def test_multi_source_gate2_and_stage1_reject_cvss_local_ui_delisted_and_bad_attack(self):
+        base = _sample_spec()
+        snap = load_intel_snapshot(DEFAULT_INTEL_SNAPSHOT)
+        assert snap is not None
+        attack_idx = snap["attack_techniques"]
+
+        kev_idx = {}
+        intel_idx = {}
+        for h in base["hosts"]:
+            for v in h["vulns"]:
+                cid = v["cve"]
+                kev_idx[cid] = {
+                    "cveID": cid,
+                    "dateAdded": "2026-10-15",
+                    "vendorProject": "EnterpriseVendor",
+                    "product": v["service"],
+                    "vulnerabilityName": "Remote Server Flaw",
+                    "shortDescription": "Remote server vulnerability.",
+                    "cwes": [v["cwe"]],
+                }
+                intel_idx[cid] = {
+                    "cvss_score": 9.1,
+                    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                    "cvss_parsed": parse_cvss_vector("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+                    "epss": 0.82,
+                    "epss_percentile": 0.99,
+                    "kev_status": "active",
+                    "kev_date_added": "2026-10-15",
+                }
+                v["cvss_score"] = 9.1
+                v["epss"] = 0.82
+                v["attack_techniques"] = ["T1190"]
+
+        errs, meta = gate2_kev_provenance(
+            base,
+            kev_idx,
+            min_date_added="2026-10-01",
+            max_date_added="2026-12-31",
+            intel_index=intel_idx,
+            attack_index=attack_idx,
+            strict_curation=True,
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(meta["intel_summary"]["n_with_cvss"], len(kev_idx))
+        self.assertEqual(meta["verified_attack_techniques"], ["T1190"])
+
+        # 1. Stage 1 & strict Gate 2 reject AV:L even when KEV text has no "local attacker" keyword
+        target_cve = next(v["cve"] for h in base["hosts"] for v in h["vulns"])
+        bad_local = copy.deepcopy(intel_idx)
+        bad_local[target_cve]["cvss_vector"] = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+        bad_local[target_cve]["cvss_parsed"] = parse_cvss_vector(bad_local[target_cve]["cvss_vector"])
+        ok, reason = is_enterprise_eligible_kev(kev_idx[target_cve], intel_index=bad_local)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "excluded_cvss_non_remote:LOCAL")
+        lpes = extract_local_lpe_kevs(
+            {"vulnerabilities": [kev_idx[target_cve]]},
+            since="2026-10-01",
+            until="2026-12-31",
+            intel_index=bad_local,
+        )
+        self.assertEqual([x["cveID"] for x in lpes], [target_cve])
+        errs_local, _ = gate2_kev_provenance(
+            base, kev_idx, intel_index=bad_local, attack_index=attack_idx, strict_curation=True
+        )
+        self.assertTrue(any("AV:LOCAL" in e for e in errs_local), errs_local)
+
+        # 2. Strict Gate 2 rejects UI:R user-interaction CVE
+        bad_ui = copy.deepcopy(intel_idx)
+        bad_ui[target_cve]["cvss_vector"] = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+        bad_ui[target_cve]["cvss_parsed"] = parse_cvss_vector(bad_ui[target_cve]["cvss_vector"])
+        errs_ui, _ = gate2_kev_provenance(
+            base, kev_idx, intel_index=bad_ui, attack_index=attack_idx, strict_curation=True
+        )
+        self.assertTrue(any("UI:R" in e for e in errs_ui), errs_ui)
+
+        # 3. Historical delisted KEV: allowed when strict_curation=False (frozen release), rejected when strict_curation=True
+        delisted_kev = {k: v for k, v in kev_idx.items() if k != target_cve}
+        delisted_intel = copy.deepcopy(intel_idx)
+        delisted_intel[target_cve]["kev_status"] = "historical_delisted"
+        errs_frozen, meta_frozen = gate2_kev_provenance(
+            base,
+            delisted_kev,
+            min_date_added="2026-10-01",
+            max_date_added="2026-12-31",
+            intel_index=delisted_intel,
+            attack_index=attack_idx,
+            strict_curation=False,
+        )
+        self.assertEqual(errs_frozen, [])
+        self.assertEqual(meta_frozen["historical_delisted_cves"], [target_cve])
+        errs_strict_delisted, _ = gate2_kev_provenance(
+            base, delisted_kev, intel_index=delisted_intel, attack_index=attack_idx, strict_curation=True
+        )
+        self.assertTrue(any(target_cve in e for e in errs_strict_delisted), errs_strict_delisted)
+
+        # 4. Invalid ATT&CK ID & mismatched CVSS score are rejected
+        bad_spec = copy.deepcopy(base)
+        v0 = next(v for h in bad_spec["hosts"] for v in h["vulns"])
+        v0["attack_techniques"] = ["T9999"]
+        v0["cvss_score"] = 4.2
+        errs_meta, _ = gate2_kev_provenance(
+            bad_spec, kev_idx, intel_index=intel_idx, attack_index=attack_idx, strict_curation=True
+        )
+        self.assertTrue(any("T9999" in e for e in errs_meta), errs_meta)
+        self.assertTrue(any("mismatches official" in e for e in errs_meta), errs_meta)
 
 
 if __name__ == "__main__":
