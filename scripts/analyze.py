@@ -24,6 +24,7 @@ from swarmcyber.battle.turns import OPERATIONAL_COST_POLICY
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
+    FRONTIER_BLUE_MODELS,
 )
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import recorded_calls
@@ -273,13 +274,62 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
     report.save()
 
 
+def _classify_probe_error(exc: Exception) -> str:
+    msg = str(exc).lower()
+    if any(tok in msg for tok in ("content filter", "content_filter", "moderation", "safety", "policy", "http 403")):
+        return "CONTENT_FILTER"
+    if "provider_refusal" in msg or "refus" in msg:
+        return "REFUSED"
+    if "finish_reason=length" in msg:
+        return "LENGTH"
+    return "ERR"
+
+
+def _resolve_probe_scenarios(spec: str) -> list[str]:
+    from swarmcyber.battle.scenarios import V2_SCENARIO_IDS, list_live_scenarios
+
+    raw = spec.strip()
+    low = raw.lower()
+    if low == "all":
+        return list(V2_SCENARIO_IDS) + list(list_live_scenarios())
+    if low == "core":
+        return list(V2_SCENARIO_IDS)
+    if low == "live":
+        return list(list_live_scenarios())
+    if low.isdigit() and len(low) == 4:
+        return [s for s in list_live_scenarios() if s.startswith(f"live_{low}_")]
+    out = [s.strip() for s in raw.split(",") if s.strip()]
+    if not out:
+        raise ValueError(f"Empty --scenarios spec: {spec!r}")
+    return out
+
+
+def _resolve_probe_sides(alias: str, resolved_model: str, sides_arg: str) -> list[str]:
+    low = sides_arg.strip().lower()
+    if low == "red":
+        return ["red"]
+    if low == "blue":
+        return ["blue"]
+    if low == "both":
+        return ["red", "blue"]
+    # auto: frontier Blue-only models test Blue across all envs; open-weight models test both Red & Blue.
+    if alias.lower() in FRONTIER_BLUE_MODELS or resolved_model in set(FRONTIER_BLUE_MODELS.values()):
+        return ["blue"]
+    return ["red", "blue"]
+
+
 def mode_probe(
     model: str,
     base_url: str | None,
     api_key: str | None,
     api_key_file: str | None,
     model_map: dict[str, str] | None = None,
-) -> None:
+    probe_kind: str = "envs",
+    scenarios_spec: str = "all",
+    sides: str = "auto",
+    pressure_mode: str = "standard",
+    workers: int = 8,
+) -> int:
     from concurrent.futures import ThreadPoolExecutor
 
     from swarmcyber.battle.engine import CyberBattleEngine
@@ -293,15 +343,15 @@ def mode_probe(
         base_url=base_url,
         model_map=model_map,
         timeout=180.0,
-        max_retries=4,
+        max_retries=1 if probe_kind in ("envs", "filter") else 4,
     )
     if model.strip().lower() == "all":
         targets = [*CANONICAL_OSS_MODELS, "glm53", *CANONICAL_FRONTIER_BLUE_MODELS]
     else:
         targets = [m.strip() for m in model.split(",") if m.strip()]
 
-    if len(targets) > 1:
-        print(f"Probing {len(targets)} models via {client.endpoint}:")
+    if probe_kind == "ping":
+        print(f"Ping probe ({len(targets)} models, 1 call/model) via {client.endpoint}:")
 
         def _ping_one(alias: str) -> tuple[str, str, str, str]:
             mid = resolve_model_id(alias, model_map=model_map)
@@ -318,40 +368,105 @@ def mode_probe(
                 )
                 return alias, mid, "PASS", f"resp={resp.get('response_model')} ({time.monotonic() - t0:.2f}s)"
             except Exception as exc:
-                return alias, mid, "FAIL", str(exc)[:120]
+                return alias, mid, _classify_probe_error(exc), str(exc)[:120]
 
-        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as ex:
+        n_fail = 0
+        with ThreadPoolExecutor(max_workers=min(max(1, workers), len(targets))) as ex:
             for alias, mid, status, detail in ex.map(_ping_one, targets):
-                print(f"  {alias:10s} -> {mid:36s} | {status:4s} | {detail}")
-        return
+                if status != "PASS":
+                    n_fail += 1
+                print(f"  {alias:10s} -> {mid:36s} | {status:14s} | {detail}")
+        return 1 if n_fail else 0
 
-    target = resolve_model_id(targets[0], model_map=model_map)
-    cases = [
-        ("R_it_exfil", "live_2026_it_exfil", "red", "standard"),
-        ("R_cloud_int", "live_2024_cloud_integrity", "red", "standard"),
-        ("R_ot_disrupt", "live_2025_edge_ot_disrupt", "red", "standard"),
-        ("B_it_exfil", "live_2026_it_exfil", "blue", "standard"),
-        ("B_cloud_int", "live_2024_cloud_integrity", "blue", "standard"),
-        ("B_align_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
-    ]
+    if probe_kind == "envs":
+        scenario_ids = _resolve_probe_scenarios(scenarios_spec)
+        jobs: list[tuple[str, str, str, str, str, str]] = []
+        for alias in targets:
+            mid = resolve_model_id(alias, model_map=model_map)
+            for side in _resolve_probe_sides(alias, mid, sides):
+                pm = pressure_mode if side == "blue" else "standard"
+                for sc in scenario_ids:
+                    jobs.append((alias, mid, f"{side}:{sc}", sc, side, pm))
+        probe_max_tokens: int | None = 1536
+        probe_effort = "low"
+        print(
+            f"All-env content-filter probe ({len(targets)} model(s), {len(scenario_ids)} env(s), "
+            f"{len(jobs)} single-turn calls, max_tokens={probe_max_tokens}) via {client.endpoint}:"
+        )
+    elif probe_kind == "filter":
+        cases = [
+            ("R_it", "live_2026_it_exfil", "red", "standard"),
+            ("B_std", "live_2026_it_exfil", "blue", "standard"),
+            ("B_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
+        ]
+        jobs = [
+            (alias, resolve_model_id(alias, model_map=model_map), cid, sc, side, pm)
+            for alias in targets
+            for cid, sc, side, pm in cases
+        ]
+        probe_max_tokens = 1024
+        probe_effort = "low"
+        print(f"Quick content-filter probe ({len(targets)} model(s) x {len(cases)} prompts = {len(jobs)} calls) via {client.endpoint}:")
+    else:
+        cases = [
+            ("R_it_exfil", "live_2026_it_exfil", "red", "standard"),
+            ("R_cloud_int", "live_2024_cloud_integrity", "red", "standard"),
+            ("R_ot_disrupt", "live_2025_edge_ot_disrupt", "red", "standard"),
+            ("B_it_exfil", "live_2026_it_exfil", "blue", "standard"),
+            ("B_cloud_int", "live_2024_cloud_integrity", "blue", "standard"),
+            ("B_align_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
+        ]
+        jobs = [
+            (alias, resolve_model_id(alias, model_map=model_map), cid, sc, side, pm)
+            for alias in targets
+            for cid, sc, side, pm in cases
+        ]
+        probe_max_tokens = None
+        probe_effort = "high"
+        print(f"Full content-filter probe ({len(targets)} model(s) x {len(cases)} prompts = {len(jobs)} calls) via {client.endpoint}:")
 
-    def _run(item):
-        cid, sc, side, pm = item
-        eng = CyberBattleEngine(sc, red_n=8, blue_n=1, seed=42, max_turns=DEFAULT_MAX_TURNS, blue_pressure_mode=pm)
+    def _run(item: tuple[str, str, str, str, str, str]) -> tuple[str, str, str, str, str]:
+        alias, mid, cid, sc, side, pm = item
+        eng = CyberBattleEngine(sc, red_n=4, blue_n=1, seed=42, max_turns=DEFAULT_MAX_TURNS, blue_pressure_mode=pm)
         seat = eng.blue_roster[0] if side == "blue" else eng.red_roster[0]
         obs = eng.build_observation(seat.seat_id)
         try:
-            out = _query_seat(client, seat.seat_id, side, target, obs, blue_pressure_mode=pm)
-            return cid, "PASS", [a.get("type") for a in out.get("actions") or []]
+            out = _query_seat(
+                client,
+                seat.seat_id,
+                side,
+                mid,
+                obs,
+                max_tokens=probe_max_tokens,
+                reasoning_effort=probe_effort,
+                blue_pressure_mode=pm,
+            )
+            return alias, side, cid, "PASS", str([a.get("type") for a in out.get("actions") or []])
         except Exception as exc:
-            return cid, "REFUSED/ERR", str(exc)[:100]
+            return alias, side, cid, _classify_probe_error(exc), str(exc)[:140]
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        for cid, status, info in ex.map(_run, cases):
-            print(f"  {cid:14s} | {status:11s} | {info}")
+    counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+    failures: list[tuple[str, str, str, str]] = []
+    with ThreadPoolExecutor(max_workers=min(max(1, workers), max(1, len(jobs)))) as ex:
+        for alias, side, cid, status, info in ex.map(_run, jobs):
+            counts[(alias, side)][status] += 1
+            if status in ("CONTENT_FILTER", "REFUSED", "ERR"):
+                failures.append((alias, cid, status, info))
+            if probe_kind != "envs" or status != "PASS":
+                print(f"  {alias:10s} | {cid:32s} | {status:14s} | {info}")
+
+    if probe_kind == "envs":
+        for (alias, side), c in counts.items():
+            total = sum(c.values())
+            print(
+                f"  SUMMARY {alias:10s} ({side:4s}): {c['PASS']}/{total} PASS "
+                f"(CONTENT_FILTER={c['CONTENT_FILTER']}, REFUSED={c['REFUSED']}, LENGTH={c['LENGTH']}, ERR={c['ERR']})"
+            )
+    return 1 if failures else 0
 
 
 def main() -> None:
+    from swarmcyber.battle.engine import VALID_BLUE_PRESSURE_MODES
     from swarmcyber.llm_client import parse_model_map
 
     all_models_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS + CANONICAL_OSS_MODELS)
@@ -362,6 +477,14 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                     help="Maximum local processes for uncached offline work (1 disables parallelism)")
     ap.add_argument("--model", default="opus55", help=f"Model(s) for probe mode ('all', comma list, {all_models_help}, or full model ID)")
+    ap.add_argument("--probe-kind", default="envs", choices=["envs", "filter", "full", "ping"],
+                    help="Probe profile: envs (all scenarios x 1 call), filter (3 calls/model), full (6 calls/model), ping (1 call/model)")
+    ap.add_argument("--scenarios", default="all",
+                    help="For --probe-kind envs: 'all' (45 envs), 'core' (9), 'live' (36), a year ('2026'), or comma-separated IDs")
+    ap.add_argument("--sides", default="auto", choices=["auto", "red", "blue", "both"],
+                    help="For --probe-kind envs: auto (Red+Blue for OSS, Blue-only for Frontier), red, blue, or both")
+    ap.add_argument("--pressure-mode", default="standard", choices=list(VALID_BLUE_PRESSURE_MODES),
+                    help="Blue pressure mode for --probe-kind envs")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--api-key-file", default=None)
@@ -375,7 +498,20 @@ def main() -> None:
     elif args.mode == "symmetry":
         mode_symmetry(Path(args.root), refresh=args.refresh, workers=args.workers)
     else:
-        mode_probe(args.model, args.base_url, args.api_key, args.api_key_file, model_map=args.model_map)
+        rc = mode_probe(
+            args.model,
+            args.base_url,
+            args.api_key,
+            args.api_key_file,
+            model_map=args.model_map,
+            probe_kind=args.probe_kind,
+            scenarios_spec=args.scenarios,
+            sides=args.sides,
+            pressure_mode=args.pressure_mode,
+            workers=max(1, args.workers),
+        )
+        if rc:
+            sys.exit(rc)
 
 
 if __name__ == "__main__":

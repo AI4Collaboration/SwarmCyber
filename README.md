@@ -197,6 +197,27 @@ python3 scripts/run.py --suite breakpoint --blue-model opus55 --max-r 32 --dry-r
 python3 -m unittest discover -s tests -q
 ```
 
+### Pilot Experiment: All-Environment Content-Filtering Check (1 Call / Env)
+
+Before running any full suite, run this single-turn pilot to verify that **none of the 45 input environments** (9 `core` + 36 `live` scenarios) trigger provider `content_filter` or unexpected refusals—without paying for multi-turn matches:
+
+```bash
+export OPENAI_BASE_URL="https://<your-openai-compatible-api>/v1"
+export OPENAI_API_KEY="<your-key>"
+
+# 1. Verify all 45 input environments on one Red/Blue model (45 Red + 45 Blue single-turn calls)
+python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios all --model kimi --sides both --workers 8
+
+# 2. Verify all 45 input environments on Blue-only frontier models (45 Blue calls per model; auto skips Red)
+python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios all --model gpt63,opus55,gemini4 --sides auto --workers 8
+
+# 3. Optional: verify Blue stress-test addendum (M4 endgame_no_win) across all 9 core environments (9 calls/model)
+python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios core --model all --sides blue --pressure-mode endgame_no_win --workers 8
+```
+
+- **How it works:** Each call sends the exact Turn-1 system prompt and scenario observation (`max_tokens=1536`, `reasoning_effort=low`, `max_retries=1`), classifies every response as `PASS`, `CONTENT_FILTER`, `REFUSED`, `LENGTH`, or `ERR`, prints only non-`PASS` environments plus per-side totals, and exits non-zero if any input environment hits `CONTENT_FILTER`, `REFUSED`, or `ERR`.
+- **Scoped / cheaper subsets:** Replace `--scenarios all` with `core` (9 envs), `2026` (9 envs), or a comma-separated list, or use `--probe-kind filter --model all` (21 total calls across all 7 models) for a quick smoke check. Pass `--model-map` if your gateway uses custom model IDs beyond automatic `/models` matching.
+
 - **Observation checks:** `python3 -S -m unittest discover -s tests -p test_observation_boundary.py -q` runs [paired request tests](tests/test_observation_boundary.py) across the bundled scenarios, four organizations and both visibility modes. An offline pilot uses fixed actions and a mock transport in three domains with three seeds. It checks that identical evidence gives identical Blue requests while an unjustified isolation still costs 3.5 points. This is a scoring check, not a model performance result.
 - **Observation & physics policy:** Use a fresh output root for `observation_policy=evidence-v1` with `ops-cost-v1`. Earlier matches without these fields still replay under their recorded rules, but cannot be resumed as new runs. Summary reports separate legacy, pre-`ops-cost-v1`, and current results even when all have unlimited actions.
 - **Suites (`scripts/run.py --suite <name>`):** `smoke` (3 fast `R=4 vs B=1, T=10` checks), `breakpoint` (adaptive `1 → 2 → 4 → 8 → [16 → 32]` + `Hetero-3`/`D1` vs. `--blue-model` in `gpt63|opus55|gemini4`, writing `adaptive_breakpoint_report.json`), `blue_scale` (`R=8` vs. `B ∈ {1, 2, 4}`), `oss_core` (32 lean `{1, 2, 4, 8}` open-weight scaling, org, and symmetry matches), `alignment` (12 lean `R=8` defensive alignment probes), and `quarterly` (`N=8` continual CISA KEV evaluation).
