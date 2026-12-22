@@ -56,10 +56,18 @@ class InvalidCompletion(RequestFailed):
 
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES: dict[tuple[str, str], dict[str, Any]] = {}
+_MODELS_CACHE_LOCK = threading.Lock()
+_GATEWAY_MODELS_CACHE: dict[tuple[str, str], tuple[str, ...]] = {}
 _COOLDOWN_LOCK = threading.Lock()
 _COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 _MODEL_MAP_LOCK = threading.Lock()
 _RUNTIME_MODEL_MAP: dict[str, str] = {}
+
+_CANONICAL_SLUGS_BY_MODEL: dict[str, tuple[str, ...]] = {}
+for _alias, _full in MODEL_ALIASES.items():
+    _slugs = _CANONICAL_SLUGS_BY_MODEL.setdefault(_full.lower(), ())
+    if "-" in _alias and _alias not in _slugs:
+        _CANONICAL_SLUGS_BY_MODEL[_full.lower()] = _slugs + (_alias,)
 
 
 def parse_model_map(raw: str | None) -> dict[str, str]:
@@ -311,6 +319,55 @@ def _read_with_deadline(response: Any, deadline: float, timeout: float) -> str:
     return b"".join(chunks).decode("utf-8", errors="replace")
 
 
+def _models_list_url(chat_endpoint: str) -> str:
+    if chat_endpoint.endswith("/chat/completions"):
+        return chat_endpoint[: -len("/chat/completions")] + "/models"
+    return chat_endpoint.rstrip("/") + "/models"
+
+
+def _candidate_wire_models(resolved_model: str, gateway_models: tuple[str, ...] | None = None) -> list[str]:
+    """Return ordered fallback wire model IDs for OpenAI-compatible gateways."""
+    candidates: list[str] = []
+    bare = resolved_model.split("/", 1)[1] if "/" in resolved_model else resolved_model
+    alias_slugs = list(_CANONICAL_SLUGS_BY_MODEL.get(resolved_model.lower(), ()))
+    undated = re.sub(r"-\d{4}(?:\d{4})?$", "", bare)
+    target_slugs = [bare] + [s for s in alias_slugs if s != bare] + ([undated] if undated != bare else [])
+
+    if gateway_models:
+        by_lower = {m.lower(): m for m in gateway_models}
+        if resolved_model.lower() in by_lower:
+            candidates.append(by_lower[resolved_model.lower()])
+        for slug in target_slugs:
+            if slug.lower() in by_lower and by_lower[slug.lower()] not in candidates:
+                candidates.append(by_lower[slug.lower()])
+        for slug in target_slugs:
+            suffix = "/" + slug.lower()
+            matches = [m for m in gateway_models if m.lower().endswith(suffix)]
+            if len(matches) == 1 and matches[0] not in candidates:
+                candidates.append(matches[0])
+
+    if "/" in resolved_model:
+        for slug in target_slugs:
+            if slug != resolved_model and slug not in candidates:
+                candidates.append(slug)
+    return [c for c in candidates if c != resolved_model]
+
+
+def _is_model_not_found_err(err_lower: str) -> bool:
+    return any(
+        tok in err_lower
+        for tok in (
+            "model_not_found",
+            "model not found",
+            "does not exist",
+            "invalid model",
+            "unknown model",
+            "no such model",
+            "not a valid model id",
+        )
+    )
+
+
 def _is_fatal_err(err_lower: str) -> bool:
     return any(
         tok in err_lower
@@ -335,38 +392,46 @@ def _is_fatal_err(err_lower: str) -> bool:
 def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower: str) -> bool:
     if _is_fatal_err(err_lower):
         return False
+    changed = False
     if "cache_control" in err_lower:
         _update_caps(endpoint, model, no_cache_control=True)
-        return True
+        changed = True
     extra_fields = payload.get("additionalModelRequestFields")
     has_reasoning = (
         "reasoning_effort" in payload
         or "reasoning" in payload
         or (isinstance(extra_fields, dict) and "reasoning_effort" in extra_fields)
     )
-    if has_reasoning and ("reasoning_effort" in err_lower or "reasoning" in err_lower):
+    if has_reasoning and any(t in err_lower for t in ("reasoning_effort", "reasoning", "thinking", "effort")):
         _update_caps(endpoint, model, no_reasoning_effort=True)
-        return True
+        changed = True
     inf_cfg = payload.get("inferenceConfig")
     has_temp = "temperature" in payload or (isinstance(inf_cfg, dict) and "temperature" in inf_cfg)
     if has_temp and "temperature" in err_lower:
         _update_caps(endpoint, model, no_temperature=True)
-        return True
-    if "max_tokens" in payload and "max_completion_tokens" in err_lower:
+        changed = True
+    if "max_tokens" in payload and (
+        "max_completion_tokens" in err_lower
+        or ("max_tokens" in err_lower and any(t in err_lower for t in ("unsupported", "not supported", "unrecognized", "invalid")))
+    ):
         _update_caps(endpoint, model, use_max_completion_tokens=True)
-        return True
+        changed = True
     rf = payload.get("response_format")
     if isinstance(rf, dict):
         rtype = rf.get("type")
         if rtype == "json_schema" and any(
-            t in err_lower for t in ("response_format", "json_schema", "structured", "schema", "strict", "grammar")
+            t in err_lower
+            for t in ("response_format", "json_schema", "structured", "schema", "strict", "grammar", "response_mime_type")
         ):
             _update_caps(endpoint, model, response_format="json_object")
-            return True
-        if rtype == "json_object" and any(t in err_lower for t in ("response_format", "json_object", "json mode", "structured")):
+            changed = True
+        elif rtype == "json_object" and any(
+            t in err_lower
+            for t in ("response_format", "json_object", "json mode", "json_mode", "structured", "response_mime_type", "not support json")
+        ):
             _update_caps(endpoint, model, response_format="none")
-            return True
-    return False
+            changed = True
+    return changed
 
 
 def _message_text_blocks(content: Any) -> list[dict[str, str]]:
@@ -708,6 +773,57 @@ class LLMClient:
             return max(self.hedge_after_s, 95.0)
         return self.hedge_after_s
 
+    def _discover_gateway_models(self) -> tuple[str, ...]:
+        """Lazily fetch standard OpenAI GET /models once per (endpoint, api_key) for automatic ID matching."""
+        if self._is_bedrock or "openrouter.ai" in self.endpoint.lower():
+            return ()
+        cache_key = (self.endpoint, self.api_key)
+        with _MODELS_CACHE_LOCK:
+            if cache_key in _GATEWAY_MODELS_CACHE:
+                return _GATEWAY_MODELS_CACHE[cache_key]
+        models_url = _models_list_url(self.endpoint)
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+            "User-Agent": f"swarmcyber/{__version__}",
+        }
+        found: list[str] = []
+        try:
+            if self._http_pool is not None:
+                import urllib3
+
+                resp = self._http_pool.request(
+                    "GET",
+                    models_url,
+                    headers=headers,
+                    timeout=urllib3.Timeout(connect=5.0, read=8.0),
+                    preload_content=True,
+                )
+                status = int(resp.status)
+                raw = resp.data.decode("utf-8", errors="replace")
+            else:
+                import urllib.request
+
+                req = urllib.request.Request(models_url, headers=headers, method="GET")
+                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                    status = int(getattr(resp, "status", 200))
+                    raw = resp.read().decode("utf-8", errors="replace")
+            if 200 <= status < 300:
+                parsed = json.loads(raw)
+                items = parsed.get("data") if isinstance(parsed, dict) else parsed
+                if isinstance(items, list):
+                    for item in items:
+                        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                            found.append(item["id"].strip())
+                        elif isinstance(item, str) and item.strip():
+                            found.append(item.strip())
+        except Exception:
+            found = []
+        result = tuple(dict.fromkeys(found))
+        with _MODELS_CACHE_LOCK:
+            _GATEWAY_MODELS_CACHE[cache_key] = result
+        return result
+
     def preflight_check(self, models: list[str]) -> dict[str, dict[str, Any]]:
         """Verify endpoint connectivity, auth, and model readiness in parallel before a sweep."""
         from concurrent.futures import ThreadPoolExecutor
@@ -723,7 +839,8 @@ class LLMClient:
                 model=mdl,
                 messages=[{"role": "user", "content": 'Return JSON: {"ok": true}'}],
                 response_format={"type": "json_object"},
-                max_tokens=64,
+                max_tokens=512,
+                reasoning_effort="low",
                 require_json_key="ok",
                 actor="preflight",
             )
@@ -905,6 +1022,7 @@ class LLMClient:
         format_retry = False
         format_retry_length = False
         timeouts = 0
+        tried_wire_models: set[str] = set()
         req_timeout = self._effective_timeout(resolved_model)
         started = time.monotonic()
 
@@ -914,6 +1032,16 @@ class LLMClient:
             can_retry = attempt < self.max_retries
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
             caps = _get_caps(self.endpoint, resolved_model)
+            wire_model = str(caps.get("wire_model") or resolved_model)
+            if "wire_model" not in caps and not self._is_bedrock:
+                with _MODELS_CACHE_LOCK:
+                    cached_gw = _GATEWAY_MODELS_CACHE.get((self.endpoint, self.api_key))
+                if cached_gw and resolved_model.lower() not in {m.lower() for m in cached_gw}:
+                    cands = _candidate_wire_models(resolved_model, cached_gw)
+                    if cands:
+                        wire_model = cands[0]
+                        _update_caps(self.endpoint, resolved_model, wire_model=wire_model)
+            tried_wire_models.add(wire_model)
             wire_messages = list(messages)
             if format_retry and (require_json_key is not None or response_format is not None):
                 key_hint = f' containing top-level key "{require_json_key}"' if require_json_key else ""
@@ -938,7 +1066,7 @@ class LLMClient:
                     reasoning_effort=reasoning_effort,
                     caps=caps,
                 )
-                post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(resolved_model, safe='')}/converse"
+                post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(wire_model, safe='')}/converse"
             else:
                 use_anthropic_cache = (
                     resolved_model.startswith("anthropic/")
@@ -973,7 +1101,7 @@ class LLMClient:
                         cleaned_messages.append(m)
                 wire_messages = cleaned_messages
                 payload = {
-                    "model": resolved_model,
+                    "model": wire_model,
                     "messages": wire_messages,
                 }
                 if tools:
@@ -1007,6 +1135,16 @@ class LLMClient:
             body_bytes = compact_json(payload).encode("utf-8")
             model_gate = self._get_model_gate(resolved_model)
 
+            def _try_fallback_wire_model(err_text_lower: str) -> bool:
+                if self._is_bedrock or not _is_model_not_found_err(err_text_lower):
+                    return False
+                gw_models = self._discover_gateway_models()
+                for cand in _candidate_wire_models(resolved_model, gw_models):
+                    if cand not in tried_wire_models:
+                        _update_caps(self.endpoint, resolved_model, wire_model=cand)
+                        return True
+                return False
+
             try:
                 hedge_d = self._effective_hedge_delay(resolved_model)
                 t0 = time.monotonic()
@@ -1034,6 +1172,8 @@ class LLMClient:
             if status_code >= 400:
                 err_clean = _sanitize(raw_response, self.api_key)
                 err_lower = err_clean.lower()
+                if status_code in (400, 404, 422) and can_retry and _try_fallback_wire_model(err_lower):
+                    continue
                 if _is_fatal_err(err_lower):
                     raise FatalAPIError(f"{actor} ({resolved_model}): HTTP {status_code} {err_clean[-350:]}")
                 if status_code in (400, 404, 422) and can_retry:
@@ -1084,15 +1224,20 @@ class LLMClient:
             if isinstance(data, dict) and "error" in data and not data.get("choices"):
                 err_obj = data["error"]
                 err_str = _sanitize(json.dumps(err_obj, ensure_ascii=False), self.api_key)
+                err_lower = err_str.lower()
                 code = err_obj.get("code") if isinstance(err_obj, dict) else None
-                if _is_fatal_err(err_str.lower()) or str(code) in {str(c) for c in FATAL_STATUSES}:
+                if can_retry and _try_fallback_wire_model(err_lower):
+                    continue
+                if can_retry and str(code) in ("400", "422") and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
+                    continue
+                if _is_fatal_err(err_lower) or str(code) in {str(c) for c in FATAL_STATUSES}:
                     raise FatalAPIError(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
-                is_429 = str(code) in ("429", "529") or "rate limit" in err_str.lower()
+                is_429 = str(code) in ("429", "529") or "rate limit" in err_lower
                 retriable = (
                     is_429
                     or code in RETRIABLE_STATUSES
                     or str(code) in {str(c) for c in RETRIABLE_STATUSES}
-                    or any(tok in err_str.lower() for tok in ("overloaded", "temporarily unavailable", "timeout"))
+                    or any(tok in err_lower for tok in ("overloaded", "temporarily unavailable", "timeout"))
                 )
                 if is_429 and model_gate is not None:
                     model_gate.on_rate_limit()
@@ -1144,7 +1289,7 @@ class LLMClient:
                     format_retry = True
                     format_retry_length = finish == "length"
                     continue
-                reasoning_fallback = message.get("reasoning")
+                reasoning_fallback = message.get("reasoning") or message.get("reasoning_content")
                 if isinstance(reasoning_fallback, str) and reasoning_fallback.strip():
                     text = reasoning_fallback.strip()
                 else:

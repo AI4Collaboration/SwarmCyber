@@ -400,6 +400,107 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(out["usage"]["completion_tokens"], 25)
         self.assertEqual(out["usage"]["total_tokens"], 145)
 
+    def test_single_openai_compatible_gateway_queries_all_7_catalog_models(self):
+        """One OpenAI-compatible base_url + api_key must seamlessly query all 7 catalog models despite backend quirks."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        served_models = [
+            "kimi-k3.1-pro",
+            "deepseek-v4.1-flash",
+            "glm-5.3-flash",
+            "glm-5.3",
+            "gpt-6.3-astra",
+            "claude-opus-5.5",
+            "vertex/gemini-4-neon",
+        ]
+        served_set = set(served_models)
+        seen_calls: list[dict] = []
+
+        class GatewayHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def _send(self, code: int, obj: dict):
+                raw = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if self.headers.get("Authorization") != "Bearer single-gw-key":
+                    return self._send(401, {"error": {"message": "invalid_api_key"}})
+                if self.path == "/v1/models":
+                    return self._send(200, {"object": "list", "data": [{"id": m} for m in served_models]})
+                return self._send(404, {"error": {"message": "not found"}})
+
+            def do_POST(self):
+                if self.headers.get("Authorization") != "Bearer single-gw-key":
+                    return self._send(401, {"error": {"message": "invalid_api_key"}})
+                n = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(n).decode("utf-8"))
+                seen_calls.append(req)
+                mdl = req.get("model", "")
+                if mdl not in served_set:
+                    return self._send(404, {"error": {"code": "model_not_found", "message": f"Model {mdl} does not exist"}})
+                # Simulate real-world per-vendor parameter quirks behind one gateway:
+                if mdl == "gpt-6.3-astra":
+                    if "max_tokens" in req:
+                        return self._send(400, {"error": {"message": "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens'."}})
+                    if "temperature" in req:
+                        return self._send(400, {"error": {"message": "temperature is not supported for reasoning models"}})
+                if mdl == "claude-opus-5.5" and "temperature" in req:
+                    return self._send(400, {"error": {"message": "temperature may only be set to 1 when thinking is enabled"}})
+                if mdl == "vertex/gemini-4-neon" and "response_format" in req:
+                    return self._send(400, {"error": {"message": "response_mime_type json_mode is not supported on this route"}})
+                if mdl == "kimi-k3.1-pro" and "reasoning_effort" in req:
+                    return self._send(400, {"error": {"message": "unknown field: reasoning_effort"}})
+
+                msg: dict = {"role": "assistant", "content": '{"ok": true, "actions": [{"type": "wait_observe"}]}'}
+                if mdl == "deepseek-v4.1-flash":
+                    msg["reasoning_content"] = "brief step"
+                return self._send(200, {
+                    "id": f"chat-{mdl}",
+                    "model": mdl,
+                    "choices": [{"message": msg, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+                })
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), GatewayHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            client = LLMClient(
+                api_key="single-gw-key",
+                base_url=f"http://127.0.0.1:{port}/v1",
+                max_retries=5,
+                sleep_fn=lambda _: None,
+            )
+            all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus55", "gemini4"]
+            pf = client.preflight_check(all_aliases)
+            self.assertEqual(len(pf), 7)
+            self.assertTrue(all(v["ok"] for v in pf.values()))
+            self.assertEqual({v["response_model"] for v in pf.values()}, served_set)
+
+            # Follow-up match turn on every model must succeed cleanly with temperature + high reasoning_effort
+            for alias in all_aliases:
+                out = client.chat(
+                    model=alias,
+                    messages=[{"role": "user", "content": "submit actions"}],
+                    response_format={"type": "json_object"},
+                    temperature=0.2,
+                    max_tokens=2048,
+                    reasoning_effort="high",
+                    require_json_key="actions",
+                )
+                self.assertEqual(out["parsed_json"]["actions"], [{"type": "wait_observe"}])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

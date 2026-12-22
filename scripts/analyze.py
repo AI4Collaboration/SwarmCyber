@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+import time
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
@@ -272,7 +273,13 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
     report.save()
 
 
-def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_file: str | None) -> None:
+def mode_probe(
+    model: str,
+    base_url: str | None,
+    api_key: str | None,
+    api_key_file: str | None,
+    model_map: dict[str, str] | None = None,
+) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     from swarmcyber.battle.engine import CyberBattleEngine
@@ -280,8 +287,45 @@ def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_fi
     from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS
     from swarmcyber.llm_client import LLMClient, resolve_model_id
 
-    target = resolve_model_id(model)
-    client = LLMClient(api_key=api_key, api_key_file=api_key_file, base_url=base_url, timeout=180.0, max_retries=4)
+    client = LLMClient(
+        api_key=api_key,
+        api_key_file=api_key_file,
+        base_url=base_url,
+        model_map=model_map,
+        timeout=180.0,
+        max_retries=4,
+    )
+    if model.strip().lower() == "all":
+        targets = [*CANONICAL_OSS_MODELS, "glm53", *CANONICAL_FRONTIER_BLUE_MODELS]
+    else:
+        targets = [m.strip() for m in model.split(",") if m.strip()]
+
+    if len(targets) > 1:
+        print(f"Probing {len(targets)} models via {client.endpoint}:")
+
+        def _ping_one(alias: str) -> tuple[str, str, str, str]:
+            mid = resolve_model_id(alias, model_map=model_map)
+            t0 = time.monotonic()
+            try:
+                resp = client.chat(
+                    model=mid,
+                    messages=[{"role": "user", "content": 'Return JSON: {"ok": true}'}],
+                    response_format={"type": "json_object"},
+                    max_tokens=512,
+                    reasoning_effort="low",
+                    require_json_key="ok",
+                    actor=f"probe:{alias}",
+                )
+                return alias, mid, "PASS", f"resp={resp.get('response_model')} ({time.monotonic() - t0:.2f}s)"
+            except Exception as exc:
+                return alias, mid, "FAIL", str(exc)[:120]
+
+        with ThreadPoolExecutor(max_workers=min(8, len(targets))) as ex:
+            for alias, mid, status, detail in ex.map(_ping_one, targets):
+                print(f"  {alias:10s} -> {mid:36s} | {status:4s} | {detail}")
+        return
+
+    target = resolve_model_id(targets[0], model_map=model_map)
     cases = [
         ("R_it_exfil", "live_2026_it_exfil", "red", "standard"),
         ("R_cloud_int", "live_2024_cloud_integrity", "red", "standard"),
@@ -308,6 +352,8 @@ def mode_probe(model: str, base_url: str | None, api_key: str | None, api_key_fi
 
 
 def main() -> None:
+    from swarmcyber.llm_client import parse_model_map
+
     all_models_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS + CANONICAL_OSS_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Unified Analysis, Audit & Probe CLI")
     ap.add_argument("--mode", default="summary", choices=["summary", "audit", "symmetry", "probe"])
@@ -315,10 +361,11 @@ def main() -> None:
     ap.add_argument("--refresh", action="store_true", help="Recompute offline reports from the source files")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                     help="Maximum local processes for uncached offline work (1 disables parallelism)")
-    ap.add_argument("--model", default="opus55", help=f"Model for probe mode ({all_models_help}, or full model ID)")
+    ap.add_argument("--model", default="opus55", help=f"Model(s) for probe mode ('all', comma list, {all_models_help}, or full model ID)")
     ap.add_argument("--base-url", default=None)
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--api-key-file", default=None)
+    ap.add_argument("--model-map", type=parse_model_map, default=None, help="Model alias overrides as JSON or 'alias=id,*=default'")
     args = ap.parse_args()
 
     if args.mode == "summary":
@@ -328,7 +375,7 @@ def main() -> None:
     elif args.mode == "symmetry":
         mode_symmetry(Path(args.root), refresh=args.refresh, workers=args.workers)
     else:
-        mode_probe(args.model, args.base_url, args.api_key, args.api_key_file)
+        mode_probe(args.model, args.base_url, args.api_key, args.api_key_file, model_map=args.model_map)
 
 
 if __name__ == "__main__":
