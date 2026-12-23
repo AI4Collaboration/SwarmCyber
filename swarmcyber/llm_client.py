@@ -364,6 +364,10 @@ def _is_model_not_found_err(err_lower: str) -> bool:
             "unknown model",
             "no such model",
             "not a valid model id",
+            "available models",
+            "unsupported model",
+            "model_not_supported",
+            "no deployment",
         )
     )
 
@@ -735,13 +739,10 @@ class LLMClient:
             }
 
     def _effective_timeout(self, resolved_model: str) -> float:
-        """Use tight read timeouts on fast models and >=480s on GLM (24K reasoning @ ~60 tok/s takes ~400s)."""
-        ml = resolved_model.lower()
-        if any(k in ml for k in ("kimi", "deepseek", "claude", "opus", "gemini", "gpt-6")):
-            return min(self.timeout, 160.0)
-        if "glm" in ml:
+        """Honor the caller's configured timeout, raising GLM to >=480s on full match budgets."""
+        if "glm" in resolved_model.lower() and self.timeout >= 180.0:
             return max(self.timeout, 480.0)
-        return min(self.timeout, 360.0)
+        return self.timeout
 
     def _record_latency(self, resolved_model: str, latency_s: float) -> None:
         if latency_s <= 0.0:
@@ -775,7 +776,8 @@ class LLMClient:
 
     def _discover_gateway_models(self) -> tuple[str, ...]:
         """Lazily fetch standard OpenAI GET /models once per (endpoint, api_key) for automatic ID matching."""
-        if self._is_bedrock or "openrouter.ai" in self.endpoint.lower():
+        host = (urllib.parse.urlsplit(self.endpoint).hostname or "").lower()
+        if self._is_bedrock or "openrouter.ai" in host or host.endswith(".invalid"):
             return ()
         cache_key = (self.endpoint, self.api_key)
         with _MODELS_CACHE_LOCK:
@@ -802,10 +804,10 @@ class LLMClient:
                 status = int(resp.status)
                 raw = resp.data.decode("utf-8", errors="replace")
             else:
-                import urllib.request
+                import urllib.request as _urlreq
 
-                req = urllib.request.Request(models_url, headers=headers, method="GET")
-                with urllib.request.urlopen(req, timeout=8.0) as resp:
+                req = _urlreq.Request(models_url, headers=headers, method="GET")
+                with _urlreq.urlopen(req, timeout=8.0) as resp:
                     status = int(getattr(resp, "status", 200))
                     raw = resp.read().decode("utf-8", errors="replace")
             if 200 <= status < 300:
@@ -1069,7 +1071,7 @@ class LLMClient:
                 post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(wire_model, safe='')}/converse"
             else:
                 use_anthropic_cache = (
-                    resolved_model.startswith("anthropic/")
+                    (resolved_model.startswith("anthropic/") or "claude" in resolved_model.lower())
                     and not caps.get("no_cache_control")
                     and ("openrouter.ai" in self.endpoint or "anthropic.com" in self.endpoint)
                 )

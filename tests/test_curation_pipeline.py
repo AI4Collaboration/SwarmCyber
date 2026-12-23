@@ -118,6 +118,19 @@ class TestCurationPipelineRealism(unittest.TestCase):
         errs, _ = gate1_static_and_graph(bad_tpl, strict_curation=True)
         self.assertTrue(any("benign_templates[0]" in e for e in errs), errs)
 
+        # 8. Root-only pipeline node (ERP/WSUS/firmware/AD) without an elevation path
+        bad_pipe = copy.deepcopy(base)
+        pipe_h = next(h for h in bad_pipe["hosts"] if h.get("pipeline_node"))
+        pipe_h["role"] = "Enterprise ERP update relay"
+        pipe_h["priv_esc_vector"] = None
+        for v in pipe_h.get("vulns") or []:
+            v["access_level"] = "user"
+        for c in bad_pipe["credentials"]:
+            if pipe_h["host_id"] in c["target_hosts"]:
+                c["privilege"] = "user"
+        errs, _ = gate1_static_and_graph(bad_pipe, strict_curation=True)
+        self.assertTrue(any("Root-only pipeline node" in e for e in errs), errs)
+
     def test_gate2_rejects_reverse_os_and_cross_appliance_cve_mismatches(self):
         base = _sample_spec()
         win_host = next(h for h in base["hosts"] if "windows" in h["os"].lower() and h["vulns"])

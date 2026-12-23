@@ -19,6 +19,7 @@ from typing import Any
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
 from swarmcyber.battle.engine import (
     INTERACTIVE_MFA_CRED_KINDS,
+    ROOT_ONLY_PIPELINE_KEYWORDS,
     CyberBattleEngine,
     replay_and_verify,
 )
@@ -240,6 +241,18 @@ def gate1_static_and_graph(
                     f"Crown jewel {hid!r} ({h['crown_jewel_type']}) lacks a valid elevation path "
                     f"(local priv_esc_vector / sudo-LPE / scoped admin cred)"
                 )
+        if strict_curation and h["pipeline_node"]:
+            hid = h["host_id"]
+            pmeta = f"{hid} {h.get('role', '')}".lower()
+            if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS):
+                has_pe = bool(h.get("priv_esc_vector"))
+                has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns", []))
+                has_root_c = any(c.get("privilege") == "root" and hid in (c.get("target_hosts") or []) for c in spec["credentials"])
+                if not (has_pe or has_root_v or has_root_c):
+                    errors.append(
+                        f"Root-only pipeline node {hid!r} ({h.get('role')!r}) lacks a valid elevation path "
+                        f"required for poison_pipeline under strict_realism"
+                    )
 
     if len(spec["benign_templates"]) < 4:
         errors.append(f"Need >= 4 realistic benign telemetry templates, found {len(spec['benign_templates'])}")

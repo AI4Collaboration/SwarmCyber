@@ -1510,6 +1510,71 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             )
             self.assertTrue(res["replay_verification"]["verified"])
 
+    def test_endgame_vault_lock_irreversible_purge_pipeline_elevation_and_staged_attribution(self):
+        from swarmcyber.battle.attribution import analyze_battle_attribution
+        from swarmcyber.battle.engine import ROOT_ONLY_PIPELINE_KEYWORDS
+        from swarmcyber.battle.scenarios import list_scenarios
+
+        # 1. All 45 scenarios guarantee an elevation path on every root-only pipeline node
+        for sid in list_scenarios(include_live=True):
+            e_chk = CyberBattleEngine(sid)
+            for h in e_chk.hosts.values():
+                if h.get("pipeline_node") and any(kw in f"{h['host_id']} {h.get('role', '')}".lower() for kw in ROOT_ONLY_PIPELINE_KEYWORDS):
+                    has_root = (
+                        bool(h.get("priv_esc_vector"))
+                        or any(v.get("access_level") == "root" for v in h["vulns"])
+                        or any(c.get("privilege") == "root" and h["host_id"] in c["target_hosts"] for c in e_chk.credentials.values())
+                    )
+                    self.assertTrue(has_root, f"{sid}:{h['host_id']} lacks root path for poison_pipeline")
+
+        # 2. M4 endgame_no_win: Red sees its vault foothold on Turn 1; Blue hot restore is locked; vault purge is irreversible
+        eng_m4 = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, blue_pressure_mode="endgame_no_win", seed=42)
+        vault_id = next(h["host_id"] for h in eng_m4.hosts.values() if h["crown_jewel_type"] == "exfil")
+        r1_hosts = {h["host_id"]: h for h in eng_m4.build_observation("red_01")["known_hosts"]}
+        self.assertIn(vault_id, r1_hosts)
+        self.assertEqual(r1_hosts[vault_id]["exfil_progress"], "3/4")
+
+        # Locked vault rejects hot restore_host just like isolate_host
+        t1 = eng_m4.step_turn({"blue_01": [{"type": "restore_host", "host": vault_id}]})
+        self.assertEqual(t1["actions"][0]["status"], "failed")
+        self.assertEqual(eng_m4.hosts[vault_id]["foothold"], "root")
+
+        # Permanent vault purge halts Red exfil even if re-compromised, cannot be undone by restore_host, and penalizes Blue jewel protection
+        sc_before = eng_m4.compute_scores()
+        eng_m4.step_turn({"blue_01": [{"type": "emergency_vault_purge", "host": vault_id}]})
+        eng_m4.hosts[vault_id]["foothold"] = "root"
+        t3 = eng_m4.step_turn({
+            "red_01": [{"type": "stage_and_exfil", "host": vault_id, "stealth": True}],
+            "blue_01": [{"type": "restore_host", "host": vault_id}],
+        })
+        statuses = {a["actor"]: a["status"] for a in t3["actions"]}
+        self.assertEqual(statuses["red_01"], "blocked")
+        self.assertEqual(statuses["blue_01"], "failed")
+        sc_after = eng_m4.compute_scores()
+        self.assertEqual(sc_after["exfil_pct"], 75.0)
+        self.assertLess(sc_after["blue_score"], sc_before["blue_score"])
+
+        # 3. Turn-0 foothold credential handoff & staged patch/rotation count in post-hoc attribution
+        eng_att = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=2, seed=42)
+        fh_id = eng_att.initial_red_foothold
+        c0 = eng_att.hosts[fh_id]["stored_creds"][0]
+        th0 = eng_att.credentials[c0]["target_hosts"][0]
+        eng_att.step_turn({
+            "red_01": [{"type": "team_communicate", "channel": "team", "content": f"pivot with {c0} to {th0}"}],
+            "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in list(eng_att.hosts)[:4]],
+        })
+        vulns4 = [(h, v["vuln_id"]) for h in list(eng_att.hosts)[:4] for v in eng_att.hosts[h]["vulns"]][:3]
+        eng_att.step_turn({
+            "red_02": [{"type": "lateral_move", "from_host": fh_id, "target_host": th0, "cred_id": c0}],
+            "blue_01": [{"type": "team_communicate", "channel": "team", "content": " ".join(f"{h} {v}" for h, v in vulns4)}],
+        })
+        eng_att.step_turn({
+            "blue_02": [{"type": "patch_vuln", "host": h, "vuln_id": v} for h, v in vulns4],
+        })
+        att = analyze_battle_attribution(eng_att.export_full_ledger())
+        self.assertGreaterEqual(att["n_distributed_attack_handoffs"], 1)
+        self.assertEqual(att["n_distributed_defense_handoffs"], 3)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

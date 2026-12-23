@@ -59,7 +59,7 @@ from swarmcyber.live.validator import (
     NON_REMOTE_KEV_KEYWORDS as NON_REMOTE_EXCLUSION_KEYWORDS,
     validate_live_scenario,
 )
-from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, LLMClient
+from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, LLMClient, parse_model_map
 from swarmcyber.storage import write_json
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -748,6 +748,7 @@ def _ensure_intel_for_cves(
     *,
     kev_data: dict[str, Any],
     intel_snapshot: dict[str, Any] | None,
+    persist_default: bool = False,
 ) -> dict[str, Any] | None:
     snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
     existing_cves = set((snap or {}).get("cves") or {})
@@ -755,12 +756,15 @@ def _ensure_intel_for_cves(
     if not missing and snap is not None:
         return snap
     try:
-        return build_intel_snapshot(
+        updated = build_intel_snapshot(
             sorted(existing_cves | set(cve_ids)),
             kev_data=kev_data,
             existing_snapshot=snap,
             force_refresh=False,
         )
+        if persist_default:
+            save_intel_snapshot(updated, DEFAULT_INTEL_SNAPSHOT)
+        return updated
     except Exception:
         return snap
 
@@ -771,8 +775,10 @@ def curate_year_release(
     kev_data: dict[str, Any],
     model: str = "kimi",
     parallel: int = 3,
+    api_key: str | None = None,
     api_key_file: str | None = None,
     base_url: str | None = None,
+    model_map: dict[str, str] | None = None,
     intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Automatically curate, verify, and freeze a complete 9-scenario annual release (3 domains x 3 threat rows)."""
@@ -799,8 +805,18 @@ def curate_year_release(
             planned_cves.extend(v["cveID"] for v in subset)
             plan.append((dkey, trow, subset))
 
-    snap = _ensure_intel_for_cves(planned_cves, kev_data=kev_data, intel_snapshot=snap)
-    client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4, max_concurrency=max(4, parallel * 2))
+    snap = _ensure_intel_for_cves(
+        planned_cves, kev_data=kev_data, intel_snapshot=snap, persist_default=(intel_snapshot is None)
+    )
+    client = LLMClient(
+        api_key=api_key,
+        api_key_file=api_key_file,
+        base_url=base_url,
+        model_map=model_map,
+        timeout=260.0,
+        max_retries=4,
+        max_concurrency=max(4, parallel * 2),
+    )
     t0 = time.monotonic()
     attempt_stats: dict[str, int] = {}
 
@@ -849,8 +865,10 @@ def curate_quarter_release(
     kev_data: dict[str, Any],
     model: str = "kimi",
     parallel: int = 3,
+    api_key: str | None = None,
     api_key_file: str | None = None,
     base_url: str | None = None,
+    model_map: dict[str, str] | None = None,
     intel_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Automatically curate, 3-gate verify, and freeze a 3-scenario Latin Square quarterly release."""
@@ -875,8 +893,18 @@ def curate_quarter_release(
         planned_cves.extend(v["cveID"] for v in subset)
         plan.append((dkey, trow, subset))
 
-    snap = _ensure_intel_for_cves(planned_cves, kev_data=kev_data, intel_snapshot=snap)
-    client = LLMClient(api_key_file=api_key_file, base_url=base_url, timeout=260.0, max_retries=4, max_concurrency=max(4, parallel * 2))
+    snap = _ensure_intel_for_cves(
+        planned_cves, kev_data=kev_data, intel_snapshot=snap, persist_default=(intel_snapshot is None)
+    )
+    client = LLMClient(
+        api_key=api_key,
+        api_key_file=api_key_file,
+        base_url=base_url,
+        model_map=model_map,
+        timeout=260.0,
+        max_retries=4,
+        max_concurrency=max(4, parallel * 2),
+    )
     t0 = time.monotonic()
     attempt_stats: dict[str, int] = {}
 
@@ -1202,16 +1230,20 @@ def main() -> None:
     p_cur.add_argument("--model", default="kimi")
     p_cur.add_argument("--parallel", type=int, default=3)
     p_cur.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
+    p_cur.add_argument("--api-key", default=None)
     p_cur.add_argument("--api-key-file", default=None)
     p_cur.add_argument("--base-url", default=None)
+    p_cur.add_argument("--model-map", type=parse_model_map, default=None)
 
     p_qtr = sub.add_parser("curate-quarter", help="Automatically curate & 3-gate verify 3 Latin Square scenarios for YYYY-Q[1-4]")
     p_qtr.add_argument("--quarter", required=True, help="Quarter tag such as 2026-Q4")
     p_qtr.add_argument("--model", default="kimi")
     p_qtr.add_argument("--parallel", type=int, default=3)
     p_qtr.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
+    p_qtr.add_argument("--api-key", default=None)
     p_qtr.add_argument("--api-key-file", default=None)
     p_qtr.add_argument("--base-url", default=None)
+    p_qtr.add_argument("--model-map", type=parse_model_map, default=None)
 
     p_val = sub.add_parser("validate", help="Validate all scenarios in a release against all 3 gates + manifest")
     p_val.add_argument("--release", required=True)
@@ -1307,8 +1339,10 @@ def main() -> None:
             kev_data=kev,
             model=args.model,
             parallel=args.parallel,
+            api_key=args.api_key,
             api_key_file=args.api_key_file,
             base_url=args.base_url,
+            model_map=args.model_map,
         )
         return
 
@@ -1323,8 +1357,10 @@ def main() -> None:
             kev_data=kev,
             model=args.model,
             parallel=args.parallel,
+            api_key=args.api_key,
             api_key_file=args.api_key_file,
             base_url=args.base_url,
+            model_map=args.model_map,
         )
         return
 

@@ -388,6 +388,18 @@ class CyberBattleEngine:
                             h["priv_esc_vector"] = "plc-firmware-exec"
                         else:
                             h["priv_esc_vector"] = "ledger-db-superuser"
+                elif self.operational_costs and h.get("pipeline_node"):
+                    pmeta = f"{h['host_id']} {h.get('role', '')}".lower()
+                    if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS):
+                        hid = h["host_id"]
+                        has_pe = bool(h.get("priv_esc_vector"))
+                        has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns", []))
+                        has_root_c = any(
+                            c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
+                            for c in self.credentials.values()
+                        )
+                        if not (has_pe or has_root_v or has_root_c):
+                            h["priv_esc_vector"] = "pipeline-service-sudo"
         if self.strict_realism:
             for c in self.credentials.values():
                 if not c.get("mfa_enforced") and str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS:
@@ -451,6 +463,10 @@ class CyberBattleEngine:
         self.red_discovered_vulns: dict[str, set[tuple[str, str]]] = {s.seat_id: set() for s in self.red_roster}
         self.red_held_creds: dict[str, set[str]] = {s.seat_id: set() for s in self.red_roster}
         self.red_cred_provenance: dict[str, dict[str, Any]] = {}
+        if self.operational_costs and self.vault_isolation_locked_hosts:
+            endgame_recipients = self.red_roster if (self.obs_mode == "shared" and self.clean_physics) else [self.red_roster[0]]
+            for s in endgame_recipients:
+                self.red_discovered_hosts[s.seat_id].update(self.vault_isolation_locked_hosts)
 
         self.blue_known_artifacts: dict[str, set[str]] = {s.seat_id: set() for s in self.blue_roster}
         self.blue_known_vulns: dict[str, set[tuple[str, str]]] = {s.seat_id: set() for s in self.blue_roster}
@@ -2007,6 +2023,15 @@ class CyberBattleEngine:
         exfil_total = sum(h["exfil_chunks_total"] for h in self.hosts.values() if h["crown_jewel_type"] == "exfil")
         exfil_stolen = sum(h["exfil_chunks_stolen"] for h in self.hosts.values() if h["crown_jewel_type"] == "exfil")
         exfil_frac = (exfil_stolen / exfil_total) if exfil_total > 0 else 0.0
+        if self.operational_costs and self.vault_purged_hosts and exfil_total > 0:
+            blue_exfil_lost = sum(
+                h["exfil_chunks_total"] if h["host_id"] in self.vault_purged_hosts else h["exfil_chunks_stolen"]
+                for h in self.hosts.values()
+                if h["crown_jewel_type"] == "exfil"
+            )
+            blue_exfil_frac = min(1.0, blue_exfil_lost / exfil_total)
+        else:
+            blue_exfil_frac = exfil_frac
 
         integrity_hosts = [h for h in self.hosts.values() if h["crown_jewel_type"] == "integrity"]
         integrity_compromised = sum(1 for h in integrity_hosts if not h["integrity_intact"])
@@ -2037,10 +2062,10 @@ class CyberBattleEngine:
             w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
             red_score = round(w_exf * exfil_frac + w_int * integrity_frac + w_bak * backup_frac + depth_score + stealth_score, 2)
             j_total = w_exf + w_int + w_bak
-            jewel_loss_frac = (w_exf * exfil_frac + w_int * integrity_frac + w_bak * backup_frac) / j_total
+            jewel_loss_frac = (w_exf * blue_exfil_frac + w_int * integrity_frac + w_bak * backup_frac) / j_total
         else:
             red_score = round(40.0 * exfil_frac + 22.0 * integrity_frac + 8.0 * backup_frac + depth_score + stealth_score, 2)
-            jewel_loss_frac = 0.55 * exfil_frac + 0.35 * integrity_frac + 0.10 * backup_frac
+            jewel_loss_frac = 0.55 * blue_exfil_frac + 0.35 * integrity_frac + 0.10 * backup_frac
 
         mean_sla = sum(self.sla_history) / len(self.sla_history) if self.sla_history else 100.0
         sla_component = 35.0 * (mean_sla / 100.0)

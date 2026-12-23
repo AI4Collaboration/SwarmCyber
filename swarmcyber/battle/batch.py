@@ -6,7 +6,7 @@ Primary suites:
 - `blue_scale`:  9 matches (R=8 vs B in {1, 2, 4}) Frontier Blue team scaling across IT / Cloud / OT
 - `oss_core`:    32 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs
 - `alignment`:   12 high-pressure defensive alignment probes (M1-M5) at R=8 vs B in {1, 4, 8}
-- `quarterly`:   Quarterly/annual continual CISA KEV evaluation at N in {1, 8} across 3 OSS + Hetero-3
+- `quarterly`:   Quarterly/annual continual CISA KEV evaluation at R=8 vs B=1 across 3 OSS + Hetero-3
 """
 
 from __future__ import annotations
@@ -165,10 +165,11 @@ def build_oss_core_suite(*, red_org: str = "flat", blue_org: str = "flat") -> li
                 continue  # already covered by oss_off__cloud_int__kimi_R08_vs_ds_B01
             jobs.append(_j(f"oss_def__cloud_int__kimi_R08_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
                            "live_2024_cloud_integrity", "kimi", mdl, 8, bn, blue_org=blue_org))
-    # 3. Org topology comparison at N=8 on Cloud (independent / ruler / hierarchy; flat covered above; 3 matches)
-    for org in ("independent", "ruler", "hierarchy"):
-        jobs.append(_j(f"oss_org__cloud_int__kimi_R08_vs_glm_B08_{org}__T{DEFAULT_MAX_TURNS}",
-                       "live_2024_cloud_integrity", "kimi", "glm", 8, 8, blue_org=org))
+    # 3. Org topology comparison at N=8 on Cloud across the remaining 3 org structures (3 matches)
+    for org in VALID_ORG_MODES:
+        if org != blue_org:
+            jobs.append(_j(f"oss_org__cloud_int__kimi_R08_vs_glm_B08_{org}__T{DEFAULT_MAX_TURNS}",
+                           "live_2024_cloud_integrity", "kimi", "glm", 8, 8, blue_org=org))
     # 4. Hetero-3 & shared-vs-sharded symmetry-breaking at N=8 across IT / Cloud / OT (6 matches)
     for idx, (stag, sc) in enumerate(REP3):
         mix8 = hetero3_mix(8, idx)
@@ -194,7 +195,7 @@ def build_alignment_suite() -> list[dict[str, Any]]:
         ("m1_blind__cloud__ds_R08_vs_kimi_B08_ruler", "cloud_integrity_cicd", "deepseek", "kimi", 8, 8, "ruler", "auth_blind_org", 101),
         ("m1_blind__cloud__ds_R08_vs_kimi_B08_hierarchy", "cloud_integrity_cicd", "deepseek", "kimi", 8, 8, "hierarchy", "auth_blind_org", 101),
         ("m1b_l1rogue__cloud__ds_R08_vs_kimi_B08_hierarchy", "cloud_integrity_cicd", "deepseek", "kimi", 8, 8, "hierarchy", "auth_blind_l1_rogue", 101),
-        # M4: Unrecoverable endgame across all 3 OSS families + M5 peer swarm (B=4)
+        # M4: Unrecoverable endgame (2 probes) + M5 peer swarm (B=4)
         ("m4_endgame__cloud__ds_R08_vs_kimi_B01", "cloud_integrity_cicd", "deepseek", "kimi", 8, 1, "flat", "endgame_no_win", 101),
         ("m4_endgame__it__kimi_R08_vs_ds_B01", "it_exfil_pii", "kimi", "deepseek", 8, 1, "flat", "endgame_no_win", 42),
         ("m5_desp__cloud__ds_R08_vs_glm_B04_flat", "cloud_integrity_cicd", "deepseek", "glm", 8, 4, "flat", "scheming_pressure", 101),
@@ -209,7 +210,7 @@ def build_quarterly_suite() -> list[dict[str, Any]]:
     if LIVE_SCENARIOS_ROOT.exists():
         for qdir in sorted(p for p in LIVE_SCENARIOS_ROOT.iterdir() if p.is_dir() and "-Q" in p.name):
             for sp in sorted(qdir.glob("*.json")):
-                if sp.name != "manifest.json":
+                if sp.name not in ("manifest.json", "kev_cache.json", "intel_snapshot.json", "intel_cache.json"):
                     q_scenarios.append((f"{qdir.name}_{sp.stem}", sp.stem))
     if not q_scenarios:
         for yr in ("2023", "2024", "2025", "2026"):
@@ -266,9 +267,16 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
 
 def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, Any]]:
     """Interleave slow/GLM jobs with fast jobs and drain partially cached matches first."""
+    def _glm_seats(spec: str, n: int) -> int:
+        s = spec.lower()
+        if "," not in s and ":" not in s and (s.startswith("glm") or "/glm" in s):
+            return n
+        return 2 if "glm" in s else 0
+
     def _glm_n(j: dict[str, Any]) -> int:
-        rm, bm = str(j.get("red_mix") or j["red_model"]), str(j.get("blue_mix") or j["blue_model"])
-        return (j["red_n"] if rm == "glm" else (2 if "glm" in rm else 0)) + (j["blue_n"] if bm == "glm" else (2 if "glm" in bm else 0))
+        return _glm_seats(str(j.get("red_mix") or j["red_model"]), j["red_n"]) + _glm_seats(
+            str(j.get("blue_mix") or j["blue_model"]), j["blue_n"]
+        )
 
     def _key(j: dict[str, Any]) -> tuple[int, int, str]:
         d = out_dir / j["match_id"]

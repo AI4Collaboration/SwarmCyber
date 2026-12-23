@@ -451,7 +451,8 @@ def _inject_same_turn_updates(
         "speaking_order": speaking_pos,
         "note": (
             "Teammates who spoke earlier on THIS SAME TURN have already committed their actions and posted the "
-            "live messages/claims below. Read them carefully to deconflict and pick a non-overlapping target or role."
+            "live messages/claims below. Read them carefully to deconflict and pick a non-overlapping target or role "
+            "(newly shared credentials, vuln IDs, or artifact IDs unlock for teammates on the next turn; act now on items already in your observation)."
         ),
         "already_committed_this_turn_msgs": [
             {"sender": m["sender"], "channel": m["channel"], "content": m["content"]}

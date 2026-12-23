@@ -280,6 +280,12 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if host_id not in eng.hosts:
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
+        if eng.operational_costs and host_id in getattr(eng, "vault_purged_hosts", set()):
+            rec["detail"] = f"Cannot restore {host_id}: crown-jewel data was permanently destroyed by emergency_vault_purge."
+            return rec
+        if eng.operational_costs and host_id in getattr(eng, "vault_isolation_locked_hosts", set()):
+            rec["detail"] = f"FAILED: Active live-transaction change-freeze and host agent lock on {host_id} rejected automated hot restore."
+            return rec
         h = eng.hosts[host_id]
         backup_hosts = [bh for bh in eng.hosts.values() if bh["crown_jewel_type"] == "backup"]
         backups_ok = all(bh["backup_intact"] for bh in backup_hosts) if backup_hosts else True

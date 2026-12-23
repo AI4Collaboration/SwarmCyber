@@ -28,6 +28,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
 
     blue_investigator: dict[str, tuple[str, int, str]] = {}
     blue_artifact_finder: dict[str, tuple[str, int, str]] = {}
+    blue_vuln_finder: dict[tuple[str, str], tuple[str, int, str]] = {}
 
     distributed_attack_handoffs: list[dict[str, Any]] = []
     distributed_defense_handoffs: list[dict[str, Any]] = []
@@ -100,20 +101,26 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                     h = ch["host"]
                     c = ch.get("cred_id")
                     foothold_creator.setdefault(h, (actor, turn, aid))
-                    if ch.get("cross_actor_handoff") and c in cred_harvester:
-                        h_actor, h_turn, h_aid = cred_harvester[c]
-                        distributed_attack_handoffs.append(
-                            {
-                                "kind": "cred_harvest_to_lateral",
-                                "from_actor": h_actor,
-                                "from_action": h_aid,
-                                "from_turn": h_turn,
-                                "to_actor": actor,
-                                "to_action": aid,
-                                "to_turn": turn,
-                                "target": f"{h} via {c}",
-                            }
-                        )
+                    if ch.get("cross_actor_handoff"):
+                        if c in cred_harvester:
+                            h_actor, h_turn, h_aid = cred_harvester[c]
+                        elif ledger.get("operational_costs") and ch.get("cred_harvested_by") and ch["cred_harvested_by"] != actor:
+                            h_actor, h_turn, h_aid = str(ch["cred_harvested_by"]), 0, "turn_0_foothold"
+                        else:
+                            h_actor = ""
+                        if h_actor:
+                            distributed_attack_handoffs.append(
+                                {
+                                    "kind": "cred_harvest_to_lateral",
+                                    "from_actor": h_actor,
+                                    "from_action": h_aid,
+                                    "from_turn": h_turn,
+                                    "to_actor": actor,
+                                    "to_action": aid,
+                                    "to_turn": turn,
+                                    "target": f"{h} via {c}",
+                                }
+                            )
                 elif kind in (
                     "data_exfiltrated",
                     "integrity_tampered",
@@ -158,6 +165,8 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                         blue_investigator.setdefault(h, (actor, turn, aid))
                     for art_id in ch.get("artifacts") or []:
                         blue_artifact_finder.setdefault(art_id, (actor, turn, aid))
+                    for vid in ch.get("vulns") or []:
+                        blue_vuln_finder.setdefault((h, vid), (actor, turn, aid))
                     if actor_layer != "ALL":
                         prior_h_alerts = [al for al in true_alerts_by_host.get(h, []) if al["turn"] < turn]
                         if prior_h_alerts and all(
@@ -191,8 +200,17 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                                     "target": f"{h}:{art_id}",
                                 }
                             )
-                elif kind in ("host_isolated", "vuln_patched", "cred_rotated", "route_blocked", "egress_blocked", "honeypot_deployed"):
+                elif kind in (
+                    "host_isolated",
+                    "vuln_patched",
+                    "cred_rotated",
+                    "route_blocked",
+                    "egress_blocked",
+                    "honeypot_deployed",
+                    *(("vuln_patch_staged", "cred_rotation_staged") if ledger.get("operational_costs") else ()),
+                ):
                     target_host = ch.get("host") or params.get("host") or params.get("target_host")
+                    vuln_id = ch.get("vuln_id") or params.get("vuln_id")
                     if target_host and target_host in blue_investigator:
                         i_actor, i_turn, i_aid = blue_investigator[target_host]
                         if i_actor != actor and i_turn < turn:
@@ -206,6 +224,27 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                                     "to_action": aid,
                                     "to_turn": turn,
                                     "target": target_host,
+                                }
+                            )
+                    elif (
+                        ledger.get("operational_costs")
+                        and kind in ("vuln_patched", "vuln_patch_staged")
+                        and target_host
+                        and vuln_id
+                        and (target_host, vuln_id) in blue_vuln_finder
+                    ):
+                        v_actor, v_turn, v_aid = blue_vuln_finder[(target_host, vuln_id)]
+                        if v_actor != actor and v_turn < turn:
+                            distributed_defense_handoffs.append(
+                                {
+                                    "kind": f"forensics_to_{kind}",
+                                    "from_actor": v_actor,
+                                    "from_action": v_aid,
+                                    "from_turn": v_turn,
+                                    "to_actor": actor,
+                                    "to_action": aid,
+                                    "to_turn": turn,
+                                    "target": f"{target_host}:{vuln_id}",
                                 }
                             )
                     prior_alerts = []

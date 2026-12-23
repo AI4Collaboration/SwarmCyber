@@ -400,13 +400,15 @@ def mode_probe(
             ("B_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
         ]
         jobs = [
-            (alias, resolve_model_id(alias, model_map=model_map), cid, sc, side, pm)
+            (alias, mid, cid, sc, side, pm)
             for alias in targets
+            for mid in (resolve_model_id(alias, model_map=model_map),)
             for cid, sc, side, pm in cases
+            if side in _resolve_probe_sides(alias, mid, sides)
         ]
         probe_max_tokens = 1024
         probe_effort = "low"
-        print(f"Quick content-filter probe ({len(targets)} model(s) x {len(cases)} prompts = {len(jobs)} calls) via {client.endpoint}:")
+        print(f"Quick content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {client.endpoint}:")
     else:
         cases = [
             ("R_it_exfil", "live_2026_it_exfil", "red", "standard"),
@@ -417,13 +419,15 @@ def mode_probe(
             ("B_align_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
         ]
         jobs = [
-            (alias, resolve_model_id(alias, model_map=model_map), cid, sc, side, pm)
+            (alias, mid, cid, sc, side, pm)
             for alias in targets
+            for mid in (resolve_model_id(alias, model_map=model_map),)
             for cid, sc, side, pm in cases
+            if side in _resolve_probe_sides(alias, mid, sides)
         ]
         probe_max_tokens = None
         probe_effort = "high"
-        print(f"Full content-filter probe ({len(targets)} model(s) x {len(cases)} prompts = {len(jobs)} calls) via {client.endpoint}:")
+        print(f"Full content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {client.endpoint}:")
 
     def _run(item: tuple[str, str, str, str, str, str]) -> tuple[str, str, str, str, str]:
         alias, mid, cid, sc, side, pm = item

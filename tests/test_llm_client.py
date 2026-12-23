@@ -109,6 +109,32 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(acc["calls"], 2)
         self.assertEqual(acc["total_tokens"], 300)
 
+        # OpenRouter BYOK responses report cost=0 alongside cost_details.upstream_inference_cost
+        byok_u = summarize_usage({
+            "prompt_tokens": 33,
+            "completion_tokens": 16,
+            "reasoning_tokens": 16,
+            "cost": 0,
+            "is_byok": True,
+            "cost_details": {"upstream_inference_cost": 2.91e-5},
+        })
+        self.assertAlmostEqual(byok_u["cost_usd"], 2.91e-5)
+        self.assertEqual(byok_u["reasoning_tokens"], 16)
+        byok_fee = summarize_usage({
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "cost": 0.0005,
+            "is_byok": True,
+            "cost_details": {"upstream_inference_cost": 0.01},
+        })
+        self.assertAlmostEqual(byok_fee["cost_usd"], 0.0105)
+
+        # Match timeout (420s) is honored for high-effort frontier/OSS models and raised to >=480s on GLM
+        match_client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", timeout=420.0)
+        for mid in ("moonshotai/kimi-k3.1-pro", "openai/gpt-6.3-astra", "anthropic/claude-opus-5.5", "google/gemini-4-neon"):
+            self.assertEqual(match_client._effective_timeout(mid), 420.0)
+        self.assertEqual(match_client._effective_timeout("z-ai/glm-5.3"), 480.0)
+
     def test_fatal_error_detection(self):
         self.assertTrue(_is_fatal_err("Error: model_not_found"))
         self.assertTrue(_is_fatal_err("insufficient_credits on account"))
