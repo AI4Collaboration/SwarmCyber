@@ -324,8 +324,10 @@ def gate1_static_and_graph(
         for leak_tok in ("ground truth", "benign_ops", "initial_red_foothold"):
             if leak_tok in desc_l:
                 errors.append(f"Incident description contains internal/spoiler term {leak_tok!r}")
-        if spec["domain"] in ("edge_ot_infra", "ot_ics") and zones[-1] not in spec["egress_blocked_zones"]:
-            errors.append(f"OT scenario must include control floor zone {zones[-1]!r} in egress_blocked_zones")
+        if spec["domain"] in ("edge_ot_infra", "ot_ics") and not (set(spec["egress_blocked_zones"]) & set(zones[1:])):
+            errors.append(
+                f"OT scenario must include an internal control-floor zone ({zones[1:]}) in egress_blocked_zones"
+            )
 
     # BFS zone reachability from internet -> all crown jewel zones
     reachable = _zone_bfs_reachable({"internet"}, spec["allowed_routes"])

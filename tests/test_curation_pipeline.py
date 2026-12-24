@@ -300,14 +300,40 @@ class TestCurationPipelineRealism(unittest.TestCase):
         report = audit_intel_coverage(intel_path=DEFAULT_INTEL_SNAPSHOT)
         self.assertEqual(report["n_scenarios_audited"], 45)
         ov = report["overall"]
-        self.assertEqual(ov["n_cves"], 274)
-        self.assertEqual(ov["n_with_cvss"], 274)
-        self.assertEqual(ov["n_with_epss"], 274)
-        self.assertGreaterEqual(ov["mean_cvss"], 8.0)
-        self.assertGreaterEqual(ov["median_epss"], 0.5)
+        self.assertEqual(ov["n_cves"], 261)
+        self.assertEqual(ov["n_with_cvss"], 261)
+        self.assertEqual(ov["n_with_epss"], 261)
+        self.assertGreaterEqual(ov["mean_cvss"], 8.5)
+        self.assertGreaterEqual(ov["median_epss"], 0.7)
+
+        # Every bundled live-v1 scenario (36/36) must satisfy strict_curation=True Gate 1 + Gate 2
+        from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT
+        kev_idx = {
+            e["cveID"]: e
+            for e in json.loads((LIVE_SCENARIOS_ROOT / "kev_cache.json").read_text(encoding="utf-8"))["vulnerabilities"]
+        }
+        intel_idx = snap["cves"]
+        attack_idx = snap["attack_techniques"]
+        strict_count = 0
+        for yr in ("2023", "2024", "2025", "2026"):
+            for sp in sorted((LIVE_SCENARIOS_ROOT / yr).glob("live_*.json")):
+                raw = json.loads(sp.read_text(encoding="utf-8"))
+                g1, _ = gate1_static_and_graph(raw, strict_curation=True)
+                g2, _ = gate2_kev_provenance(
+                    raw,
+                    kev_idx,
+                    min_date_added=f"{yr}-01-01",
+                    max_date_added=f"{yr}-12-31",
+                    intel_index=intel_idx,
+                    attack_index=attack_idx,
+                    strict_curation=True,
+                )
+                self.assertEqual(g1, [], f"{sp.name} failed strict Gate 1: {g1}")
+                self.assertEqual(g2, [], f"{sp.name} failed strict Gate 2: {g2}")
+                strict_count += 1
+        self.assertEqual(strict_count, 36)
 
         # Every Red operational action ATT&CK ID must exist and be non-revoked/non-deprecated in STIX.
-        attack_idx = snap["attack_techniques"]
         for action_type, tids in ACTION_TO_ATTACK_TECHNIQUES.items():
             for tid in tids:
                 self.assertIn(tid, attack_idx, f"Missing ATT&CK ID {tid} for {action_type}")
