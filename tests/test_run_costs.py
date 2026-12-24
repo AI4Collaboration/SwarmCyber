@@ -838,7 +838,9 @@ class TestRunCosts(unittest.TestCase):
         for alias in ("kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"):
             self.client._post_raw.reset_mock()
             runner._query_seat(self.client, "blue_01", "blue", alias, obs)
-            caps_seen[alias] = json.loads(self.client._post_raw.call_args.args[0])["max_tokens"]
+            sent_payload = json.loads(self.client._post_raw.call_args.args[0])
+            caps_seen[alias] = sent_payload["max_tokens"]
+            self.assertNotIn("temperature", sent_payload, f"{alias} must omit temperature by default")
         self.assertEqual(set(caps_seen.values()), {runner.DEFAULT_MAX_TOKENS})
 
     def test_dual_endpoint_red_and_blue_clients_dispatch_independently(self):

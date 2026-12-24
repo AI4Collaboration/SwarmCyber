@@ -659,7 +659,6 @@ def synthesize_scenario(
             model=model,
             messages=messages,
             response_format={"type": "json_object"},
-            temperature=0.2,
             max_tokens=None,
             reasoning_effort=reasoning_effort,
             require_json_key="hosts",
