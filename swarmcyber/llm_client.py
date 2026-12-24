@@ -331,7 +331,18 @@ def _candidate_wire_models(resolved_model: str, gateway_models: tuple[str, ...] 
     bare = resolved_model.split("/", 1)[1] if "/" in resolved_model else resolved_model
     alias_slugs = list(_CANONICAL_SLUGS_BY_MODEL.get(resolved_model.lower(), ()))
     undated = re.sub(r"-\d{4}(?:\d{4})?$", "", bare)
-    target_slugs = [bare] + [s for s in alias_slugs if s != bare] + ([undated] if undated != bare else [])
+    base_slugs = [bare] + [s for s in alias_slugs if s != bare] + ([undated] if undated != bare else [])
+    target_slugs: list[str] = []
+    for slug in base_slugs:
+        if slug not in target_slugs:
+            target_slugs.append(slug)
+        # Support gateways that hyphenate Claude minor versions (e.g., claude-opus-5.6 <-> claude-opus-5-6).
+        hyphenated = re.sub(r"(\d)\.(\d)", r"\1-\2", slug)
+        if hyphenated != slug and hyphenated not in target_slugs:
+            target_slugs.append(hyphenated)
+        dotted = re.sub(r"(claude-[a-z]+-\d+)-(\d)", r"\1.\2", slug)
+        if dotted != slug and dotted not in target_slugs:
+            target_slugs.append(dotted)
 
     if gateway_models:
         by_lower = {m.lower(): m for m in gateway_models}

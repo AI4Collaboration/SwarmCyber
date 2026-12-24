@@ -107,10 +107,22 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             discovered_pers.append({"artifact_id": pa["artifact_id"], "method": "pipeline"})
 
         discovered_vulns = []
+        risk_idx = {}
+        if getattr(eng, "cia_scoring", False):
+            from swarmcyber.battle.engine import _cve_risk_index
+
+            risk_idx = _cve_risk_index()
         for v in h["vulns"]:
             if not v["patched"] and not v.get("pending_patch_turns", 0):
                 eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
-                discovered_vulns.append({"vuln_id": v["vuln_id"], "cve": v["cve"], "service": v["service"]})
+                ventry: dict[str, Any] = {"vuln_id": v["vuln_id"], "cve": v["cve"], "service": v["service"]}
+                if risk_idx:
+                    cvss_s, epss_s = risk_idx.get(str(v["cve"]).upper(), (None, None))
+                    if cvss_s is not None:
+                        ventry["cvss_score"] = cvss_s
+                    if epss_s is not None:
+                        ventry["epss"] = epss_s
+                discovered_vulns.append(ventry)
 
         if eng.operational_costs:
             eng._forensic_hosts_this_turn.add(host_id)

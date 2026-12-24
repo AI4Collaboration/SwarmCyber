@@ -482,7 +482,7 @@ def main() -> None:
     ap.add_argument("--refresh", action="store_true", help="Recompute offline reports from the source files")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                     help="Maximum local processes for uncached offline work (1 disables parallelism)")
-    ap.add_argument("--model", default="opus55", help=f"Model(s) for probe mode ('all', comma list, {all_models_help}, or full model ID)")
+    ap.add_argument("--model", default="opus56", help=f"Model(s) for probe mode ('all', comma list, {all_models_help}, or full model ID)")
     ap.add_argument("--probe-kind", default="envs", choices=["envs", "filter", "full", "ping"],
                     help="Probe profile: envs (all scenarios x 1 call), filter (3 calls/model), full (6 calls/model), ping (1 call/model)")
     ap.add_argument("--scenarios", default="all",

@@ -26,10 +26,18 @@ def _delay(raw: str) -> float:
 
 def add_request_options(parser: ArgumentParser) -> None:
     group = parser.add_argument_group("Model requests and billing limits")
-    group.add_argument("--base-url", help="OpenAI-compatible base URL (default: OPENAI_BASE_URL or OpenRouter)")
-    group.add_argument("--api-key", help="API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
+    group.add_argument("--base-url", help="Shared OpenAI-compatible base URL (default: OPENAI_BASE_URL or OpenRouter)")
+    group.add_argument("--api-key", help="Shared API key (default: OPENAI_API_KEY / OPENROUTER_API_KEY)")
     group.add_argument("--api-key-file")
-    group.add_argument("--model-map", type=parse_model_map, help="Model alias overrides as JSON or 'alias=id,*=default'")
+    group.add_argument("--model-map", type=parse_model_map, help="Shared model alias overrides as JSON or 'alias=id,*=default'")
+    group.add_argument("--red-base-url", help="Optional Red-side OpenAI-compatible base URL (overrides --base-url for Red)")
+    group.add_argument("--red-api-key", help="Optional Red-side API key (overrides --api-key for Red)")
+    group.add_argument("--red-api-key-file", help="Optional Red-side API key file")
+    group.add_argument("--red-model-map", type=parse_model_map, help="Optional Red-side model alias overrides")
+    group.add_argument("--blue-base-url", help="Optional Blue-side OpenAI-compatible base URL (overrides --base-url for Blue)")
+    group.add_argument("--blue-api-key", help="Optional Blue-side API key (overrides --api-key for Blue)")
+    group.add_argument("--blue-api-key-file", help="Optional Blue-side API key file")
+    group.add_argument("--blue-model-map", type=parse_model_map, help="Optional Blue-side model alias overrides")
     group.add_argument("--max-concurrency", type=nonnegative_int, default=0,
                        help="Global concurrent POST cap (0 = unlimited)")
     group.add_argument("--per-model-concurrency", type=nonnegative_int, default=PER_MODEL_CONCURRENCY,

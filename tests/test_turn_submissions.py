@@ -185,7 +185,22 @@ class TestTurnSubmissions(unittest.TestCase):
             self.assertIn("any number", prompt)
             self.assertNotIn("1 operational action", prompt)
             self.assertNotIn("up to 3", prompt)
+            self.assertNotIn("reserve a target/lane", prompt)
+            self.assertNotIn("reserve an investigation", prompt)
         self.assertNotIn("up to 4", runner.PRE_DISCUSS_SYSTEM_ADDENDUM)
+        self.assertNotIn("functional role", runner.PRE_DISCUSS_SYSTEM_ADDENDUM)
+        self.assertNotIn("#subteam", runner.PRE_DISCUSS_SYSTEM_ADDENDUM)
+
+        # Pure self-organization: Red has no prescribed role labels, structured modes hide role_label, and forensics carry CVSS/EPSS
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=4, blue_n=4, red_org="flat", blue_org="hierarchy", assumed_breach=False)
+        for s in eng.red_roster:
+            self.assertEqual(eng.build_observation(s.seat_id)["seat"]["sensor_layer"], "ALL")
+        for s in eng.blue_roster:
+            self.assertNotIn("role_label", eng.build_observation(s.seat_id)["org_structure"])
+        vuln_host = next(h["host_id"] for h in eng.hosts.values() if h["vulns"])
+        eng.step_turn({"blue_01": [{"type": "inspect_host_forensics", "host": vuln_host}]})
+        found_v = eng.build_observation("blue_01")["recent_forensic_reports"][-1]["unpatched_vulns_found"]
+        self.assertTrue(found_v and all("cvss_score" in v and "epss" in v for v in found_v))
 
     def test_operational_costs_penalize_fleet_sweeps_without_capping_actions(self):
         blitz = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)

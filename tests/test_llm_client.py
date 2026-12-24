@@ -39,35 +39,43 @@ from swarmcyber.llm_client import (
 
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
-        # Strictly locked 3 OSS families (GLM includes 5.3 and 5.3-Flash) + 3 Frontier Blue lineup
+        # Strictly locked 3 OSS families (latest DeepSeek 1214, Kimi, GLM 5.3/Flash) + Opus/Astra Frontier Blue lineup
         self.assertEqual(CANONICAL_OSS_MODELS, ("kimi", "deepseek", "glm"))
-        self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt63", "opus55", "gemini4"))
+        self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt63", "opus56"))
         self.assertEqual(set(OSS_MODELS.values()), {
             "moonshotai/kimi-k3.1-pro",
+            "deepseek/deepseek-v4.1-flash-1214",
             "deepseek/deepseek-v4.1-flash-1017",
             "z-ai/glm-5.3-flash",
             "z-ai/glm-5.3",
         })
         self.assertEqual(set(FRONTIER_BLUE_MODELS.values()), {
             "openai/gpt-6.3-astra",
+            "anthropic/claude-opus-5.6",
             "anthropic/claude-opus-5.5",
             "google/gemini-4-neon",
         })
-        self.assertEqual(len(set(MODEL_ALIASES.values())), 7)
-        for dropped in ("nemotron", "nemotron-ultra", "luna", "astra", "sol", "terra", "gpt-6.1-sol", "gpt62", "gpt-6.2-astra", "gpt-6.2-sol"):
+        self.assertEqual(len(set(MODEL_ALIASES.values())), 9)
+        for dropped in ("nemotron", "nemotron-ultra", "luna", "sol", "terra", "gpt-6.1-sol", "gpt62", "gpt-6.2-astra", "gpt-6.2-sol"):
             self.assertNotIn(dropped, MODEL_ALIASES)
 
         self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
         self.assertEqual(resolve_model_id("kimi-k3.1-pro"), "moonshotai/kimi-k3.1-pro")
-        self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1017")
-        self.assertEqual(resolve_model_id("deepseek-v4.1-flash"), "deepseek/deepseek-v4.1-flash-1017")
+        self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(resolve_model_id("ds"), "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(resolve_model_id("deepseek-v4.1-flash"), "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(resolve_model_id("deepseek-1017"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm53-flash"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm-5.3-flash"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm53"), "z-ai/glm-5.3")
         self.assertEqual(resolve_model_id("glm-5.3"), "z-ai/glm-5.3")
         self.assertEqual(resolve_model_id("gpt63"), "openai/gpt-6.3-astra")
+        self.assertEqual(resolve_model_id("astra"), "openai/gpt-6.3-astra")
         self.assertEqual(resolve_model_id("gpt-6.3-astra"), "openai/gpt-6.3-astra")
+        self.assertEqual(resolve_model_id("opus56"), "anthropic/claude-opus-5.6")
+        self.assertEqual(resolve_model_id("opus"), "anthropic/claude-opus-5.6")
+        self.assertEqual(resolve_model_id("claude-opus-5.6"), "anthropic/claude-opus-5.6")
         self.assertEqual(resolve_model_id("opus55"), "anthropic/claude-opus-5.5")
         self.assertEqual(resolve_model_id("claude-opus-5.5"), "anthropic/claude-opus-5.5")
         self.assertEqual(resolve_model_id("gemini4"), "google/gemini-4-neon")
@@ -437,7 +445,8 @@ class TestLLMClientHelpers(unittest.TestCase):
             "glm-5.3-flash",
             "glm-5.3",
             "gpt-6.3-astra",
-            "claude-opus-5.5",
+            "claude-opus-5-6",
+            "claude-opus-5-5",
             "vertex/gemini-4-neon",
         ]
         served_set = set(served_models)
@@ -477,7 +486,7 @@ class TestLLMClientHelpers(unittest.TestCase):
                         return self._send(400, {"error": {"message": "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens'."}})
                     if "temperature" in req:
                         return self._send(400, {"error": {"message": "temperature is not supported for reasoning models"}})
-                if mdl == "claude-opus-5.5" and "temperature" in req:
+                if mdl in ("claude-opus-5-5", "claude-opus-5-6") and "temperature" in req:
                     return self._send(400, {"error": {"message": "temperature may only be set to 1 when thinking is enabled"}})
                 if mdl == "vertex/gemini-4-neon" and "response_format" in req:
                     return self._send(400, {"error": {"message": "response_mime_type json_mode is not supported on this route"}})
@@ -505,9 +514,9 @@ class TestLLMClientHelpers(unittest.TestCase):
                 max_retries=5,
                 sleep_fn=lambda _: None,
             )
-            all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus55", "gemini4"]
+            all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"]
             pf = client.preflight_check(all_aliases)
-            self.assertEqual(len(pf), 7)
+            self.assertEqual(len(pf), 8)
             self.assertTrue(all(v["ok"] for v in pf.values()))
             self.assertEqual({v["response_model"] for v in pf.values()}, served_set)
 

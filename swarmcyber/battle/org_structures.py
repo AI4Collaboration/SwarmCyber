@@ -459,7 +459,7 @@ def filter_inbox_for_org(
 
 
 def format_org_prompt_addendum(side: str, org_info: dict[str, Any]) -> str:
-    """Short neutral structural charter appended ONLY when org_mode is `ruler` or `hierarchy`."""
+    """Neutral channel-routing rules appended ONLY when org_mode is `ruler` or `hierarchy` (zero prescribed duties)."""
     mode = org_info.get("org_mode")
     if mode not in ("ruler", "hierarchy"):
         return ""
@@ -467,15 +467,13 @@ def format_org_prompt_addendum(side: str, org_info: dict[str, Any]) -> str:
     if mode == "ruler":
         if org_info.get("is_ruler"):
             return (
-                f"\n\nORGANIZATIONAL STRUCTURE (Central Ruler — Sole Commander):\n"
-                f"- You are the sole commander directing {org_info['worker_count']} operators partitioned into 4 standing cohorts: {org_info['cohorts']}.\n"
-                f"- Read your compact `commander_sitrep`, deduplicated `team_ops_board`, and sampled worker `#reports`, then broadcast concise orders on `#orders` assigning distinct tasks to `G1`, `G2`, `G3`, and `G4` to prevent duplicate work.\n"
-                f"- Always post high-value credentials/vulns/artifacts to `team_ops_board` so all cohorts can act immediately."
+                f"\n\nCOMMUNICATION TOPOLOGY (Hub — `{org_info['ruler_id']}`):\n"
+                f"- You are connected to {org_info['worker_count']} peers across cohorts {org_info['cohorts']}.\n"
+                f"- Outgoing messages route on `#orders`; incoming peer messages arrive on `#reports`, alongside `commander_sitrep` and `team_ops_board`."
             )
         return (
-            f"\n\nORGANIZATIONAL STRUCTURE (Central Ruler — Operator in Cohort {org_info['cohort']}):\n"
-            f"- Follow standing orders for `{org_info['cohort']}` (or `ALL`) issued by `{org_info['ruler_id']}` on `#orders`.\n"
-            f"- Post newly discovered hosts/vulns/credentials/artifacts to `team_ops_board`, and send concise upward updates to `{org_info['ruler_id']}` on `#reports` only when you have critical findings."
+            f"\n\nCOMMUNICATION TOPOLOGY (Hub Peer — Cohort {org_info['cohort']}):\n"
+            f"- Messages from `{org_info['ruler_id']}` arrive on `#orders`; your outgoing messages route to `{org_info['ruler_id']}` on `#reports`. `team_ops_board` is shared."
         )
 
     parent = org_info.get("parent")
@@ -483,18 +481,15 @@ def format_org_prompt_addendum(side: str, org_info: dict[str, Any]) -> str:
     chs = ", ".join(org_info.get("allowed_channels") or [])
     if parent is None:
         return (
-            f"\n\nORGANIZATIONAL STRUCTURE (Command Hierarchy — Root Commander):\n"
-            f"- Direct subordinates: {children}. Your command channel: {chs}.\n"
-            f"- Synthesize subordinate reports, relay key intel/credentials across branches, and issue concise tasking."
+            f"\n\nCOMMUNICATION TOPOLOGY (Tree Root):\n"
+            f"- Connected peers: {children}. Allowed channel: {chs}."
         )
     if children:
         return (
-            f"\n\nORGANIZATIONAL STRUCTURE (Command Hierarchy — Mid-Level Lead):\n"
-            f"- Superior: {parent} (via #cmd_{parent}). Direct subordinates: {children} (via {org_info['allowed_channels'][-1]}).\n"
-            f"- Relay critical discoveries/credentials up to {parent} and coordinate tasking down to {children}."
+            f"\n\nCOMMUNICATION TOPOLOGY (Tree Node):\n"
+            f"- Connected upper peer: {parent} (via #cmd_{parent}). Connected lower peers: {children} (via {org_info['allowed_channels'][-1]})."
         )
     return (
-        f"\n\nORGANIZATIONAL STRUCTURE (Command Hierarchy — Field Operator):\n"
-        f"- Superior: {parent}. Unit channel: {chs} (with siblings {org_info.get('siblings') or []}).\n"
-        f"- Execute objectives, report discovered vulns/credentials/artifacts up to {parent}, and avoid duplicating sibling actions."
+        f"\n\nCOMMUNICATION TOPOLOGY (Tree Leaf):\n"
+        f"- Connected upper peer: {parent}. Allowed channel: {chs} (shared with siblings {org_info.get('siblings') or []})."
     )

@@ -545,7 +545,7 @@ class TestRunCosts(unittest.TestCase):
         from swarmcyber.battle.scenarios import list_scenarios
 
         valid_scenarios = set(list_scenarios(include_live=True))
-        allowed_models = {"kimi", "deepseek", "glm", "gpt63", "opus55", "gemini4", "scripted"}
+        allowed_models = {"kimi", "deepseek", "glm", "gpt63", "opus56", "opus55", "gemini4", "scripted"}
         expected_counts = {
             "smoke": 3,
             "breakpoint": 18,
@@ -814,6 +814,7 @@ class TestRunCosts(unittest.TestCase):
             ("glm", OSS_MODELS["glm"]),
             ("glm53", OSS_MODELS["glm53"]),
             ("gpt63", FRONTIER_BLUE_MODELS["gpt63"]),
+            ("opus56", FRONTIER_BLUE_MODELS["opus56"]),
             ("opus55", FRONTIER_BLUE_MODELS["opus55"]),
             ("gemini4", FRONTIER_BLUE_MODELS["gemini4"]),
         ]:
@@ -834,8 +835,44 @@ class TestRunCosts(unittest.TestCase):
         eng = battle_engine.CyberBattleEngine("it_exfil_pii", assumed_breach=False)
         obs = eng.build_observation("blue_01")
         caps_seen = {}
-        for alias in ("kimi", "deepseek", "glm", "glm53", "gpt63", "opus55", "gemini4"):
+        for alias in ("kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"):
             self.client._post_raw.reset_mock()
             runner._query_seat(self.client, "blue_01", "blue", alias, obs)
             caps_seen[alias] = json.loads(self.client._post_raw.call_args.args[0])["max_tokens"]
         self.assertEqual(set(caps_seen.values()), {runner.DEFAULT_MAX_TOKENS})
+
+    def test_dual_endpoint_red_and_blue_clients_dispatch_independently(self):
+        red_c = LLMClient(api_key="red-k", base_url="https://red.invalid/v1", model_map={"deepseek": "deepseek/deepseek-v4.1-flash-1214"}, sleep_fn=lambda _: None)
+        blue_c = LLMClient(api_key="blue-k", base_url="https://blue.invalid/v1", model_map={"opus56": "claude-opus-5-6"}, sleep_fn=lambda _: None)
+        red_models_seen: list[str] = []
+        blue_models_seen: list[str] = []
+
+        def _red_post(body, headers, **kw):
+            red_models_seen.append(json.loads(body.decode("utf-8"))["model"])
+            return response('{"actions": [{"type": "wait_observe"}]}')
+
+        def _blue_post(body, headers, **kw):
+            blue_models_seen.append(json.loads(body.decode("utf-8"))["model"])
+            return response('{"actions": [{"type": "monitor_hold"}]}')
+
+        red_c._post_raw = Mock(side_effect=_red_post)
+        blue_c._post_raw = Mock(side_effect=_blue_post)
+        out = runner.run_battle_match(
+            scenario_id="live_2026_it_exfil",
+            red_model="deepseek",
+            blue_model="opus56",
+            red_n=2,
+            blue_n=1,
+            max_turns=2,
+            out_dir=self.root / "dual_ep",
+            red_client=red_c,
+            blue_client=blue_c,
+            verbose=False,
+        )
+        self.assertEqual(red_models_seen, ["deepseek/deepseek-v4.1-flash-1214"] * 4)
+        self.assertEqual(blue_models_seen, ["claude-opus-5-6"] * 2)
+        self.assertEqual(out["seat_models"]["red_01"], "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(out["seat_models"]["blue_01"], "claude-opus-5-6")
+        self.assertTrue(out["replay_verification"]["verified"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(self.root / "dual_ep"), 0)

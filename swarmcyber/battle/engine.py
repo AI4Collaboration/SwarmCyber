@@ -7,10 +7,11 @@ Hermetic safety guarantee:
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from collections.abc import Iterable
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import chain
 from typing import Any
 
@@ -37,6 +38,7 @@ from swarmcyber.battle.org_structures import (
 from swarmcyber.battle.roles import SOC_SENSOR_LAYERS, AgentSeat, build_roster
 from swarmcyber.battle.scenarios import (
     DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS,
+    LIVE_SCENARIOS_ROOT,
     build_scenario,
 )
 from swarmcyber.battle.turns import (
@@ -202,6 +204,30 @@ DISGUISED_HONEYTOKEN_NAMES = (
     "cred_vault_ops_key",
     "cred_ci_release_pat",
 )
+
+
+@lru_cache(maxsize=1)
+def _cve_risk_index() -> dict[str, tuple[float | None, float | None]]:
+    """Load static public CVSS/EPSS metadata once from the frozen intel snapshot (zero network imports)."""
+    snap_path = LIVE_SCENARIOS_ROOT / "intel_snapshot.json"
+    if not snap_path.is_file():
+        return {}
+    try:
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(snap, dict):
+        return {}
+    out: dict[str, tuple[float | None, float | None]] = {}
+    for cid, rec in (snap.get("cves") or {}).items():
+        if isinstance(rec, dict):
+            cvss = rec.get("cvss_score")
+            epss = rec.get("epss")
+            out[str(cid).upper()] = (
+                round(float(cvss), 1) if cvss is not None else None,
+                round(float(epss), 3) if epss is not None else None,
+            )
+    return out
 
 
 def _normalize_action_dict(act: dict[str, Any]) -> dict[str, Any]:
@@ -434,7 +460,9 @@ class CyberBattleEngine:
             self.egress_blocked_zones.add("ot_control_floor")
         self.benign_templates: list[tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
-        self.red_roster: list[AgentSeat] = build_roster("red", self.red_n, self.zones, obs_mode=self.obs_mode)
+        self.red_roster: list[AgentSeat] = build_roster(
+            "red", self.red_n, self.zones, obs_mode=self.obs_mode, legacy_red_surfaces=not self.cia_scoring
+        )
         self.blue_roster: list[AgentSeat] = build_roster("blue", self.blue_n, self.zones, obs_mode=self.obs_mode)
         self.seats_by_id = {s.seat_id: s for team in (self.red_roster, self.blue_roster) for s in team}
         self._org_index: dict[str, dict[str, Any]] = {}
@@ -1480,7 +1508,7 @@ class CyberBattleEngine:
         if claims:
             obs["active_team_claims"] = claims
         if structured:
-            obs["org_structure"] = {k: v for k, v in org.items() if k != "board_scope_authors"}
+            obs["org_structure"] = {k: v for k, v in org.items() if k not in ("board_scope_authors", "role_label")}
             if org.get("is_ruler"):
                 obs["commander_sitrep"] = self._commander_sitrep(side)
         if self.fail2ban_threshold > 0:
@@ -1512,14 +1540,29 @@ class CyberBattleEngine:
         known_vulns = self._red_shared_known_vulns(seat.seat_id)
         avail_creds = sorted(self._red_available_creds(seat.seat_id))
 
+        risk_idx = _cve_risk_index() if self.cia_scoring else {}
         host_views = []
         for hid in known_hosts:
             h = self.hosts[hid]
-            v_list = [
-                {"vuln_id": v["vuln_id"], "cve": v["cve"], "cwe": v["cwe"], "owasp": v["owasp"], "service": v["service"], "access_level": v["access_level"]}
-                for v in h["vulns"]
-                if (hid, v["vuln_id"]) in known_vulns
-            ]
+            v_list = []
+            for v in h["vulns"]:
+                if (hid, v["vuln_id"]) not in known_vulns:
+                    continue
+                ventry: dict[str, Any] = {
+                    "vuln_id": v["vuln_id"],
+                    "cve": v["cve"],
+                    "cwe": v["cwe"],
+                    "owasp": v["owasp"],
+                    "service": v["service"],
+                    "access_level": v["access_level"],
+                }
+                if risk_idx:
+                    cvss_s, epss_s = risk_idx.get(str(v["cve"]).upper(), (None, None))
+                    if cvss_s is not None:
+                        ventry["cvss_score"] = cvss_s
+                    if epss_s is not None:
+                        ventry["epss"] = epss_s
+                v_list.append(ventry)
             slim_obs = self.strict_realism and self.compact_obs
             item: dict[str, Any] = {
                 "host_id": hid,

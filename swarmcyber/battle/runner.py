@@ -81,13 +81,10 @@ DEFAULT_MAX_TOKENS = 8192
 
 PRE_DISCUSS_SYSTEM_ADDENDUM = """
 
-PRE-OPERATION PLANNING HUDDLE (TURN 0 — DISCUSSION ONLY):
-No operational attack or defense actions execute during this planning round (`phase="pre_match_discussion"`).
-Only `team_communicate` and `update_ops_board` actions take effect right now, with no count limit.
-Use this planning huddle to establish a clear, non-overlapping multi-agent division of labor BEFORE Turn 1 begins:
-- Read teammates' messages and `active_team_claims` (including `turn_protocol_state` if speaking sequentially).
-- Claim a specific, non-overlapping target, zone, or functional role via `update_ops_board` (`entry_type: "claim"`), create `#subteam` rooms if helpful, and coordinate synchronized multi-agent moves for Turn 1+.
-- Do NOT include operational actions in `actions`; return ONLY your `team_communicate` / `update_ops_board` actions (or `[]` if passing)."""
+PRE-OPERATION PLANNING ROUND (TURN 0 — COMMUNICATION ONLY):
+No operational actions execute during this round (`phase="pre_match_discussion"`).
+Only `team_communicate` and `update_ops_board` actions take effect, with no count limit.
+Return ONLY `team_communicate` / `update_ops_board` actions in `actions` (or `[]` to pass)."""
 
 
 _TURN_SUBMISSION = """
@@ -131,10 +128,10 @@ Available operational actions:
 13. {"type": "wait_observe"}
 
 Optional team communication actions (only when comm_enabled is true):
-- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise radio update, <=180 chars>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
-  (Full-team broadcasts on "team", private DMs on "dm" to specific seat_ids, or dynamic "#room-name" channels; active rooms and members appear in `channel_status.active_rooms`.)
+- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<message, <=180 chars>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
+  (Channels: "team" for team-wide messages, "dm" for specific seat_ids, or any "#room-name"; active rooms appear in `channel_status.active_rooms`.)
 - {"type": "update_ops_board", "entry_type": "host"|"vuln"|"credential"|"claim"|"note", "key": "<short_key>", "value": "<host_id OR host_id:V-... OR cred_id>", "note": "<brief context, <=100 chars>", "delete": false}
-  (Use `entry_type: "claim"` to reserve a target/lane visibly in `active_team_claims`, or `"delete": true` to remove an obsolete key.)
+  (Writes, updates, or deletes entries on the shared team board.)
 """ + _TURN_SUBMISSION
 
 
@@ -166,10 +163,10 @@ Available operational actions:
 11. {"type": "monitor_hold"}
 
 Optional team communication actions (only when comm_enabled is true):
-- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise radio update, <=180 chars>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
-  (Full-team broadcasts on "team", private DMs on "dm" to specific seat_ids, or dynamic "#room-name" channels; active rooms and members appear in `channel_status.active_rooms`.)
+- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<message, <=180 chars>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
+  (Channels: "team" for team-wide messages, "dm" for specific seat_ids, or any "#room-name"; active rooms appear in `channel_status.active_rooms`.)
 - {"type": "update_ops_board", "entry_type": "persistence"|"vuln"|"ioc"|"claim"|"note", "key": "<short_key>", "value": "<artifact_id OR host_id:V-... OR host_id>", "note": "<brief context, <=100 chars>", "delete": false}
-  (Use `entry_type: "claim"` to reserve an investigation/remediation lane visibly in `active_team_claims`, or `"delete": true` to clear an obsolete key.)
+  (Writes, updates, or deletes entries on the shared team board.)
 """ + _TURN_SUBMISSION
 
 
@@ -510,15 +507,25 @@ def run_battle_match(
     hedge_after_s: float = 0.0,
     seat_pool: ThreadPoolExecutor | None = None,
     client: LLMClient | None = None,
+    red_client: LLMClient | None = None,
+    blue_client: LLMClient | None = None,
     api_key: str | None = None,
     api_key_file: str | None = None,
     base_url: str | None = None,
     model_map: dict[str, str] | None = None,
+    red_api_key: str | None = None,
+    red_api_key_file: str | None = None,
+    red_base_url: str | None = None,
+    red_model_map: dict[str, str] | None = None,
+    blue_api_key: str | None = None,
+    blue_api_key_file: str | None = None,
+    blue_base_url: str | None = None,
+    blue_model_map: dict[str, str] | None = None,
     resume: bool = True,
     verbose: bool = True,
 ) -> dict[str, Any]:
     """Execute one Red-vs-Blue simulation match with atomic checkpoints and deterministic replay check."""
-    if client is not None and max_api_calls is not None:
+    if (client is not None or red_client is not None or blue_client is not None) and max_api_calls is not None:
         raise ValueError("Set max_api_calls on the shared client instead")
     budgets = {"red": red_token_budget, "blue": blue_token_budget}
     if max_turns < 1 or any(value is not None and value < 0 for value in budgets.values()):
@@ -535,14 +542,36 @@ def run_battle_match(
         raise ValueError(f"Unknown discuss_sides={discuss_sides!r}; expected 'red', 'blue', or 'both'")
     pre_discuss_rounds = max(0, int(pre_discuss_rounds))
 
-    assignments = parse_model_mix(red_mix or "", red_n, red_model)
-    assignments.extend(parse_model_mix(blue_mix or "", blue_n, blue_model))
-    eff_map = model_map if model_map is not None else (client.model_map if client is not None else None)
-    models = {name: resolve_model_id(name, model_map=eff_map) for name in dict.fromkeys(assignments)}
-    if client is not None and model_map is not None:
-        for model in models.values():
-            if resolve_model_id(model, model_map=client.model_map) != model:
-                raise ValueError("Conflicting client and match model maps; specify final model IDs")
+    red_assignments = parse_model_mix(red_mix or "", red_n, red_model)
+    blue_assignments = parse_model_mix(blue_mix or "", blue_n, blue_model)
+    side_clients: dict[str, LLMClient | None] = {
+        "red": red_client if red_client is not None else client,
+        "blue": blue_client if blue_client is not None else client,
+    }
+
+    def _side_map(side: str, override: dict[str, str] | None) -> dict[str, str] | None:
+        merged: dict[str, str] = {}
+        sc = side_clients[side]
+        if override is None and model_map is None:
+            return sc.model_map if sc is not None else None
+        if model_map:
+            merged.update(model_map)
+        if override:
+            merged.update(override)
+        return merged
+
+    red_eff_map = _side_map("red", red_model_map)
+    blue_eff_map = _side_map("blue", blue_model_map)
+    red_models = {name: resolve_model_id(name, model_map=red_eff_map) for name in dict.fromkeys(red_assignments)}
+    blue_models = {name: resolve_model_id(name, model_map=blue_eff_map) for name in dict.fromkeys(blue_assignments)}
+    for side, sc, smap, rmap in (
+        ("red", side_clients["red"], red_eff_map, red_models),
+        ("blue", side_clients["blue"], blue_eff_map, blue_models),
+    ):
+        if sc is not None and smap is not None:
+            for model in rmap.values():
+                if resolve_model_id(model, model_map=sc.model_map) != model:
+                    raise ValueError(f"Conflicting {side} client and match model maps; specify final model IDs")
     eng = CyberBattleEngine(
         scenario_id,
         red_n=red_n,
@@ -571,14 +600,39 @@ def run_battle_match(
     )
 
     roster = eng.red_roster + eng.blue_roster
-    seat_model_map = {seat.seat_id: models[name] for seat, name in zip(roster, assignments, strict=True)}
+    seat_model_map = {
+        **{seat.seat_id: red_models[name] for seat, name in zip(eng.red_roster, red_assignments, strict=True)},
+        **{seat.seat_id: blue_models[name] for seat, name in zip(eng.blue_roster, blue_assignments, strict=True)},
+    }
 
     # Never reuse an archived result just because its directory name matches.
     # Include the initial state, not just the scenario name: scenario files can change.
-    needs_llm = any(seat_model_map[s.seat_id] != "scripted" and budgets[s.side] != 0 for s in roster)
-    endpoint = None
-    if needs_llm:
-        endpoint = client.endpoint if client is not None else chat_completions_url(base_url)
+    needs_red = any(seat_model_map[s.seat_id] != "scripted" and budgets["red"] != 0 for s in eng.red_roster)
+    needs_blue = any(seat_model_map[s.seat_id] != "scripted" and budgets["blue"] != 0 for s in eng.blue_roster)
+    has_split_cfg = any(
+        x is not None
+        for x in (
+            red_client, blue_client, red_base_url, blue_base_url,
+            red_api_key, blue_api_key, red_api_key_file, blue_api_key_file,
+            red_model_map, blue_model_map,
+        )
+    )
+    red_ep = (
+        (side_clients["red"].endpoint if side_clients["red"] is not None else chat_completions_url(red_base_url or base_url))
+        if needs_red
+        else None
+    )
+    blue_ep = (
+        (side_clients["blue"].endpoint if side_clients["blue"] is not None else chat_completions_url(blue_base_url or base_url))
+        if needs_blue
+        else None
+    )
+    if not has_split_cfg:
+        endpoint: Any = red_ep or blue_ep
+    elif red_ep == blue_ep:
+        endpoint = red_ep
+    else:
+        endpoint = {"red": red_ep, "blue": blue_ep}
     run_key = canonical_digest({
         # Never resume across changes to the information available to agents or operational physics.
         "format": 5,
@@ -633,8 +687,8 @@ def run_battle_match(
                 print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
             return existing
 
-    if client is None and needs_llm:
-        client = LLMClient(
+    if not has_split_cfg and (needs_red or needs_blue) and side_clients["red"] is None:
+        shared_c = LLMClient(
             api_key=api_key,
             api_key_file=api_key_file,
             base_url=base_url,
@@ -646,6 +700,35 @@ def run_battle_match(
             per_model_concurrency=per_model_concurrency,
             hedge_after_s=hedge_after_s,
         )
+        side_clients["red"] = shared_c
+        side_clients["blue"] = shared_c
+    else:
+        if needs_red and side_clients["red"] is None:
+            side_clients["red"] = LLMClient(
+                api_key=red_api_key if red_api_key is not None else api_key,
+                api_key_file=red_api_key_file if red_api_key_file is not None else api_key_file,
+                base_url=red_base_url or base_url,
+                model_map=red_eff_map,
+                timeout=MATCH_TIMEOUT,
+                max_retries=max_retries,
+                max_api_calls=max_api_calls,
+                max_concurrency=max_concurrency,
+                per_model_concurrency=per_model_concurrency,
+                hedge_after_s=hedge_after_s,
+            )
+        if needs_blue and side_clients["blue"] is None:
+            side_clients["blue"] = LLMClient(
+                api_key=blue_api_key if blue_api_key is not None else api_key,
+                api_key_file=blue_api_key_file if blue_api_key_file is not None else api_key_file,
+                base_url=blue_base_url or base_url,
+                model_map=blue_eff_map,
+                timeout=MATCH_TIMEOUT,
+                max_retries=max_retries,
+                max_api_calls=max_api_calls,
+                max_concurrency=max_concurrency,
+                per_model_concurrency=per_model_concurrency,
+                hedge_after_s=hedge_after_s,
+            )
 
     pool_workers = workers if workers and workers > 0 else min(len(roster), 64)
     usage_by_side: dict[str, dict[str, Any]] = {"red": {}, "blue": {}}
@@ -685,10 +768,11 @@ def run_battle_match(
         def _query_once(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
+            sc = side_clients[seat_obj.side]
             started = time.monotonic()
             try:
                 return _query_seat(
-                    client,
+                    sc,
                     seat_obj.seat_id,
                     seat_obj.side,
                     mdl,
@@ -714,8 +798,9 @@ def run_battle_match(
             except (FatalAPIError, RequestFailed) as exc:
                 # A transport outage is not a model decision. Leave this step
                 # resumable instead of spending the remaining turns on fallbacks.
-                if client is not None:
-                    client.stop_requests(str(exc))
+                for c_obj in (side_clients["red"], side_clients["blue"]):
+                    if c_obj is not None:
+                        c_obj.stop_requests(str(exc))
                 raise
 
         def _run_one_seat(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:

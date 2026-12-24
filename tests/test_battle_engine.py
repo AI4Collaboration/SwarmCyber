@@ -89,7 +89,11 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
                     self.assertNotIn("primary_zone", sd)
                     self.assertTrue(s.seat_id.startswith(f"{side}_"))
                 if n >= 4:
-                    self.assertEqual(len({s.sensor_layer for s in roster}), 4)
+                    if side == "blue":
+                        self.assertEqual(len({s.sensor_layer for s in roster}), 4)
+                    else:
+                        # Red seats carry zero prescribed semantic role labels (pure peer self-organization)
+                        self.assertTrue(all(s.sensor_layer == "ALL" for s in roster))
         # In obs_mode='shared', even sensor_layer is 'ALL' for every peer (100% identical clones)
         shared_roster = build_roster("blue", 16, zones, obs_mode="shared")
         self.assertTrue(all(s.sensor_layer == "ALL" for s in shared_roster))
