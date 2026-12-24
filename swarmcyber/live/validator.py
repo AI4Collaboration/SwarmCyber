@@ -450,16 +450,22 @@ def gate2_kev_provenance(
                         intel_errors.append(f"{h['host_id']}:{cve} missing official CVSS base score")
                     if strict_curation and irec.get("epss") is None:
                         intel_errors.append(f"{h['host_id']}:{cve} missing official FIRST EPSS score")
-                    if v.get("cvss_score") is not None and irec.get("cvss_score") is not None:
-                        if abs(float(v["cvss_score"]) - float(irec["cvss_score"])) > 0.11:
-                            intel_errors.append(
-                                f"{h['host_id']}:{cve} declared cvss_score={v['cvss_score']} mismatches official {irec['cvss_score']}"
-                            )
-                    if v.get("epss") is not None and irec.get("epss") is not None:
-                        if abs(float(v["epss"]) - float(irec["epss"])) > 0.05:
-                            intel_errors.append(
-                                f"{h['host_id']}:{cve} declared epss={v['epss']} mismatches official {irec['epss']}"
-                            )
+                    if (
+                        v.get("cvss_score") is not None
+                        and irec.get("cvss_score") is not None
+                        and abs(float(v["cvss_score"]) - float(irec["cvss_score"])) > 0.11
+                    ):
+                        intel_errors.append(
+                            f"{h['host_id']}:{cve} declared cvss_score={v['cvss_score']} mismatches official {irec['cvss_score']}"
+                        )
+                    if (
+                        v.get("epss") is not None
+                        and irec.get("epss") is not None
+                        and abs(float(v["epss"]) - float(irec["epss"])) > 0.05
+                    ):
+                        intel_errors.append(
+                            f"{h['host_id']}:{cve} declared epss={v['epss']} mismatches official {irec['epss']}"
+                        )
 
             if attack_index is not None and v.get("attack_techniques"):
                 for tid in v.get("attack_techniques") or []:

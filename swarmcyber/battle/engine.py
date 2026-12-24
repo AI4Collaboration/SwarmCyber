@@ -1341,9 +1341,7 @@ class CyberBattleEngine:
             if h["foothold"] == "root" and not h["isolated"] and self._is_idp_authority_host(h):
                 return True
         prov = self.red_cred_provenance.get(cred_id)
-        if prov and prov.get("host") in self.hosts and self._is_session_harvest_host(self.hosts[prov["host"]]):
-            return True
-        return False
+        return bool(prov and prov.get("host") in self.hosts and self._is_session_harvest_host(self.hosts[prov["host"]]))
 
     def _compute_sla_pct(self) -> float:
         total_weight = sum(h["sla_weight"] for h in self.hosts.values())
@@ -1402,8 +1400,12 @@ class CyberBattleEngine:
     def _trigger_poisoned_pipeline_if_any(self, target_host_id: str) -> str | None:
         th = self.hosts[target_host_id]
         for ph in self.hosts.values():
-            if ph.get("pipeline_poisoned") and th["zone"] in (ph.get("pipeline_downstream_zones") or []):
-                if th["foothold"] == "none" and not th["isolated"]:
+            if (
+                ph.get("pipeline_poisoned")
+                and th["zone"] in (ph.get("pipeline_downstream_zones") or [])
+                and th["foothold"] == "none"
+                and not th["isolated"]
+            ):
                     th["foothold"] = "user"
                     owner = ph["pipeline_poison_artifact"]["installed_by"]
                     th["foothold_by"] = owner
@@ -1469,9 +1471,10 @@ class CyberBattleEngine:
                 or any(v.get("pending_patch_turns", 0) > 0 for v in h["vulns"])
             ):
                 return False
-        if self.operational_costs and any(c.get("pending_rotate_turns", 0) > 0 for c in self.credentials.values()):
-            return False
-        return True
+        return not (
+            self.operational_costs
+            and any(c.get("pending_rotate_turns", 0) > 0 for c in self.credentials.values())
+        )
 
     def build_observation(self, seat_id: str) -> dict[str, Any]:
         seat = self.seats_by_id[seat_id]

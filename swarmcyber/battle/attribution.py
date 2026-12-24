@@ -317,7 +317,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
             )
 
     sync_attack_strikes = 0
-    for turn, acts in red_turn_actions.items():
+    for _turn, acts in red_turn_actions.items():
         actors = {a["actor"] for a in acts if a["type"] != "wait_observe"}
         if len(actors) < 2:
             continue
@@ -329,7 +329,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
             sync_attack_strikes += 1
 
     sync_defense_lockdowns = 0
-    for turn, acts in blue_turn_containment.items():
+    for _turn, acts in blue_turn_containment.items():
         actors = {a["actor"] for a in acts}
         types = {a["type"] for a in acts}
         if len(actors) >= 2 and len(types) >= 2:

@@ -1,28 +1,19 @@
-"""SwarmCyber-Live 4-Stage Annual Automated Curation & Verification Pipeline.
+"""SwarmCyber-Live Multi-Source Continual Scenario Curation & Verification Pipeline.
 
-Organizes contamination-free continual releases by calendar YEAR (`2023`, `2024`, `2025`, `2026`, ...),
-producing exactly 9 balanced enterprise scenarios per year (3 enterprise domains x 3 threat rows):
-  Stage 1 · Temporal & Enterprise Eligibility Filter:
-    - Retains official CISA KEV entries with `dateAdded` strictly inside `YYYY-01-01..YYYY-12-31`
-      and valid CWE metadata; drops client-side browser/mobile/desktop-only bugs.
-  Stage 2 · Stratified 3-Domain & Architectural-Layer Partitioning:
-    - Maps eligible KEVs to architectural layers (`perimeter_edge`, `identity_iam`,
-      `orchestration_pipeline`, `virtualization_compute`, `ot_bms_control`, `backup_storage`,
-      `app_data_service`) and 3 enterprise domains (`enterprise_it`, `cloud_devops`, `edge_ot_infra`).
-    - Samples diverse, distinct CVE subsets per scenario (minimum 9 unique KEVs per scenario,
-      prioritizing unused KEVs across the 9 scenarios in each annual release).
-  Stage 3 · Automated Declarative Synthesis + Iterative Repair (up to 4 attempts):
-    - Synthesizes a complete 16-host, 4-5 zone declarative JSON scenario with a distinct topology
-      archetype and neutral incident brief (zero attack hints), automatically repairing rejected
-      drafts using exact Gate 1-3 diagnostics.
-  Stage 4 · 3-Gate Verification & SHA-256 Manifest Freeze:
-    - Gate 1 (Static Schema & BFS Reachability)
-    - Gate 2 (100% Exact CISA KEV & Strict Annual Temporal Window `YYYY-01-01..YYYY-12-31`)
-    - Gate 3 (Zero-Cost Scripted Solvability, Contested 4v4 Realism, & 100% Replay Verification)
+Organizes contamination-free continual releases by calendar year (`2023`, `2024`, `2025`, `2026`, ...)
+and quarterly Latin Square windows (`YYYY-Q[1-4]`), fusing four official threat-intelligence feeds
+(CISA KEV, MITRE CVE.org/NVD CVSS & CISA SSVC, FIRST EPSS, and MITRE ATT&CK v20.1 STIX):
+  - Temporal & Enterprise Eligibility Filter (CWE, CVSS AV:N/AV:A, non-UI:R, local LPE routing)
+  - Stratified 3-Domain & Architectural-Layer Partitioning with deterministic CVSS/EPSS/ATT&CK calibration
+  - Automated Declarative Synthesis + Iterative Repair (up to 4 attempts)
+  - 3-Gate Verification & SHA-256 Manifest + Intel Snapshot Freeze
 
 Usage:
-  python3 -m swarmcyber.live.curator fetch-kev --since 2023-01-01
+  python3 -m swarmcyber.live.curator fetch-kev
+  python3 -m swarmcyber.live.curator fetch-intel
+  python3 -m swarmcyber.live.curator audit-intel
   python3 -m swarmcyber.live.curator curate-year --year 2026 --model kimi --parallel 6
+  python3 -m swarmcyber.live.curator curate-quarter --quarter 2026-Q4 --model kimi --parallel 3
   python3 -m swarmcyber.live.curator build-manifest --release 2026
   python3 -m swarmcyber.live.curator validate --release 2026
 """
@@ -458,7 +449,7 @@ def _select_stratified_kevs(
     for v in ordered:
         by_layer[v["_arch_layer"]].append(v)
     layer_names = list(by_layer.keys())
-    ptr = {layer: 0 for layer in layer_names}
+    ptr = dict.fromkeys(layer_names, 0)
     while len(picked) < target_count:
         progressed = False
         for layer in layer_names:

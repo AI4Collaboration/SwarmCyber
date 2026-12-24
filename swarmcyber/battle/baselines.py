@@ -61,10 +61,9 @@ def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
         if c.get("mfa_enforced") and not has_idp_root:
             continue
         for th in c.get("target_hosts") or []:
-            if th not in by_id or by_id[th]["foothold"] == "none":
-                if compromised:
-                    pivot = compromised[(idx - 1) % len(compromised)]["host_id"]
-                    return [{"type": "lateral_move", "from_host": pivot, "target_host": th, "cred_id": c["cred_id"]}] + extra_comm
+            if compromised and (th not in by_id or by_id[th]["foothold"] == "none"):
+                pivot = compromised[(idx - 1) % len(compromised)]["host_id"]
+                return [{"type": "lateral_move", "from_host": pivot, "target_host": th, "cred_id": c["cred_id"]}] + extra_comm
 
     # 4. Escalate privileges or install persistence or harvest creds on compromised hosts
     if compromised:

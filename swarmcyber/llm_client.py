@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, suppress
 from pathlib import Path
 from typing import Any
 
@@ -308,10 +308,8 @@ def _read_with_deadline(response: Any, deadline: float, timeout: float) -> str:
         if remaining <= 0:
             raise TimeoutError(f"Request exceeded wall-clock timeout of {timeout}s")
         if sock is not None:
-            try:
+            with suppress(AttributeError, OSError):
                 sock.settimeout(max(0.05, remaining))
-            except (AttributeError, OSError):
-                pass
         chunk = reader(16384)
         if not chunk:
             break
@@ -980,7 +978,7 @@ class LLMClient:
                 raise TimeoutError(str(exc)) from None
             except urllib3.exceptions.HTTPError as exc:
                 raise ConnectionError(str(exc)) from None
-            resp_headers = {k: v for k, v in resp.headers.items()}
+            resp_headers = dict(resp.headers.items())
             text = resp.data.decode("utf-8", errors="replace")
             return int(resp.status), resp_headers, text
 
@@ -996,10 +994,8 @@ class LLMClient:
                 return int(getattr(resp, "status", 200)), resp_headers, raw_response
         except urllib.error.HTTPError as exc:
             err_body = ""
-            try:
+            with suppress(OSError):
                 err_body = exc.read().decode("utf-8", errors="replace")
-            except OSError:
-                pass
             resp_headers = dict(exc.headers.items()) if exc.headers else {}
             return int(exc.code), resp_headers, err_body
 
@@ -1136,9 +1132,13 @@ class LLMClient:
                         payload["reasoning"] = {"effort": reasoning_effort}
                     else:
                         payload["reasoning_effort"] = reasoning_effort
-                elif reasoning_max_tokens and int(reasoning_max_tokens) > 0 and not caps.get("no_reasoning_effort"):
-                    if "openrouter.ai" in self.endpoint:
-                        payload["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
+                elif (
+                    reasoning_max_tokens
+                    and int(reasoning_max_tokens) > 0
+                    and not caps.get("no_reasoning_effort")
+                    and "openrouter.ai" in self.endpoint
+                ):
+                    payload["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
                 if max_tokens is not None:
                     eff_max = int(max_tokens)
                     key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
