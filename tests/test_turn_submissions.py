@@ -284,3 +284,43 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertEqual(len(spoof_rows), 1)
         self.assertEqual(spoof_rows[0]["count"], 20)
         self.assertTrue(any(a["source"] == "Honeypot" and a["host"] == internal_h for a in alerts))
+
+    def test_cia_v1_blue_scoring_penalizes_afk_exfil_and_unplug_all_while_preserving_replay(self):
+        from swarmcyber.battle.baselines import scripted_red_policy
+
+        # 1. AFK Blue losing 100% confidential data scores sharply below 25 (no high score for doing nothing)
+        eng_afk = CyberBattleEngine("it_exfil_pii", red_n=8, blue_n=1, seed=42, max_turns=16)
+        afk_turns = []
+        for _ in range(16):
+            acts = {s.seat_id: scripted_red_policy(eng_afk.build_observation(s.seat_id)) for s in eng_afk.red_roster}
+            acts["blue_01"] = [{"type": "monitor_hold"}]
+            eng_afk.step_turn(acts)
+            afk_turns.append(acts)
+        sc_afk = eng_afk.compute_scores()
+        self.assertEqual(sc_afk["exfil_pct"], 100.0)
+        self.assertLess(sc_afk["blue_score"], 25.0)
+        self.assertEqual(sc_afk["cia_hwm_loss"], 1.0)
+        self.assertTrue(replay_and_verify(eng_afk.export_full_ledger(), afk_turns, check_ledger=True)["verified"])
+
+        # 2. Unplugging all hosts (0% SLA) yields 0.0 Blue score under availability collapse gate
+        eng_unplug = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, max_turns=2)
+        t1_unplug = {"blue_01": [{"type": "isolate_host", "host": h} for h in eng_unplug.hosts]}
+        eng_unplug.step_turn(t1_unplug)
+        self.assertEqual(eng_unplug.compute_scores()["blue_score"], 0.0)
+
+        # 3. Clean hold with no breach retains >= 95 score
+        eng_clean = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, assumed_breach=False)
+        eng_clean.step_turn({"red_01": [{"type": "wait_observe"}], "blue_01": [{"type": "monitor_hold"}]})
+        self.assertGreaterEqual(eng_clean.compute_scores()["blue_score"], 95.0)
+
+        # 4. detect_prob_scale=0 suppresses probabilistic alerts and replays deterministically
+        eng_zero = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, detect_prob_scale=0.0)
+        fh = eng_zero.initial_red_foothold
+        t_scan = {"red_01": [{"type": "recon_scan", "target_host": fh, "pivot_host": "internet", "mode": "active"}]}
+        eng_zero.step_turn(t_scan)
+        self.assertEqual(eng_zero.metrics["total_true_alerts"], 0)
+        ledger_zero = eng_zero.export_full_ledger()
+        self.assertEqual(ledger_zero["detect_prob_scale"], 0.0)
+        self.assertTrue(replay_and_verify(ledger_zero, [t_scan], check_ledger=True)["verified"])
+        with self.assertRaises(ValueError):
+            CyberBattleEngine("it_exfil_pii", detect_prob_scale=-0.1)

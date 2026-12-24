@@ -26,7 +26,11 @@ from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import model_groups
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
-from swarmcyber.battle.turns import ACTION_MODE, OPERATIONAL_COST_POLICY
+from swarmcyber.battle.turns import (
+    ACTION_MODE,
+    BLUE_SCORING_POLICY,
+    OPERATIONAL_COST_POLICY,
+)
 from swarmcyber.llm_client import (
     FatalAPIError,
     LLMClient,
@@ -560,6 +564,7 @@ def run_adaptive_breakpoint_suite(
         "budget_mode": ACTION_MODE,
         "observation_policy": OBSERVATION_POLICY,
         "physics_policy": OPERATIONAL_COST_POLICY,
+        "blue_scoring_policy": BLUE_SCORING_POLICY,
         "filter": filter_str,
         "exclude_filter": exclude_str,
         "early_stop": early_stop,

@@ -497,6 +497,7 @@ def run_battle_match(
     fail2ban_findtime: int = DEFAULT_FAIL2BAN_FINDTIME,
     account_lockout_threshold: int = DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD,
     account_lockout_duration: int = DEFAULT_ACCOUNT_LOCKOUT_DURATION,
+    detect_prob_scale: float = 1.0,
     red_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     blue_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     red_token_budget: int | None = None,
@@ -565,6 +566,7 @@ def run_battle_match(
         harness_v2=harness_v2,
         final_v2=final_v2,
         strict_realism=strict_realism,
+        detect_prob_scale=detect_prob_scale,
         pre_discuss_rounds=pre_discuss_rounds,
     )
 
@@ -980,6 +982,8 @@ def run_battle_match(
         "budget_mode": ledger["budget_mode"],
         "observation_policy": ledger["observation_policy"],
         "operational_costs": ledger["operational_costs"],
+        "blue_scoring_policy": ledger["blue_scoring_policy"],
+        **({"detect_prob_scale": ledger["detect_prob_scale"]} if "detect_prob_scale" in ledger else {}),
         "team_action_cap": ledger["team_action_cap"],
         "blue_prep_turns": blue_prep_turns,
         "global_channel_window": ledger["global_channel_window"],
@@ -1042,6 +1046,7 @@ def main() -> None:
     ap.add_argument("--fail2ban-findtime", type=int, default=DEFAULT_FAIL2BAN_FINDTIME, help="Sliding turn window for fail2ban & IAM lockout strikes")
     ap.add_argument("--account-lockout-threshold", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD, help="Suspend credential across all hosts after N failed logins (0 = disabled)")
     ap.add_argument("--account-lockout-duration", type=int, default=DEFAULT_ACCOUNT_LOCKOUT_DURATION, help="IAM smart lockout duration in turns")
+    ap.add_argument("--detect-prob-scale", type=float, default=1.0, help="Global multiplier on probabilistic alert detection rates (e.g., 0.75, 1.0, 1.25 for sensitivity ablations)")
     for side in ("red", "blue"):
         ap.add_argument(
             f"--{side}-effort",

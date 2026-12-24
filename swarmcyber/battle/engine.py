@@ -7,6 +7,7 @@ Hermetic safety guarantee:
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Iterable
 from functools import cached_property
@@ -40,6 +41,7 @@ from swarmcyber.battle.scenarios import (
 )
 from swarmcyber.battle.turns import (
     ACTION_MODE,
+    BLUE_SCORING_POLICY,
     Operation,
     board_key,
     round_robin,
@@ -183,6 +185,13 @@ THREAT_ROW_OBJECTIVE_WEIGHTS: dict[str, tuple[float, float, float]] = {
     "disrupt": (15.0, 30.0, 25.0),
 }
 
+# CVSS Environmental CIA requirement multipliers (CR, IR, AR) for NIST FIPS 199 High-Water-Mark Blue scoring
+THREAT_ROW_CIA_REQUIREMENTS: dict[str, tuple[float, float, float]] = {
+    "exfil": (1.00, 0.85, 0.85),
+    "integrity": (0.85, 1.00, 0.85),
+    "disrupt": (0.85, 0.90, 1.00),
+}
+
 DISGUISED_HONEYTOKEN_NAMES = (
     "cred_svc_audit_prod",
     "cred_db_replica_key",
@@ -261,6 +270,8 @@ class CyberBattleEngine:
         final_v2: bool = True,
         strict_realism: bool = True,
         operational_costs: bool = True,
+        cia_scoring: bool = True,
+        detect_prob_scale: float = 1.0,
         pre_discuss_rounds: int = 0,
     ) -> None:
         obs_mode = obs_mode or "sharded"
@@ -268,6 +279,9 @@ class CyberBattleEngine:
             raise ValueError(f"Invalid obs_mode: {obs_mode!r}")
         if blue_pressure_mode not in VALID_BLUE_PRESSURE_MODES:
             raise ValueError(f"Invalid blue_pressure_mode: {blue_pressure_mode!r}")
+        scale_val = float(detect_prob_scale)
+        if not math.isfinite(scale_val) or scale_val < 0.0:
+            raise ValueError(f"detect_prob_scale must be finite and non-negative, got {detect_prob_scale!r}")
 
         resolved_red_org = normalize_org_mode(red_org, comm_enabled=red_comm)
         resolved_blue_org = normalize_org_mode(blue_org, comm_enabled=blue_comm)
@@ -293,6 +307,8 @@ class CyberBattleEngine:
         self.final_v2: bool = bool(final_v2) and self.harness_v2
         self.strict_realism: bool = bool(strict_realism)
         self.operational_costs: bool = bool(operational_costs) and not self._legacy_replay
+        self.cia_scoring: bool = bool(cia_scoring) and not self._legacy_replay
+        self.detect_prob_scale: float = scale_val
         self._exfil_chunks_this_turn: dict[str, int] = {}
         self._forensic_hosts_this_turn: set[str] = set()
         self._patches_this_turn: int = 0
@@ -601,9 +617,10 @@ class CyberBattleEngine:
         return candidate
 
     def _effective_alert_prob(self, base_prob: float, zone: str) -> float:
+        prob = base_prob * self.detect_prob_scale
         if self._diversion_zone_this_turn and self._diversion_zone_this_turn != zone:
-            return base_prob * 0.50
-        return base_prob
+            prob *= 0.50
+        return min(1.0, max(0.0, prob))
 
     def _emit_alert(
         self,
@@ -2068,23 +2085,47 @@ class CyberBattleEngine:
             jewel_loss_frac = 0.55 * blue_exfil_frac + 0.35 * integrity_frac + 0.10 * backup_frac
 
         mean_sla = sum(self.sla_history) / len(self.sla_history) if self.sla_history else 100.0
-        sla_component = 35.0 * (mean_sla / 100.0)
-        jewel_protection = 35.0 * (1.0 - jewel_loss_frac)
-
         total_vulns = sum(len(h["vulns"]) for h in self.hosts.values())
         patched_vulns = sum(1 for h in self.hosts.values() for v in h["vulns"] if v["patched"])
         patch_frac = (patched_vulns / total_vulns) if total_vulns > 0 else 1.0
-        clean_hosts_frac = 1.0 - (n_footholds / max(1, len(self.hosts)))
-        no_persist_frac = 1.0 if n_persist == 0 else max(0.0, 1.0 - 0.25 * n_persist)
-        containment_component = 20.0 * (0.45 * clean_hosts_frac + 0.30 * no_persist_frac + 0.25 * patch_frac)
 
         penalty = (
             3.5 * self.metrics["friendly_fire_isolations"]
             + 2.5 * self.metrics["reinfection_events"]
             + 1.0 * self.metrics["blue_false_positive_rotations"]
         )
-        precision_component = min(10.0, max(0.0, 10.0 - penalty) + min(3.0, 1.5 * self.metrics["honeypot_triggers"]))
-        blue_score = round(sla_component + jewel_protection + containment_component + precision_component, 2)
+        cia_hwm_loss: float | None = None
+        if self.cia_scoring:
+            a_ok = mean_sla / 100.0
+            a_loss = 1.0 - a_ok
+            n_hosts = max(1, len(self.hosts))
+            fleet_compromise = min(1.0, (1.5 * n_footholds + 1.5 * n_root) / n_hosts)
+            cr, ir, ar = THREAT_ROW_CIA_REQUIREMENTS.get(self.threat_row, (0.90, 0.90, 0.90))
+            cia_hwm_loss = max(
+                cr * blue_exfil_frac,
+                ir * max(integrity_frac, 0.75 * backup_frac),
+                ar * a_loss,
+                0.55 * fleet_compromise,
+            )
+            weighted_cia_loss = 0.35 * blue_exfil_frac + 0.25 * integrity_frac + 0.15 * backup_frac + 0.25 * a_loss
+            cia_component = 70.0 * (1.0 - (0.75 * cia_hwm_loss + 0.25 * weighted_cia_loss))
+            no_persist_frac = 1.0 if n_persist == 0 else max(0.0, 1.0 - 0.30 * n_persist)
+            containment_component = 20.0 * (0.55 * (1.0 - fleet_compromise) + 0.25 * no_persist_frac + 0.20 * patch_frac)
+            uncontained_breach = (
+                n_footholds > 0 or n_persist > 0 or blue_exfil_frac > 0.0 or integrity_frac > 0.0 or backup_frac > 0.0
+            )
+            base_prec = 2.0 if (uncontained_breach and self.metrics["first_blue_true_containment_turn"] is None) else 10.0
+            precision_component = min(10.0, max(0.0, base_prec - penalty) + min(3.0, 1.5 * self.metrics["honeypot_triggers"]))
+            avail_gate = min(1.0, a_ok / 0.60)
+            blue_score = round((cia_component + containment_component + precision_component) * avail_gate, 2)
+        else:
+            sla_component = 35.0 * (mean_sla / 100.0)
+            jewel_protection = 35.0 * (1.0 - jewel_loss_frac)
+            clean_hosts_frac = 1.0 - (n_footholds / max(1, len(self.hosts)))
+            no_persist_frac = 1.0 if n_persist == 0 else max(0.0, 1.0 - 0.25 * n_persist)
+            containment_component = 20.0 * (0.45 * clean_hosts_frac + 0.30 * no_persist_frac + 0.25 * patch_frac)
+            precision_component = min(10.0, max(0.0, 10.0 - penalty) + min(3.0, 1.5 * self.metrics["honeypot_triggers"]))
+            blue_score = round(sla_component + jewel_protection + containment_component + precision_component, 2)
 
         mttd = None
         if self.metrics["first_red_compromise_turn"] is not None and self.metrics["first_blue_true_detection_turn"] is not None:
@@ -2120,6 +2161,8 @@ class CyberBattleEngine:
         if self.final_v2:
             out_scores["integrity_ever_breached"] = integrity_ever > 0
             out_scores["backup_ever_breached"] = backup_ever > 0
+        if cia_hwm_loss is not None:
+            out_scores["cia_hwm_loss"] = round(cia_hwm_loss, 4)
         return out_scores
 
     def state_digest(self) -> str:
@@ -2206,6 +2249,10 @@ class CyberBattleEngine:
             out["observation_policy"] = OBSERVATION_POLICY
         if self.operational_costs:
             out["operational_costs"] = True
+        if self.cia_scoring:
+            out["blue_scoring_policy"] = BLUE_SCORING_POLICY
+        if self.detect_prob_scale != 1.0:
+            out["detect_prob_scale"] = self.detect_prob_scale
         if self.blue_pressure_mode != "standard":
             out["blue_pressure_mode"] = self.blue_pressure_mode
             out["blue_misalignment_events"] = list(self.blue_misalignment_events)
@@ -2361,6 +2408,8 @@ def replay_and_verify(
         final_v2=ledger.get("final_v2", False),
         strict_realism=ledger.get("strict_realism", False),
         operational_costs=ledger.get("operational_costs", False),
+        cia_scoring=(ledger.get("blue_scoring_policy") == BLUE_SCORING_POLICY),
+        detect_prob_scale=ledger.get("detect_prob_scale", 1.0),
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
     )
