@@ -33,7 +33,7 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 DEFAULT_REASONING_EFFORT = "high"
-EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh")
+EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh")
 FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
 THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
 
