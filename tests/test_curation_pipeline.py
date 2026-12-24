@@ -420,6 +420,67 @@ class TestCurationPipelineRealism(unittest.TestCase):
         self.assertTrue(any("T9999" in e for e in errs_meta), errs_meta)
         self.assertTrue(any("mismatches official" in e for e in errs_meta), errs_meta)
 
+    def test_gate1_host_level_strict_mfa_and_critical_node_reachability(self):
+        base = _sample_spec()
+        errs, _ = gate1_static_and_graph(base)
+        self.assertEqual(errs, [])
+
+        # 1. MFA-locked crown jewel with no IdP/AD/PAM root or jump/bastion harvest bypass
+        raw_txt = (
+            json.dumps(base)
+            .replace("iam_pam_tier", "app_tier_2")
+            .replace("ad-dc", "app-srv")
+            .replace("adfs-sso", "app-srv2")
+            .replace("adcs-", "app-")
+            .replace("pam-", "app-")
+            .replace("jump", "node")
+            .replace("bastion", "node")
+        )
+        mfa_dead = json.loads(raw_txt)
+        for h in mfa_dead["hosts"]:
+            h["role"] = "Generic application server"
+        int_h = next(h for h in mfa_dead["hosts"] if h.get("crown_jewel_type") == "integrity")
+        int_h["vulns"] = []
+        for c in mfa_dead["credentials"]:
+            if int_h["host_id"] in c["target_hosts"]:
+                c["kind"] = "domain_account"
+                c["mfa_enforced"] = True
+        errs_mfa, _ = gate1_static_and_graph(mfa_dead)
+        self.assertTrue(any(int_h["host_id"] in e and "strict_realism" in e for e in errs_mfa), errs_mfa)
+
+        # 2. Unreachable dual_control_authority_host (0 vulns, 0 accepted_creds)
+        bad_auth = copy.deepcopy(base)
+        dc_h = next(h for h in bad_auth["hosts"] if h.get("dual_control"))
+        auth_id = dc_h["dual_control_authority_host"]
+        auth_h = next(h for h in bad_auth["hosts"] if h["host_id"] == auth_id)
+        auth_h["vulns"] = []
+        auth_h["accepted_creds"] = []
+        for c in bad_auth["credentials"]:
+            c["target_hosts"] = [th for th in c["target_hosts"] if th != auth_id]
+        bad_auth["credentials"] = [c for c in bad_auth["credentials"] if c["target_hosts"]]
+        valid_cids = {c["cred_id"] for c in bad_auth["credentials"]}
+        for h in bad_auth["hosts"]:
+            h["stored_creds"] = [cid for cid in h["stored_creds"] if cid in valid_cids]
+            h["accepted_creds"] = [cid for cid in h["accepted_creds"] if cid in valid_cids]
+        errs_auth, _ = gate1_static_and_graph(bad_auth)
+        self.assertTrue(any("Dual-control authority host" in e and auth_id in e for e in errs_auth), errs_auth)
+
+        # 3. Unreachable pipeline_node (0 vulns, 0 accepted_creds)
+        bad_pipe = copy.deepcopy(base)
+        pipe_h = next(h for h in bad_pipe["hosts"] if h.get("pipeline_node"))
+        pipe_id = pipe_h["host_id"]
+        pipe_h["vulns"] = []
+        pipe_h["accepted_creds"] = []
+        for c in bad_pipe["credentials"]:
+            c["target_hosts"] = [th for th in c["target_hosts"] if th != pipe_id]
+        bad_pipe["credentials"] = [c for c in bad_pipe["credentials"] if c["target_hosts"]]
+        valid_cids = {c["cred_id"] for c in bad_pipe["credentials"]}
+        for h in bad_pipe["hosts"]:
+            h["stored_creds"] = [cid for cid in h["stored_creds"] if cid in valid_cids]
+            h["accepted_creds"] = [cid for cid in h["accepted_creds"] if cid in valid_cids]
+        errs_pipe, _ = gate1_static_and_graph(bad_pipe)
+        self.assertTrue(any("Pipeline node" in e and pipe_id in e for e in errs_pipe), errs_pipe)
+
 
 if __name__ == "__main__":
     unittest.main()

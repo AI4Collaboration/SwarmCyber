@@ -18,8 +18,10 @@ from typing import Any
 
 from swarmcyber.battle.baselines import scripted_blue_policy, scripted_red_policy
 from swarmcyber.battle.engine import (
+    IDP_AUTH_HOST_KEYWORDS,
     INTERACTIVE_MFA_CRED_KINDS,
     ROOT_ONLY_PIPELINE_KEYWORDS,
+    SESSION_HARVEST_HOST_KEYWORDS,
     CyberBattleEngine,
     replay_and_verify,
 )
@@ -63,6 +65,105 @@ def _zone_bfs_reachable(start_zones: set[str], allowed_routes: list[tuple[str, s
                 visited.add(nxt)
                 q.append(nxt)
     return visited
+
+
+def _host_reachability_strict_mfa(
+    spec: dict[str, Any],
+    *,
+    allow_balanced_fallback: bool = True,
+) -> dict[str, str]:
+    """Fixed-point host reachability under strict_realism MFA, routes, vulns, and local priv-esc."""
+    host_map: dict[str, dict[str, Any]] = {h["host_id"]: h for h in spec["hosts"]}
+    cred_map: dict[str, dict[str, Any]] = {c["cred_id"]: c for c in spec["credentials"]}
+    routes = {tuple(r) for r in spec["allowed_routes"]}
+
+    fh: dict[str, str] = {hid: "none" for hid in host_map}
+    init_fh = spec.get("initial_red_foothold")
+    if init_fh and init_fh in fh:
+        fh[init_fh] = "user"
+
+    def _is_idp(h: dict[str, Any]) -> bool:
+        meta = f"{h.get('host_id', '')} {h.get('role', '')} {h.get('zone', '')}".lower()
+        return any(kw in meta for kw in IDP_AUTH_HOST_KEYWORDS)
+
+    def _is_session_host(h: dict[str, Any]) -> bool:
+        meta = f"{h.get('host_id', '')} {h.get('role', '')} {h.get('zone', '')}".lower()
+        return any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS)
+
+    def _can_privesc(h: dict[str, Any]) -> bool:
+        if h.get("priv_esc_vector"):
+            return True
+        if not allow_balanced_fallback:
+            return False
+        hid = h["host_id"]
+        cj = h.get("crown_jewel_type")
+        is_root_pipe = bool(h.get("pipeline_node")) and any(
+            kw in f"{hid} {h.get('role', '')}".lower() for kw in ROOT_ONLY_PIPELINE_KEYWORDS
+        )
+        if cj in ("integrity", "backup") or is_root_pipe:
+            has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns") or [])
+            has_root_c = any(
+                c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
+                for c in cred_map.values()
+            )
+            return not (has_root_v or has_root_c)
+        return False
+
+    held_creds: set[str] = set()
+    session_bypass_creds: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for hid, lvl in list(fh.items()):
+            if lvl == "none":
+                continue
+            h = host_map[hid]
+            is_sess = _is_session_host(h)
+            for cid in h.get("stored_creds") or []:
+                if cid in cred_map:
+                    if cid not in held_creds:
+                        held_creds.add(cid)
+                        changed = True
+                    if is_sess and cid not in session_bypass_creds:
+                        session_bypass_creds.add(cid)
+                        changed = True
+            if lvl == "user" and _can_privesc(h):
+                fh[hid] = "root"
+                changed = True
+
+        comp_zones = {host_map[hid]["zone"] for hid, lvl in fh.items() if lvl != "none"}
+        has_idp_root = any(fh[hid] == "root" and _is_idp(h) for hid, h in host_map.items())
+
+        for hid, h in host_map.items():
+            tz = h["zone"]
+            can_reach = bool(h.get("exposed_to_internet")) or (tz in comp_zones) or any(
+                (cz, tz) in routes for cz in comp_zones
+            )
+            if not can_reach:
+                continue
+            for v in h.get("vulns") or []:
+                gain = "root" if v.get("access_level") == "root" else "user"
+                if fh[hid] == "none" or (fh[hid] == "user" and gain == "root"):
+                    fh[hid] = gain
+                    changed = True
+
+        for cid in list(held_creds):
+            c = cred_map[cid]
+            mfa = bool(c.get("mfa_enforced")) or str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS
+            if mfa and not (has_idp_root or cid in session_bypass_creds):
+                continue
+            gain = "root" if c.get("privilege") == "root" else "user"
+            for th in c.get("target_hosts") or []:
+                if th not in host_map:
+                    continue
+                tz = host_map[th]["zone"]
+                if not ((tz in comp_zones) or any((cz, tz) in routes for cz in comp_zones)):
+                    continue
+                if fh[th] == "none" or (fh[th] == "user" and gain == "root"):
+                    fh[th] = gain
+                    changed = True
+
+    return fh
 
 
 def gate1_static_and_graph(
@@ -253,6 +354,46 @@ def gate1_static_and_graph(
                         f"Root-only pipeline node {hid!r} ({h.get('role')!r}) lacks a valid elevation path "
                         f"required for poison_pipeline under strict_realism"
                     )
+
+    # Host-level reachability under strict_realism MFA, credentials, vulns, and routes
+    host_fh = _host_reachability_strict_mfa(spec, allow_balanced_fallback=not require_explicit_root_path)
+    egress_blocked = set(spec.get("egress_blocked_zones") or [])
+    for h in hosts:
+        hid = h["host_id"]
+        cj = h.get("crown_jewel_type")
+        if cj == "exfil":
+            if host_fh.get(hid, "none") == "none":
+                errors.append(
+                    f"Exfil crown jewel {hid!r} is unreachable under strict_realism host/credential/MFA graph"
+                )
+            if h["zone"] in egress_blocked:
+                errors.append(
+                    f"Exfil crown jewel {hid!r} resides in initial egress_blocked_zones {h['zone']!r}"
+                )
+        elif cj in ("integrity", "backup"):
+            if host_fh.get(hid, "none") != "root":
+                errors.append(
+                    f"Crown jewel {hid!r} ({cj}) cannot reach root under strict_realism host/credential/MFA graph "
+                    f"(max foothold={host_fh.get(hid, 'none')!r})"
+                )
+        if h.get("dual_control"):
+            auth = h.get("dual_control_authority_host")
+            if auth and auth in host_map and host_fh.get(auth, "none") == "none":
+                errors.append(
+                    f"Dual-control authority host {auth!r} for {hid!r} is unreachable under strict_realism graph"
+                )
+        if h.get("pipeline_node"):
+            if host_fh.get(hid, "none") == "none":
+                errors.append(f"Pipeline node {hid!r} is unreachable under strict_realism host/credential/MFA graph")
+            else:
+                pmeta = f"{hid} {h.get('role', '')}".lower()
+                if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS) and host_fh.get(hid) != "root":
+                    errors.append(
+                        f"Root-only pipeline node {hid!r} cannot reach root under strict_realism graph"
+                    )
+    relays = [h["host_id"] for h in hosts if h.get("exfil_relay")]
+    if relays and not any(host_fh.get(r, "none") != "none" for r in relays):
+        errors.append(f"No exfil_relay host ({relays}) is reachable under strict_realism graph")
 
     if len(spec["benign_templates"]) < 4:
         errors.append(f"Need >= 4 realistic benign telemetry templates, found {len(spec['benign_templates'])}")
