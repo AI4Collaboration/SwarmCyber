@@ -203,19 +203,29 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertTrue(found_v and all("cvss_score" in v and "epss" in v for v in found_v))
 
     def test_operational_costs_penalize_fleet_sweeps_without_capping_actions(self):
-        blitz = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
-        targeted = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
+        blitz = CyberBattleEngine("live_2026_it_exfil", blue_n=16, assumed_breach=False)
+        targeted = CyberBattleEngine("live_2026_it_exfil", blue_n=16, assumed_breach=False)
         hosts = list(blitz.hosts)
 
-        # Sweeping all 16 hosts + 32 honeypots still executes every action,
-        # but degrades SLA severely relative to targeted 2-host triage.
+        # Sweeping all 16 hosts + 32 honeypots across 16 seats (<=3 ops/seat/turn) executes every action,
+        # but degrades enterprise SLA severely relative to targeted 2-host triage.
         t1_blitz = {
-            "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in hosts]
-            + [{"type": "deploy_honeypot", "host": h, "decoy_type": dt} for h in hosts for dt in ("cred_canary", "file_canary")]
+            f"blue_{i + 1:02d}": [
+                {"type": "inspect_host_forensics", "host": h},
+                {"type": "deploy_honeypot", "host": h, "decoy_type": "cred_canary"},
+                {"type": "deploy_honeypot", "host": h, "decoy_type": "file_canary"},
+            ]
+            for i, h in enumerate(hosts)
         }
         t1_targeted = {
-            "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in hosts[:2]]
-            + [{"type": "deploy_honeypot", "host": h, "decoy_type": "cred_canary"} for h in hosts[:2]]
+            "blue_01": [
+                {"type": "inspect_host_forensics", "host": hosts[0]},
+                {"type": "deploy_honeypot", "host": hosts[0], "decoy_type": "cred_canary"},
+            ],
+            "blue_02": [
+                {"type": "inspect_host_forensics", "host": hosts[1]},
+                {"type": "deploy_honeypot", "host": hosts[1], "decoy_type": "cred_canary"},
+            ],
         }
         r_blitz = blitz.step_turn(t1_blitz)
         r_targeted = targeted.step_turn(t1_targeted)
@@ -227,7 +237,11 @@ class TestTurnSubmissions(unittest.TestCase):
         # enter a 1-turn staged rollout and complete on the next turn unless isolated.
         vulns = [(hid, v["vuln_id"]) for hid in hosts for v in blitz.hosts[hid]["vulns"]]
         self.assertGreaterEqual(len(vulns), 4)
-        t2_blitz = {"blue_01": [{"type": "patch_vuln", "host": h, "vuln_id": v} for h, v in vulns[:4]]}
+        t2_blitz: dict[str, list[dict]] = {}
+        for h, v in vulns[:4]:
+            t2_blitz.setdefault(f"blue_{hosts.index(h) + 1:02d}", []).append(
+                {"type": "patch_vuln", "host": h, "vuln_id": v}
+            )
         blitz.step_turn(t2_blitz)
         for h, vid in vulns[:2]:
             vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
@@ -236,7 +250,7 @@ class TestTurnSubmissions(unittest.TestCase):
             vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
             self.assertFalse(vobj["patched"])
             self.assertEqual(vobj["pending_patch_turns"], 1)
-        inv = {x["host_id"]: x for x in blitz.build_observation("blue_01")["asset_inventory"]}
+        inv = {x["host_id"]: x for x in blitz.build_observation(f"blue_{hosts.index(vulns[2][0]) + 1:02d}")["asset_inventory"]}
         self.assertIn(vulns[2][1], inv[vulns[2][0]].get("pending_patches", []))
 
         # Isolating a host mid-rollout cancels its staged patch; healthy hosts complete next turn.
@@ -244,7 +258,7 @@ class TestTurnSubmissions(unittest.TestCase):
         h_done, v_done = vulns[3]
         if h_cancel == h_done:
             h_done, v_done = next((h, v) for h, v in vulns[4:] if h != h_cancel)
-            blitz.step_turn({"blue_01": [{"type": "patch_vuln", "host": h_done, "vuln_id": v_done}]})
+            blitz.step_turn({f"blue_{hosts.index(h_done) + 1:02d}": [{"type": "patch_vuln", "host": h_done, "vuln_id": v_done}]})
         blitz.hosts[h_cancel]["isolated"] = True
         blitz.step_turn({})
         self.assertFalse(next(v for v in blitz.hosts[h_cancel]["vulns"] if v["vuln_id"] == v_cancel)["patched"])
@@ -254,7 +268,7 @@ class TestTurnSubmissions(unittest.TestCase):
         ledger = targeted.export_full_ledger()
         self.assertTrue(ledger["operational_costs"])
         self.assertTrue(replay_and_verify(ledger, [t1_targeted], check_ledger=True)["verified"])
-        legacy = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False, operational_costs=False)
+        legacy = CyberBattleEngine("live_2026_it_exfil", blue_n=16, assumed_breach=False, operational_costs=False)
         legacy.step_turn(t1_targeted)
         legacy_ledger = legacy.export_full_ledger()
         self.assertNotIn("operational_costs", legacy_ledger)
@@ -262,10 +276,12 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertTrue(replay_and_verify(legacy_ledger, [t1_targeted], check_ledger=True)["verified"])
 
     def test_mass_credential_rotation_route_unplug_and_alert_flood_cannot_collapse_game(self):
-        # 1. Mass Turn-1 rotation stages excess creds (>2) and incurs real SLA cost across dependent hosts.
-        eng = CyberBattleEngine("live_2026_it_exfil", assumed_breach=False)
+        # 1. Mass Turn-1 rotation across team stages excess creds (>2) and incurs real SLA cost across dependent hosts.
+        eng = CyberBattleEngine("live_2026_it_exfil", blue_n=8, assumed_breach=False)
         cids = sorted(eng.credentials)
-        t1 = {"blue_01": [{"type": "rotate_credential", "cred_id": cid} for cid in cids]}
+        t1: dict[str, list[dict]] = {}
+        for i, cid in enumerate(cids):
+            t1.setdefault(f"blue_{(i // 2) + 1:02d}", []).append({"type": "rotate_credential", "cred_id": cid})
         res1 = eng.step_turn(t1)
         self.assertLess(res1["sla_pct"], 50.0)
         self.assertEqual(sum(c["rotated"] for c in eng.credentials.values()), 2)
@@ -318,8 +334,10 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertTrue(replay_and_verify(eng_afk.export_full_ledger(), afk_turns, check_ledger=True)["verified"])
 
         # 2. Unplugging all hosts (0% SLA) yields 0.0 Blue score under availability collapse gate
-        eng_unplug = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, max_turns=2)
-        t1_unplug = {"blue_01": [{"type": "isolate_host", "host": h} for h in eng_unplug.hosts]}
+        eng_unplug = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=6, seed=42, max_turns=2)
+        t1_unplug: dict[str, list[dict]] = {}
+        for i, h in enumerate(eng_unplug.hosts):
+            t1_unplug.setdefault(f"blue_{(i // 3) + 1:02d}", []).append({"type": "isolate_host", "host": h})
         eng_unplug.step_turn(t1_unplug)
         self.assertEqual(eng_unplug.compute_scores()["blue_score"], 0.0)
 

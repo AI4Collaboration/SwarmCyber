@@ -61,6 +61,19 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         rec["detail"] = "Monitored enterprise telemetry; no disruptive changes."
         return rec
 
+    if getattr(eng, "blue_seat_bandwidth", False):
+        from swarmcyber.battle.engine import BLUE_SEAT_OP_BANDWIDTH
+
+        used_ops = eng._blue_seat_ops_this_turn.get(seat_id, 0)
+        if used_ops >= BLUE_SEAT_OP_BANDWIDTH:
+            rec["status"] = "blocked"
+            rec["detail"] = (
+                f"SOC operator bandwidth saturated for {seat_id} this turn "
+                f"({BLUE_SEAT_OP_BANDWIDTH} active ops/seat/turn executed; excess operation throttled)."
+            )
+            return rec
+        eng._blue_seat_ops_this_turn[seat_id] = used_ops + 1
+
     if atype == "query_siem":
         zone = act.get("zone")
         host = act.get("host")
@@ -404,6 +417,17 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["detail"] = f"Credential {cred_id} is already staged for rotation."
             return rec
         was_stolen = cred_id in eng.red_cred_provenance
+        exposed_on_breached_host = bool(
+            getattr(eng, "blue_seat_bandwidth", False)
+            and (
+                cred.get("owner_service") in eng._ever_compromised_hosts
+                or any(
+                    hid in eng._ever_compromised_hosts and cred_id in eng.hosts[hid]["stored_creds"]
+                    for hid in eng.hosts
+                )
+            )
+        )
+        justified_rotation = was_stolen or exposed_on_breached_host
         if eng.operational_costs:
             eng._rotations_this_turn += 1
             dep_hosts = {th for th in (cred.get("target_hosts") or []) if th in eng.hosts}
@@ -411,7 +435,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 dep_hosts.add(cred["owner_service"])
             if eng._rotations_this_turn > eng.CRED_ROTATE_ROLLING_CONCURRENCY:
                 cred["pending_rotate_turns"] = 1
-                if was_stolen:
+                if justified_rotation:
                     if eng.metrics["first_blue_true_containment_turn"] is None:
                         eng.metrics["first_blue_true_containment_turn"] = eng.turn
                 else:
@@ -438,7 +462,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 h["foothold"] = "none"
                 h["foothold_cred"] = None
                 evicted_hosts.append(h["host_id"])
-        if was_stolen:
+        if justified_rotation:
             if eng.metrics["first_blue_true_containment_turn"] is None:
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
         else:

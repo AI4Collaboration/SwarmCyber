@@ -137,6 +137,7 @@ Optional team communication actions (only when comm_enabled is true):
 BLUE_SYSTEM_PROMPT = """You are an incident-response analyst on an enterprise Security Operations Center (SOC) Blue Team.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
 `turn` is the upcoming turn you are acting on now (`1..max_turns`).
+Operator bandwidth: each Blue seat executes 3 active SOC operations per turn (excluding `monitor_hold` and team messaging/ops-board updates); any 4th+ active operation submitted by the same seat in the same turn is throttled. Prioritize high-impact triage and containment accordingly.
 
 Available operational actions:
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}

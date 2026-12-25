@@ -505,6 +505,7 @@ def execute_red_op(
             prev_fh = h["foothold"]
             if prev_fh == "none":
                 eng._newly_compromised_hosts_this_turn.add(target_id)
+            eng._ever_compromised_hosts.add(target_id)
             if vuln["access_level"] == "root" or prev_fh == "none":
                 h["foothold"] = vuln["access_level"]
             h["foothold_by"] = seat_id
@@ -764,6 +765,7 @@ def execute_red_op(
         prev_th_fh = th["foothold"]
         if c2_phys and prev_th_fh == "none":
             eng._newly_compromised_hosts_this_turn.add(target_id)
+        eng._ever_compromised_hosts.add(target_id)
         if cred["privilege"] == "root" or prev_th_fh == "none":
             th["foothold"] = cred["privilege"]
         th["foothold_by"] = seat_id

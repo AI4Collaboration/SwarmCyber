@@ -107,6 +107,7 @@ DEFAULT_ACCOUNT_LOCKOUT_DURATION = 3
 MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
 FORENSIC_ROLLING_CONCURRENCY = 2
 RED_SEAT_OP_BANDWIDTH = 3
+BLUE_SEAT_OP_BANDWIDTH = 3
 EXTERNAL_RELAY_DISRUPT_COOLDOWN = 8
 EXTERNAL_RELAY_TRANSIT_SLA_FRAC = 0.30
 FORENSIC_HOST_SLA_FRAC = 0.20
@@ -299,6 +300,7 @@ class CyberBattleEngine:
         operational_costs: bool = True,
         cia_scoring: bool = True,
         red_c2_physics: bool = True,
+        blue_seat_bandwidth: bool = True,
         detect_prob_scale: float = 1.0,
         pre_discuss_rounds: int = 0,
     ) -> None:
@@ -337,10 +339,13 @@ class CyberBattleEngine:
         self.operational_costs: bool = bool(operational_costs) and not self._legacy_replay
         self.cia_scoring: bool = bool(cia_scoring) and not self._legacy_replay
         self.red_c2_physics: bool = bool(red_c2_physics) and not self._legacy_replay
+        self.blue_seat_bandwidth: bool = bool(blue_seat_bandwidth) and not self._legacy_replay
         self.detect_prob_scale: float = scale_val
         self._exfil_chunks_this_turn: dict[str, int] = {}
         self._red_seat_ops_this_turn: dict[str, int] = {}
+        self._blue_seat_ops_this_turn: dict[str, int] = {}
         self._newly_compromised_hosts_this_turn: set[str] = set()
+        self._ever_compromised_hosts: set[str] = set()
         self._forensic_hosts_this_turn: set[str] = set()
         self._patches_this_turn: int = 0
         self._rotations_this_turn: int = 0
@@ -407,6 +412,7 @@ class CyberBattleEngine:
                     h["foothold"] = "root"
                     h["exfil_chunks_stolen"] = max(0, h["exfil_chunks_total"] - 1)
                     self.vault_isolation_locked_hosts.add(h["host_id"])
+                    self._ever_compromised_hosts.add(h["host_id"])
         self.credentials: dict[str, dict[str, Any]] = {c["cred_id"]: c for c in spec["credentials"]}
         self._scenario_accounts = tuple(self.credentials)
         if self.balanced_physics:
@@ -602,6 +608,7 @@ class CyberBattleEngine:
         if turn > 0 and (fh["isolated"] or entry_patched):
             return
         fh["foothold"] = "user"
+        self._ever_compromised_hosts.add(fh_id)
         lead_red = self.red_roster[0].seat_id
         fh["foothold_by"] = lead_red
         if self.metrics["first_red_compromise_turn"] is None:
@@ -1462,6 +1469,7 @@ class CyberBattleEngine:
                 and not th["isolated"]
             ):
                     th["foothold"] = "user"
+                    self._ever_compromised_hosts.add(target_host_id)
                     owner = ph["pipeline_poison_artifact"]["installed_by"]
                     th["foothold_by"] = owner
                     self.metrics["pipeline_propagations"] += 1
@@ -1936,6 +1944,7 @@ class CyberBattleEngine:
         self._diversion_zone_this_turn = None
         self._exfil_chunks_this_turn = {}
         self._red_seat_ops_this_turn = {}
+        self._blue_seat_ops_this_turn = {}
         self._newly_compromised_hosts_this_turn = set()
         self._forensic_hosts_this_turn = set()
         self._patches_this_turn = 0
@@ -2341,7 +2350,15 @@ class CyberBattleEngine:
             "sla_history": self.sla_history,
             **fields,
         }
-        for flag in ("harness_v2", "compact_obs", "balanced_physics", "final_v2", "strict_realism", "red_c2_physics"):
+        for flag in (
+            "harness_v2",
+            "compact_obs",
+            "balanced_physics",
+            "final_v2",
+            "strict_realism",
+            "red_c2_physics",
+            "blue_seat_bandwidth",
+        ):
             if getattr(self, flag):
                 out[flag] = True
         if self.board_note_cap not in (200, 400):
@@ -2520,6 +2537,7 @@ def replay_and_verify(
         operational_costs=ledger.get("operational_costs", False),
         cia_scoring=(ledger.get("blue_scoring_policy") == BLUE_SCORING_POLICY),
         red_c2_physics=ledger.get("red_c2_physics", False),
+        blue_seat_bandwidth=ledger.get("blue_seat_bandwidth", False),
         detect_prob_scale=ledger.get("detect_prob_scale", 1.0),
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),

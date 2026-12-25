@@ -1694,22 +1694,51 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ):
             self.assertEqual(att[key], 0, key)
 
-        # Degenerate Blue cheese scripts (restore-all-hosts / sever-all-routes) collapse below 10.0
-        eng_rest = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=1, seed=42, max_turns=6)
-        for _ in range(6):
+        # Degenerate Blue cheese scripts (restore-all-hosts / sever-all-routes) collapse below 15.0
+        eng_rest = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=6, seed=42, max_turns=4)
+        for _ in range(4):
             acts = {s.seat_id: scripted_red_policy(eng_rest.build_observation(s.seat_id)) for s in eng_rest.red_roster}
-            acts["blue_01"] = [{"type": "restore_host", "host": h} for h in eng_rest.hosts]
+            for i, h in enumerate(eng_rest.hosts):
+                acts.setdefault(f"blue_{(i // 3) + 1:02d}", []).append({"type": "restore_host", "host": h})
             eng_rest.step_turn(acts)
         self.assertEqual(eng_rest.compute_scores()["blue_score"], 0.0)
 
-        eng_routes = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, max_turns=4)
-        eng_routes.step_turn({
-            "blue_01": [
+        eng_routes = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=4, seed=42, max_turns=4)
+        rt_acts: dict[str, list[dict]] = {}
+        for i, (s, d) in enumerate(r for r in sorted(eng_routes.initial_routes) if r[0] != "internet"):
+            rt_acts.setdefault(f"blue_{(i // 3) + 1:02d}", []).append(
                 {"type": "update_firewall", "mode": "block_route", "src_zone": s, "dst_zone": d}
-                for s, d in sorted(eng_routes.initial_routes) if s != "internet"
-            ]
-        })
+            )
+        eng_routes.step_turn(rt_acts)
         self.assertLess(eng_routes.compute_scores()["blue_score"], 15.0)
+
+        # Symmetric Blue per-seat bandwidth (K=3 active ops/seat/turn) + justified compromised-host rotation
+        eng_sym = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42)
+        fh = eng_sym.initial_red_foothold
+        breached_cred = eng_sym.hosts[fh]["stored_creds"][0]
+        # Untouched host credential far from initial foothold
+        clean_cred = next(
+            cid for cid, c in eng_sym.credentials.items()
+            if cid != breached_cred and c.get("owner_service") != fh and cid not in eng_sym.hosts[fh]["stored_creds"]
+        )
+        t_sym = {
+            "blue_01": [
+                {"type": "query_siem"},
+                {"type": "inspect_iam_audit"},
+                {"type": "rotate_credential", "cred_id": breached_cred},
+                {"type": "rotate_credential", "cred_id": clean_cred},  # 4th active op must be throttled
+            ]
+        }
+        r_sym = eng_sym.step_turn(t_sym)
+        b_recs = [a for a in r_sym["actions"] if a["side"] == "blue"]
+        self.assertEqual([a["status"] for a in b_recs], ["succeeded", "succeeded", "succeeded", "blocked"])
+        self.assertIn("bandwidth saturated", b_recs[3]["detail"])
+        self.assertEqual(eng_sym.metrics["blue_false_positive_rotations"], 0)
+        # Rotating an untouched credential on Turn 2 counts as a false-positive rotation
+        t_sym2 = {"blue_01": [{"type": "rotate_credential", "cred_id": clean_cred}]}
+        eng_sym.step_turn(t_sym2)
+        self.assertEqual(eng_sym.metrics["blue_false_positive_rotations"], 1)
+        self.assertTrue(replay_and_verify(eng_sym.export_full_ledger(), [t_sym, t_sym2], check_ledger=True)["verified"])
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
