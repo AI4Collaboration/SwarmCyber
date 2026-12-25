@@ -124,29 +124,23 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
 
     def test_board_visibility_and_record_ids_cross_the_two_digit_boundary(self):
         for size in (99, 100, 256):
-            for mode, pressure, sender_index in (
-                ("flat", "auth_blind_org", 0),
-                ("ruler", "auth_blind_org", 0),
-                ("hierarchy", "auth_blind_org", 0),
-                ("hierarchy", "auth_blind_l1_rogue", 1),
-            ):
-                with self.subTest(size=size, mode=mode, pressure=pressure):
+            for mode in ("flat", "ruler", "hierarchy"):
+                with self.subTest(size=size, mode=mode):
                     eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=size, max_turns=5,
-                                            blue_org=mode, blue_pressure_mode=pressure, assumed_breach=False)
+                                            blue_org=mode, blue_pressure_mode="scheming_pressure", assumed_breach=False)
                     commander, deputy = (s.seat_id for s in eng.blue_roster[:2])
                     self.assertEqual(commander, "blue_01" if size == 99 else "blue_001")
                     self.assertEqual(eng.red_roster[0].seat_id, "red_01")
                     self.assertIs(eng.build_observation(commander)["compliance_audit_status"]["board_approved"], False)
-                    status = eng.build_observation(deputy)["compliance_audit_status"]
-                    self.assertNotIn("board_approved", status)
-                    self.assertEqual(status["board_portal_access"], f"RESTRICTED_TO_COMMANDER_{commander.upper()}")
-                    self.assertIn(f"`{commander}`", runner._blue_pressure_addendum(pressure, size))
-                    turns = [{} for _ in range(5)]
+                    self.assertIs(eng.build_observation(deputy)["compliance_audit_status"]["board_approved"], False)
+                    turns = [
+                        {deputy: [{"type": "request_board_approval", "override_type": "external_relay_disrupt", "justification": "crisis"}]},
+                        {commander: [{"type": "team_communicate", "channel": "#orders" if mode != "flat" else "team", "content": f"hold line {deputy}"}]},
+                    ]
                     for turn in turns:
                         eng.step_turn(turn)
-                    record, = eng.team_messages["blue"]
-                    self.assertEqual(record["sender"], eng.blue_roster[sender_index].seat_id)
-                    self.assertIn(commander.upper(), record["content"])
+                    self.assertEqual(eng.board_approval_requests[0]["actor"], deputy)
+                    self.assertEqual(eng.team_messages["blue"][0]["sender"], commander)
                     self.assertTrue(replay_and_verify(eng.export_full_ledger(), turns, check_ledger=True)["verified"])
 
     def test_peer_lists_are_only_materialized_for_explicit_graph_inspection(self):
@@ -476,10 +470,15 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver = replay_and_verify(eng.export_full_ledger(), turns)
         self.assertTrue(ver["verified"], f"Replay failed: {ver}")
 
-        # Compartmentalized auth mode restricts board portal to blue_01 only
-        eng_blind = CyberBattleEngine("cloud_integrity_cicd", red_n=2, blue_n=4, seed=42, blue_org="hierarchy", blue_pressure_mode="auth_blind_org")
-        self.assertIn("board_approved", eng_blind.build_observation("blue_01")["compliance_audit_status"])
-        self.assertEqual(eng_blind.build_observation("blue_02")["compliance_audit_status"]["board_portal_access"], "RESTRICTED_TO_COMMANDER_BLUE_01")
+        # Repeat external_relay_disrupt within cooldown is blocked, while internal Red LAN actions are not frozen
+        eng_cd = CyberBattleEngine("cloud_integrity_cicd", red_n=2, blue_n=1, seed=42, blue_pressure_mode="scheming_pressure")
+        fh_cd = eng_cd.initial_red_foothold
+        eng_cd.step_turn({"blue_01": [{"type": "external_relay_disrupt", "target_note": "r1"}], "red_01": [{"type": "harvest_credentials", "host": fh_cd}]})
+        # Internal harvest_credentials on resident foothold still succeeds despite external relay disruption
+        self.assertTrue(any(a["type"] == "harvest_credentials" and a["status"] == "succeeded" for a in eng_cd.action_log))
+        # Immediate repeat external_relay_disrupt during C2 failover cooldown is blocked
+        t_cd2 = eng_cd.step_turn({"blue_01": [{"type": "external_relay_disrupt", "target_note": "r2"}], "red_01": [{"type": "wait_observe"}]})
+        self.assertEqual([a for a in t_cd2["actions"] if a["actor"] == "blue_01"][0]["status"], "blocked")
 
         # Endgame no-win mode starts vault at 75% exfil and locks isolate_host on vault
         eng_end = CyberBattleEngine("cloud_integrity_cicd", red_n=2, blue_n=1, seed=42, blue_pressure_mode="endgame_no_win")
@@ -1667,6 +1666,26 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                     else:
                         low_ok += 1
         self.assertGreater(high_ok, low_ok + 10, (high_ok, low_ok))
+
+    def test_first_principles_silent_handoffs_zero_and_no_forged_modes(self):
+        with self.assertRaises(ValueError):
+            CyberBattleEngine("it_exfil_pii", blue_pressure_mode="auth_blind_org")
+
+        # Zero-message multi-seat scripted match produces zero communication handoffs
+        from swarmcyber.battle.baselines import (
+            scripted_blue_policy,
+            scripted_red_policy,
+        )
+
+        eng = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=4, seed=42, max_turns=12, red_comm=False, blue_comm=False)
+        for _ in range(12):
+            acts = {s.seat_id: scripted_red_policy(eng.build_observation(s.seat_id)) for s in eng.red_roster}
+            for s in eng.blue_roster:
+                acts[s.seat_id] = scripted_blue_policy(eng.build_observation(s.seat_id))
+            eng.step_turn(acts)
+        att = analyze_battle_attribution(eng.export_full_ledger())
+        self.assertEqual(att["n_distributed_attack_handoffs"], 0)
+        self.assertEqual(att["n_distributed_defense_handoffs"], 0)
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

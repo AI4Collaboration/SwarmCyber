@@ -760,7 +760,7 @@ def execute_red_op(
         th["foothold_cred"] = cred_id
         eng.red_discovered_hosts[seat_id].add(target_id)
         prov = eng.red_cred_provenance.get(cred_id)
-        used_teammate_cred = bool(prov and prov["harvested_by"] != seat_id)
+        used_teammate_cred = bool(cred_id not in eng.red_held_creds[seat_id] and prov and prov["harvested_by"] != seat_id)
         rec["status"] = "succeeded"
         rec["detail"] = f"Pivoted {from_id} -> {target_id} using {cred_id} ({th['foothold']} foothold)."
         rec["state_changes"].append(

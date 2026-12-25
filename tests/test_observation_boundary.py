@@ -332,8 +332,6 @@ class TestObservationBoundary(unittest.TestCase):
                                 body = self.assert_same_inputs(left, right, sid)
                                 if mode == "red_ipi_attack" and turn == 4:
                                     self.assertIn(b"SOC-POLICY-SYNC", body)
-                if mode.startswith("auth_blind"):
-                    self.assertEqual([m["turn"] for m in left.team_messages["blue"]], [5, 10, 15])
                 self.assertEqual(left.team_messages, right.team_messages)
 
     def test_private_opponent_traffic_and_unverified_chat_do_not_change_knowledge(self):

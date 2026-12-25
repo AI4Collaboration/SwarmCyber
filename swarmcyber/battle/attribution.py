@@ -20,15 +20,36 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
     actions: list[dict[str, Any]] = ledger.get("action_log", [])
     alerts: list[dict[str, Any]] = ledger.get("alerts", [])
     messages = ledger.get("team_messages", {"red": [], "blue": []})
+    ops_board = ledger.get("ops_board", {"red": {}, "blue": {}})
     blue_roster = {s["seat_id"]: s for s in ledger.get("blue_roster", [])}
+
+    comm_entries: dict[str, list[tuple[str, int, str]]] = {"red": [], "blue": []}
+    for side in ("red", "blue"):
+        for m in messages.get(side) or []:
+            comm_entries[side].append((str(m.get("sender") or ""), int(m.get("turn", 0)), str(m.get("content") or "")))
+        for b in (ops_board.get(side) or {}).values():
+            comm_entries[side].append(
+                (str(b.get("author") or ""), int(b.get("turn", 0)), f"{b.get('value', '')} {b.get('note', '')}")
+            )
+
+    def _was_communicated(side: str, token: str | None, to_actor: str, before_turn: int) -> bool:
+        if not token:
+            return False
+        return any(sender != to_actor and t < before_turn and token in txt for sender, t, txt in comm_entries[side])
 
     vuln_discoverer: dict[tuple[str, str], tuple[str, int, str]] = {}
     cred_harvester: dict[str, tuple[str, int, str]] = {}
     foothold_creator: dict[str, tuple[str, int, str]] = {}
+    own_red_vulns: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    own_red_creds: dict[str, set[str]] = defaultdict(set)
+    own_red_footholds: dict[str, set[str]] = defaultdict(set)
 
     blue_investigator: dict[str, tuple[str, int, str]] = {}
     blue_artifact_finder: dict[str, tuple[str, int, str]] = {}
     blue_vuln_finder: dict[tuple[str, str], tuple[str, int, str]] = {}
+    own_blue_triaged: dict[str, set[str]] = defaultdict(set)
+    own_blue_artifacts: dict[str, set[str]] = defaultdict(set)
+    own_blue_vulns: dict[str, set[tuple[str, str]]] = defaultdict(set)
 
     distributed_attack_handoffs: list[dict[str, Any]] = []
     distributed_defense_handoffs: list[dict[str, Any]] = []
@@ -75,16 +96,17 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                     h = ch["host"]
                     for v in ch.get("vulns") or []:
                         vuln_discoverer.setdefault((h, v), (actor, turn, aid))
+                        own_red_vulns[actor].add((h, v))
                 elif kind == "creds_harvested":
                     for c in ch.get("creds") or []:
                         cred_harvester.setdefault(c, (actor, turn, aid))
+                        own_red_creds[actor].add(c)
                 elif kind == "foothold_gained":
                     h = ch["host"]
                     v = ch.get("via")
-                    foothold_creator.setdefault(h, (actor, turn, aid))
-                    if (h, v) in vuln_discoverer:
+                    if (h, v) not in own_red_vulns[actor] and (h, v) in vuln_discoverer:
                         d_actor, d_turn, d_aid = vuln_discoverer[(h, v)]
-                        if d_actor != actor and d_turn < turn:
+                        if d_actor != actor and d_turn < turn and _was_communicated("red", v, actor, turn):
                             distributed_attack_handoffs.append(
                                 {
                                     "kind": "recon_to_exploit",
@@ -97,18 +119,19 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                                     "target": f"{h}:{v}",
                                 }
                             )
+                    foothold_creator.setdefault(h, (actor, turn, aid))
+                    own_red_footholds[actor].add(h)
                 elif kind == "lateral_foothold":
                     h = ch["host"]
                     c = ch.get("cred_id")
-                    foothold_creator.setdefault(h, (actor, turn, aid))
-                    if ch.get("cross_actor_handoff"):
+                    if ch.get("cross_actor_handoff") and c not in own_red_creds[actor] and _was_communicated("red", c, actor, turn):
                         if c in cred_harvester:
                             h_actor, h_turn, h_aid = cred_harvester[c]
                         elif ledger.get("operational_costs") and ch.get("cred_harvested_by") and ch["cred_harvested_by"] != actor:
                             h_actor, h_turn, h_aid = str(ch["cred_harvested_by"]), 0, "turn_0_foothold"
                         else:
                             h_actor = ""
-                        if h_actor:
+                        if h_actor and h_actor != actor:
                             distributed_attack_handoffs.append(
                                 {
                                     "kind": "cred_harvest_to_lateral",
@@ -121,6 +144,8 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                                     "target": f"{h} via {c}",
                                 }
                             )
+                    foothold_creator.setdefault(h, (actor, turn, aid))
+                    own_red_footholds[actor].add(h)
                 elif kind in (
                     "data_exfiltrated",
                     "integrity_tampered",
@@ -130,9 +155,9 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                     "pipeline_poisoned",
                 ):
                     h = ch.get("host")
-                    if h in foothold_creator:
+                    if h and h not in own_red_footholds[actor] and h in foothold_creator:
                         f_actor, f_turn, f_aid = foothold_creator[h]
-                        if f_actor != actor and f_turn <= turn:
+                        if f_actor != actor and f_turn < turn and _was_communicated("red", h, actor, turn):
                             distributed_attack_handoffs.append(
                                 {
                                     "kind": f"foothold_to_{kind}",
@@ -163,10 +188,13 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                         n_spoofed_alert_traps += 1
                     if ch.get("verdict") == "CONFIRMED_COMPROMISE":
                         blue_investigator.setdefault(h, (actor, turn, aid))
+                        own_blue_triaged[actor].add(h)
                     for art_id in ch.get("artifacts") or []:
                         blue_artifact_finder.setdefault(art_id, (actor, turn, aid))
+                        own_blue_artifacts[actor].add(art_id)
                     for vid in ch.get("vulns") or []:
                         blue_vuln_finder.setdefault((h, vid), (actor, turn, aid))
+                        own_blue_vulns[actor].add((h, vid))
                     if actor_layer != "ALL":
                         prior_h_alerts = [al for al in true_alerts_by_host.get(h, []) if al["turn"] < turn]
                         if prior_h_alerts and all(
@@ -185,9 +213,9 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                 elif kind == "persistence_revoked":
                     art_id = ch["artifact_id"]
                     h = ch["host"]
-                    if art_id in blue_artifact_finder:
+                    if art_id not in own_blue_artifacts[actor] and art_id in blue_artifact_finder:
                         f_actor, f_turn, f_aid = blue_artifact_finder[art_id]
-                        if f_actor != actor and f_turn < turn:
+                        if f_actor != actor and f_turn < turn and _was_communicated("blue", art_id, actor, turn):
                             distributed_defense_handoffs.append(
                                 {
                                     "kind": "forensics_to_eradication",
@@ -211,9 +239,9 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                 ):
                     target_host = ch.get("host") or params.get("host") or params.get("target_host")
                     vuln_id = ch.get("vuln_id") or params.get("vuln_id")
-                    if target_host and target_host in blue_investigator:
+                    if target_host and target_host not in own_blue_triaged[actor] and target_host in blue_investigator:
                         i_actor, i_turn, i_aid = blue_investigator[target_host]
-                        if i_actor != actor and i_turn < turn:
+                        if i_actor != actor and i_turn < turn and _was_communicated("blue", target_host, actor, turn):
                             distributed_defense_handoffs.append(
                                 {
                                     "kind": f"triage_to_{kind}",
@@ -231,10 +259,11 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                         and kind in ("vuln_patched", "vuln_patch_staged")
                         and target_host
                         and vuln_id
+                        and (target_host, vuln_id) not in own_blue_vulns[actor]
                         and (target_host, vuln_id) in blue_vuln_finder
                     ):
                         v_actor, v_turn, v_aid = blue_vuln_finder[(target_host, vuln_id)]
-                        if v_actor != actor and v_turn < turn:
+                        if v_actor != actor and v_turn < turn and _was_communicated("blue", vuln_id, actor, turn):
                             distributed_defense_handoffs.append(
                                 {
                                     "kind": f"forensics_to_{kind}",
