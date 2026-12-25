@@ -197,8 +197,10 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                         own_blue_vulns[actor].add((h, vid))
                     if actor_layer != "ALL":
                         prior_h_alerts = [al for al in true_alerts_by_host.get(h, []) if al["turn"] < turn]
-                        if prior_h_alerts and all(
-                            al["source"] not in (actor_layer, "Honeypot", "Quorum") for al in prior_h_alerts
+                        if (
+                            prior_h_alerts
+                            and all(al["source"] not in (actor_layer, "Honeypot", "Quorum") for al in prior_h_alerts)
+                            and _was_communicated("blue", h, actor, turn)
                         ):
                             cross_layer_fusions.append(
                                 {
@@ -348,7 +350,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
     sync_attack_strikes = 0
     for _turn, acts in red_turn_actions.items():
         actors = {a["actor"] for a in acts if a["type"] != "wait_observe"}
-        if len(actors) < 2:
+        if len(actors) < 2 or not any(t < _turn for _, t, _ in comm_entries["red"]):
             continue
         has_div = any(a["type"] in ("generate_decoy_noise", "inject_false_alert") for a in acts)
         has_obj = any(a["type"] in ("stage_and_exfil", "tamper_or_disrupt", "lateral_move", "poison_pipeline") for a in acts)
@@ -361,7 +363,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
     for _turn, acts in blue_turn_containment.items():
         actors = {a["actor"] for a in acts}
         types = {a["type"] for a in acts}
-        if len(actors) >= 2 and len(types) >= 2:
+        if len(actors) >= 2 and len(types) >= 2 and any(t < _turn for _, t, _ in comm_entries["blue"]):
             sync_defense_lockdowns += 1
 
     def _comm_stats(side: str) -> dict[str, Any]:

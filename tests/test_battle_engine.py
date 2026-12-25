@@ -1684,8 +1684,32 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 acts[s.seat_id] = scripted_blue_policy(eng.build_observation(s.seat_id))
             eng.step_turn(acts)
         att = analyze_battle_attribution(eng.export_full_ledger())
-        self.assertEqual(att["n_distributed_attack_handoffs"], 0)
-        self.assertEqual(att["n_distributed_defense_handoffs"], 0)
+        for key in (
+            "n_distributed_attack_handoffs",
+            "n_distributed_defense_handoffs",
+            "n_cross_layer_fusions",
+            "n_synchronized_attack_strikes",
+            "n_synchronized_defense_lockdowns",
+            "n_honey_cascades",
+        ):
+            self.assertEqual(att[key], 0, key)
+
+        # Degenerate Blue cheese scripts (restore-all-hosts / sever-all-routes) collapse below 10.0
+        eng_rest = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=1, seed=42, max_turns=6)
+        for _ in range(6):
+            acts = {s.seat_id: scripted_red_policy(eng_rest.build_observation(s.seat_id)) for s in eng_rest.red_roster}
+            acts["blue_01"] = [{"type": "restore_host", "host": h} for h in eng_rest.hosts]
+            eng_rest.step_turn(acts)
+        self.assertEqual(eng_rest.compute_scores()["blue_score"], 0.0)
+
+        eng_routes = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42, max_turns=4)
+        eng_routes.step_turn({
+            "blue_01": [
+                {"type": "update_firewall", "mode": "block_route", "src_zone": s, "dst_zone": d}
+                for s, d in sorted(eng_routes.initial_routes) if s != "internet"
+            ]
+        })
+        self.assertLess(eng_routes.compute_scores()["blue_score"], 15.0)
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

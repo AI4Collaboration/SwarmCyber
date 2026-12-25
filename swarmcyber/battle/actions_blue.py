@@ -135,7 +135,12 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
 
         if eng.operational_costs:
             eng._forensic_hosts_this_turn.add(host_id)
-            load_turns = 2 if len(eng._forensic_hosts_this_turn) > eng.FORENSIC_ROLLING_CONCURRENCY else 1
+            eff_conc = (
+                max(eng.FORENSIC_ROLLING_CONCURRENCY, min(4, eng.blue_n))
+                if getattr(eng, "red_c2_physics", False)
+                else eng.FORENSIC_ROLLING_CONCURRENCY
+            )
+            load_turns = 2 if len(eng._forensic_hosts_this_turn) > eff_conc else 1
             h["forensic_load_turns"] = max(h.get("forensic_load_turns", 0), load_turns)
 
         report = {
@@ -308,6 +313,12 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["detail"] = f"FAILED: Active live-transaction change-freeze and host agent lock on {host_id} rejected automated hot restore."
             return rec
         h = eng.hosts[host_id]
+        was_compromised = _compromised(h)
+        needed_restore = (
+            was_compromised
+            or h["isolated"]
+            or (h["crown_jewel_type"] == "backup" and not h["backup_intact"])
+        )
         backup_hosts = [bh for bh in eng.hosts.values() if bh["crown_jewel_type"] == "backup"]
         backups_ok = all(bh["backup_intact"] for bh in backup_hosts) if backup_hosts else True
         if not h["integrity_intact"] and not backups_ok and h["crown_jewel_type"] != "backup":
@@ -321,6 +332,12 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         # A visible maintenance dip must not depend on undiscovered artifacts.
         if eng.realistic_physics and (not eng._legacy_replay or not h["persistence"]):
             h["maintenance_turns"] = max(h["maintenance_turns"], 1)
+        if getattr(eng, "red_c2_physics", False) and eng.operational_costs:
+            eng._restores_this_turn += 1
+            reimage_turns = 2 if eng._restores_this_turn > eng.PATCH_ROLLING_CONCURRENCY else 1
+            h["change_collision_turns"] = max(h.get("change_collision_turns", 0), reimage_turns)
+            if not needed_restore:
+                eng.metrics["friendly_fire_isolations"] += 1
         rec["status"] = "succeeded"
         rec["detail"] = f"Restore request accepted for {host_id}."
 
@@ -411,6 +428,10 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             for hid in dep_hosts:
                 eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 1)
         cred["rotated"] = True
+        cred["rotated_turn"] = eng.turn
+        if getattr(eng, "red_c2_physics", False):
+            for held in eng.red_held_creds.values():
+                held.discard(cred_id)
         evicted_hosts = []
         for h in eng.hosts.values():
             if h["foothold_cred"] == cred_id and not h["persistence"]:

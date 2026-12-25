@@ -565,8 +565,18 @@ def execute_red_op(
 
         found: list[str] = []
         for cid in h["stored_creds"]:
+            cred_obj = eng.credentials[cid]
+            if (
+                getattr(eng, "red_c2_physics", False)
+                and cred_obj["rotated"]
+                and h["foothold"] == "root"
+                and cred_obj.get("owner_service") == host_id
+            ):
+                cred_obj["rotated"] = False
+                eng.red_cred_provenance[cid] = {"harvested_by": seat_id, "host": host_id, "turn": eng.turn}
+            else:
+                eng.red_cred_provenance.setdefault(cid, {"harvested_by": seat_id, "host": host_id, "turn": eng.turn})
             eng.red_held_creds[seat_id].add(cid)
-            eng.red_cred_provenance.setdefault(cid, {"harvested_by": seat_id, "host": host_id, "turn": eng.turn})
             found.append(cid)
             for th in eng.credentials[cid]["target_hosts"]:
                 eng.red_discovered_hosts[seat_id].add(th)
@@ -673,7 +683,7 @@ def execute_red_op(
         if cred["is_honeytoken"]:
             eng.metrics["honeypot_triggers"] += 1
             prov = eng.red_cred_provenance.get(cred_id)
-            is_cascade = bool(prov and prov["harvested_by"] != seat_id)
+            is_cascade = bool(cred_id not in eng.red_held_creds[seat_id] and prov and prov["harvested_by"] != seat_id)
             if is_cascade:
                 eng.metrics["honey_cascade_triggers"] += 1
             rec["status"] = "blocked"

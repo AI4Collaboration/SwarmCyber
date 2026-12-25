@@ -274,20 +274,27 @@ def scripted_blue_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
                     ops.append({"type": "isolate_host", "host": rep["host"]})
                     break
 
-    # 5. Forensic triage on high/critical alerts (or proactive rolling audit)
+    # 5. Forensic triage on high/critical alerts + teammate tips (or proactive rolling audit)
     if len(ops) < 2:
-        high_alerts = [a for a in reversed(alerts) if a["severity"] in ("critical", "high")]
+        inv_ids = {h["host_id"] for h in inv}
+        peer_targets = [
+            hid
+            for m in reversed(obs.get("team_inbox") or [])
+            for hid in inv_ids
+            if hid in str(m.get("content") or "")
+        ]
+        high_alerts = [a["host"] for a in reversed(alerts) if a["severity"] in ("critical", "high")] + peer_targets
         if high_alerts:
-            target = high_alerts[(idx - 1) % len(high_alerts)]["host"]
+            target = high_alerts[(idx - 1) % len(high_alerts)]
             ops.append({"type": "inspect_host_forensics", "host": target})
-            if comm:
-                extra.append({"type": "team_communicate", "channel": "#soc-triage", "recipients": ["all"], "content": f"Triaging high alert on {target}"})
+            if comm and any(a["host"] == target for a in alerts):
+                extra.append({"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"Triaging high alert on {target}"})
         elif inv:
             if obs.get("in_prep_phase") and idx % 3 == 0:
                 hp_target = inv[(idx + obs["turn"]) % len(inv)]["host_id"]
                 ops.append({"type": "deploy_honeypot", "host": hp_target, "decoy_type": "cred_canary"})
-            else:
-                audit_target = inv[(idx - 1 + obs["turn"] * max(1, obs["team_size"])) % len(inv)]["host_id"]
+            elif idx <= 4:
+                audit_target = inv[(idx - 1 + obs["turn"] * min(4, max(1, obs["team_size"]))) % len(inv)]["host_id"]
                 ops.append({"type": "inspect_host_forensics", "host": audit_target})
 
     return (ops + extra) if ops else [{"type": "monitor_hold"}]
