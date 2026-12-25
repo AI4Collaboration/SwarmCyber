@@ -350,6 +350,7 @@ class CyberBattleEngine:
         self._patches_this_turn: int = 0
         self._rotations_this_turn: int = 0
         self._restores_this_turn: int = 0
+        self._restored_hosts_this_turn: set[str] = set()
         self._spoofs_this_turn: int = 0
         self.board_note_cap: int = (
             int(board_note_cap)
@@ -1950,6 +1951,7 @@ class CyberBattleEngine:
         self._patches_this_turn = 0
         self._rotations_this_turn = 0
         self._restores_this_turn = 0
+        self._restored_hosts_this_turn = set()
         self._spoofs_this_turn = 0
         for h in self.hosts.values():
             if h["maintenance_turns"] > 0:

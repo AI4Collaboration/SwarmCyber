@@ -325,6 +325,10 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if eng.operational_costs and host_id in getattr(eng, "vault_isolation_locked_hosts", set()):
             rec["detail"] = f"FAILED: Active live-transaction change-freeze and host agent lock on {host_id} rejected automated hot restore."
             return rec
+        if getattr(eng, "blue_seat_bandwidth", False) and host_id in eng._restored_hosts_this_turn:
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Restore request already in progress for {host_id} this turn."
+            return rec
         h = eng.hosts[host_id]
         was_compromised = _compromised(h)
         needed_restore = (
@@ -338,6 +342,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["status"] = "failed"
             rec["detail"] = f"Cannot cleanly restore {host_id}: backup server snapshots were sabotaged! Restore backup server first."
             return rec
+        eng._restored_hosts_this_turn.add(host_id)
         h["isolated"] = False
         h["edr_impaired"] = False
         h["integrity_intact"] = True

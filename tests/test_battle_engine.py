@@ -1740,6 +1740,19 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(eng_sym.metrics["blue_false_positive_rotations"], 1)
         self.assertTrue(replay_and_verify(eng_sym.export_full_ledger(), [t_sym, t_sym2], check_ledger=True)["verified"])
 
+        # Same-turn concurrent restore_host on a genuinely compromised host is idempotent (no spurious friendly fire)
+        eng_idem = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=3, seed=42)
+        fh_idem = eng_idem.initial_red_foothold
+        t_idem = {
+            "blue_01": [{"type": "restore_host", "host": fh_idem}],
+            "blue_02": [{"type": "restore_host", "host": fh_idem}],
+            "blue_03": [{"type": "restore_host", "host": fh_idem}],
+        }
+        eng_idem.step_turn(t_idem)
+        self.assertEqual(eng_idem.metrics["friendly_fire_isolations"], 0)
+        self.assertEqual(eng_idem._restores_this_turn, 1)
+        self.assertTrue(replay_and_verify(eng_idem.export_full_ledger(), [t_idem], check_ledger=True)["verified"])
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
