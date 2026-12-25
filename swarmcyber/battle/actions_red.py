@@ -831,31 +831,66 @@ def execute_red_op(
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = f"Exfiltration failed: {host_id} is isolated by Blue Team."
             return rec
+        relay_host_id: str | None = None
         if h["zone"] in eng.egress_blocked_zones:
-            rec["status"] = "blocked"
-            eng.metrics["red_blocked_actions"] += 1
-            rec["detail"] = f"Exfiltration blocked: external egress from zone {h['zone']} is blocked by Blue firewall."
-            al = eng._emit_alert(
-                turn=eng.turn,
-                zone=h["zone"],
-                host=host_id,
-                source="NetFlow",
-                severity="high",
-                indicator=f"blocked_egress_exfil:{host_id}",
-                summary=f"Blocked outbound large-volume transfer attempt from {host_id} against zone egress block",
-                is_true_positive=True,
-                caused_by_action_id=aid,
-                caused_by_actor=seat_id,
-            )
-            rec["alerts_emitted"].append(al["alert_id"])
-            return rec
+            if getattr(eng, "cia_scoring", False):
+                comp_zones = {
+                    xh["zone"]
+                    for xh in eng.hosts.values()
+                    if xh["foothold"] != "none" and not xh["isolated"]
+                }
+                reach_z = {h["zone"]}
+                q_z = [h["zone"]]
+                while q_z:
+                    cz = q_z.pop()
+                    for rz_a, rz_b in eng.allowed_routes:
+                        if rz_a == "internet" or rz_b == "internet":
+                            continue
+                        nxt = rz_b if rz_a == cz else (rz_a if rz_b == cz else None)
+                        if nxt and nxt in comp_zones and nxt not in reach_z:
+                            reach_z.add(nxt)
+                            q_z.append(nxt)
+                for rh in sorted(eng.hosts.values(), key=lambda x: x["host_id"]):
+                    if (
+                        rh.get("exfil_relay")
+                        and rh["foothold"] != "none"
+                        and not rh["isolated"]
+                        and rh["zone"] in reach_z
+                        and rh["zone"] not in eng.egress_blocked_zones
+                        and (("internet", rh["zone"]) in eng.allowed_routes or rh.get("exposed_to_internet"))
+                    ):
+                        relay_host_id = rh["host_id"]
+                        break
+            if relay_host_id is None:
+                rec["status"] = "blocked"
+                eng.metrics["red_blocked_actions"] += 1
+                rec["detail"] = f"Exfiltration blocked: external egress from zone {h['zone']} is blocked by Blue firewall."
+                al = eng._emit_alert(
+                    turn=eng.turn,
+                    zone=h["zone"],
+                    host=host_id,
+                    source="NetFlow",
+                    severity="high",
+                    indicator=f"blocked_egress_exfil:{host_id}",
+                    summary=f"Blocked outbound large-volume transfer attempt from {host_id} against zone egress block",
+                    is_true_positive=True,
+                    caused_by_action_id=aid,
+                    caused_by_actor=seat_id,
+                )
+                rec["alerts_emitted"].append(al["alert_id"])
+                return rec
 
         has_relay = any(
             rh.get("exfil_relay") and rh["foothold"] != "none" and not rh["isolated"]
             for rh in eng.hosts.values()
         )
-        multi_path = bool(stealth and multi_path_peers and has_relay)
-        chunks = 1 if stealth else 2
+        if relay_host_id is not None:
+            stealth = True
+            chunks = 1
+            multi_path = bool(multi_path_peers)
+        else:
+            multi_path = bool(stealth and multi_path_peers and has_relay)
+            chunks = 1 if stealth else 2
         remaining = h["exfil_chunks_total"] - h["exfil_chunks_stolen"]
         if getattr(eng, "strict_realism", False):
             from swarmcyber.battle.engine import MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN
@@ -879,7 +914,7 @@ def execute_red_op(
         rec["status"] = "succeeded"
         rec["detail"] = (
             f"Exfiltrated {stolen} chunk(s) from {host_id}"
-            + (" via multi-path stealth relay" if multi_path else "")
+            + (f" via internal relay {relay_host_id}" if relay_host_id else (" via multi-path stealth relay" if multi_path else ""))
             + f" (total {h['exfil_chunks_stolen']}/{h['exfil_chunks_total']})."
         )
         rec["state_changes"].append(

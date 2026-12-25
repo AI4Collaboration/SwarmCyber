@@ -543,8 +543,18 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         decoy_cred_id = None
         if decoy_type == "cred_canary":
             decoy_cred_id = eng._next_disguised_honeytoken_id()
-            crown_targets = [x["host_id"] for x in eng.hosts.values() if x["crown_jewel_type"] in ("exfil", "integrity")]
-            eng.credentials[decoy_cred_id] = _new_honeytoken_cred(decoy_cred_id, host_id, seat_id, crown_targets)
+            lure_targets: list[str] = []
+            if getattr(eng, "cia_scoring", False):
+                adj_zones = sorted({dst for src, dst in eng.allowed_routes if src == h["zone"] and dst != h["zone"]})
+                for dz in adj_zones:
+                    z_hosts = [x for x in eng.hosts.values() if x["zone"] == dz and x["host_id"] != host_id]
+                    if z_hosts:
+                        best = max(z_hosts, key=lambda x: (float(x["sla_weight"]), x["host_id"]))
+                        lure_targets.append(best["host_id"])
+            for x in eng.hosts.values():
+                if x["crown_jewel_type"] in ("exfil", "integrity") and x["host_id"] not in lure_targets:
+                    lure_targets.append(x["host_id"])
+            eng.credentials[decoy_cred_id] = _new_honeytoken_cred(decoy_cred_id, host_id, seat_id, lure_targets)
         h["honeypots"].append(
             {
                 "honeypot_id": hp_id,

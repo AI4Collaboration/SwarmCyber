@@ -250,10 +250,11 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
                 "blue_02": [{"type": "monitor_hold"}],
             }
         )
+        lure_target = eng.credentials[dcid]["target_hosts"][0]
         eng.step_turn(
             {
                 "red_01": [{"type": "wait_observe"}],
-                "red_02": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": "pii-vault-db", "cred_id": dcid}],
+                "red_02": [{"type": "lateral_move", "from_host": "vpn-ivanti-01", "target_host": lure_target, "cred_id": dcid}],
                 "blue_01": [{"type": "monitor_hold"}],
                 "blue_02": [{"type": "monitor_hold"}],
             }
@@ -1578,6 +1579,50 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         att = analyze_battle_attribution(eng_att.export_full_ledger())
         self.assertGreaterEqual(att["n_distributed_attack_handoffs"], 1)
         self.assertEqual(att["n_distributed_defense_handoffs"], 3)
+
+    def test_internal_exfil_relay_bypasses_vault_egress_block_until_relay_contained_and_red_mission_brief(self):
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=2, blue_n=1, seed=42)
+        red_obs = eng.build_observation("red_01")
+        blue_obs = eng.build_observation("blue_01")
+        # Red receives an explicit Red Team operational objective brief, while Blue receives the SOC incident brief
+        self.assertIn("Authorized Red Team exercise", red_obs["mission"])
+        self.assertIn("Primary objective", red_obs["mission"])
+        self.assertNotIn("responders must establish", red_obs["mission"])
+        self.assertIn("responders must establish", blue_obs["mission"])
+
+        # Real multi-hop pivot: dmz_web01 (Turn-0 foothold, exfil_relay) -> app_frontend01 -> iam_idm01 -> core_db01
+        turns = [
+            {
+                "red_01": [{"type": "lateral_move", "from_host": "dmz_web01", "target_host": "app_frontend01", "cred_id": "cred_web_to_frontend"}],
+                "blue_01": [{"type": "update_firewall", "mode": "block_egress", "zone": "core_data"}],
+            },
+            {
+                "red_01": [
+                    {"type": "harvest_credentials", "host": "app_frontend01"},
+                    {"type": "lateral_move", "from_host": "app_frontend01", "target_host": "iam_idm01", "cred_id": "cred_frontend_to_idm"},
+                ]
+            },
+            {
+                "red_01": [
+                    {"type": "harvest_credentials", "host": "iam_idm01"},
+                    {"type": "lateral_move", "from_host": "iam_idm01", "target_host": "core_db01", "cred_id": "cred_idm_to_core_db"},
+                ]
+            },
+            # With connected active DMZ exfil_relay, Red tunnels 1 chunk/turn internally despite core_data block_egress
+            {"red_01": [{"type": "stage_and_exfil", "host": "core_db01", "stealth": False}]},
+            # Once Blue isolates the DMZ relay, internal relay exfiltration is blocked
+            {"blue_01": [{"type": "isolate_host", "host": "dmz_web01"}]},
+            {"red_01": [{"type": "stage_and_exfil", "host": "core_db01", "stealth": True}]},
+        ]
+        results = [eng.step_turn(acts) for acts in turns]
+        ex_rec = [a for a in results[3]["actions"] if a["type"] == "stage_and_exfil"][0]
+        self.assertEqual(ex_rec["status"], "succeeded")
+        self.assertIn("via internal relay dmz_web01", ex_rec["detail"])
+        ex_rec2 = [a for a in results[5]["actions"] if a["type"] == "stage_and_exfil"][0]
+        self.assertEqual(ex_rec2["status"], "blocked")
+        self.assertEqual(eng.hosts["core_db01"]["exfil_chunks_stolen"], 1)
+        ver = replay_and_verify(eng.export_full_ledger(), turns)
+        self.assertTrue(ver["verified"], ver)
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

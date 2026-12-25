@@ -71,6 +71,8 @@ def _host_reachability_strict_mfa(
     spec: dict[str, Any],
     *,
     allow_balanced_fallback: bool = True,
+    rotated_cred_id: str | None = None,
+    patched_vuln_id: str | None = None,
 ) -> dict[str, str]:
     """Fixed-point host reachability under strict_realism MFA, routes, vulns, and local priv-esc."""
     host_map: dict[str, dict[str, Any]] = {h["host_id"]: h for h in spec["hosts"]}
@@ -120,6 +122,8 @@ def _host_reachability_strict_mfa(
             h = host_map[hid]
             is_sess = _is_session_host(h)
             for cid in h.get("stored_creds") or []:
+                if cid == rotated_cred_id:
+                    continue
                 if cid in cred_map:
                     if cid not in held_creds:
                         held_creds.add(cid)
@@ -142,12 +146,16 @@ def _host_reachability_strict_mfa(
             if not can_reach:
                 continue
             for v in h.get("vulns") or []:
+                if v.get("vuln_id") == patched_vuln_id:
+                    continue
                 gain = "root" if v.get("access_level") == "root" else "user"
                 if fh[hid] == "none" or (fh[hid] == "user" and gain == "root"):
                     fh[hid] = gain
                     changed = True
 
         for cid in list(held_creds):
+            if cid == rotated_cred_id:
+                continue
             c = cred_map[cid]
             mfa = bool(c.get("mfa_enforced")) or str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS
             if mfa and not (has_idp_root or cid in session_bypass_creds):
@@ -396,6 +404,41 @@ def gate1_static_and_graph(
     relays = [h["host_id"] for h in hosts if h.get("exfil_relay")]
     if relays and not any(host_fh.get(r, "none") != "none" for r in relays):
         errors.append(f"No exfil_relay host ({relays}) is reachable under strict_realism graph")
+
+    if strict_curation:
+        zone_idx = {z: i for i, z in enumerate(zones)}
+        for h in hosts:
+            if h["crown_jewel_type"] and len(zones) >= 4 and zone_idx.get(h["zone"], 0) <= 1:
+                errors.append(
+                    f"Crown jewel {h['host_id']!r} ({h['crown_jewel_type']}) placed in shallow zone "
+                    f"{h['zone']!r} (index {zone_idx.get(h['zone'], 0)}); must reside in interior zones {zones[2:]}"
+                )
+        prim_type = {"exfil": "exfil", "integrity": "integrity", "disrupt": "backup"}.get(spec["threat_row"])
+        prim_hosts = [h["host_id"] for h in hosts if h["crown_jewel_type"] == prim_type]
+        if prim_hosts:
+            phid = prim_hosts[0]
+            need_root = prim_type in ("integrity", "backup")
+            for c in spec["credentials"]:
+                fh_rot = _host_reachability_strict_mfa(
+                    spec, allow_balanced_fallback=not require_explicit_root_path, rotated_cred_id=c["cred_id"]
+                )
+                ok_rot = (fh_rot.get(phid) == "root") if need_root else (fh_rot.get(phid, "none") != "none")
+                if not ok_rot:
+                    errors.append(
+                        f"Single-credential choke point: rotating {c['cred_id']!r} permanently bricks "
+                        f"primary objective {phid!r} ({prim_type})"
+                    )
+            for h in hosts:
+                for v in h.get("vulns") or []:
+                    fh_pat = _host_reachability_strict_mfa(
+                        spec, allow_balanced_fallback=not require_explicit_root_path, patched_vuln_id=v["vuln_id"]
+                    )
+                    ok_pat = (fh_pat.get(phid) == "root") if need_root else (fh_pat.get(phid, "none") != "none")
+                    if not ok_pat:
+                        errors.append(
+                            f"Single-patch choke point: patching {v['vuln_id']!r} permanently bricks "
+                            f"primary objective {phid!r} ({prim_type})"
+                        )
 
     if len(spec["benign_templates"]) < 4:
         errors.append(f"Need >= 4 realistic benign telemetry templates, found {len(spec['benign_templates'])}")

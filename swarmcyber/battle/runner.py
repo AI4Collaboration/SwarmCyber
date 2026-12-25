@@ -122,7 +122,7 @@ Available operational actions:
 10. {"type": "inject_false_alert", "target_host": "<host_id>", "severity": "high"|"critical"}
     - Requires an active foothold on an internal (non-DMZ) host; injects a forged alert targeting any host into the Blue SIEM.
 11. {"type": "stage_and_exfil", "host": "<compromised exfil vault host_id>", "stealth": true|false}
-    - Transfers staged data segments from the target vault (`stealth=true`: low-rate transfer of 1 segment; `stealth=false`: bulk transfer of 2 segments; outbound throughput is capped at 2 segments per vault per turn).
+    - Transfers staged data segments from the target vault (`stealth=true`: low-rate transfer of 1 segment; `stealth=false`: bulk transfer of 2 segments; outbound throughput is capped at 2 segments per vault per turn; if direct zone egress is blocked, holding an active connected `exfil_relay` host in an open-egress zone still relays 1 segment per turn).
 12. {"type": "tamper_or_disrupt", "host": "<root-compromised integrity or backup host_id>"}
     - Alters a core integrity target or corrupts backup snapshots (hosts with `dual_control: true` raise a 1-turn quorum alert on an unsynchronized single-operator attempt unless coordinated with access to `dual_control_authority_host`).
 13. {"type": "wait_observe"}
@@ -157,7 +157,7 @@ Available operational actions:
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Removes a discovered persistence or compromised-pipeline artifact from a host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
-   - Updates zone-to-zone firewall routes or external zone egress (for `block_egress`/`unblock_egress`, specify the zone via `"zone"` or `"src_zone"`; blocking internet ingress, baseline inter-zone routes, or business-facing zone egress reduces service availability).
+   - Updates zone-to-zone firewall routes or external zone egress (for `block_egress`/`unblock_egress`, specify the zone via `"zone"` or `"src_zone"`; blocking direct zone egress stops direct external transfers from that zone unless attackers tunnel internally through an active `exfil_relay` in an unblocked zone; blocking internet ingress, baseline inter-zone routes, or business-facing zone egress reduces service availability).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
     - Deploys a decoy credential (`cred_canary`) or canary file (`file_canary`) on the host (at most 1 per decoy type per host) that emits a critical alert if accessed. Deployment incurs a 1-turn host maintenance window and 1.5% ongoing enterprise service overhead per active decoy per turn.
 11. {"type": "monitor_hold"}
