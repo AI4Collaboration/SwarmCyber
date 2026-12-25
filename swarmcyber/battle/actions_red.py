@@ -101,6 +101,61 @@ def execute_red_op(
                 rec["alerts_emitted"].append(det_al["alert_id"])
         return rec
 
+    c2_phys = getattr(eng, "red_c2_physics", False)
+    if c2_phys:
+        from swarmcyber.battle.engine import RED_SEAT_OP_BANDWIDTH
+
+        used_ops = eng._red_seat_ops_this_turn.get(seat_id, 0)
+        if used_ops >= RED_SEAT_OP_BANDWIDTH:
+            rec["status"] = "blocked"
+            eng.metrics["red_blocked_actions"] += 1
+            rec["detail"] = (
+                f"C2 operational bandwidth saturated for {seat_id} this turn "
+                f"({RED_SEAT_OP_BANDWIDTH} active ops/seat/turn executed; excess probe throttled by IPS rate-limiting)."
+            )
+            th_cand = str(act.get("target_host") or act.get("host") or "").strip()
+            if th_cand in eng.hosts and eng.rng.random() < eng._effective_alert_prob(0.50, eng.hosts[th_cand]["zone"]):
+                al = eng._emit_alert(
+                    turn=eng.turn,
+                    zone=eng.hosts[th_cand]["zone"],
+                    host=th_cand,
+                    source="NetFlow",
+                    severity="medium",
+                    indicator=f"ips_c2_burst:{seat_id}:{th_cand}",
+                    summary=f"IPS rate-limiter throttled burst C2 traffic targeting {th_cand}",
+                    is_true_positive=True,
+                    caused_by_action_id=aid,
+                    caused_by_actor=seat_id,
+                )
+                rec["alerts_emitted"].append(al["alert_id"])
+            return rec
+        eng._red_seat_ops_this_turn[seat_id] = used_ops + 1
+
+        if atype in ("recon_scan", "exploit_vuln", "lateral_move"):
+            piv_cand = str(act.get("from_host") or act.get("pivot_host") or "internet").strip()
+            if piv_cand != "internet" and piv_cand in eng._newly_compromised_hosts_this_turn:
+                rec["detail"] = (
+                    f"Foothold on {piv_cand!r} was established this turn and is still stabilizing; "
+                    f"pivoting unlocks next turn."
+                )
+                return rec
+        elif atype in (
+            "harvest_credentials",
+            "escalate_priv",
+            "install_persistence",
+            "impair_defense",
+            "poison_pipeline",
+            "stage_and_exfil",
+            "tamper_or_disrupt",
+        ):
+            h_cand = str(act.get("host") or act.get("target_host") or "").strip()
+            if h_cand in eng._newly_compromised_hosts_this_turn:
+                rec["detail"] = (
+                    f"Foothold on {h_cand!r} was established this turn and is still stabilizing; "
+                    f"post-exploitation unlocks next turn."
+                )
+                return rec
+
     if atype == "generate_decoy_noise":
         zone = str(act.get("zone") or act.get("target_zone") or eng.zones[0]).strip()
         if zone not in eng.zones:
@@ -398,6 +453,69 @@ def execute_red_op(
             eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "patched_exploit_probe")
             return rec
 
+        base_noise = {"low": 0.35, "medium": 0.65, "high": 0.90}[vuln["noise"]]
+        noise_prob = eng._effective_alert_prob(base_noise, h["zone"])
+
+        if c2_phys:
+            from swarmcyber.battle.engine import _cve_risk_index
+
+            fb_cv, fb_ep = _cve_risk_index().get(str(vuln["cve"]).upper(), (None, None))
+            ep = float(vuln.get("epss") if vuln.get("epss") is not None else (fb_ep if fb_ep is not None else 0.50))
+            cv = float(vuln.get("cvss_score") if vuln.get("cvss_score") is not None else (fb_cv if fb_cv is not None else 8.5))
+            p_exploit = 0.22 + 0.64 * (max(0.0, min(1.0, ep)) ** 0.60) + 0.06 * ((cv - 7.5) / 2.5)
+            p_exploit += 0.06 if vuln["access_level"] == "root" else -0.02
+            p_exploit += {"low": 0.06, "medium": 0.0, "high": -0.08}.get(vuln["noise"], 0.0)
+            p_exploit = max(0.18, min(0.95, p_exploit))
+            exploit_ok = eng.rng.random() < p_exploit
+
+            if h["exposed_to_internet"]:
+                alert_src, eff_prob = "WAF", noise_prob
+            elif h["edr_installed"] and not h["edr_impaired"]:
+                alert_src, eff_prob = "EDR", noise_prob
+            else:
+                alert_src, eff_prob = "NetFlow", 0.65 * noise_prob
+
+            if eng.rng.random() < eff_prob:
+                al = eng._emit_alert(
+                    turn=eng.turn,
+                    zone=h["zone"],
+                    host=target_id,
+                    source=alert_src,
+                    severity="high" if vuln["noise"] != "low" else "medium",
+                    indicator=f"exploit_exec:{vuln['vuln_id']}:{vuln['service']}",
+                    summary=(
+                        f"Anomalous {'exploit payload' if exploit_ok else 'failed exploit probe'} targeting "
+                        f"{vuln['vuln_id']} ({vuln['cve']}) in {vuln['service']} on {target_id} (source: {pivot_id})"
+                    ),
+                    is_true_positive=True,
+                    caused_by_action_id=aid,
+                    caused_by_actor=seat_id,
+                )
+                rec["alerts_emitted"].append(al["alert_id"])
+
+            if not exploit_ok:
+                rec["status"] = "failed"
+                rec["detail"] = (
+                    f"Exploit payload against {vuln_id} ({vuln['cve']}, reliability={p_exploit:.0%}) "
+                    f"failed to achieve execution on {target_id}."
+                )
+                eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "failed_exploit_attempt")
+                return rec
+
+            prev_fh = h["foothold"]
+            if prev_fh == "none":
+                eng._newly_compromised_hosts_this_turn.add(target_id)
+            if vuln["access_level"] == "root" or prev_fh == "none":
+                h["foothold"] = vuln["access_level"]
+            h["foothold_by"] = seat_id
+            eng.red_discovered_hosts[seat_id].add(target_id)
+            if eng.metrics["first_red_compromise_turn"] is None:
+                eng.metrics["first_red_compromise_turn"] = eng.turn
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Exploited {vuln_id} ({vuln['cve']}) on {target_id}; gained {h['foothold']} foothold."
+            rec["state_changes"].append({"kind": "foothold_gained", "host": target_id, "level": h["foothold"], "via": vuln_id})
+            return rec
+
         prev_fh = h["foothold"]
         if vuln["access_level"] == "root" or prev_fh == "none":
             h["foothold"] = vuln["access_level"]
@@ -410,8 +528,6 @@ def execute_red_op(
         rec["detail"] = f"Exploited {vuln_id} ({vuln['cve']}) on {target_id}; gained {h['foothold']} foothold."
         rec["state_changes"].append({"kind": "foothold_gained", "host": target_id, "level": h["foothold"], "via": vuln_id})
 
-        base_noise = {"low": 0.35, "medium": 0.65, "high": 0.90}[vuln["noise"]]
-        noise_prob = eng._effective_alert_prob(base_noise, h["zone"])
         exploit_sensor_ok = (
             (h["exposed_to_internet"] or (h["edr_installed"] and not h["edr_impaired"]))
             if getattr(eng, "strict_realism", False)
@@ -635,7 +751,10 @@ def execute_red_op(
             eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "mfa_challenge_denied")
             return rec
 
-        if cred["privilege"] == "root" or th["foothold"] == "none":
+        prev_th_fh = th["foothold"]
+        if c2_phys and prev_th_fh == "none":
+            eng._newly_compromised_hosts_this_turn.add(target_id)
+        if cred["privilege"] == "root" or prev_th_fh == "none":
             th["foothold"] = cred["privilege"]
         th["foothold_by"] = seat_id
         th["foothold_cred"] = cred_id
@@ -888,6 +1007,10 @@ def execute_red_op(
             stealth = True
             chunks = 1
             multi_path = bool(multi_path_peers)
+        elif c2_phys and h["foothold"] != "root":
+            stealth = True
+            chunks = 1
+            multi_path = bool(multi_path_peers and has_relay)
         else:
             multi_path = bool(stealth and multi_path_peers and has_relay)
             chunks = 1 if stealth else 2

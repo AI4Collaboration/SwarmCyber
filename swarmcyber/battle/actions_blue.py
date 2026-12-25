@@ -115,9 +115,18 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         for v in h["vulns"]:
             if not v["patched"] and not v.get("pending_patch_turns", 0):
                 eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
-                ventry: dict[str, Any] = {"vuln_id": v["vuln_id"], "cve": v["cve"], "service": v["service"]}
-                if risk_idx:
-                    cvss_s, epss_s = risk_idx.get(str(v["cve"]).upper(), (None, None))
+                ventry: dict[str, Any] = {
+                    "vuln_id": v["vuln_id"],
+                    "cve": v["cve"],
+                    "service": v["service"],
+                }
+                if getattr(eng, "red_c2_physics", False):
+                    ventry["access_level"] = v["access_level"]
+                    ventry["noise"] = v["noise"]
+                if getattr(eng, "cia_scoring", False):
+                    fb_cvss, fb_epss = risk_idx.get(str(v["cve"]).upper(), (None, None)) if risk_idx else (None, None)
+                    cvss_s = v.get("cvss_score") if v.get("cvss_score") is not None else fb_cvss
+                    epss_s = v.get("epss") if v.get("epss") is not None else fb_epss
                     if cvss_s is not None:
                         ventry["cvss_score"] = cvss_s
                     if epss_s is not None:

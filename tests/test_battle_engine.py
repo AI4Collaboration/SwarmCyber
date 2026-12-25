@@ -1624,6 +1624,50 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         ver = replay_and_verify(eng.export_full_ledger(), turns)
         self.assertTrue(ver["verified"], ver)
 
+    def test_red_c2_bandwidth_foothold_stabilization_and_epss_exploit_reliability(self):
+        # 1. Per-seat C2 bandwidth (3 active ops/seat/turn) + 1-turn foothold stabilization
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42)
+        t1_acts = {
+            "red_01": [
+                {"type": "lateral_move", "from_host": "dmz_web01", "target_host": "app_frontend01", "cred_id": "cred_web_to_frontend"},
+                # Same-turn post-exploitation on newly breached app_frontend01 must fail (stabilizing until next turn)
+                {"type": "harvest_credentials", "host": "app_frontend01"},
+                {"type": "recon_scan", "target_host": "dmz_api01", "pivot_host": "internet", "mode": "stealth"},
+                # 4th active operation in the same turn by red_01 must be blocked by C2 bandwidth throttling
+                {"type": "recon_scan", "target_host": "dmz_vpn01", "pivot_host": "internet", "mode": "stealth"},
+            ]
+        }
+        r1 = eng.step_turn(t1_acts)
+        recs = [a for a in r1["actions"] if a["side"] == "red"]
+        self.assertEqual(recs[0]["status"], "succeeded")
+        self.assertEqual(recs[1]["status"], "failed")
+        self.assertIn("stabilizing", recs[1]["detail"])
+        self.assertEqual(recs[2]["status"], "succeeded")
+        self.assertEqual(recs[3]["status"], "blocked")
+        self.assertIn("bandwidth saturated", recs[3]["detail"])
+
+        # Next turn, post-exploitation on app_frontend01 succeeds cleanly and replays bit-for-bit
+        t2_acts = {"red_01": [{"type": "harvest_credentials", "host": "app_frontend01"}]}
+        r2 = eng.step_turn(t2_acts)
+        self.assertEqual(r2["actions"][0]["status"], "succeeded")
+        self.assertTrue(replay_and_verify(eng.export_full_ledger(), [t1_acts, t2_acts], check_ledger=True)["verified"])
+
+        # 2. EPSS/noise-calibrated exploit reliability: high-EPSS low-noise succeeds far more reliably than EPSS=0.01 high-noise
+        low_ok = high_ok = 0
+        for s in range(1, 26):
+            for mode, bucket_is_high in ((("user", "high", 0.01, 5.5), False), (("root", "low", 0.98, 9.8), True)):
+                e = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=s, assumed_breach=False)
+                v = e.hosts["vpn-ivanti-01"]["vulns"][0]
+                v["access_level"], v["noise"], v["epss"], v["cvss_score"] = mode
+                e.red_discovered_vulns["red_01"].add(("vpn-ivanti-01", v["vuln_id"]))
+                res = e.step_turn({"red_01": [{"type": "exploit_vuln", "target_host": "vpn-ivanti-01", "vuln_id": v["vuln_id"], "pivot_host": "internet"}]})
+                if res["actions"][0]["status"] == "succeeded":
+                    if bucket_is_high:
+                        high_ok += 1
+                    else:
+                        low_ok += 1
+        self.assertGreater(high_ok, low_ok + 10, (high_ok, low_ok))
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

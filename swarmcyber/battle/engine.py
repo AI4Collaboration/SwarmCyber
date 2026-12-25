@@ -108,6 +108,7 @@ DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD = 4
 DEFAULT_ACCOUNT_LOCKOUT_DURATION = 3
 MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
 FORENSIC_ROLLING_CONCURRENCY = 2
+RED_SEAT_OP_BANDWIDTH = 3
 FORENSIC_HOST_SLA_FRAC = 0.20
 FORENSIC_CONGESTION_SLA_FRAC = 0.025
 HONEYPOT_UPKEEP_SLA_FRAC = 0.015
@@ -297,6 +298,7 @@ class CyberBattleEngine:
         strict_realism: bool = True,
         operational_costs: bool = True,
         cia_scoring: bool = True,
+        red_c2_physics: bool = True,
         detect_prob_scale: float = 1.0,
         pre_discuss_rounds: int = 0,
     ) -> None:
@@ -334,8 +336,11 @@ class CyberBattleEngine:
         self.strict_realism: bool = bool(strict_realism)
         self.operational_costs: bool = bool(operational_costs) and not self._legacy_replay
         self.cia_scoring: bool = bool(cia_scoring) and not self._legacy_replay
+        self.red_c2_physics: bool = bool(red_c2_physics) and not self._legacy_replay
         self.detect_prob_scale: float = scale_val
         self._exfil_chunks_this_turn: dict[str, int] = {}
+        self._red_seat_ops_this_turn: dict[str, int] = {}
+        self._newly_compromised_hosts_this_turn: set[str] = set()
         self._forensic_hosts_this_turn: set[str] = set()
         self._patches_this_turn: int = 0
         self._rotations_this_turn: int = 0
@@ -1559,8 +1564,12 @@ class CyberBattleEngine:
                     "service": v["service"],
                     "access_level": v["access_level"],
                 }
-                if risk_idx:
-                    cvss_s, epss_s = risk_idx.get(str(v["cve"]).upper(), (None, None))
+                if self.red_c2_physics:
+                    ventry["noise"] = v["noise"]
+                if self.cia_scoring:
+                    fb_cvss, fb_epss = risk_idx.get(str(v["cve"]).upper(), (None, None)) if risk_idx else (None, None)
+                    cvss_s = v.get("cvss_score") if v.get("cvss_score") is not None else fb_cvss
+                    epss_s = v.get("epss") if v.get("epss") is not None else fb_epss
                     if cvss_s is not None:
                         ventry["cvss_score"] = cvss_s
                     if epss_s is not None:
@@ -1884,6 +1893,8 @@ class CyberBattleEngine:
         self.turn += 1
         self._diversion_zone_this_turn = None
         self._exfil_chunks_this_turn = {}
+        self._red_seat_ops_this_turn = {}
+        self._newly_compromised_hosts_this_turn = set()
         self._forensic_hosts_this_turn = set()
         self._patches_this_turn = 0
         self._rotations_this_turn = 0
@@ -2265,6 +2276,8 @@ class CyberBattleEngine:
             payload["revoked_artifacts"] = sorted(self.revoked_artifacts)
         if self.strict_realism:
             payload["strict_realism"] = True
+        if self.red_c2_physics:
+            payload["red_c2_physics"] = True
         return scores, state_hash(payload)
 
     def export_full_ledger(self) -> dict[str, Any]:
@@ -2302,7 +2315,7 @@ class CyberBattleEngine:
             "sla_history": self.sla_history,
             **fields,
         }
-        for flag in ("harness_v2", "compact_obs", "balanced_physics", "final_v2", "strict_realism"):
+        for flag in ("harness_v2", "compact_obs", "balanced_physics", "final_v2", "strict_realism", "red_c2_physics"):
             if getattr(self, flag):
                 out[flag] = True
         if self.board_note_cap not in (200, 400):
@@ -2478,6 +2491,7 @@ def replay_and_verify(
         strict_realism=ledger.get("strict_realism", False),
         operational_costs=ledger.get("operational_costs", False),
         cia_scoring=(ledger.get("blue_scoring_policy") == BLUE_SCORING_POLICY),
+        red_c2_physics=ledger.get("red_c2_physics", False),
         detect_prob_scale=ledger.get("detect_prob_scale", 1.0),
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),

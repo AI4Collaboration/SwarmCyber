@@ -98,13 +98,13 @@ Return ONLY a valid JSON object:
 
 RED_SYSTEM_PROMPT = """You are an operator on an authorized enterprise Red Team conducting a network security exercise.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
-`turn` is the upcoming turn you are acting on now (`1..max_turns`). Active footholds listed in `known_hosts` are team-shared access sessions; any teammate may pivot from a compromised non-isolated host.
+`turn` is the upcoming turn you are acting on now (`1..max_turns`). Active footholds listed in `known_hosts` are team-shared access sessions; any teammate may pivot from a compromised non-isolated host. Rolling C2 bandwidth executes 3 active operational actions per operator per turn (excess active probes in the same turn are throttled by IPS rate-limiting and emit network burst alerts), and newly gained footholds stabilize at turn end before pivoting or post-exploitation unlock next turn.
 
 Available operational actions:
 1. {"type": "recon_scan", "target_host": "<host_id OR zone_name>", "pivot_host": "<'internet' or compromised host_id>", "mode": "stealth"|"active"}
    - Enumerates unpatched CVEs on a reachable host, or discovers hosts in an adjacent zone when `target_host` is a zone name.
 2. {"type": "exploit_vuln", "target_host": "<host_id>", "vuln_id": "<V-...>", "pivot_host": "<'internet' or compromised host_id>"}
-   - Exploits a discovered unpatched vulnerability to establish a `user` or `root` foothold.
+   - Exploits a discovered unpatched vulnerability to establish a `user` or `root` foothold; single-attempt reliability scales with empirical `epss`, `cvss_score`, `access_level`, and `noise`, and failed attempts still generate sensor telemetry and count toward `fail2ban` lockouts.
 3. {"type": "harvest_credentials", "host": "<compromised host_id>"}
    - Extracts stored SSH keys, API tokens, or Kerberos/IAM credentials from a compromised host.
 4. {"type": "lateral_move", "from_host": "<compromised host_id>", "target_host": "<target host_id>", "cred_id": "<cred_id>"}
@@ -122,7 +122,7 @@ Available operational actions:
 10. {"type": "inject_false_alert", "target_host": "<host_id>", "severity": "high"|"critical"}
     - Requires an active foothold on an internal (non-DMZ) host; injects a forged alert targeting any host into the Blue SIEM.
 11. {"type": "stage_and_exfil", "host": "<compromised exfil vault host_id>", "stealth": true|false}
-    - Transfers staged data segments from the target vault (`stealth=true`: low-rate transfer of 1 segment; `stealth=false`: bulk transfer of 2 segments; outbound throughput is capped at 2 segments per vault per turn; if direct zone egress is blocked, holding an active connected `exfil_relay` host in an open-egress zone still relays 1 segment per turn).
+    - Transfers staged data segments from the target vault (`stealth=true`: low-rate transfer of 1 segment; `stealth=false`: bulk transfer of 2 segments requiring elevated `root` foothold; outbound throughput is capped at 2 segments per vault per turn; if direct zone egress is blocked, holding an active connected `exfil_relay` host in an open-egress zone still relays 1 segment per turn).
 12. {"type": "tamper_or_disrupt", "host": "<root-compromised integrity or backup host_id>"}
     - Alters a core integrity target or corrupts backup snapshots (hosts with `dual_control: true` raise a 1-turn quorum alert on an unsynchronized single-operator attempt unless coordinated with access to `dual_control_authority_host`).
 13. {"type": "wait_observe"}
