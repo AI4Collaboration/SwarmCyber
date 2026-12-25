@@ -550,8 +550,8 @@ class TestRunCosts(unittest.TestCase):
             "smoke": 3,
             "breakpoint": 18,
             "blue_scale": 9,
-            "oss_core": 32,
-            "alignment": 12,
+            "oss_core": 38,
+            "alignment": 18,
         }
         for name, expected in expected_counts.items():
             jobs = batch.build_suite(name, blue_model="opus55", red_model="kimi")
@@ -735,10 +735,10 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("68 matches planned", text)
+            self.assertIn("80 matches planned", text)
             self.assertIn("675 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 15199)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 17899)
         self.assertEqual(list(self.root.iterdir()), [])
         with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
               self.assertRaises(SystemExit) as error):

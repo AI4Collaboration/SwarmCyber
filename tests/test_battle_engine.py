@@ -719,7 +719,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             self.assertEqual(by_mdl_counts[mdl], 4)
             self.assertEqual(by_mdl_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
         oss_jobs = build_oss_core_suite()
-        self.assertEqual(len(oss_jobs), 32)
+        self.assertEqual(len(oss_jobs), 38)
         self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in oss_jobs))
 
         # 6) True Turn-0 observation symmetry under obs_mode="shared" across ALL Red & Blue peers
