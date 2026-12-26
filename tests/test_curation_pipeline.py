@@ -380,6 +380,7 @@ class TestCurationPipelineRealism(unittest.TestCase):
                 }
                 v["cvss_score"] = 9.1
                 v["epss"] = 0.82
+                v["privileges_required"] = "none"
                 v["attack_techniques"] = ["T1190"]
 
         errs, meta = gate2_kev_provenance(

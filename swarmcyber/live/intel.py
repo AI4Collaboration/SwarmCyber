@@ -254,6 +254,24 @@ def parse_cvss_vector(vector_string: str | None) -> dict[str, Any]:
     }
 
 
+def annotate_privileges_required(spec: dict[str, Any], intel_index: dict[str, dict[str, Any]] | None) -> list[str]:
+    """Set every remote vuln's `privileges_required` from its official CVSS vector, in place.
+
+    CVEs without a usable vector get "none" and are returned so the caller can report them.
+    """
+    unresolved: set[str] = set()
+    for h in spec.get("hosts") or []:
+        for v in h.get("vulns") or []:
+            cve = str(v.get("cve") or "").upper()
+            vector = ((intel_index or {}).get(cve) or {}).get("cvss_vector")
+            level = str(parse_cvss_vector(vector).get("privileges_required") or "").lower()
+            if level not in ("none", "low", "high"):
+                unresolved.add(cve)
+                level = "none"
+            v["privileges_required"] = level
+    return sorted(unresolved)
+
+
 def _severity_from_score(score: float | None) -> str:
     if score is None:
         return ""

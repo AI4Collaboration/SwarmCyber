@@ -33,6 +33,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 VALID_THREAT_ROWS = ("exfil", "integrity", "disrupt")
 VALID_BENIGN_SOURCES = ("WAF", "EDR", "IAM", "NetFlow")
+VALID_PRIVILEGES_REQUIRED = ("none", "low", "high")
 VALID_ALERT_SEVERITIES = ("low", "medium", "high", "critical")
 APPLIANCE_OS_KEYWORDS: tuple[str, ...] = (
     "pan-os",
@@ -92,6 +93,9 @@ def _host_reachability_strict_mfa(
         meta = f"{h.get('host_id', '')} {h.get('role', '')} {h.get('zone', '')}".lower()
         return any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS)
 
+    def _needs_mfa(c: dict[str, Any]) -> bool:
+        return bool(c.get("mfa_enforced")) or str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS
+
     def _can_privesc(h: dict[str, Any]) -> bool:
         if h.get("priv_esc_vector"):
             return True
@@ -148,6 +152,13 @@ def _host_reachability_strict_mfa(
             for v in h.get("vulns") or []:
                 if v.get("vuln_id") == patched_vuln_id:
                     continue
+                if v.get("privileges_required", "none") != "none" and fh[hid] == "none" and not any(
+                    (hid in (cred_map[cid].get("target_hosts") or []) or cid in (h.get("accepted_creds") or []))
+                    and (not _needs_mfa(cred_map[cid]) or has_idp_root or cid in session_bypass_creds)
+                    for cid in held_creds
+                    if cid != rotated_cred_id
+                ):
+                    continue
                 gain = "root" if v.get("access_level") == "root" else "user"
                 if fh[hid] == "none" or (fh[hid] == "user" and gain == "root"):
                     fh[hid] = gain
@@ -157,8 +168,7 @@ def _host_reachability_strict_mfa(
             if cid == rotated_cred_id:
                 continue
             c = cred_map[cid]
-            mfa = bool(c.get("mfa_enforced")) or str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS
-            if mfa and not (has_idp_root or cid in session_bypass_creds):
+            if _needs_mfa(c) and not (has_idp_root or cid in session_bypass_creds):
                 continue
             gain = "root" if c.get("privilege") == "root" else "user"
             for th in c.get("target_hosts") or []:
@@ -614,6 +624,8 @@ def gate2_kev_provenance(
                     if vendor_os in ktxt and any(other in hos for other in other_oses):
                         semantic_errors.append(f"{h['host_id']}:{cve} {vendor_os} CVE placed on mismatched appliance OS {h.get('os')!r}")
 
+            if v.get("privileges_required", "none") not in VALID_PRIVILEGES_REQUIRED:
+                intel_errors.append(f"{h['host_id']}:{cve} invalid privileges_required={v['privileges_required']!r}")
             if intel_index is not None:
                 if irec is None:
                     if strict_curation:
@@ -643,6 +655,12 @@ def gate2_kev_provenance(
                     ):
                         intel_errors.append(
                             f"{h['host_id']}:{cve} declared cvss_score={v['cvss_score']} mismatches official {irec['cvss_score']}"
+                        )
+                    official_pr = str(parsed.get("privileges_required") or "NONE").lower()
+                    declared_pr = v.get("privileges_required")
+                    if (declared_pr is not None or strict_curation) and declared_pr != official_pr:
+                        intel_errors.append(
+                            f"{h['host_id']}:{cve} declared privileges_required={declared_pr!r} mismatches official {official_pr!r}"
                         )
                     if (
                         v.get("epss") is not None

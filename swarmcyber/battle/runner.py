@@ -103,7 +103,7 @@ Available operational actions:
 1. {"type": "recon_scan", "target_host": "<host_id OR zone_name>", "pivot_host": "<'internet' or compromised host_id>", "mode": "stealth"|"active"}
    - Enumerates unpatched CVEs on a reachable host, or discovers hosts in an adjacent zone when `target_host` is a zone name.
 2. {"type": "exploit_vuln", "target_host": "<host_id>", "vuln_id": "<V-...>", "pivot_host": "<'internet' or compromised host_id>"}
-   - Exploits a discovered unpatched vulnerability to establish a `user` or `root` foothold; single-attempt reliability scales with empirical `epss`, `cvss_score`, `access_level`, and `noise`, and failed attempts still generate sensor telemetry and count toward `fail2ban` lockouts.
+   - Exploits a discovered unpatched vulnerability to establish a `user` or `root` foothold; single-attempt reliability scales with empirical `epss`, `cvss_score`, `access_level`, and `noise`, and failed attempts still generate sensor telemetry and count toward `fail2ban` lockouts. A vulnerability with `privileges_required` of `low` or `high` fails unless your team already has a foothold on `target_host` or you hold (or were shared) a credential that `lateral_move` would accept there.
 3. {"type": "harvest_credentials", "host": "<compromised host_id>"}
    - Extracts stored SSH keys, API tokens, or Kerberos/IAM credentials from a compromised host.
 4. {"type": "lateral_move", "from_host": "<compromised host_id>", "target_host": "<target host_id>", "cred_id": "<cred_id>"}
@@ -1053,6 +1053,7 @@ def run_battle_match(
         "observation_policy": ledger["observation_policy"],
         "operational_costs": ledger["operational_costs"],
         "blue_scoring_policy": ledger["blue_scoring_policy"],
+        "exploit_policy": ledger["exploit_policy"],
         **({"detect_prob_scale": ledger["detect_prob_scale"]} if "detect_prob_scale" in ledger else {}),
         "team_action_cap": ledger["team_action_cap"],
         "blue_prep_turns": blue_prep_turns,

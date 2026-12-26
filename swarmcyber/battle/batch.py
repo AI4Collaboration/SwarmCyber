@@ -29,6 +29,7 @@ from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
 from swarmcyber.battle.turns import (
     ACTION_MODE,
     BLUE_SCORING_POLICY,
+    EXPLOIT_POLICY,
     OPERATIONAL_COST_POLICY,
 )
 from swarmcyber.llm_client import (
@@ -378,7 +379,7 @@ def run_suite_jobs(
 ) -> tuple[int, int]:
     plan = _resolved_calls(jobs, client)
     print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | "
-          f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | physics={OPERATIONAL_COST_POLICY} | models={sorted(plan)} ===", flush=True)
+          f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | physics={OPERATIONAL_COST_POLICY} | exploits={EXPLOIT_POLICY} | models={sorted(plan)} ===", flush=True)
     if dry_run:
         print(f"Fresh run: {sum(plan.values()):,} model calls (excluding preflight, retries and backups): {dict(plan)}")
         for i, j in enumerate(jobs[:12], 1):
@@ -614,6 +615,7 @@ def run_adaptive_breakpoint_suite(
         "observation_policy": OBSERVATION_POLICY,
         "physics_policy": OPERATIONAL_COST_POLICY,
         "blue_scoring_policy": BLUE_SCORING_POLICY,
+        "exploit_policy": EXPLOIT_POLICY,
         "filter": filter_str,
         "exclude_filter": exclude_str,
         "early_stop": early_stop,

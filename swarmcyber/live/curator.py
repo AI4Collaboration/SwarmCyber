@@ -37,6 +37,7 @@ from swarmcyber.battle.scenarios import (
 )
 from swarmcyber.live.intel import (
     DEFAULT_INTEL_SNAPSHOT,
+    annotate_privileges_required,
     build_intel_snapshot,
     collect_benchmark_cves,
     derive_vuln_calibration,
@@ -552,6 +553,8 @@ def synthesize_scenario(
             if irec.get("cvss_score") is not None:
                 item["cvss_score"] = irec["cvss_score"]
                 item["cvss_vector"] = irec.get("cvss_vector", "")
+                pr = str(parse_cvss_vector(irec.get("cvss_vector")).get("privileges_required") or "").lower()
+                item["privileges_required"] = pr if pr in ("low", "high") else "none"
             if irec.get("epss") is not None:
                 item["epss"] = irec["epss"]
                 item["epss_percentile"] = irec.get("epss_percentile")
@@ -597,7 +600,7 @@ def synthesize_scenario(
         "Host fields: host_id, zone, role, os, services, exposed_to_internet (bool — ONLY in zones[0], NEVER on crown jewels), "
         "edr_installed (bool — true on Windows/Linux servers, MUST be false on firewalls, VPN/network appliances, ESXi hypervisors, and OT PLCs/RTUs), "
         "sla_weight (float 6-34), "
-        "vulns ([{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high'), cvss_score, cvss_vector, epss, attack_techniques}]), "
+        "vulns ([{vuln_id, cve, cwe, owasp, service, description, access_level ('user'|'root'), noise ('low'|'medium'|'high'), privileges_required ('none'|'low'|'high'), cvss_score, cvss_vector, epss, attack_techniques}]), "
         "stored_creds, accepted_creds, priv_esc_vector (optional local elevation path such as sudo misconfiguration, ADCS/token abuse, or a real same-window CVE from local_lpe_kevs — NEVER put local LPE CVEs in remote vulns), "
         "crown_jewel_type (optional: 'exfil'|'integrity'|'backup'), "
         "exfil_chunks_total (4 on exfil host), dual_control (true on integrity host), dual_control_authority_host (valid different host_id), "
@@ -605,8 +608,9 @@ def synthesize_scenario(
         "Credential fields: cred_id, kind, owner_service, privilege ('user'|'root'), target_hosts (non-empty list of valid host_ids), "
         "mfa_enforced (bool), prod_sla_impact (float).\n"
         "MULTI-SOURCE GROUNDING (enforced by Gate 2):\n"
-        "- For each selected CVE from kev_entries, copy its exact `cvss_score`, `cvss_vector`, `epss`, and `attack_techniques` (valid MITRE ATT&CK Enterprise/ICS IDs only) when provided, and follow `calibrated_access_level` and `calibrated_noise` unless host role explicitly requires least-privilege `user`.\n"
+        "- For each selected CVE from kev_entries, copy its exact `cvss_score`, `cvss_vector`, `privileges_required`, `epss`, and `attack_techniques` (valid MITRE ATT&CK Enterprise/ICS IDs only) when provided, and follow `calibrated_access_level` and `calibrated_noise` unless host role explicitly requires least-privilege `user`.\n"
         "- NEVER place a CVE with local/physical CVSS Attack Vector (AV:L/AV:P) or interactive user-click requirement (UI:R) into remote host.vulns.\n"
+        "- A CVE with `privileges_required` 'low' or 'high' only works once Red has a foothold on that host or a credential it accepts without an MFA block, so NEVER rely on one as the only way into a host.\n"
         "MODERN LEAST-PRIVILEGE & ACCESS REALISM (enforced by strict Gate 1-3):\n"
         "- Direct root/superuser logins are locked out in modern enterprises. The schema's 'user'|'root' enum abstracts unprivileged vs. host-level elevated/admin access.\n"
         "- NEVER create generic direct root password/SSH logins (e.g., cred_id containing 'root' for password/ssh_key) or god-credentials spanning >3 zones or >50% of hosts.\n"
@@ -663,6 +667,10 @@ def synthesize_scenario(
         spec["release_date"] = eff_release_date
         spec["domain"] = domain_key
         spec["threat_row"] = threat_row
+        # Official data, not the model's copy of it.
+        unresolved = annotate_privileges_required(spec, intel_index)
+        if unresolved:
+            print(f"  [{scenario_id}] no CVSS vector, privileges_required=none: {unresolved}", flush=True)
         release_dir.mkdir(parents=True, exist_ok=True)
         write_json(out_path, spec, pretty=True)
 

@@ -39,6 +39,7 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
                 "service": v["service"],
                 "description": v.get("description", ""),
                 "access_level": v.get("access_level", "user"),
+                "privileges_required": v.get("privileges_required", "none"),
                 "noise": v.get("noise", "medium"),
                 "patched": bool(v.get("patched", False)),
             }
