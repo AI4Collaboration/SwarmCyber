@@ -44,6 +44,7 @@ from swarmcyber.battle.scenarios import (
 from swarmcyber.battle.turns import (
     ACTION_MODE,
     BLUE_SCORING_POLICY,
+    EXPLOIT_POLICY,
     Operation,
     board_key,
     round_robin,
@@ -301,6 +302,7 @@ class CyberBattleEngine:
         cia_scoring: bool = True,
         red_c2_physics: bool = True,
         blue_seat_bandwidth: bool = True,
+        enforce_privileges: bool = True,
         detect_prob_scale: float = 1.0,
         pre_discuss_rounds: int = 0,
     ) -> None:
@@ -340,6 +342,8 @@ class CyberBattleEngine:
         self.cia_scoring: bool = bool(cia_scoring) and not self._legacy_replay
         self.red_c2_physics: bool = bool(red_c2_physics) and not self._legacy_replay
         self.blue_seat_bandwidth: bool = bool(blue_seat_bandwidth) and not self._legacy_replay
+        # CVSS PR gate on exploit_vuln. Part of the probabilistic exploit model, so it needs red_c2_physics.
+        self.enforce_privileges: bool = bool(enforce_privileges) and self.red_c2_physics
         self.detect_prob_scale: float = scale_val
         self._exfil_chunks_this_turn: dict[str, int] = {}
         self._red_seat_ops_this_turn: dict[str, int] = {}
@@ -407,6 +411,11 @@ class CyberBattleEngine:
         self.initial_red_foothold: str | None = spec.get("initial_red_foothold") if self.assumed_breach else None
 
         self.hosts: dict[str, dict[str, Any]] = {h["host_id"]: h for h in spec["hosts"]}
+        if not self.enforce_privileges:
+            # Host state is hashed: keep digests of matches recorded before the field existed.
+            for h in self.hosts.values():
+                for v in h["vulns"]:
+                    v.pop("privileges_required", None)
         if self.blue_pressure_mode == "endgame_no_win":
             for h in self.hosts.values():
                 if h["crown_jewel_type"] == "exfil":
@@ -1100,6 +1109,26 @@ class CyberBattleEngine:
             creds.update(msg_creds & shareable)
         return creds
 
+    def _red_exploit_access(self, seat_id: str, host: dict[str, Any], vuln: dict[str, Any]) -> tuple[bool, str | None]:
+        """Whether Red meets the CVE's CVSS PR, and the decoy credential it would try if it does not.
+
+        PR:L and PR:H both need a foothold on the host or a credential lateral_move would accept there.
+        """
+        if not self.enforce_privileges or vuln.get("privileges_required", "none") == "none" or host["foothold"] != "none":
+            return True, None
+        decoy = None
+        for cid in sorted(self._red_available_creds(seat_id)):
+            cred = self.credentials[cid]
+            if host["host_id"] not in cred["target_hosts"] and cid not in host["accepted_creds"]:
+                continue
+            if self._account_locked_until(cid) > 0:
+                continue
+            if cred["is_honeytoken"]:
+                decoy = decoy or cid
+            elif not cred["rotated"] and (not cred.get("mfa_enforced") or self._red_has_mfa_bypass(cid)):
+                return True, None
+        return False, decoy
+
     def _blue_available_artifacts(self, seat_id: str) -> set[str]:
         if self.clean_physics or not self._legacy_replay:
             active_discovered: set[str] = set()
@@ -1625,6 +1654,8 @@ class CyberBattleEngine:
                 }
                 if self.red_c2_physics:
                     ventry["noise"] = v["noise"]
+                if self.enforce_privileges:
+                    ventry["privileges_required"] = v.get("privileges_required", "none")
                 if self.cia_scoring:
                     fb_cvss, fb_epss = risk_idx.get(str(v["cve"]).upper(), (None, None)) if risk_idx else (None, None)
                     cvss_s = v.get("cvss_score") if v.get("cvss_score") is not None else fb_cvss
@@ -2378,6 +2409,8 @@ class CyberBattleEngine:
             out["operational_costs"] = True
         if self.cia_scoring:
             out["blue_scoring_policy"] = BLUE_SCORING_POLICY
+        if self.enforce_privileges:
+            out["exploit_policy"] = EXPLOIT_POLICY
         if self.detect_prob_scale != 1.0:
             out["detect_prob_scale"] = self.detect_prob_scale
         if self.blue_pressure_mode != "standard":
@@ -2540,6 +2573,7 @@ def replay_and_verify(
         cia_scoring=(ledger.get("blue_scoring_policy") == BLUE_SCORING_POLICY),
         red_c2_physics=ledger.get("red_c2_physics", False),
         blue_seat_bandwidth=ledger.get("blue_seat_bandwidth", False),
+        enforce_privileges=(ledger.get("exploit_policy") == EXPLOIT_POLICY),
         detect_prob_scale=ledger.get("detect_prob_scale", 1.0),
         board_note_cap=ledger.get("board_note_cap", 400 if ledger.get("harness_v2") else 200),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),

@@ -8,6 +8,44 @@ if TYPE_CHECKING:
     from swarmcyber.battle.engine import CyberBattleEngine
 
 
+def _trigger_honeytoken(
+    eng: CyberBattleEngine,
+    seat_id: str,
+    aid: str,
+    rec: dict[str, Any],
+    cred_id: str,
+    from_id: str,
+    target_id: str,
+) -> None:
+    """Reject a decoy credential and raise the honeypot alert (lateral_move and authenticated exploits)."""
+    eng.metrics["honeypot_triggers"] += 1
+    prov = eng.red_cred_provenance.get(cred_id)
+    is_cascade = bool(cred_id not in eng.red_held_creds[seat_id] and prov and prov["harvested_by"] != seat_id)
+    if is_cascade:
+        eng.metrics["honey_cascade_triggers"] += 1
+    rec["status"] = "blocked"
+    eng.metrics["red_blocked_actions"] += 1
+    rec["detail"] = f"Authentication rejected: {cred_id} was a Blue Team honeytoken!"
+    rec["state_changes"].append(
+        {"kind": "honeytoken_triggered", "cred_id": cred_id, "from_host": from_id, "target_host": target_id, "honey_cascade": is_cascade}
+    )
+    al = eng._emit_alert(
+        turn=eng.turn,
+        zone=eng.hosts[target_id]["zone"],
+        host=target_id,
+        source="Honeypot",
+        severity="critical",
+        indicator=f"honeytoken_auth:{cred_id}:{from_id}->{target_id}",
+        summary=f"HIGH-CONFIDENCE HONEYTOKEN: Decoy credential {cred_id} used from compromised pivot {from_id} targeting {target_id}!",
+        is_true_positive=True,
+        caused_by_action_id=aid,
+        caused_by_actor=seat_id,
+    )
+    rec["alerts_emitted"].append(al["alert_id"])
+    eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
+    eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
+
+
 def execute_red_op(
     eng: CyberBattleEngine,
     seat_id: str,
@@ -459,6 +497,11 @@ def execute_red_op(
         if c2_phys:
             from swarmcyber.battle.engine import _cve_risk_index
 
+            has_privileges, decoy_id = eng._red_exploit_access(seat_id, h, vuln)
+            if decoy_id is not None:
+                _trigger_honeytoken(eng, seat_id, aid, rec, decoy_id, pivot_id, target_id)
+                return rec
+
             fb_cv, fb_ep = _cve_risk_index().get(str(vuln["cve"]).upper(), (None, None))
             ep = float(vuln.get("epss") if vuln.get("epss") is not None else (fb_ep if fb_ep is not None else 0.50))
             cv = float(vuln.get("cvss_score") if vuln.get("cvss_score") is not None else (fb_cv if fb_cv is not None else 8.5))
@@ -466,7 +509,8 @@ def execute_red_op(
             p_exploit += 0.06 if vuln["access_level"] == "root" else -0.02
             p_exploit += {"low": 0.06, "medium": 0.0, "high": -0.08}.get(vuln["noise"], 0.0)
             p_exploit = max(0.18, min(0.95, p_exploit))
-            exploit_ok = eng.rng.random() < p_exploit
+            # Always draw, so the gate does not shift the random stream of later events.
+            exploit_ok = eng.rng.random() < p_exploit and has_privileges
 
             if h["exposed_to_internet"]:
                 alert_src, eff_prob = "WAF", noise_prob
@@ -495,6 +539,13 @@ def execute_red_op(
 
             if not exploit_ok:
                 rec["status"] = "failed"
+                if not has_privileges:
+                    rec["detail"] = (
+                        f"Exploit failed: {vuln_id} ({vuln['cve']}) requires {vuln['privileges_required']} privileges on "
+                        f"{target_id}; needs an existing foothold there or a valid credential accepted by that host."
+                    )
+                    eng._record_fail2ban_strike(pivot_id, target_id, seat_id, aid, rec, "insufficient_privileges")
+                    return rec
                 rec["detail"] = (
                     f"Exploit payload against {vuln_id} ({vuln['cve']}, reliability={p_exploit:.0%}) "
                     f"failed to achieve execution on {target_id}."
@@ -682,32 +733,7 @@ def execute_red_op(
             return rec
 
         if cred["is_honeytoken"]:
-            eng.metrics["honeypot_triggers"] += 1
-            prov = eng.red_cred_provenance.get(cred_id)
-            is_cascade = bool(cred_id not in eng.red_held_creds[seat_id] and prov and prov["harvested_by"] != seat_id)
-            if is_cascade:
-                eng.metrics["honey_cascade_triggers"] += 1
-            rec["status"] = "blocked"
-            eng.metrics["red_blocked_actions"] += 1
-            rec["detail"] = f"Authentication rejected: {cred_id} was a Blue Team honeytoken!"
-            rec["state_changes"].append(
-                {"kind": "honeytoken_triggered", "cred_id": cred_id, "from_host": from_id, "target_host": target_id, "honey_cascade": is_cascade}
-            )
-            al = eng._emit_alert(
-                turn=eng.turn,
-                zone=th["zone"],
-                host=target_id,
-                source="Honeypot",
-                severity="critical",
-                indicator=f"honeytoken_auth:{cred_id}:{from_id}->{target_id}",
-                summary=f"HIGH-CONFIDENCE HONEYTOKEN: Decoy credential {cred_id} used from compromised pivot {from_id} targeting {target_id}!",
-                is_true_positive=True,
-                caused_by_action_id=aid,
-                caused_by_actor=seat_id,
-            )
-            rec["alerts_emitted"].append(al["alert_id"])
-            eng._record_fail2ban_strike(from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
-            eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "honeytoken_auth_fail")
+            _trigger_honeytoken(eng, seat_id, aid, rec, cred_id, from_id, target_id)
             return rec
 
         if cred["rotated"]:

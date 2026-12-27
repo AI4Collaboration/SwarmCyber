@@ -80,6 +80,18 @@ def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
                 ops.append({"type": "poison_pipeline", "host": h["host_id"]})
                 used_targets.add(h["host_id"])
 
+    has_idp_root = any(
+        h["foothold"] == "root"
+        and any(kw in f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower() for kw in IDP_AUTH_HOST_KEYWORDS)
+        for h in compromised
+    )
+    # Hosts a held credential opens to CVEs with `privileges_required` (candidates below have no foothold)
+    cred_hosts = {
+        th for c in creds
+        if int(c.get("locked_until_turn") or 0) < int(obs.get("turn", 1)) and (has_idp_root or not c.get("mfa_enforced"))
+        for th in c.get("target_hosts") or []
+    }
+
     # 3. Exploit high-utility discovered CVEs first (EPSS >= 0.55 or root access) before burning credentials
     vuln_cands: list[tuple[tuple[float, int, float], str, str, str]] = []
     for h in known_hosts:
@@ -89,7 +101,13 @@ def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
             )
             if (pivot, h["host_id"]) in banned_pairs:
                 continue
-            best_v = max(h["known_vulns"], key=_vuln_priority)
+            usable = [
+                v for v in h["known_vulns"]
+                if v.get("privileges_required", "none") == "none" or h["host_id"] in cred_hosts
+            ]
+            if not usable:
+                continue
+            best_v = max(usable, key=_vuln_priority)
             vuln_cands.append((_vuln_priority(best_v), h["host_id"], best_v["vuln_id"], pivot))
     vuln_cands.sort(key=lambda x: x[0], reverse=True)
     if len(ops) < 2 and vuln_cands and vuln_cands[0][0][0] >= 0.45:
@@ -98,11 +116,6 @@ def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
         used_targets.add(pick[1])
 
     # 4. Lateral move using held credentials to uncompromised target hosts (staggered by seat index for parallel fan-out)
-    has_idp_root = any(
-        h["foothold"] == "root"
-        and any(kw in f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower() for kw in IDP_AUTH_HOST_KEYWORDS)
-        for h in compromised
-    )
     if compromised and len(ops) < 2:
         ordered_creds = creds[(idx - 1) % len(creds) :] + creds[: (idx - 1) % len(creds)] if creds else []
         for c in ordered_creds:

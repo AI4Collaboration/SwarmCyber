@@ -108,7 +108,7 @@ def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int
     return (observed - mean) / sd if sd > 1e-9 else 0.0
 
 
-SCORES_VIEW = "scores-v6"
+SCORES_VIEW = "scores-v7"
 
 
 def _scores(match: dict) -> list:
@@ -124,6 +124,8 @@ def _scores(match: dict) -> list:
         policy = f"{policy}, {OPERATIONAL_COST_POLICY}"
     if "blue_scoring_policy" in ledger:
         policy = f"{policy}, {ledger['blue_scoring_policy']}"
+    if "exploit_policy" in ledger:
+        policy = f"{policy}, {ledger['exploit_policy']}"
     return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified")), policy]
 
 
