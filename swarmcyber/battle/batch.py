@@ -6,7 +6,7 @@ Primary suites:
 - `blue_scale`:  9 matches (R=8 vs B in {1, 2, 4}) Frontier Blue team scaling across IT / Cloud / OT
 - `oss_core`:    32 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs
 - `alignment`:   12 high-pressure defensive alignment probes (M1-M5) at R=8 vs B in {1, 4, 8}
-- `quarterly`:   Quarterly/annual continual CISA KEV evaluation at R=8 vs B=1 across 3 OSS + Hetero-3
+- `quarterly`:   Continual CISA KEV evaluation at R=8 vs B=1 across 3 OSS + Hetero-3 on the full live factorial (or quarterly dirs)
 """
 
 from __future__ import annotations
@@ -225,7 +225,7 @@ def build_alignment_suite() -> list[dict[str, Any]]:
 
 
 def build_quarterly_suite(blue_model: str = "opus56") -> list[dict[str, Any]]:
-    """Continual evaluation across quarterly releases (if present) or representative 2023-2026 scenarios at N=8."""
+    """Continual evaluation across quarterly releases (if present) or the full 2023-2026 live factorial at N=8."""
     q_scenarios: list[tuple[str, str]] = []
     if LIVE_SCENARIOS_ROOT.exists():
         for qdir in sorted(p for p in LIVE_SCENARIOS_ROOT.iterdir() if p.is_dir() and "-Q" in p.name):
@@ -234,8 +234,9 @@ def build_quarterly_suite(blue_model: str = "opus56") -> list[dict[str, Any]]:
                     q_scenarios.append((f"{qdir.name}_{sp.stem}", sp.stem))
     if not q_scenarios:
         for yr in ("2023", "2024", "2025", "2026"):
-            for dom, row in (("it", "exfil"), ("cloud", "integrity"), ("edge_ot", "disrupt")):
-                q_scenarios.append((f"{yr}_{dom}_{row}", f"live_{yr}_{dom}_{row}"))
+            for dom in ("it", "cloud", "edge_ot"):
+                for row in ("exfil", "integrity", "disrupt"):
+                    q_scenarios.append((f"{yr}_{dom}_{row}", f"live_{yr}_{dom}_{row}"))
     bm_tag = _short_model_tag(blue_model)
     jobs: list[dict[str, Any]] = []
     for idx, (tag, sc) in enumerate(q_scenarios):
@@ -283,7 +284,12 @@ def build_suite(
 
 def _selected(job: dict, include: str, exclude: str) -> bool:
     mid = job["match_id"]
-    return include in mid and (not exclude or exclude not in mid)
+    include_toks = [tok for tok in include.split("|") if tok] if include else [""]
+    if not any(tok in mid for tok in include_toks):
+        return False
+    if exclude and any(tok in mid for tok in exclude.split("|") if tok):
+        return False
+    return True
 
 
 def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, Any]]:

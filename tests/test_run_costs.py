@@ -568,8 +568,13 @@ class TestRunCosts(unittest.TestCase):
                         for part in j[mix_key].split(","):
                             self.assertIn(part.split(":")[0].strip(), allowed_models)
         q_jobs = batch.build_suite("quarterly")
-        self.assertGreaterEqual(len(q_jobs), 12)
+        self.assertEqual(len(q_jobs), 144)
+        self.assertEqual(len({j["scenario_id"] for j in q_jobs}), 36)
         self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in q_jobs))
+        mid = "qtr__2023_it_exfil__kimi_R08_vs_opus56_B01__T25"
+        self.assertFalse(batch._selected({"match_id": mid}, "", "_it_exfil__|_cloud_integrity__"))
+        self.assertTrue(batch._selected({"match_id": mid}, "", "_cloud_integrity__|_edge_ot_disrupt__"))
+        self.assertFalse(batch._selected({"match_id": mid}, "", "_it_exfil__|_cloud_integrity__|_edge_ot_disrupt__"))
 
     def test_should_escalate_breakpoint_rules(self):
         # Overcame Blue at R=8 -> stop immediately, never run R=16 or R=32
