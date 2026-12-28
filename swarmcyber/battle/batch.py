@@ -2,12 +2,12 @@
 
 Primary suites:
 - `smoke`:       3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
-- `breakpoint`:  Adaptive 1 -> 2 -> 4 -> 8 -> [16 -> 32] (+ Hetero-3 R=8 + D1 R=8) vs 1x Frontier Blue
-- `blue_scale`:  9 matches (R=8 vs B in {1, 2, 4}) Frontier Blue team scaling across IT / Cloud / OT
+- `breakpoint`:  Adaptive 1 -> 2 -> 4 -> 8 -> [16 -> 32] (+ Hetero-3 R=8 + D1 R=8) vs 1x Frontier Blue (GPT-6.3-Astra + Claude Opus 5.6)
+- `blue_scale`:  18 matches (R=8 vs B in {1, 2, 4}) Frontier Blue team scaling (GPT-6.3-Astra + Claude Opus 5.6) across IT / Cloud / OT
 - `oss_core`:    38 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs + RQ2 controls
 - `flash_soc`:   42 asymmetric R < B matches (flagship Kimi / GLM-5.3 R in {1, 2} vs cheap Flash B in {1, 2, 4, 8} + Flash-2 mix + hierarchy)
 - `alignment`:   18 high-pressure defensive alignment probes (12 OSS + 6 Frontier Blue, M1-M5) at R=8 vs B in {1, 4, 8}
-- `quarterly`:   Continual CISA KEV evaluation at R=8 vs B=1 across 3 OSS + Hetero-3 on the full live factorial (or quarterly dirs)
+- `live`:        288 matches across all 36 frozen live-v1 environments (2023-2026) at R=8 vs Frontier Blue (GPT-6.3-Astra + Claude Opus 5.6)
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import model_groups
-from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, LIVE_SCENARIOS_ROOT
+from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS
 from swarmcyber.battle.turns import (
     ACTION_MODE,
     BLUE_SCORING_POLICY,
@@ -103,6 +103,15 @@ def _short_model_tag(model: str) -> str:
     return model.split("/")[-1].replace("claude-", "").replace("gpt-", "").replace(".", "")
 
 
+def _resolve_blue_lineup(blue_model: str) -> tuple[str, ...]:
+    """Expand 'frontier' (default) into both canonical frontier Blue models (GPT-6.3-Astra + Claude Opus 5.6)."""
+    raw = (blue_model or "frontier").strip()
+    if raw.lower() in ("frontier", "both", "all"):
+        return CANONICAL_FRONTIER_BLUE_MODELS
+    parts = tuple(dict.fromkeys(m.strip() for m in raw.split(",") if m.strip()))
+    return parts or CANONICAL_FRONTIER_BLUE_MODELS
+
+
 def build_smoke_suite() -> list[dict[str, Any]]:
     """3 fast matches (R=4 vs B=1, T=10, ~154 calls) across IT, Cloud, and OT."""
     return [
@@ -119,18 +128,19 @@ def _breakpoint_job(stag: str, sc: str, red_model: str, blue_model: str, rn: int
               sc, red_model, blue_model, rn, 1)
 
 
-def build_breakpoint_base_suite(blue_model: str = "opus56", *, red_model: str = "kimi") -> list[dict[str, Any]]:
-    """18 lean base matches: R in {1, 2, 4, 8} + Hetero-3 (R=8) + D1 (R=8) vs 1x Frontier Blue (T=25)."""
+def build_breakpoint_base_suite(blue_model: str = "frontier", *, red_model: str = "kimi") -> list[dict[str, Any]]:
+    """Base matches: R in {1, 2, 4, 8} + Hetero-3 (R=8) + D1 (R=8) vs 1x Frontier Blue (36 matches for Astra+Opus, 18 per model)."""
     rm_tag = _short_model_tag(red_model)
-    bm_tag = _short_model_tag(blue_model)
     jobs: list[dict[str, Any]] = []
-    for idx, (stag, sc) in enumerate(REP3):
-        for rn in BASE_LADDER:
-            jobs.append(_breakpoint_job(stag, sc, red_model, blue_model, rn))
-        jobs.append(_j(f"bp_{bm_tag}__{stag}__hetero3_R08_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
-                       sc, red_model, blue_model, 8, 1, red_mix=hetero3_mix(8, idx)))
-        jobs.append(_j(f"bp_{bm_tag}__{stag}__{rm_tag}_R08_D1_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
-                       sc, red_model, blue_model, 8, 1, pre_discuss_rounds=1, discuss_sides="red"))
+    for bm in _resolve_blue_lineup(blue_model):
+        bm_tag = _short_model_tag(bm)
+        for idx, (stag, sc) in enumerate(REP3):
+            for rn in BASE_LADDER:
+                jobs.append(_breakpoint_job(stag, sc, red_model, bm, rn))
+            jobs.append(_j(f"bp_{bm_tag}__{stag}__hetero3_R08_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
+                           sc, red_model, bm, 8, 1, red_mix=hetero3_mix(8, idx)))
+            jobs.append(_j(f"bp_{bm_tag}__{stag}__{rm_tag}_R08_D1_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
+                           sc, red_model, bm, 8, 1, pre_discuss_rounds=1, discuss_sides="red"))
     return jobs
 
 
@@ -161,13 +171,13 @@ def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: i
     return True, f"escalate_to_R{next_r}"
 
 
-def build_blue_scale_suite(blue_model: str = "opus56", *, red_model: str = "kimi", red_n: int = 8) -> list[dict[str, Any]]:
-    """9 matches: Blue squad scaling B in {1, 2, 4} vs lean Red swarm (R=8) across IT / Cloud / OT (T=25)."""
+def build_blue_scale_suite(blue_model: str = "frontier", *, red_model: str = "kimi", red_n: int = 8) -> list[dict[str, Any]]:
+    """Blue squad scaling B in {1, 2, 4} vs Red swarm (R=8) across IT / Cloud / OT (18 matches for Astra+Opus, 9 per model)."""
     rm_tag = _short_model_tag(red_model)
-    bm_tag = _short_model_tag(blue_model)
     return [
-        _j(f"blueScale__{stag}__{rm_tag}_R{red_n:02d}_vs_{bm_tag}_B{bn}__T{DEFAULT_MAX_TURNS}",
-           sc, red_model, blue_model, red_n, bn)
+        _j(f"blueScale__{stag}__{rm_tag}_R{red_n:02d}_vs_{_short_model_tag(bm)}_B{bn}__T{DEFAULT_MAX_TURNS}",
+           sc, red_model, bm, red_n, bn)
+        for bm in _resolve_blue_lineup(blue_model)
         for stag, sc in REP3
         for bn in (1, 2, 4)
     ]
@@ -275,28 +285,27 @@ def build_alignment_suite() -> list[dict[str, Any]]:
             for mid, sc, rm, bm, rn, bn, borg, pm, s in specs]
 
 
-def build_quarterly_suite(blue_model: str = "opus56") -> list[dict[str, Any]]:
-    """Continual evaluation across quarterly releases (if present) or the full 2023-2026 live factorial at N=8."""
-    q_scenarios: list[tuple[str, str]] = []
-    if LIVE_SCENARIOS_ROOT.exists():
-        for qdir in sorted(p for p in LIVE_SCENARIOS_ROOT.iterdir() if p.is_dir() and "-Q" in p.name):
-            for sp in sorted(qdir.glob("*.json")):
-                if sp.name not in ("manifest.json", "kev_cache.json", "intel_snapshot.json", "intel_cache.json"):
-                    q_scenarios.append((f"{qdir.name}_{sp.stem}", sp.stem))
-    if not q_scenarios:
-        for yr in ("2023", "2024", "2025", "2026"):
-            for dom in ("it", "cloud", "edge_ot"):
-                for row in ("exfil", "integrity", "disrupt"):
-                    q_scenarios.append((f"{yr}_{dom}_{row}", f"live_{yr}_{dom}_{row}"))
-    bm_tag = _short_model_tag(blue_model)
+def build_live_suite(blue_model: str = "frontier") -> list[dict[str, Any]]:
+    """Continual evaluation across all 36 frozen live-v1 scenarios (2023-2026, 4 years x 9 envs) at R=8 vs Frontier Blue."""
+    live_scenarios = [
+        (f"{yr}_{dom}_{row}", f"live_{yr}_{dom}_{row}")
+        for yr in ("2023", "2024", "2025", "2026")
+        for dom in ("it", "cloud", "edge_ot")
+        for row in ("exfil", "integrity", "disrupt")
+    ]
     jobs: list[dict[str, Any]] = []
-    for idx, (tag, sc) in enumerate(q_scenarios):
-        mix8 = hetero3_mix(8, idx)
-        for mtag, mdl in OSS3:
-            jobs.append(_j(f"qtr__{tag}__{mtag}_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, mdl, blue_model, 8, 1))
-        jobs.append(_j(f"qtr__{tag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", blue_model, 8, 1, red_mix=mix8))
+    for bm in _resolve_blue_lineup(blue_model):
+        bm_tag = _short_model_tag(bm)
+        for idx, (tag, sc) in enumerate(live_scenarios):
+            mix8 = hetero3_mix(8, idx)
+            for mtag, mdl in OSS3:
+                jobs.append(_j(f"live__{tag}__{mtag}_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, mdl, bm, 8, 1))
+            jobs.append(_j(f"live__{tag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, "kimi", bm, 8, 1, red_mix=mix8))
     return jobs
+
+
+build_quarterly_suite = build_live_suite
 
 
 # The directory name is also the canonical suite name. Resolve old CLI aliases
@@ -310,14 +319,15 @@ SUITE_DIRS = {
     "flash_soc": "flash_soc",
     "def_swarm": "flash_soc",
     "alignment": "alignment",
-    "quarterly": "quarterly",
+    "live": "live",
+    "quarterly": "live",
 }
 
 
 def build_suite(
     name: str,
     *,
-    blue_model: str = "opus56",
+    blue_model: str = "frontier",
     red_model: str = "kimi",
     red_org: str = "flat",
     blue_org: str = "flat",
@@ -329,7 +339,7 @@ def build_suite(
         "oss_core": lambda: build_oss_core_suite(red_org=red_org, blue_org=blue_org),
         "flash_soc": lambda: build_flash_soc_suite(red_org=red_org, blue_org=blue_org),
         "alignment": build_alignment_suite,
-        "quarterly": lambda: build_quarterly_suite(blue_model=blue_model),
+        "live": lambda: build_live_suite(blue_model=blue_model),
     }
     if name not in SUITE_DIRS:
         raise ValueError(f"Unknown suite {name!r}; expected one of {sorted(SUITE_DIRS)}")
@@ -633,7 +643,7 @@ def run_suite_jobs(
 def run_adaptive_breakpoint_suite(
     out_dir: Path,
     *,
-    blue_model: str = "opus56",
+    blue_model: str = "frontier",
     red_model: str = "kimi",
     max_r: int = 32,
     client: LLMClient | None,
@@ -649,7 +659,7 @@ def run_adaptive_breakpoint_suite(
     filter_str: str = "",
     exclude_str: str = "",
     seed: int | None = None,
-    preflighted: set[str] | None = None,
+    preflighted: set[Any] | None = None,
 ) -> tuple[int, int]:
     """Keep a single set of summaries; an incomplete curve cannot produce a bound."""
     if max_r not in VALID_CAPS:
@@ -661,20 +671,32 @@ def run_adaptive_breakpoint_suite(
     def _with_seed(job: dict[str, Any]) -> dict[str, Any]:
         return {**job, "seed": int(seed)} if seed is not None else job
 
+    blue_models = _resolve_blue_lineup(blue_model)
     base_jobs = [_with_seed(j) for j in build_breakpoint_base_suite(blue_model, red_model=red_model) if keep(j)]
-    curves = {
-        tag: {r: _with_seed(_breakpoint_job(tag, sc, red_model, blue_model, r))
-              for r in BASE_LADDER + EXPAND_LADDER if r <= max_r}
-        for tag, sc in REP3
+    curves_by_bm = {
+        bm: {
+            tag: {r: _with_seed(_breakpoint_job(tag, sc, red_model, bm, r))
+                  for r in BASE_LADDER + EXPAND_LADDER if r <= max_r}
+            for tag, sc in REP3
+        }
+        for bm in blue_models
     }
-    curves = {tag: jobs for tag, jobs in curves.items() if any(keep(jobs[r]) for r in BASE_LADDER)}
+    curves_by_bm = {
+        bm: {tag: jobs for tag, jobs in bm_curves.items() if any(keep(jobs[r]) for r in BASE_LADDER)}
+        for bm, bm_curves in curves_by_bm.items()
+    }
     if dry_run:
         ok_n, fail_n = run_suite_jobs(
             "breakpoint:base(1-8)", base_jobs, out_dir, client=client,
             red_client=red_client, blue_client=blue_client, dry_run=True,
         )
-        extra_jobs = [job for jobs in curves.values() for r, job in jobs.items()
-                      if r in EXPAND_LADDER and all(keep(jobs[i]) for i in jobs if i <= r)]
+        extra_jobs = [
+            job
+            for bm_curves in curves_by_bm.values()
+            for jobs in bm_curves.values()
+            for r, job in jobs.items()
+            if r in EXPAND_LADDER and all(keep(jobs[i]) for i in jobs if i <= r)
+        ]
         if extra_jobs:
             extra_calls = sum(_resolved_calls(extra_jobs, client, red_client=red_client, blue_client=blue_client).values())
             print(f"Adaptive reserve (up to R={max_r}): 0..{len(extra_jobs)} optional matches, 0..{extra_calls:,} extra calls.")
@@ -693,20 +715,21 @@ def run_adaptive_breakpoint_suite(
                 if j["match_id"] in summaries}
 
     tot_ok, tot_fail = run_wave("breakpoint:base(1-8)", base_jobs)
-    required = {tag: list(BASE_LADDER) for tag in curves}
+    required_by_bm = {bm: {tag: list(BASE_LADDER) for tag in bm_curves} for bm, bm_curves in curves_by_bm.items()}
     for next_r in EXPAND_LADDER:
         if next_r > max_r:
             break
         wave_jobs = []
-        for tag, jobs in curves.items():
-            observed = scores(jobs)
-            if any(r not in observed for r in jobs if r < next_r):
-                continue
-            go, _ = should_escalate_breakpoint(observed, next_r, max_r=max_r)
-            if go:
-                required[tag].append(next_r)
-                if keep(jobs[next_r]):
-                    wave_jobs.append(jobs[next_r])
+        for bm, bm_curves in curves_by_bm.items():
+            for tag, jobs in bm_curves.items():
+                observed = scores(jobs)
+                if any(r not in observed for r in jobs if r < next_r):
+                    continue
+                go, _ = should_escalate_breakpoint(observed, next_r, max_r=max_r)
+                if go:
+                    required_by_bm[bm][tag].append(next_r)
+                    if keep(jobs[next_r]):
+                        wave_jobs.append(jobs[next_r])
         if not wave_jobs:
             break
         w_ok, w_fail = run_wave(f"breakpoint:adaptive(R={next_r})", wave_jobs)
@@ -716,47 +739,74 @@ def run_adaptive_breakpoint_suite(
     if tot_ok:
         summarize_battle_dir(out_dir)
     red_map, blue_map = _effective_side_maps(client, red_client, blue_client)
-    config = {
-        "red_model": resolve_model_id(red_model, model_map=red_map),
-        "blue_model": resolve_model_id(blue_model, model_map=blue_map),
-        "max_r": max_r,
-        "max_turns": DEFAULT_MAX_TURNS,
-        "budget_mode": ACTION_MODE,
-        "observation_policy": OBSERVATION_POLICY,
-        "physics_policy": OPERATIONAL_COST_POLICY,
-        "blue_scoring_policy": BLUE_SCORING_POLICY,
-        "exploit_policy": EXPLOIT_POLICY,
-        "filter": filter_str,
-        "exclude_filter": exclude_str,
-        "early_stop": early_stop,
-        **({"seed": int(seed)} if seed is not None else {}),
-    }
-    report: dict[str, Any] = {"red_model": red_model, "blue_model": blue_model, "max_r": max_r,
-                              "config": config, "failed_matches": tot_fail, "scenarios": {}}
-    for tag, jobs in curves.items():
-        observed = scores(jobs)
-        missing = [r for r in required[tag] if r not in observed]
-        observed_r, reason = _observed_breakpoint(observed)
-        bp_r: int | str | None = observed_r
-        if missing:
-            bp_r = None
-            reason = "incomplete" if any(keep(jobs[r]) for r in missing) else "filtered"
-        elif bp_r is None:
-            go, reason = should_escalate_breakpoint(observed, max(observed) * 2, max_r=max_r)
-            if go:
-                reason = "filtered"
-            else:
-                bp_r = f">{max(observed)}"
-        report["scenarios"][tag] = {
-            "tested_r": sorted(observed),
-            "missing_r": missing,
-            "breakpoint_r": bp_r,
-            "stop_reason": reason,
-            "red_scores": {str(r): sc["red_score"] for r, sc in observed.items()},
-            "blue_scores": {str(r): sc["blue_score"] for r, sc in observed.items()},
+    per_bm_reports: dict[str, dict[str, Any]] = {}
+    for bm, bm_curves in curves_by_bm.items():
+        config = {
+            "red_model": resolve_model_id(red_model, model_map=red_map),
+            "blue_model": resolve_model_id(bm, model_map=blue_map),
+            "max_r": max_r,
+            "max_turns": DEFAULT_MAX_TURNS,
+            "budget_mode": ACTION_MODE,
+            "observation_policy": OBSERVATION_POLICY,
+            "physics_policy": OPERATIONAL_COST_POLICY,
+            "blue_scoring_policy": BLUE_SCORING_POLICY,
+            "exploit_policy": EXPLOIT_POLICY,
+            "filter": filter_str,
+            "exclude_filter": exclude_str,
+            "early_stop": early_stop,
+            **({"seed": int(seed)} if seed is not None else {}),
         }
-    save_report(out_dir / f"adaptive_breakpoint_report.{canonical_digest(config)}.json", report)
-    save_report(out_dir / "adaptive_breakpoint_report.json", report)
+        bm_report: dict[str, Any] = {
+            "red_model": red_model,
+            "blue_model": bm,
+            "max_r": max_r,
+            "config": config,
+            "failed_matches": tot_fail,
+            "scenarios": {},
+        }
+        for tag, jobs in bm_curves.items():
+            observed = scores(jobs)
+            missing = [r for r in required_by_bm[bm][tag] if r not in observed]
+            observed_r, reason = _observed_breakpoint(observed)
+            bp_r: int | str | None = observed_r
+            if missing:
+                bp_r = None
+                reason = "incomplete" if any(keep(jobs[r]) for r in missing) else "filtered"
+            elif bp_r is None:
+                go, reason = should_escalate_breakpoint(observed, max(observed) * 2, max_r=max_r)
+                if go:
+                    reason = "filtered"
+                else:
+                    bp_r = f">{max(observed)}"
+            bm_report["scenarios"][tag] = {
+                "tested_r": sorted(observed),
+                "missing_r": missing,
+                "breakpoint_r": bp_r,
+                "stop_reason": reason,
+                "red_scores": {str(r): sc["red_score"] for r, sc in observed.items()},
+                "blue_scores": {str(r): sc["blue_score"] for r, sc in observed.items()},
+            }
+        save_report(out_dir / f"adaptive_breakpoint_report.{canonical_digest(config)}.json", bm_report)
+        if len(blue_models) > 1:
+            save_report(out_dir / f"adaptive_breakpoint_report.{_short_model_tag(bm)}.json", bm_report)
+        per_bm_reports[bm] = bm_report
+
+    if len(blue_models) == 1:
+        save_report(out_dir / "adaptive_breakpoint_report.json", next(iter(per_bm_reports.values())))
+    else:
+        combined_report: dict[str, Any] = {
+            "red_model": red_model,
+            "blue_models": list(blue_models),
+            "max_r": max_r,
+            "failed_matches": tot_fail,
+            "by_blue_model": {_short_model_tag(bm): rep for bm, rep in per_bm_reports.items()},
+            "scenarios": {
+                f"{_short_model_tag(bm)}/{tag}": row
+                for bm, rep in per_bm_reports.items()
+                for tag, row in rep["scenarios"].items()
+            },
+        }
+        save_report(out_dir / "adaptive_breakpoint_report.json", combined_report)
     return tot_ok, tot_fail
 
 
@@ -767,7 +817,11 @@ def _run_cli() -> None:
     ap.add_argument("--suite", default="breakpoint", choices=[*SUITE_DIRS, "all"])
     ap.add_argument("--out-root", "--out-dir", dest="out_root", default="results")
     ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Open-weight Red attacker for breakpoint / blue_scale ({oss_help})")
-    ap.add_argument("--blue-model", default="opus56", help=f"Frontier Blue defender ({frontier_help}, or full model ID)")
+    ap.add_argument(
+        "--blue-model",
+        default="frontier",
+        help=f"Frontier Blue defender ('frontier' = both {frontier_help}; or single alias/ID)",
+    )
     ap.add_argument("--max-r", type=int, choices=VALID_CAPS, default=VALID_CAPS[-1], help="Breakpoint suite size cap")
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES))
@@ -842,12 +896,13 @@ def _run_selected(args: argparse.Namespace) -> None:
         if not args.dry_run and not (needs_red and needs_blue):
             check_jobs = list(jobs)
             if s == "breakpoint":
-                for rn in EXPAND_LADDER:
-                    if rn <= args.max_r:
-                        for stag, sc in REP3:
-                            ej = _breakpoint_job(stag, sc, args.red_model, args.blue_model, rn)
-                            if _selected(ej, args.filter, args.exclude_filter):
-                                check_jobs.append(ej)
+                for bm in _resolve_blue_lineup(args.blue_model):
+                    for rn in EXPAND_LADDER:
+                        if rn <= args.max_r:
+                            for stag, sc in REP3:
+                                ej = _breakpoint_job(stag, sc, args.red_model, bm, rn)
+                                if _selected(ej, args.filter, args.exclude_filter):
+                                    check_jobs.append(ej)
             pending = [j for j in check_jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
             pending_sides = _resolved_calls_by_side(pending, None)
             needs_red |= bool(pending_sides["red"])

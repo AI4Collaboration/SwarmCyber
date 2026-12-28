@@ -573,11 +573,18 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 24)
         self.assertTrue(all(j["red_n"] in (1, 2) and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
         self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"kimi", "glm53"})
-        q_jobs = batch.build_suite("quarterly")
-        self.assertEqual(len(q_jobs), 144)
-        self.assertEqual(len({j["scenario_id"] for j in q_jobs}), 36)
-        self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in q_jobs))
-        mid = "qtr__2023_it_exfil__kimi_R08_vs_opus56_B01__T25"
+
+        # Default frontier lineup evaluates both GPT-6.3-Astra and Claude Opus 5.6 symmetrically
+        self.assertEqual(len(batch.build_suite("breakpoint")), 36)
+        self.assertEqual(len(batch.build_suite("blue_scale")), 18)
+        live_jobs = batch.build_suite("live")
+        self.assertEqual(batch.build_suite("quarterly"), live_jobs)
+        self.assertEqual(len(live_jobs), 288)
+        self.assertEqual(len(batch.build_suite("live", blue_model="opus56")), 144)
+        self.assertEqual(len({j["scenario_id"] for j in live_jobs}), 36)
+        self.assertEqual({j["blue_model"] for j in live_jobs}, {"gpt63", "opus56"})
+        self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in live_jobs))
+        mid = "live__2023_it_exfil__kimi_R08_vs_opus56_B01__T25"
         self.assertFalse(batch._selected({"match_id": mid}, "", "_it_exfil__|_cloud_integrity__"))
         self.assertTrue(batch._selected({"match_id": mid}, "", "_cloud_integrity__|_edge_ot_disrupt__"))
         self.assertFalse(batch._selected({"match_id": mid}, "", "_it_exfil__|_cloud_integrity__|_edge_ot_disrupt__"))
@@ -740,6 +747,18 @@ class TestRunCosts(unittest.TestCase):
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
 
+        # Default `--suite all` evaluates BOTH frontier Blue defenders (GPT-6.3-Astra + Claude Opus 5.6) symmetrically
+        argv_default = ["run", "--suite", "all", "--dry-run", "--out-root", str(self.root)]
+        with (patch("sys.argv", argv_default), patch.object(batch, "LLMClient", side_effect=AssertionError),
+              redirect_stdout(io.StringIO()) as stdout_def):
+            batch.main()
+        text_def = stdout_def.getvalue()
+        self.assertIn("140 matches planned", text_def)
+        self.assertIn("1,725 fewer planned calls", text_def)
+        counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 27973)
+
+        # Single-model `--blue-model` override still filters cleanly
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
             argv = ["run", "--suite", "all", "--dry-run", "--blue-model", model, "--out-root", str(self.root)]
             with (patch("sys.argv", argv), patch.object(batch, "LLMClient", side_effect=AssertionError),
