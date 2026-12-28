@@ -22,6 +22,7 @@ from swarmcyber.llm_client import (
     RequestFailed,
     _AdaptiveModelGate,
     _is_fatal_err,
+    _model_vendor,
     _negotiate_400,
     _parse_reset_duration,
     _retry_delay,
@@ -29,6 +30,7 @@ from swarmcyber.llm_client import (
     _uses_anthropic_adaptive_thinking,
     add_usage,
     chat_completions_url,
+    chat_reasoning_fields,
     extract_json_object,
     parse_model_map,
     resolve_api_key,
@@ -312,12 +314,34 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(_CAPABILITIES[(ep, mdl)]["no_anthropic_thinking"])
         _CAPABILITIES.pop((ep, mdl), None)
 
+    def test_catalog_reasoning_payload_covers_every_model(self):
+        catalog = sorted(set(MODEL_ALIASES.values()))
+        self.assertGreaterEqual(len(catalog), 8)
+        or_ep = "https://openrouter.ai/api/v1"
+        ax_ep = "https://lmportal.iefbr14.xyz/v1"
+        known = {"anthropic", "openai", "google", "moonshot", "deepseek", "zai"}
+        for mid in catalog:
+            vendor = _model_vendor(mid)
+            self.assertIn(vendor, known, mid)
+            or_fields = chat_reasoning_fields(model=mid, endpoint=or_ep, reasoning_effort="high")
+            self.assertEqual(or_fields, {"reasoning": {"effort": "high"}}, mid)
+            ax_fields = chat_reasoning_fields(model=mid, endpoint=ax_ep, reasoning_effort="high")
+            if vendor == "anthropic":
+                self.assertEqual(ax_fields["thinking"], {"type": "adaptive"}, mid)
+                self.assertEqual(ax_fields["output_config"], {"effort": "high"}, mid)
+                self.assertNotIn("reasoning_effort", ax_fields, mid)
+            else:
+                self.assertEqual(ax_fields, {"reasoning_effort": "high"}, mid)
+        self.assertEqual(_model_vendor("custom/mystery"), "openai_compat")
+
     def test_opus56_adaptive_thinking_payload_and_reasoning_content_fallback(self):
         self.assertTrue(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.6"))
         self.assertTrue(_uses_anthropic_adaptive_thinking("claude-opus-5-6"))
-        self.assertFalse(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.5"))
+        self.assertTrue(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.5"))
         self.assertFalse(_uses_anthropic_adaptive_thinking("openai/gpt-6.3-astra"))
+        self.assertFalse(_uses_anthropic_adaptive_thinking("google/gemini-4-neon"))
         self.assertEqual(fallback_reasoning_tokens({"reasoning_content": "A" * 400}), 100)
+        self.assertEqual(fallback_reasoning_tokens({"reasoning_content": "   "}), 0)
         self.assertEqual(fallback_reasoning_tokens({"content": '{"actions": []}'}), 0)
         reported = summarize_usage({"completion_tokens_details": {"reasoning_tokens": 20}, "prompt_tokens": 1, "completion_tokens": 2})
         self.assertEqual(reported["reasoning_tokens"], 20)
@@ -342,18 +366,20 @@ class TestLLMClientHelpers(unittest.TestCase):
             })
 
         axon._post_raw = _axon_post
-        out = axon.chat(
-            model="anthropic/claude-opus-5.6",
-            messages=[{"role": "user", "content": "act"}],
-            temperature=0.2,
-            reasoning_effort="high",
-            require_json_key="actions",
-        )
-        self.assertEqual(seen[0]["thinking"], {"type": "adaptive"})
-        self.assertEqual(seen[0]["output_config"], {"effort": "high"})
-        self.assertNotIn("reasoning_effort", seen[0])
-        self.assertNotIn("temperature", seen[0])
-        self.assertEqual(out["usage"]["reasoning_tokens"], 100)
+        for opus_id in ("anthropic/claude-opus-5.6", "anthropic/claude-opus-5.5"):
+            seen.clear()
+            out = axon.chat(
+                model=opus_id,
+                messages=[{"role": "user", "content": "act"}],
+                temperature=0.2,
+                reasoning_effort="high",
+                require_json_key="actions",
+            )
+            self.assertEqual(seen[0]["thinking"], {"type": "adaptive"}, opus_id)
+            self.assertEqual(seen[0]["output_config"], {"effort": "high"}, opus_id)
+            self.assertNotIn("reasoning_effort", seen[0], opus_id)
+            self.assertNotIn("temperature", seen[0], opus_id)
+            self.assertEqual(out["usage"]["reasoning_tokens"], 100, opus_id)
 
         gpt = axon.chat(
             model="openai/gpt-6.3-astra",

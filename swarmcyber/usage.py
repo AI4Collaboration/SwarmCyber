@@ -18,6 +18,14 @@ def fallback_reasoning_tokens(message: dict | None) -> int:
         val = message.get(key)
         if isinstance(val, str) and val.strip():
             chunks.append(val)
+    details = message.get("reasoning_details")
+    if isinstance(details, list):
+        for blk in details:
+            if not isinstance(blk, dict):
+                continue
+            piece = blk.get("text") or blk.get("summary") or blk.get("thinking") or ""
+            if isinstance(piece, str) and piece.strip():
+                chunks.append(piece)
     content = message.get("content")
     if isinstance(content, list):
         for blk in content:

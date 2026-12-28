@@ -402,10 +402,64 @@ def _is_fatal_err(err_lower: str) -> bool:
     )
 
 
+def _model_vendor(model: str) -> str:
+    """Classify a catalog or wire model ID so reasoning fields are vendor-correct."""
+    slug = resolve_model_id(model).lower().replace("_", "-")
+    if slug.startswith("anthropic/") or "claude" in slug:
+        return "anthropic"
+    if slug.startswith("openai/") or "gpt-" in slug or "astra" in slug:
+        return "openai"
+    if slug.startswith("google/") or "gemini" in slug:
+        return "google"
+    if slug.startswith("moonshotai/") or "kimi" in slug:
+        return "moonshot"
+    if slug.startswith("deepseek/") or "deepseek" in slug:
+        return "deepseek"
+    if slug.startswith("z-ai/") or "glm" in slug:
+        return "zai"
+    return "openai_compat"
+
+
 def _uses_anthropic_adaptive_thinking(model: str) -> bool:
-    """Opus 5.6+ uses adaptive thinking; older Claude still uses reasoning_effort."""
-    slug = model.lower().replace("_", "-")
-    return "claude" in slug and ("opus-5.6" in slug or "opus-5-6" in slug)
+    """Claude on Anthropic proxies needs thinking+output_config, not reasoning_effort."""
+    return _model_vendor(model) == "anthropic"
+
+
+def chat_reasoning_fields(
+    *,
+    model: str,
+    endpoint: str,
+    reasoning_effort: str | None,
+    reasoning_max_tokens: int | None = None,
+    caps: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Map effort onto the Chat Completions fields this model/gateway actually honors.
+
+    OpenRouter: unified ``reasoning.effort``.
+    Anthropic proxies: ``thinking=adaptive`` plus ``output_config.effort`` —
+    OpenAI-style ``reasoning_effort`` is accepted with HTTP 200 and silently dropped.
+    OpenAI, Gemini, and OSS on generic gateways: ``reasoning_effort``.
+    """
+    caps = caps or {}
+    if caps.get("no_reasoning_effort"):
+        return {}
+    ep = (endpoint or "").lower()
+    if "openrouter.ai" in ep:
+        if reasoning_effort in EFFORT_LEVELS:
+            return {"reasoning": {"effort": reasoning_effort}}
+        if reasoning_max_tokens and int(reasoning_max_tokens) > 0:
+            return {"reasoning": {"max_tokens": int(reasoning_max_tokens)}}
+        return {}
+    if (
+        _uses_anthropic_adaptive_thinking(model)
+        and reasoning_effort in EFFORT_LEVELS
+        and reasoning_effort != "none"
+        and not caps.get("no_anthropic_thinking")
+    ):
+        return {"thinking": {"type": "adaptive"}, "output_config": {"effort": reasoning_effort}}
+    if reasoning_effort in EFFORT_LEVELS:
+        return {"reasoning_effort": reasoning_effort}
+    return {}
 
 
 def _fill_missing_reasoning_tokens(usage: dict[str, Any], data: dict[str, Any], message: dict[str, Any]) -> None:
@@ -1154,28 +1208,17 @@ class LLMClient:
                         payload["response_format"] = response_format
                 if temperature is not None and not caps.get("no_temperature"):
                     payload["temperature"] = temperature
-                if reasoning_effort in EFFORT_LEVELS and not caps.get("no_reasoning_effort"):
-                    if "openrouter.ai" in self.endpoint:
-                        payload["reasoning"] = {"effort": reasoning_effort}
-                    elif (
-                        _uses_anthropic_adaptive_thinking(resolved_model)
-                        and reasoning_effort != "none"
-                        and not caps.get("no_anthropic_thinking")
-                    ):
-                        # Opus 5.6 ignores OpenAI-style reasoning_effort on Anthropic
-                        # proxies. Adaptive thinking is controlled by output_config.
-                        payload["thinking"] = {"type": "adaptive"}
-                        payload["output_config"] = {"effort": reasoning_effort}
+                reason_fields = chat_reasoning_fields(
+                    model=resolved_model,
+                    endpoint=self.endpoint,
+                    reasoning_effort=reasoning_effort,
+                    reasoning_max_tokens=reasoning_max_tokens,
+                    caps=caps,
+                )
+                if reason_fields:
+                    payload.update(reason_fields)
+                    if "thinking" in reason_fields:
                         payload.pop("temperature", None)
-                    else:
-                        payload["reasoning_effort"] = reasoning_effort
-                elif (
-                    reasoning_max_tokens
-                    and int(reasoning_max_tokens) > 0
-                    and not caps.get("no_reasoning_effort")
-                    and "openrouter.ai" in self.endpoint
-                ):
-                    payload["reasoning"] = {"max_tokens": int(reasoning_max_tokens)}
                 if max_tokens is not None:
                     eff_max = int(max_tokens)
                     key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
