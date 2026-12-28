@@ -433,6 +433,22 @@ class TestRunCosts(unittest.TestCase):
         self.client._post_raw.assert_called_once()
         self.assertFalse(list(self.root.rglob("match.json")))
 
+    def test_transient_request_failed_retries_match_without_poisoning_shared_client(self):
+        client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", max_retries=0, sleep_fn=lambda _: None)
+        # First call fails transiently (503 -> RequestFailed); retry and second match both succeed on shared client
+        client._post_raw = Mock(side_effect=[(503, {}, "overloaded"), response(), response(), response(), response()])
+        jobs = [
+            dict(match_id=f"m{i}", scenario_id="it_exfil_pii", max_turns=2,
+                 red_n=1, red_model="scripted", blue_n=1, blue_model="mock")
+            for i in range(2)
+        ]
+        with patch("threading.Event.wait", return_value=False), redirect_stdout(io.StringIO()):
+            ok_n, fail_n = batch.run_suite_jobs("mock", jobs, self.root / "transient", client=client, parallel_matches=1, match_retries=2)
+        self.assertEqual((ok_n, fail_n), (2, 0))
+        self.assertIsNone(client._call_budget.stop_reason)
+        self.assertTrue((self.root / "transient" / "m0" / "match.json").is_file())
+        self.assertTrue((self.root / "transient" / "m1" / "match.json").is_file())
+
     def test_verify_detects_usage_edits_even_if_actions_are_unchanged(self):
         runner.run_battle_match(**self.options)
         with redirect_stdout(io.StringIO()):
@@ -548,6 +564,7 @@ class TestRunCosts(unittest.TestCase):
         allowed_models = {"kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4", "scripted"}
         expected_counts = {
             "smoke": 3,
+            "pilot": 177,
             "red-scaling-breakpoint": 36,
             "blue-scaling": 261,
             "mechanisms": 81,
@@ -800,6 +817,30 @@ class TestRunCosts(unittest.TestCase):
 
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
+
+        # Default `--suite pilot` runs the 1-night 3-pillar REP3 subset (252 matches, 53,646 calls)
+        argv_pilot = ["run", "--suite", "pilot", "--dry-run", "--out-root", str(self.root)]
+        with (patch("sys.argv", argv_pilot), patch.object(batch, "LLMClient", side_effect=AssertionError),
+              redirect_stdout(io.StringIO()) as stdout_pilot):
+            batch.main()
+        text_pilot = stdout_pilot.getvalue()
+        self.assertIn("252 matches planned", text_pilot)
+        self.assertIn("1,350 fewer planned calls", text_pilot)
+        counts_pilot = re.findall(r"Fresh run: ([\d,]+) model calls", text_pilot)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 53646)
+
+        # Every match in `build_pilot_suite()` is an exact zero-waste subset of `all`
+        all_union = {
+            (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
+            for s in batch.CANONICAL_ALL_SUITES
+            for j in batch.build_suite(s)
+        }
+        pilot_union = {
+            (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
+            for j in batch.build_suite("pilot")
+        }
+        self.assertEqual(len(pilot_union), 252)
+        self.assertTrue(pilot_union.issubset(all_union))
 
         # Default `--suite all` unifies all 3 orthogonal pillars across the 9-env live_2026 grid with symmetric Astra + Opus
         argv_default = ["run", "--suite", "all", "--dry-run", "--out-root", str(self.root)]

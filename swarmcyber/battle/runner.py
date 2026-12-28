@@ -14,6 +14,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
@@ -752,6 +753,9 @@ def run_battle_match(
                 )
             return messages, boards
 
+        step_abort = Event()
+        step_abort_err: list[BaseException] = []
+
         def _query_once(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
@@ -782,15 +786,27 @@ def run_battle_match(
                     "latency_s": round(time.monotonic() - started, 3),
                     "error": str(exc)[:300],
                 }
-            except (FatalAPIError, RequestFailed) as exc:
-                # A transport outage is not a model decision. Leave this step
-                # resumable instead of spending the remaining turns on fallbacks.
+            except FatalAPIError as exc:
+                step_abort_err.append(exc)
+                step_abort.set()
                 for c_obj in (side_clients["red"], side_clients["blue"]):
                     if c_obj is not None:
                         c_obj.stop_requests(str(exc))
                 raise
+            except RequestFailed as exc:
+                # A transport outage is not a model decision. Leave this step
+                # resumable without poisoning a shared client across batch matches.
+                step_abort_err.append(exc)
+                step_abort.set()
+                if seat_pool is None:
+                    for c_obj in (side_clients["red"], side_clients["blue"]):
+                        if c_obj is not None:
+                            c_obj.stop_requests(str(exc))
+                raise
 
         def _run_one_seat(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:
+            if step_abort.is_set():
+                raise step_abort_err[0]
             sid = seat_obj.seat_id
             cached = partial.get(sid)
             if cached and cached.get("obs_digest") == canonical_digest(obs_obj):

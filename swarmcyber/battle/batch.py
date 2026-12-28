@@ -1,8 +1,9 @@
-"""Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules).
+"""Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules + 1-night pilot).
 
-Canonical modules (`--suite all` runs 1..3 in one deduplicated plan across the 2026 CISA KEV 3x3 grid):
-1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus across all 9 live_2026 envs)
-2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R in {1, 2} across all 9 live_2026 envs)
+Canonical modules (`--suite all` runs 1..3 across the 9-env 2026 CISA KEV 3x3 grid;
+`--suite pilot` runs 1..3 on the 3-env REP3 diagonal in one night, 100% resumable into `all`):
+1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus)
+2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R in {1, 2})
 3. `mechanisms`:             Fixed-N coordination mechanisms, org topologies (independent/flat/ruler/hierarchy), diversity (Hetero-3/Flash-2), & turn protocols
 
 Sanity check:
@@ -73,6 +74,7 @@ REP3 = [
     ("cloud_int", "live_2026_cloud_integrity"),
     ("ot_disrupt", "live_2026_edge_ot_disrupt"),
 ]
+PILOT_SCENARIOS = frozenset(sc for _, sc in REP3)
 BASE_LADDER = (1, 2, 4, 8)
 EXPAND_LADDER = (16, 32)
 VALID_CAPS = (BASE_LADDER[-1], *EXPAND_LADDER)
@@ -251,9 +253,6 @@ def build_blue_scaling_suite(
     return jobs
 
 
-build_blue_scale_suite = build_blue_scaling_suite
-
-
 def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
     """Standalone view of all 126 R <= B Flash-SOC matches (117 scaling across 3x3 grid + 9 2v8 diversity/hierarchy mechanisms)."""
     jobs = _build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org)
@@ -364,10 +363,33 @@ CANONICAL_ALL_SUITES = (
     "mechanisms",
 )
 
+
+def build_pilot_suite(
+    blue_model: str = "frontier",
+    *,
+    red_model: str = "oss",
+    red_org: str = "flat",
+    blue_org: str = "flat",
+) -> list[dict[str, Any]]:
+    """One-night 3-pillar pilot across REP3 (252 deduplicated base matches, 100% resumable into `all`)."""
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for s in CANONICAL_ALL_SUITES:
+        for job in build_suite(s, blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org):
+            if job["scenario_id"] not in PILOT_SCENARIOS:
+                continue
+            key = json.dumps({k: v for k, v in job.items() if k != "match_id"}, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                out.append(job)
+    return out
+
+
 # The directory name is also the canonical suite name. Resolve old CLI aliases
 # here so they cannot diverge from the current planner or report location.
 SUITE_DIRS = {
     "smoke": "smoke",
+    "pilot": "pilot",
     "red-scaling-breakpoint": "red-scaling-breakpoint",
     "red-scaling": "red-scaling-breakpoint",
     "red_scale": "red-scaling-breakpoint",
@@ -392,6 +414,9 @@ def build_suite(
 ) -> list[dict[str, Any]]:
     builders = {
         "smoke": build_smoke_suite,
+        "pilot": lambda: build_pilot_suite(
+            blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org
+        ),
         "red-scaling-breakpoint": lambda: build_red_scaling_suite(blue_model, red_model=red_model),
         "blue-scaling": lambda: build_blue_scaling_suite(
             blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org
@@ -638,14 +663,14 @@ def run_suite_jobs(
                 summary["usage"] = res.get("usage") or {}
                 return j["match_id"], summary, time.monotonic() - t0
             except Exception as exc:
-                if isinstance(exc, (FatalAPIError, RequestFailed)) or fail_fast:
+                if isinstance(exc, FatalAPIError) or fail_fast:
                     abort_reason = str(exc)
                     stop.set()
                     for c_obj in (client, red_client, blue_client):
                         if c_obj is not None:
                             c_obj.stop_requests(str(exc))
                     raise
-                if not isinstance(exc, OSError) or attempt >= match_retries:
+                if not isinstance(exc, (OSError, RequestFailed)) or attempt >= match_retries:
                     raise
                 delay = min(30.0, 5.0 * (2 ** (attempt - 1)))
                 print(f"[RETRY {attempt}/{match_retries - 1}] {j['match_id']} ({str(exc)[:100]}); sleeping {delay:.0f}s", flush=True)
@@ -662,7 +687,7 @@ def run_suite_jobs(
                 except Exception as exc:
                     failed.append(f"{j['match_id']}: {exc}")
                     print(f"[FAIL] {j['match_id']}: {exc}", flush=True)
-                    if fail_fast or isinstance(exc, (FatalAPIError, RequestFailed)):
+                    if fail_fast or isinstance(exc, FatalAPIError):
                         for pending in futs:
                             pending.cancel()
                         raise
@@ -718,6 +743,7 @@ def run_adaptive_breakpoint_suite(
     early_stop: bool = False,
     filter_str: str = "",
     exclude_str: str = "",
+    scenario_ids: frozenset[str] | None = None,
     seed: int | None = None,
     preflighted: set[Any] | None = None,
 ) -> tuple[int, int]:
@@ -726,6 +752,8 @@ def run_adaptive_breakpoint_suite(
         raise ValueError(f"max_r must be one of {VALID_CAPS}")
 
     def keep(job: dict) -> bool:
+        if scenario_ids is not None and job["scenario_id"] not in scenario_ids:
+            return False
         return _selected(job, filter_str, exclude_str)
 
     def _with_seed(job: dict[str, Any]) -> dict[str, Any]:
@@ -816,6 +844,7 @@ def run_adaptive_breakpoint_suite(
             "filter": filter_str,
             "exclude_filter": exclude_str,
             "early_stop": early_stop,
+            **({"scenario_ids": sorted(scenario_ids)} if scenario_ids is not None else {}),
             **({"seed": int(seed)} if seed is not None else {}),
         }
         pair_report: dict[str, Any] = {
@@ -927,7 +956,9 @@ def _run_cli() -> None:
 
 def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
-    suites = list(CANONICAL_ALL_SUITES) if args.suite == "all" else [SUITE_DIRS[args.suite]]
+    is_union = args.suite in ("all", "pilot")
+    scenario_allowlist = PILOT_SCENARIOS if args.suite == "pilot" else None
+    suites = list(CANONICAL_ALL_SUITES) if is_union else [SUITE_DIRS[args.suite]]
 
     selected: list[tuple[str, list[dict[str, Any]], Path]] = []
     owners: dict[str, tuple[str, str]] = {}
@@ -937,11 +968,13 @@ def _run_selected(args: argparse.Namespace) -> None:
     needs_blue = False
     for s in suites:
         jobs = build_suite(s, blue_model=args.blue_model, red_model=args.red_model, red_org=args.red_org, blue_org=args.blue_org)
+        if scenario_allowlist is not None:
+            jobs = [job for job in jobs if job["scenario_id"] in scenario_allowlist]
         if getattr(args, "seed", None) is not None:
             jobs = [{**job, "seed": int(args.seed)} for job in jobs]
         jobs = [job for job in jobs if _selected(job, args.filter, args.exclude_filter)]
-        s_dir = out_root / s if (args.suite == "all" or out_root.name == "results") else out_root
-        if args.suite == "all":
+        s_dir = out_root / s if (is_union or out_root.name == "results") else out_root
+        if is_union:
             # The joint plan is a union. Share only identical cross-suite
             # controls, after filtering. Never discard a separate partial run.
             unique = []
@@ -966,6 +999,8 @@ def _run_selected(args: argparse.Namespace) -> None:
                         for rn in EXPAND_LADDER:
                             if rn <= args.max_r:
                                 for stag, sc in LIVE_2026_GRID:
+                                    if scenario_allowlist is not None and sc not in scenario_allowlist:
+                                        continue
                                     ej = _breakpoint_job(stag, sc, rm, bm, rn)
                                     if _selected(ej, args.filter, args.exclude_filter):
                                         check_jobs.append(ej)
@@ -1050,6 +1085,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                     max_r=args.max_r,
                     filter_str=args.filter,
                     exclude_str=args.exclude_filter,
+                    scenario_ids=scenario_allowlist,
                     seed=getattr(args, "seed", None),
                     **options,
                 )
@@ -1060,6 +1096,8 @@ def _run_selected(args: argparse.Namespace) -> None:
 
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
         if not args.dry_run:
+            if is_union and tot_ok > 0:
+                summarize_battle_dir(out_root)
             if shared and not tot_fail:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)
