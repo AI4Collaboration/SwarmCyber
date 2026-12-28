@@ -462,9 +462,12 @@ def chat_reasoning_fields(
     return {}
 
 
-def _fill_missing_reasoning_tokens(usage: dict[str, Any], data: dict[str, Any], message: dict[str, Any]) -> None:
-    reported = int(summarize_usage(data.get("usage") or {}).get("reasoning_tokens") or 0)
-    if reported:
+def _fill_missing_reasoning_tokens(
+    usage: dict[str, Any],
+    resp_usage: dict[str, Any] | None,
+    message: dict[str, Any],
+) -> None:
+    if resp_usage and int(resp_usage.get("reasoning_tokens") or 0):
         return
     guessed = fallback_reasoning_tokens(message)
     if guessed:
@@ -652,13 +655,15 @@ def extract_json_object(text: str, required_key: str | None = None) -> tuple[str
             found = None
             idx = s.find("{")
             while idx != -1:
+                next_pos = idx + 1
                 try:
-                    data, _ = dec.raw_decode(s, idx)
+                    data, end = dec.raw_decode(s, idx)
                     if isinstance(data, dict) and (required_key is None or required_key in data):
                         found = (compact_json(data), data)
+                        next_pos = max(idx + 1, end)
                 except ValueError:
                     pass
-                idx = s.find("{", idx + 1)
+                idx = s.find("{", next_pos)
             if found is not None:
                 return found
     raise ValueError(
@@ -739,6 +744,44 @@ class _AdaptiveModelGate:
         self.release()
 
 
+class CallBudget:
+    """Thread-safe POST counter and stop latch, optionally shared across dual-endpoint clients."""
+
+    def __init__(self, max_api_calls: int | None = None) -> None:
+        if max_api_calls is not None and max_api_calls < 0:
+            raise ValueError("max_api_calls must be non-negative")
+        self._max_api_calls = max_api_calls
+        self.calls_started = 0
+        self.stop_reason: str | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def max_api_calls(self) -> int | None:
+        return self._max_api_calls
+
+    @max_api_calls.setter
+    def max_api_calls(self, value: int | None) -> None:
+        if value is not None and value < 0:
+            raise ValueError("max_api_calls must be non-negative")
+        with self._lock:
+            self._max_api_calls = value
+
+    def stop(self, reason: str) -> None:
+        with self._lock:
+            self.stop_reason = self.stop_reason or reason
+
+    def reserve(self, *, optional: bool = False) -> bool:
+        with self._lock:
+            if self._max_api_calls is not None and self.calls_started >= self._max_api_calls:
+                self.stop_reason = self.stop_reason or f"API call limit reached ({self._max_api_calls})"
+            if self.stop_reason:
+                if optional:
+                    return False
+                raise FatalAPIError(self.stop_reason)
+            self.calls_started += 1
+            return True
+
+
 class LLMClient:
     """Thread-safe OpenAI-compatible Chat Completions client with keep-alive pooling & per-model AIMD."""
 
@@ -752,6 +795,7 @@ class LLMClient:
         timeout: float = 180.0,
         max_retries: int = 8,
         max_api_calls: int | None = None,
+        call_budget: CallBudget | None = None,
         max_concurrency: int = 0,
         per_model_concurrency: int = 0,
         hedge_after_s: float = 0.0,
@@ -770,11 +814,10 @@ class LLMClient:
         self._model_gates: dict[str, _AdaptiveModelGate] = {}
         self._model_latencies: dict[str, list[float]] = {}
         self._gates_lock = threading.Lock()
-        if max_api_calls is not None and max_api_calls < 0:
-            raise ValueError("max_api_calls must be non-negative")
-        self.max_api_calls = max_api_calls
+        if call_budget is not None and max_api_calls is not None and call_budget.max_api_calls != max_api_calls:
+            raise ValueError("Conflicting max_api_calls and shared call_budget")
+        self._call_budget = call_budget if call_budget is not None else CallBudget(max_api_calls)
         self.calls_started = 0
-        self._stop_reason: str | None = None
         # Help, offline reports and cost previews don't need an HTTP transport.
         try:
             import urllib3
@@ -789,22 +832,36 @@ class LLMClient:
                 headers={"Connection": "keep-alive", "Accept-Encoding": "gzip, deflate"},
             )
 
+    @property
+    def max_api_calls(self) -> int | None:
+        return self._call_budget.max_api_calls
+
+    @max_api_calls.setter
+    def max_api_calls(self, value: int | None) -> None:
+        self._call_budget.max_api_calls = value
+
+    def close(self) -> None:
+        """Close pooled keep-alive HTTP connections when present."""
+        if self._http_pool is not None:
+            self._http_pool.clear()
+
+    def __enter__(self) -> LLMClient:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
     def stop_requests(self, reason: str) -> None:
         """Stop queued sends on this shared client without interrupting in-flight requests."""
-        with self._gates_lock:
-            self._stop_reason = self._stop_reason or reason
+        self._call_budget.stop(reason)
 
     def _reserve_call(self, *, optional: bool = False) -> bool:
         """Reserve one POST, including preflight, retries and optional hedges."""
+        if not self._call_budget.reserve(optional=optional):
+            return False
         with self._gates_lock:
-            if self.max_api_calls is not None and self.calls_started >= self.max_api_calls:
-                self._stop_reason = self._stop_reason or f"API call limit reached ({self.max_api_calls})"
-            if self._stop_reason:
-                if optional:
-                    return False
-                raise FatalAPIError(self._stop_reason)
             self.calls_started += 1
-            return True
+        return True
 
     def _get_model_gate(self, resolved_model: str) -> _AdaptiveModelGate | None:
         if self._per_model_max <= 0:
@@ -1310,9 +1367,10 @@ class LLMClient:
             if self._is_bedrock and isinstance(data, dict) and "output" in data and "choices" not in data:
                 data = _normalize_bedrock_converse_response(data, resolved_model)
 
-            if isinstance(data, dict) and data.get("usage"):
+            resp_usage = summarize_usage(data["usage"]) if isinstance(data, dict) and data.get("usage") else None
+            if resp_usage is not None:
                 # Count billed completions even if the content cannot be parsed.
-                add_usage(usage, {**summarize_usage(data["usage"]), "calls": 0})
+                add_usage(usage, {**resp_usage, "calls": 0})
 
             if isinstance(data, dict) and "error" in data and not data.get("choices"):
                 err_obj = data["error"]
@@ -1357,7 +1415,7 @@ class LLMClient:
                     format_retry = True
                     continue
                 raise InvalidCompletion(f"{actor} ({resolved_model}): missing message in response", usage)
-            _fill_missing_reasoning_tokens(usage, data if isinstance(data, dict) else {}, message)
+            _fill_missing_reasoning_tokens(usage, resp_usage, message)
 
             refusal = message.get("refusal")
             text = extract_message_text(message)

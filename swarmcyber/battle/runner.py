@@ -54,6 +54,7 @@ from swarmcyber.battle.turns import board_key, checked_outputs, step_fields, tur
 from swarmcyber.llm_client import (
     DEFAULT_REASONING_EFFORT,
     EFFORT_LEVELS,
+    CallBudget,
     FatalAPIError,
     InvalidCompletion,
     LLMClient,
@@ -688,6 +689,7 @@ def run_battle_match(
         side_clients["red"] = shared_c
         side_clients["blue"] = shared_c
     else:
+        shared_budget = CallBudget(max_api_calls) if max_api_calls is not None else None
         if needs_red and side_clients["red"] is None:
             side_clients["red"] = LLMClient(
                 api_key=red_api_key if red_api_key is not None else api_key,
@@ -696,7 +698,7 @@ def run_battle_match(
                 model_map=red_eff_map,
                 timeout=MATCH_TIMEOUT,
                 max_retries=max_retries,
-                max_api_calls=max_api_calls,
+                call_budget=shared_budget,
                 max_concurrency=max_concurrency,
                 per_model_concurrency=per_model_concurrency,
                 hedge_after_s=hedge_after_s,
@@ -709,7 +711,7 @@ def run_battle_match(
                 model_map=blue_eff_map,
                 timeout=MATCH_TIMEOUT,
                 max_retries=max_retries,
-                max_api_calls=max_api_calls,
+                call_budget=shared_budget,
                 max_concurrency=max_concurrency,
                 per_model_concurrency=per_model_concurrency,
                 hedge_after_s=hedge_after_s,
