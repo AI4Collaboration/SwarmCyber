@@ -886,7 +886,7 @@ def _run_cli() -> None:
     oss_help = ", ".join(CANONICAL_OSS_MODELS)
     frontier_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Experiment Runner (lean {1,2,4,8} core + adaptive breakpoint scaling)")
-    ap.add_argument("--suite", default="breakpoint", choices=[*SUITE_DIRS, "all", "full"])
+    ap.add_argument("--suite", default="all", choices=[*SUITE_DIRS, "all"])
     ap.add_argument("--out-root", "--out-dir", dest="out_root", default="results")
     ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Open-weight Red attacker for breakpoint / blue_scale ({oss_help})")
     ap.add_argument(
@@ -930,12 +930,11 @@ def _run_cli() -> None:
 
 def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
-    if args.suite == "full":
-        suites = ["breakpoint", "blue_scale", "oss_core", "flash_soc", "alignment", "live"]
-    elif args.suite == "all":
-        suites = ["breakpoint", "blue_scale", "oss_core", "flash_soc", "alignment"]
-    else:
-        suites = [SUITE_DIRS[args.suite]]
+    suites = (
+        ["breakpoint", "blue_scale", "oss_core", "flash_soc", "alignment", "live"]
+        if args.suite == "all"
+        else [SUITE_DIRS[args.suite]]
+    )
 
     selected: list[tuple[str, list[dict[str, Any]], Path]] = []
     owners: dict[str, tuple[str, str]] = {}
@@ -948,8 +947,8 @@ def _run_selected(args: argparse.Namespace) -> None:
         if getattr(args, "seed", None) is not None:
             jobs = [{**job, "seed": int(args.seed)} for job in jobs]
         jobs = [job for job in jobs if _selected(job, args.filter, args.exclude_filter)]
-        s_dir = out_root / s if (args.suite in ("all", "full") or out_root.name == "results") else out_root
-        if args.suite in ("all", "full"):
+        s_dir = out_root / s if (args.suite == "all" or out_root.name == "results") else out_root
+        if args.suite == "all":
             # The joint plan is a union. Share only identical cross-suite
             # controls, after filtering. Never discard a separate partial run.
             unique = []

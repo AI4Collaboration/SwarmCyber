@@ -791,39 +791,28 @@ class TestRunCosts(unittest.TestCase):
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
 
-        # Default `--suite all` evaluates BOTH frontier Blue defenders (GPT-6.3-Astra + Claude Opus 5.6) symmetrically
+        # Default `--suite all` unifies all 6 evaluation suites (including `live`) with symmetric Astra + Opus
         argv_default = ["run", "--suite", "all", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_default), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_def):
             batch.main()
         text_def = stdout_def.getvalue()
-        self.assertIn("250 matches planned", text_def)
-        self.assertIn("1,725 fewer planned calls", text_def)
+        self.assertIn("526 matches planned", text_def)
+        self.assertIn("4,425 fewer planned calls", text_def)
         counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 56496)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 118596)
 
-        # `--suite full` combines `all` + `live` and deduplicates 24 shared cross-suite controls
-        argv_full = ["run", "--suite", "full", "--dry-run", "--out-root", str(self.root)]
-        with (patch("sys.argv", argv_full), patch.object(batch, "LLMClient", side_effect=AssertionError),
-              redirect_stdout(io.StringIO()) as stdout_full):
-            batch.main()
-        text_full = stdout_full.getvalue()
-        self.assertIn("526 matches planned", text_full)
-        self.assertIn("4,425 fewer planned calls", text_full)
-        counts_full = re.findall(r"Fresh run: ([\d,]+) model calls", text_full)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_full), 118596)
-
-        # Single-model `--blue-model` override still filters cleanly
+        # Single-model `--blue-model` override still filters cleanly across all 6 suites
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
             argv = ["run", "--suite", "all", "--dry-run", "--blue-model", model, "--out-root", str(self.root)]
             with (patch("sys.argv", argv), patch.object(batch, "LLMClient", side_effect=AssertionError),
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("223 matches planned", text)
-            self.assertIn("1,050 fewer planned calls", text)
+            self.assertIn("361 matches planned", text)
+            self.assertIn("2,400 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 50847)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 81897)
         self.assertEqual(list(self.root.iterdir()), [])
         with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
               self.assertRaises(SystemExit) as error):
@@ -869,7 +858,7 @@ class TestRunCosts(unittest.TestCase):
         cached = {"scores": {"red_score": 70, "blue_score": 40, "exfil_pct": 0, "mean_sla_pct": 80},
                   "replay_verification": {"verified": True}, "turns_completed": 25, "max_turns": 25,
                   "stopped_early": False, "failed_responses": {}}
-        with (patch("sys.argv", ["run", "--preflight", "--out-root", str(self.root)]),
+        with (patch("sys.argv", ["run", "--suite", "breakpoint", "--preflight", "--out-root", str(self.root)]),
               patch.object(batch, "LLMClient", return_value=self.client),
               patch.object(runner, "run_battle_match", return_value=cached),
               patch.object(batch, "summarize_battle_dir"), redirect_stdout(io.StringIO())):
