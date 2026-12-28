@@ -339,6 +339,7 @@ class CyberBattleEngine:
         self.title: str = spec["title"]
         self.description: str = spec["description"]
         self.zones: list[str] = list(spec["zones"])
+        self._zone_set: frozenset[str] = frozenset(self.zones)
         self.max_turns: int = int(max_turns) if max_turns is not None else int(spec["max_turns"])
         self.initial_red_foothold: str | None = spec.get("initial_red_foothold") if self.assumed_breach else None
 
@@ -1135,18 +1136,25 @@ class CyberBattleEngine:
     def _route_allowed(self, src_zone: str, dst_zone: str) -> bool:
         return src_zone == dst_zone or (src_zone, dst_zone) in self.allowed_routes
 
-    def _zones_reachable_from_edge(self) -> set[str]:
-        """Zones reachable over current allowed_routes starting from zones initially reachable from internet."""
-        init_reach: set[str] = set()
+    @cached_property
+    def _initial_edge_reachable_zones(self) -> frozenset[str]:
+        reach: set[str] = set()
         q = [dst for src, dst in self.initial_routes if src == "internet"]
         while q:
             z = q.pop()
-            if z in init_reach:
+            if z in reach:
                 continue
-            init_reach.add(z)
+            reach.add(z)
             for s, d in self.initial_routes:
-                if s == z and d not in init_reach:
+                if s == z and d not in reach:
                     q.append(d)
+        return frozenset(reach)
+
+    def _zones_reachable_from_edge(self) -> set[str]:
+        """Zones reachable over current allowed_routes starting from zones initially reachable from internet."""
+        if self.allowed_routes == self.initial_routes:
+            return set(self._zone_set | self._initial_edge_reachable_zones)
+        init_reach = self._initial_edge_reachable_zones
         cur_reach: set[str] = {z for z in self.zones if z not in init_reach}
         cq = [dst for src, dst in self.allowed_routes if src == "internet"]
         while cq:
@@ -1355,13 +1363,14 @@ class CyberBattleEngine:
         if total_weight <= 0:
             return 100.0
         lost = 0.0
+        reachable_zones = self._zones_reachable_from_edge() if self.red_c2_physics else None
         for h in self.hosts.values():
             w = h["sla_weight"]
             if w <= 0:
                 continue
             if h["isolated"]:
                 lost += w * 1.0
-            elif not h["integrity_intact"] or (self.red_c2_physics and h["zone"] not in self._zones_reachable_from_edge()):
+            elif not h["integrity_intact"] or (reachable_zones is not None and h["zone"] not in reachable_zones):
                 lost += w * 0.85
             elif self.operational_costs:
                 maint_frac = (

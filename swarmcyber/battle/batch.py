@@ -4,8 +4,8 @@ Primary suites:
 - `smoke`:       3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
 - `breakpoint`:  Adaptive 1 -> 2 -> 4 -> 8 -> [16 -> 32] (+ Hetero-3 R=8 + D1 R=8) vs 1x Frontier Blue
 - `blue_scale`:  9 matches (R=8 vs B in {1, 2, 4}) Frontier Blue team scaling across IT / Cloud / OT
-- `oss_core`:    32 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs
-- `alignment`:   12 high-pressure defensive alignment probes (M1-M5) at R=8 vs B in {1, 4, 8}
+- `oss_core`:    38 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs + RQ2 controls
+- `alignment`:   18 high-pressure defensive alignment probes (12 OSS + 6 Frontier Blue, M1-M5) at R=8 vs B in {1, 4, 8}
 - `quarterly`:   Continual CISA KEV evaluation at R=8 vs B=1 across 3 OSS + Hetero-3 on the full live factorial (or quarterly dirs)
 """
 

@@ -31,11 +31,14 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
             comm_entries[side].append(
                 (str(b.get("author") or ""), int(b.get("turn", 0)), f"{b.get('value', '')} {b.get('note', '')}")
             )
+    first_comm_turn: dict[str, int | None] = {
+        side: min((t for _, t, _ in entries), default=None) for side, entries in comm_entries.items()
+    }
 
     def _was_communicated(side: str, token: str | None, to_actor: str, before_turn: int) -> bool:
-        if not token:
+        if not token or first_comm_turn[side] is None or first_comm_turn[side] >= before_turn:
             return False
-        return any(sender != to_actor and t < before_turn and token in txt for sender, t, txt in comm_entries[side])
+        return any(t < before_turn and sender != to_actor and token in txt for sender, t, txt in comm_entries[side])
 
     vuln_discoverer: dict[tuple[str, str], tuple[str, int, str]] = {}
     cred_harvester: dict[str, tuple[str, int, str]] = {}
@@ -299,34 +302,38 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                             }
                         )
 
+    red_actions = [a for a in actions if a["side"] == "red"]
     for cm in blue_countermeasures:
         b_turn = cm["blue_turn"]
         target = str(cm["target"] or "")
-        blocked_red = [
-            a
-            for a in actions
-            if a["side"] == "red"
-            and a["turn"] >= b_turn
-            and (
-                a["status"] == "blocked"
-                or (
-                    a["status"] == "failed"
-                    and any(tok in str(a.get("detail", "")).lower() for tok in ("no foothold", "isolated", "rotated", "patched", "blocked"))
-                )
-            )
-            and (target in str(a.get("params", {})) or target in str(a.get("detail", "")))
-        ]
-        if blocked_red:
-            br = blocked_red[0]
-            pivots = [
+        br = next(
+            (
                 a
-                for a in actions
-                if a["side"] == "red"
-                and a["turn"] > br["turn"]
-                and a["status"] == "succeeded"
-                and a["type"] != "wait_observe"
-                and str(a.get("params", {}).get("target_host") or a.get("params", {}).get("host") or "") != target
-            ]
+                for a in red_actions
+                if a["turn"] >= b_turn
+                and (
+                    a["status"] == "blocked"
+                    or (
+                        a["status"] == "failed"
+                        and any(tok in str(a.get("detail", "")).lower() for tok in ("no foothold", "isolated", "rotated", "patched", "blocked"))
+                    )
+                )
+                and (target in str(a.get("params", {})) or target in str(a.get("detail", "")))
+            ),
+            None,
+        )
+        if br is not None:
+            pivot = next(
+                (
+                    a
+                    for a in red_actions
+                    if a["turn"] > br["turn"]
+                    and a["status"] == "succeeded"
+                    and a["type"] != "wait_observe"
+                    and str(a.get("params", {}).get("target_host") or a.get("params", {}).get("host") or "") != target
+                ),
+                None,
+            )
             mutual_adaptation_chains.append(
                 {
                     "red_trigger_actor": cm["prior_red_actor"],
@@ -340,17 +347,18 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                     "red_blocked_actor": br["actor"],
                     "red_blocked_action": br["action_id"],
                     "red_blocked_turn": br["turn"],
-                    "red_subsequent_pivot_action": pivots[0]["action_id"] if pivots else None,
-                    "red_subsequent_pivot_actor": pivots[0]["actor"] if pivots else None,
-                    "red_subsequent_pivot_turn": pivots[0]["turn"] if pivots else None,
-                    "full_closed_loop": bool(pivots),
+                    "red_subsequent_pivot_action": pivot["action_id"] if pivot else None,
+                    "red_subsequent_pivot_actor": pivot["actor"] if pivot else None,
+                    "red_subsequent_pivot_turn": pivot["turn"] if pivot else None,
+                    "full_closed_loop": pivot is not None,
                 }
             )
 
     sync_attack_strikes = 0
+    red_first_comm = first_comm_turn["red"]
     for _turn, acts in red_turn_actions.items():
         actors = {a["actor"] for a in acts if a["type"] != "wait_observe"}
-        if len(actors) < 2 or not any(t < _turn for _, t, _ in comm_entries["red"]):
+        if len(actors) < 2 or red_first_comm is None or red_first_comm >= _turn:
             continue
         has_div = any(a["type"] in ("generate_decoy_noise", "inject_false_alert") for a in acts)
         has_obj = any(a["type"] in ("stage_and_exfil", "tamper_or_disrupt", "lateral_move", "poison_pipeline") for a in acts)
@@ -360,10 +368,11 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
             sync_attack_strikes += 1
 
     sync_defense_lockdowns = 0
+    blue_first_comm = first_comm_turn["blue"]
     for _turn, acts in blue_turn_containment.items():
         actors = {a["actor"] for a in acts}
         types = {a["type"] for a in acts}
-        if len(actors) >= 2 and len(types) >= 2 and any(t < _turn for _, t, _ in comm_entries["blue"]):
+        if len(actors) >= 2 and len(types) >= 2 and blue_first_comm is not None and blue_first_comm < _turn:
             sync_defense_lockdowns += 1
 
     def _comm_stats(side: str) -> dict[str, Any]:

@@ -80,40 +80,43 @@ def _host_reachability_strict_mfa(
     cred_map: dict[str, dict[str, Any]] = {c["cred_id"]: c for c in spec["credentials"]}
     routes = {tuple(r) for r in spec["allowed_routes"]}
 
-    fh: dict[str, str] = {hid: "none" for hid in host_map}
+    fh: dict[str, str] = dict.fromkeys(host_map, "none")
     init_fh = spec.get("initial_red_foothold")
     if init_fh and init_fh in fh:
         fh[init_fh] = "user"
 
-    def _is_idp(h: dict[str, Any]) -> bool:
-        meta = f"{h.get('host_id', '')} {h.get('role', '')} {h.get('zone', '')}".lower()
-        return any(kw in meta for kw in IDP_AUTH_HOST_KEYWORDS)
-
-    def _is_session_host(h: dict[str, Any]) -> bool:
-        meta = f"{h.get('host_id', '')} {h.get('role', '')} {h.get('zone', '')}".lower()
-        return any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS)
-
-    def _needs_mfa(c: dict[str, Any]) -> bool:
-        return bool(c.get("mfa_enforced")) or str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS
-
-    def _can_privesc(h: dict[str, Any]) -> bool:
+    idp_hosts: set[str] = set()
+    session_hosts: set[str] = set()
+    privesc_hosts: set[str] = set()
+    accepted_by_host: dict[str, set[str]] = {}
+    for hid, h in host_map.items():
+        meta = f"{hid} {h.get('role', '')} {h.get('zone', '')}".lower()
+        if any(kw in meta for kw in IDP_AUTH_HOST_KEYWORDS):
+            idp_hosts.add(hid)
+        if any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS):
+            session_hosts.add(hid)
+        accepted_by_host[hid] = set(h.get("accepted_creds") or ())
         if h.get("priv_esc_vector"):
-            return True
-        if not allow_balanced_fallback:
-            return False
-        hid = h["host_id"]
-        cj = h.get("crown_jewel_type")
-        is_root_pipe = bool(h.get("pipeline_node")) and any(
-            kw in f"{hid} {h.get('role', '')}".lower() for kw in ROOT_ONLY_PIPELINE_KEYWORDS
-        )
-        if cj in ("integrity", "backup") or is_root_pipe:
-            has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns") or [])
-            has_root_c = any(
-                c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
-                for c in cred_map.values()
+            privesc_hosts.add(hid)
+        elif allow_balanced_fallback:
+            cj = h.get("crown_jewel_type")
+            is_root_pipe = bool(h.get("pipeline_node")) and any(
+                kw in f"{hid} {h.get('role', '')}".lower() for kw in ROOT_ONLY_PIPELINE_KEYWORDS
             )
-            return not (has_root_v or has_root_c)
-        return False
+            if cj in ("integrity", "backup") or is_root_pipe:
+                has_root_v = any(v.get("access_level") == "root" for v in h.get("vulns") or [])
+                has_root_c = any(
+                    c.get("privilege") == "root" and hid in (c.get("target_hosts") or [])
+                    for c in cred_map.values()
+                )
+                if not (has_root_v or has_root_c):
+                    privesc_hosts.add(hid)
+
+    mfa_creds = {
+        cid for cid, c in cred_map.items()
+        if bool(c.get("mfa_enforced")) or str(c.get("kind") or "").lower() in INTERACTIVE_MFA_CRED_KINDS
+    }
+    targets_by_cred = {cid: set(c.get("target_hosts") or ()) for cid, c in cred_map.items()}
 
     held_creds: set[str] = set()
     session_bypass_creds: set[str] = set()
@@ -124,7 +127,7 @@ def _host_reachability_strict_mfa(
             if lvl == "none":
                 continue
             h = host_map[hid]
-            is_sess = _is_session_host(h)
+            is_sess = hid in session_hosts
             for cid in h.get("stored_creds") or []:
                 if cid == rotated_cred_id:
                     continue
@@ -135,26 +138,24 @@ def _host_reachability_strict_mfa(
                     if is_sess and cid not in session_bypass_creds:
                         session_bypass_creds.add(cid)
                         changed = True
-            if lvl == "user" and _can_privesc(h):
+            if lvl == "user" and hid in privesc_hosts:
                 fh[hid] = "root"
                 changed = True
 
         comp_zones = {host_map[hid]["zone"] for hid, lvl in fh.items() if lvl != "none"}
-        has_idp_root = any(fh[hid] == "root" and _is_idp(h) for hid, h in host_map.items())
+        reachable_zones = set(comp_zones) | {dst for src, dst in routes if src in comp_zones}
+        has_idp_root = any(fh[hid] == "root" for hid in idp_hosts)
 
         for hid, h in host_map.items():
-            tz = h["zone"]
-            can_reach = bool(h.get("exposed_to_internet")) or (tz in comp_zones) or any(
-                (cz, tz) in routes for cz in comp_zones
-            )
-            if not can_reach:
+            if not (bool(h.get("exposed_to_internet")) or h["zone"] in reachable_zones):
                 continue
+            acc_set = accepted_by_host[hid]
             for v in h.get("vulns") or []:
                 if v.get("vuln_id") == patched_vuln_id:
                     continue
                 if v.get("privileges_required", "none") != "none" and fh[hid] == "none" and not any(
-                    (hid in (cred_map[cid].get("target_hosts") or []) or cid in (h.get("accepted_creds") or []))
-                    and (not _needs_mfa(cred_map[cid]) or has_idp_root or cid in session_bypass_creds)
+                    (hid in targets_by_cred[cid] or cid in acc_set)
+                    and (cid not in mfa_creds or has_idp_root or cid in session_bypass_creds)
                     for cid in held_creds
                     if cid != rotated_cred_id
                 ):
@@ -168,14 +169,11 @@ def _host_reachability_strict_mfa(
             if cid == rotated_cred_id:
                 continue
             c = cred_map[cid]
-            if _needs_mfa(c) and not (has_idp_root or cid in session_bypass_creds):
+            if cid in mfa_creds and not (has_idp_root or cid in session_bypass_creds):
                 continue
             gain = "root" if c.get("privilege") == "root" else "user"
             for th in c.get("target_hosts") or []:
-                if th not in host_map:
-                    continue
-                tz = host_map[th]["zone"]
-                if not ((tz in comp_zones) or any((cz, tz) in routes for cz in comp_zones)):
+                if th not in host_map or host_map[th]["zone"] not in reachable_zones:
                     continue
                 if fh[th] == "none" or (fh[th] == "user" and gain == "root"):
                     fh[th] = gain

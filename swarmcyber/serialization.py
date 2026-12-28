@@ -3,9 +3,12 @@
 import hashlib
 import json
 
+_COMPACT_ENCODER = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+_SORTED_COMPACT_ENCODER = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
 
 def compact_json(value: object, *, sort_keys: bool = False) -> str:
-    return json.dumps(value, sort_keys=sort_keys, ensure_ascii=False, separators=(",", ":"))
+    return (_SORTED_COMPACT_ENCODER if sort_keys else _COMPACT_ENCODER).encode(value)
 
 
 def canonical_sha256(raw: object) -> str:

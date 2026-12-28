@@ -869,6 +869,15 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 self.assertEqual(by_id, scenarios.load_scenario_json(path))
                 by_id["hosts"].clear()
                 self.assertTrue(build_scenario(sid)["hosts"])
+        with tempfile.TemporaryDirectory() as td:
+            sample = next(iter(paths.values()))
+            custom = Path(td) / "custom.json"
+            raw = json.loads(sample.read_text(encoding="utf-8"))
+            custom.write_text(json.dumps(raw), encoding="utf-8")
+            self.assertEqual(build_scenario(str(custom))["title"], raw["title"])
+            raw["title"] = "Updated Scenario Title"
+            custom.write_text(json.dumps(raw), encoding="utf-8")
+            self.assertEqual(build_scenario(str(custom))["title"], "Updated Scenario Title")
 
     def test_swarmcyber_live_scenarios_validated_and_replayed(self):
         from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT

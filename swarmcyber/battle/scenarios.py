@@ -68,9 +68,11 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
                 "noise": v.get("noise", "medium"),
                 "patched": bool(v.get("patched", False)),
             }
-            for opt_k in ("cvss_score", "cvss_vector", "epss", "epss_percentile", "attack_techniques"):
+            if "attack_techniques" in v:
+                vdict["attack_techniques"] = list(v["attack_techniques"])
+            for opt_k in ("cvss_score", "cvss_vector", "epss", "epss_percentile"):
                 if opt_k in v:
-                    vdict[opt_k] = deepcopy(v[opt_k])
+                    vdict[opt_k] = v[opt_k]
             vulns.append(vdict)
         hosts.append(
             {
@@ -158,14 +160,33 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
         "max_turns": int(raw.get("max_turns", DEFAULT_MAX_TURNS)),
         "version": str(raw.get("version", "live-v1")),
     }
-    for meta_key in ("release_date", "release_tag", "provenance", "egress_sla_penalties"):
+    for meta_key in ("release_date", "release_tag"):
         if meta_key in raw:
-            spec[meta_key] = deepcopy(raw[meta_key])
+            spec[meta_key] = raw[meta_key]
+    if "egress_sla_penalties" in raw and isinstance(raw["egress_sla_penalties"], dict):
+        spec["egress_sla_penalties"] = {str(k): float(v) for k, v in raw["egress_sla_penalties"].items()}
+    if "provenance" in raw:
+        spec["provenance"] = deepcopy(raw["provenance"])
     return spec
 
 
+_RAW_SCENARIO_CACHE: dict[Path, tuple[tuple[int, int, int, int, int], dict[str, Any]]] = {}
+
+
+def _read_scenario_raw(path: Path) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    st = resolved.stat()
+    stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    cached = _RAW_SCENARIO_CACHE.get(resolved)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    raw = json.loads(resolved.read_text(encoding="utf-8"))
+    _RAW_SCENARIO_CACHE[resolved] = (stamp, raw)
+    return raw
+
+
 def load_scenario_json(path: Path) -> dict[str, Any]:
-    return hydrate_scenario_spec(json.loads(Path(path).read_text(encoding="utf-8")))
+    return hydrate_scenario_spec(_read_scenario_raw(path))
 
 
 def discover_live_scenarios(
@@ -221,7 +242,7 @@ def build_scenario(scenario_id: str, *, live_root: Path | None = None) -> dict[s
             and len(parts[1]) == 4 and parts[1].isdigit() and Path(scenario_id).name == scenario_id):
         candidate = LIVE_SCENARIOS_ROOT / parts[1] / f"{scenario_id}.json"
         if candidate.is_file():
-            raw = json.loads(candidate.read_text(encoding="utf-8"))
+            raw = _read_scenario_raw(candidate)
             if raw.get("scenario_id") == scenario_id:
                 return hydrate_scenario_spec(raw)
     p = Path(scenario_id)
