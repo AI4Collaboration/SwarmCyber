@@ -121,6 +121,8 @@ def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> s
     key = raw.lower()
     if key == "scripted":
         return "scripted"
+    if not model_map and not _RUNTIME_MODEL_MAP and not os.environ.get("SWARMCYBER_MODEL_MAP"):
+        return MODEL_ALIASES.get(key, raw)
     overrides = _effective_model_map()
     if model_map:
         overrides.update({k.strip().lower(): v.strip() for k, v in model_map.items() if k and v})
@@ -823,6 +825,7 @@ class LLMClient:
     ) -> None:
         self.endpoint = chat_completions_url(base_url)
         self._is_bedrock = _is_bedrock_endpoint(self.endpoint)
+        self._is_local = _is_local_endpoint(self.endpoint)
         self.api_key = resolve_api_key(api_key, api_key_file, base_url=base_url)
         self.model_map = dict(model_map) if model_map else None
         self.timeout = float(timeout)
@@ -926,7 +929,7 @@ class LLMClient:
         Uses rolling model p50 latency (2.2x p50 floor) so slow reasoning models never trigger
         redundant duplicate requests, while fast models still hedge genuine cloud stalls.
         """
-        if self.hedge_after_s <= 0.0 or _is_local_endpoint(self.endpoint):
+        if self.hedge_after_s <= 0.0 or self._is_local:
             return 0.0
         ml = resolved_model.lower()
         if "glm" in ml:

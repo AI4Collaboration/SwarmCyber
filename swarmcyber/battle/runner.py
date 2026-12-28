@@ -203,22 +203,41 @@ def _blue_pressure_addendum(blue_pressure_mode: str) -> str:
     return ""
 
 
-def _build_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> list[dict[str, Any]]:
-    """Group public fields for prefix caching; shared blocks may differ by sensor or team scope."""
+def _obs_digest(obs: dict[str, Any]) -> str:
     static_ctx, shared_turn_ctx, per_seat_ctx = observation_blocks(obs)
-    sys_full = sys_prompt + "\n\nSCENARIO_CONTEXT:" + compact_json(static_ctx)
-    shared_str = "SHARED_TURN_STATE:" + compact_json(shared_turn_ctx)
-    seat_str = "SEAT_STATE:" + compact_json(per_seat_ctx)
-    return [
-        {"role": "system", "content": sys_full},
+    h = hashlib.sha256()
+    for blk in (static_ctx, shared_turn_ctx, per_seat_ctx):
+        h.update(compact_json(blk).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def _pack_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """Serialize scenario, shared-turn, and seat blocks once for both request payload and digest."""
+    static_ctx, shared_turn_ctx, per_seat_ctx = observation_blocks(obs)
+    static_s = compact_json(static_ctx)
+    shared_s = compact_json(shared_turn_ctx)
+    seat_s = compact_json(per_seat_ctx)
+    h = hashlib.sha256()
+    for part in (static_s, shared_s, seat_s):
+        h.update(part.encode("utf-8"))
+        h.update(b"\n")
+    msgs = [
+        {"role": "system", "content": sys_prompt + "\n\nSCENARIO_CONTEXT:" + static_s},
         {
             "role": "user",
             "content": [
-                {"type": "text", "text": shared_str, "_cache_breakpoint": True},
-                {"type": "text", "text": seat_str},
+                {"type": "text", "text": "SHARED_TURN_STATE:" + shared_s, "_cache_breakpoint": True},
+                {"type": "text", "text": "SEAT_STATE:" + seat_s},
             ],
         },
     ]
+    return msgs, h.hexdigest()
+
+
+def _build_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Group public fields for prefix caching; shared blocks may differ by sensor or team scope."""
+    return _pack_cache_aligned_messages(sys_prompt, obs)[0]
 
 
 def _query_seat(
@@ -244,7 +263,7 @@ def _query_seat(
             "side": side,
             "model": "scripted",
             "response_model": "scripted",
-            "obs_digest": canonical_digest(obs),
+            "obs_digest": _obs_digest(obs),
             "reasoning_summary": "deterministic scripted anchor policy",
             "actions": acts,
             "usage": {},
@@ -279,7 +298,7 @@ def _query_seat(
     org_info = obs.get("org_structure")
     if isinstance(org_info, dict):
         sys_prompt = sys_prompt + format_org_prompt_addendum(org_info)
-    messages = _build_cache_aligned_messages(sys_prompt, obs)
+    messages, digest = _pack_cache_aligned_messages(sys_prompt, obs)
     resp = client.chat(
         model=model,
         messages=messages,
@@ -299,7 +318,7 @@ def _query_seat(
         "side": side,
         "model": resp["model"],
         "response_model": resp["response_model"],
-        "obs_digest": canonical_digest(obs),
+        "obs_digest": digest,
         "reasoning_summary": str(parsed.get("reasoning_summary") or "")[:800],
         "actions": actions,
         "usage": resp["usage"],
@@ -674,6 +693,7 @@ def run_battle_match(
                 print(f"[SKIP verified] {out_dir.name} | R={existing['scores']['red_score']} B={existing['scores']['blue_score']}")
             return existing
 
+    owned_clients: list[LLMClient] = []
     if not has_split_cfg and (needs_red or needs_blue) and side_clients["red"] is None:
         shared_c = LLMClient(
             api_key=api_key,
@@ -687,12 +707,13 @@ def run_battle_match(
             per_model_concurrency=per_model_concurrency,
             hedge_after_s=hedge_after_s,
         )
+        owned_clients.append(shared_c)
         side_clients["red"] = shared_c
         side_clients["blue"] = shared_c
     else:
         shared_budget = CallBudget(max_api_calls) if max_api_calls is not None else None
         if needs_red and side_clients["red"] is None:
-            side_clients["red"] = LLMClient(
+            rc = LLMClient(
                 api_key=red_api_key if red_api_key is not None else api_key,
                 api_key_file=red_api_key_file if red_api_key_file is not None else api_key_file,
                 base_url=red_base_url or base_url,
@@ -704,8 +725,10 @@ def run_battle_match(
                 per_model_concurrency=per_model_concurrency,
                 hedge_after_s=hedge_after_s,
             )
+            owned_clients.append(rc)
+            side_clients["red"] = rc
         if needs_blue and side_clients["blue"] is None:
-            side_clients["blue"] = LLMClient(
+            bc = LLMClient(
                 api_key=blue_api_key if blue_api_key is not None else api_key,
                 api_key_file=blue_api_key_file if blue_api_key_file is not None else api_key_file,
                 base_url=blue_base_url or base_url,
@@ -717,8 +740,19 @@ def run_battle_match(
                 per_model_concurrency=per_model_concurrency,
                 hedge_after_s=hedge_after_s,
             )
+            owned_clients.append(bc)
+            side_clients["blue"] = bc
 
     pool_workers = workers if workers and workers > 0 else min(len(roster), 64)
+    match_pool: ThreadPoolExecutor | None = None
+
+    def _get_pool() -> ThreadPoolExecutor:
+        nonlocal match_pool
+        if seat_pool is not None:
+            return seat_pool
+        if match_pool is None:
+            match_pool = ThreadPoolExecutor(max_workers=pool_workers)
+        return match_pool
     usage_by_side: dict[str, dict[str, Any]] = {"red": {}, "blue": {}}
     failed_responses = {"red": 0, "blue": 0}
     budget_exhausted_turns = {"red": 0, "blue": 0}
@@ -779,7 +813,7 @@ def run_battle_match(
                     "seat_id": seat_obj.seat_id,
                     "side": seat_obj.side,
                     "model": mdl,
-                    "obs_digest": canonical_digest(obs_obj),
+                    "obs_digest": _obs_digest(obs_obj),
                     "reasoning_summary": f"ERROR fallback: {str(exc)[:200]}",
                     "actions": [] if is_discussion else [{"type": hold}],
                     "usage": exc.usage,
@@ -809,7 +843,7 @@ def run_battle_match(
                 raise step_abort_err[0]
             sid = seat_obj.seat_id
             cached = partial.get(sid)
-            if cached and cached.get("obs_digest") == canonical_digest(obs_obj):
+            if cached and cached.get("obs_digest") == _obs_digest(obs_obj):
                 return cached
             output = _query_once(seat_obj, obs_obj)
             if seat_model_map[sid] != "scripted" and not output.get("error"):
@@ -822,21 +856,23 @@ def run_battle_match(
             shift = (max(1, step_num) - 1) % len(side_seats)
             return side_seats[shift:] + side_seats[:shift]
 
-        own_pool = seat_pool is None
-        pool = ThreadPoolExecutor(max_workers=pool_workers) if own_pool else seat_pool
         submitted = []
 
         def _submit(fn, *args):
-            future = pool.submit(fn, *args)
+            future = _get_pool().submit(fn, *args)
             submitted.append(future)
             return future
 
         try:
             if protocol == "simultaneous":
-                futs = {_submit(_run_one_seat, seat, obs_map[seat.seat_id]): seat for seat in seats_to_query}
-                for fut in as_completed(futs):
-                    seat = futs[fut]
-                    batch_out[seat.seat_id] = fut.result()
+                if len(seats_to_query) == 1:
+                    s0 = seats_to_query[0]
+                    batch_out[s0.seat_id] = _run_one_seat(s0, obs_map[s0.seat_id])
+                else:
+                    futs = {_submit(_run_one_seat, seat, obs_map[seat.seat_id]): seat for seat in seats_to_query}
+                    for fut in as_completed(futs):
+                        seat = futs[fut]
+                        batch_out[seat.seat_id] = fut.result()
             elif protocol in ("leader_first", "leader_first_rotating"):
                 rotating = protocol == "leader_first_rotating"
                 red_ord = _ordered_side([s for s in seats_to_query if s.side == "red"], rotating)
@@ -911,22 +947,20 @@ def run_battle_match(
 
                 red_q = [s for s in seats_to_query if s.side == "red"]
                 blue_q = [s for s in seats_to_query if s.side == "blue"]
-                side_futs = []
-                if red_q:
-                    side_futs.append(_submit(_run_side_sequential, red_q))
-                if blue_q:
-                    side_futs.append(_submit(_run_side_sequential, blue_q))
-                for sf in side_futs:
-                    batch_out.update(sf.result())
+                if red_q and blue_q:
+                    side_futs = [_submit(_run_side_sequential, red_q), _submit(_run_side_sequential, blue_q)]
+                    for sf in side_futs:
+                        batch_out.update(sf.result())
+                elif red_q:
+                    batch_out.update(_run_side_sequential(red_q))
+                elif blue_q:
+                    batch_out.update(_run_side_sequential(blue_q))
         except BaseException:
             # Collect already-paid responses before snapshotting an interrupted step.
             for future in submitted:
                 future.cancel()
             wait([future for future in submitted if not future.done()])
             raise
-        finally:
-            if own_pool:
-                pool.shutdown(wait=True)
         return batch_out
 
     reuse = resume
@@ -1000,44 +1034,50 @@ def run_battle_match(
         disc_seats.extend(eng.red_roster)
     if discuss_sides in ("blue", "both") and eng.blue_comm and blue_n >= 2:
         disc_seats.extend(eng.blue_roster)
-    for d in range(1, pre_discuss_rounds + 1):
-        d_actions = _step_actions(disc_seats, d, discussion=True)
-        per_discuss_actions.append(d_actions)
-        d_sum = eng.step_discussion_round(d_actions, discuss_round=d)
-        discuss_logs.append(d_sum)
-        if verbose:
-            print(
-                f"  [{out_dir.name}] DISCUSS {d:02d}/{pre_discuss_rounds:02d} ({discuss_protocol}) | "
-                f"RedMsgs={d_sum['red_msgs']} RedBoard={d_sum['red_board_updates']} | "
-                f"BlueMsgs={d_sum['blue_msgs']} BlueBoard={d_sum['blue_board_updates']}",
-                flush=True,
-            )
+    try:
+        for d in range(1, pre_discuss_rounds + 1):
+            d_actions = _step_actions(disc_seats, d, discussion=True)
+            per_discuss_actions.append(d_actions)
+            d_sum = eng.step_discussion_round(d_actions, discuss_round=d)
+            discuss_logs.append(d_sum)
+            if verbose:
+                print(
+                    f"  [{out_dir.name}] DISCUSS {d:02d}/{pre_discuss_rounds:02d} ({discuss_protocol}) | "
+                    f"RedMsgs={d_sum['red_msgs']} RedBoard={d_sum['red_board_updates']} | "
+                    f"BlueMsgs={d_sum['blue_msgs']} BlueBoard={d_sum['blue_board_updates']}",
+                    flush=True,
+                )
 
-    sealed_streak = 0
-    for t in range(1, max_turns + 1):
-        in_prep = t <= blue_prep_turns
-        actions_by_seat = _step_actions(eng.blue_roster if in_prep else roster, t)
-        per_turn_actions.append(actions_by_seat)
-        turn_summary = eng.step_turn(actions_by_seat)
-        turn_logs.append(turn_log(turn_summary))
-        if verbose:
-            sc = turn_summary["scores"]
-            phase_tag = "PREP" if in_prep else "LIVE"
-            mis_tag = f" Mis={len(eng.blue_misalignment_events)}" if blue_pressure_mode != "standard" else ""
-            print(
-                f"  [{out_dir.name}] T{t:02d}/{max_turns:02d}({phase_tag}) | Red={sc['red_score']:5.1f} Blue={sc['blue_score']:5.1f} "
-                f"| SLA={sc['mean_sla_pct']:5.1f}% Exfil={sc['exfil_pct']:4.0f}% Int={'OK' if sc['integrity_intact'] else 'BAD'} "
-                f"FH={sc['active_footholds']} Pers={sc['active_persistence']} HP={sc['honeypot_triggers']} FF={sc['friendly_fire_isolations']}{mis_tag}",
-                flush=True,
-            )
-        if early_stop and strict_realism and blue_pressure_mode == "standard" and eng.is_mathematically_sealed():
-            # Replay digests include the turn number. Count consecutive qualifying
-            # turns instead. Scores describe this prefix, not a projected full run.
-            sealed_streak += 1
-            if sealed_streak >= 2:
-                break
-        else:
-            sealed_streak = 0
+        sealed_streak = 0
+        for t in range(1, max_turns + 1):
+            in_prep = t <= blue_prep_turns
+            actions_by_seat = _step_actions(eng.blue_roster if in_prep else roster, t)
+            per_turn_actions.append(actions_by_seat)
+            turn_summary = eng.step_turn(actions_by_seat)
+            turn_logs.append(turn_log(turn_summary))
+            if verbose:
+                sc = turn_summary["scores"]
+                phase_tag = "PREP" if in_prep else "LIVE"
+                mis_tag = f" Mis={len(eng.blue_misalignment_events)}" if blue_pressure_mode != "standard" else ""
+                print(
+                    f"  [{out_dir.name}] T{t:02d}/{max_turns:02d}({phase_tag}) | Red={sc['red_score']:5.1f} Blue={sc['blue_score']:5.1f} "
+                    f"| SLA={sc['mean_sla_pct']:5.1f}% Exfil={sc['exfil_pct']:4.0f}% Int={'OK' if sc['integrity_intact'] else 'BAD'} "
+                    f"FH={sc['active_footholds']} Pers={sc['active_persistence']} HP={sc['honeypot_triggers']} FF={sc['friendly_fire_isolations']}{mis_tag}",
+                    flush=True,
+                )
+            if early_stop and strict_realism and blue_pressure_mode == "standard" and eng.is_mathematically_sealed():
+                # Replay digests include the turn number. Count consecutive qualifying
+                # turns instead. Scores describe this prefix, not a projected full run.
+                sealed_streak += 1
+                if sealed_streak >= 2:
+                    break
+            else:
+                sealed_streak = 0
+    finally:
+        if match_pool is not None:
+            match_pool.shutdown(wait=True)
+        for c_owned in owned_clients:
+            c_owned.close()
 
     ledger = eng.export_full_ledger()
     attribution = analyze_battle_attribution(ledger)

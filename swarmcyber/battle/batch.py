@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -489,8 +490,8 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
     return not (exclude and any(tok in mid for tok in exclude.split("|") if tok))
 
 
-def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, Any]]:
-    """Interleave slow/GLM jobs with fast jobs and drain partially cached matches first."""
+def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Drain completed matches first, then interleave slow/GLM jobs with fast jobs (resuming partial turns first)."""
     def _glm_seats(spec: str, n: int, default_model: str) -> int:
         return sum(
             cnt for m, cnt in model_groups(spec, n, default_model)
@@ -502,15 +503,41 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, A
             str(j.get("blue_mix") or ""), j["blue_n"], j["blue_model"]
         )
 
-    def _key(j: dict[str, Any]) -> tuple[int, int, str]:
-        d = out_dir / j["match_id"]
-        cached = len(list(d.glob("turn-*.json"))) if (d.exists() and not (d / "match.json").exists()) else 0
-        return (-cached, -((j["red_n"] + j["blue_n"]) * j.get("max_turns", DEFAULT_MAX_TURNS)), j["match_id"])
+    done_jobs: list[dict[str, Any]] = []
+    partial_counts: dict[str, int] = {}
+    pending_jobs: list[dict[str, Any]] = []
+    out_exists = out_dir.is_dir()
+    for j in jobs:
+        mid = j["match_id"]
+        if out_exists:
+            d = out_dir / mid
+            try:
+                has_match = False
+                turns = 0
+                with os.scandir(d) as it:
+                    for entry in it:
+                        ename = entry.name
+                        if ename == "match.json":
+                            has_match = True
+                            break
+                        if ename.startswith("turn-") and ename.endswith(".json"):
+                            turns += 1
+                if has_match:
+                    done_jobs.append(j)
+                    continue
+                partial_counts[mid] = turns
+            except OSError:
+                partial_counts[mid] = 0
+        pending_jobs.append(j)
 
-    heavy = sorted([j for j in jobs if _glm_n(j) >= 4], key=_key)
-    light = sorted([j for j in jobs if 0 < _glm_n(j) < 4], key=_key)
-    fast = sorted([j for j in jobs if _glm_n(j) == 0], key=_key)
-    out: list[dict[str, Any]] = []
+    def _key(j: dict[str, Any]) -> tuple[int, int, str]:
+        mid = j["match_id"]
+        return (-partial_counts.get(mid, 0), -((j["red_n"] + j["blue_n"]) * j.get("max_turns", DEFAULT_MAX_TURNS)), mid)
+
+    heavy = sorted([j for j in pending_jobs if _glm_n(j) >= 4], key=_key)
+    light = sorted([j for j in pending_jobs if 0 < _glm_n(j) < 4], key=_key)
+    fast = sorted([j for j in pending_jobs if _glm_n(j) == 0], key=_key)
+    out: list[dict[str, Any]] = list(done_jobs)
     ih = il = ifa = 0
     while ih < len(heavy) or il < len(light) or ifa < len(fast):
         if ih < len(heavy):
@@ -523,7 +550,7 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, A
             if ifa < len(fast):
                 out.append(fast[ifa])
                 ifa += 1
-    return out
+    return out, pending_jobs
 
 
 def _planned_calls_by_side(jobs: list[dict[str, Any]]) -> dict[str, Counter]:
@@ -664,11 +691,12 @@ def run_suite_jobs(
                 if keyed:
                     print(f"Preflight ({side}) OK: {sc.preflight_check(sorted(m for _, m in keyed))}", flush=True)
                     preflighted.update(keyed)
-    jobs = _schedule_lpt(jobs, out_dir)
+    jobs, pending_lpt = _schedule_lpt(jobs, out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     parallel_matches = max(1, min(parallel_matches, len(jobs)))
-    seats = sorted((j["red_n"] + j["blue_n"] for j in jobs), reverse=True)
-    seat_pool = ThreadPoolExecutor(max_workers=min(512, sum(seats[:parallel_matches])))
+    active_seats = sorted((j["red_n"] + j["blue_n"] for j in pending_lpt), reverse=True)
+    seat_workers = max(1, min(512, sum(active_seats[:parallel_matches])))
+    seat_pool = ThreadPoolExecutor(max_workers=seat_workers)
     completed: list[str] = []
     failed: list[str] = []
     stop = Event()
@@ -763,14 +791,15 @@ def run_suite_jobs(
     finally:
         seat_pool.shutdown(wait=True, cancel_futures=True)
 
+    cpu_workers = min(8, os.cpu_count() or 1)
     done_n = len(completed)
     if completed and export:
-        summarize_battle_dir(out_dir)
+        summarize_battle_dir(out_dir, workers=cpu_workers)
     print(f"Suite [{suite_name}] complete: {done_n}/{len(jobs)} succeeded, {len(failed)} failed ({time.monotonic() - t0_all:.1f}s).", flush=True)
     if verify and completed:
         from swarmcyber.battle.verify_all import verify_battle_directory
 
-        if verify_battle_directory(out_dir, match_ids=completed) != 0:
+        if verify_battle_directory(out_dir, match_ids=completed, workers=cpu_workers) != 0:
             raise SystemExit(1)
     return done_n, len(failed)
 
@@ -877,7 +906,7 @@ def run_adaptive_breakpoint_suite(
         tot_fail += w_fail
 
     if tot_ok:
-        summarize_battle_dir(out_dir)
+        summarize_battle_dir(out_dir, workers=min(8, os.cpu_count() or 1))
     red_map, blue_map = _effective_side_maps(client, red_client, blue_client)
     per_pair_reports: dict[tuple[str, str], dict[str, Any]] = {}
     for (rm, bm), p_curves in curves_by_pair.items():
@@ -1173,7 +1202,7 @@ def _run_selected(args: argparse.Namespace) -> None:
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
         if not args.dry_run:
             if is_union and tot_ok > 0:
-                summarize_battle_dir(out_root)
+                summarize_battle_dir(out_root, workers=min(8, os.cpu_count() or 1))
             if shared and not tot_fail:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)

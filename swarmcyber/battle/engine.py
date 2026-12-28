@@ -449,6 +449,31 @@ class CyberBattleEngine:
         self._knowledge_inbox_cache: dict[str, tuple[int, list[dict]]] = {}
         self._flat_broadcast_display_cache: dict[tuple[str, int, int, bool, bool], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
         self._flat_broadcast_knowledge: dict[str, tuple[int, int, set[str], set[tuple[str, str]], set[str], list[dict[str, Any]]]] = {}
+        self._board_rev: dict[str, int] = {"red": 0, "blue": 0}
+        self._flat_ops_board_cache: dict[str, tuple[int, int, dict[str, dict[str, Any]], list[dict[str, Any]]]] = {}
+        static_pol: dict[str, Any] = {}
+        if self.fail2ban_threshold > 0:
+            static_pol["fail2ban_policy"] = {
+                "threshold": self.fail2ban_threshold,
+                "duration_turns": self.fail2ban_duration,
+                "findtime_turns": self.fail2ban_findtime,
+                "progressive_bantime": True,
+            }
+        if self.account_lockout_threshold > 0:
+            static_pol["account_lockout_policy"] = {
+                "threshold": self.account_lockout_threshold,
+                "duration_turns": self.account_lockout_duration,
+                "findtime_turns": self.fail2ban_findtime,
+            }
+        if self.threat_aligned_scoring:
+            w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
+            static_pol["objective_weights"] = {
+                "threat_row": self.threat_row,
+                "exfil_pts": w_exf,
+                "integrity_pts": w_int,
+                "backup_pts": w_bak,
+            }
+        self._obs_static_policies: dict[str, Any] = static_pol
 
         exposed_hosts = [h["host_id"] for h in self.hosts.values() if h["exposed_to_internet"]]
         self.red_discovered_hosts: dict[str, set[str]] = {}
@@ -1522,7 +1547,18 @@ class CyberBattleEngine:
         org = self._org_index[sid]
         structured = org["org_mode"] in ("ruler", "hierarchy")
         inbox, channel_status = self._build_inbox_for_seat(side, sid) if comm else ([], {})
-        board, claims = self._compact_ops_board_for_obs(self._visible_ops_board(side, sid))
+        if not comm:
+            board, claims = {}, []
+        elif not structured and org.get("board_scope_authors") is None:
+            rev = self._board_rev[side]
+            cached_board = self._flat_ops_board_cache.get(side)
+            if cached_board is not None and cached_board[0] == rev and cached_board[1] == self.turn:
+                board, claims = cached_board[2], cached_board[3]
+            else:
+                board, claims = self._compact_ops_board_for_obs(dict(self.ops_board[side]))
+                self._flat_ops_board_cache[side] = (rev, self.turn, board, claims)
+        else:
+            board, claims = self._compact_ops_board_for_obs(self._visible_ops_board(side, sid))
         next_turn = self.turn + 1
         obs = {
             "turn": next_turn,
@@ -1541,6 +1577,7 @@ class CyberBattleEngine:
             "team_inbox": self._slim_display_inbox(inbox),
             "channel_status": channel_status,
             "team_ops_board": board,
+            **self._obs_static_policies,
         }
         if claims:
             obs["active_team_claims"] = claims
@@ -1549,27 +1586,7 @@ class CyberBattleEngine:
             if org.get("is_ruler"):
                 obs["commander_sitrep"] = self._commander_sitrep(side)
         if self.fail2ban_threshold > 0:
-            obs["fail2ban_policy"] = {
-                "threshold": self.fail2ban_threshold,
-                "duration_turns": self.fail2ban_duration,
-                "findtime_turns": self.fail2ban_findtime,
-                "progressive_bantime": True,
-            }
             obs["active_fail2ban_bans"] = self._active_fail2ban_view(as_of_turn=next_turn)
-        if self.account_lockout_threshold > 0:
-            obs["account_lockout_policy"] = {
-                "threshold": self.account_lockout_threshold,
-                "duration_turns": self.account_lockout_duration,
-                "findtime_turns": self.fail2ban_findtime,
-            }
-        if self.threat_aligned_scoring:
-            w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
-            obs["objective_weights"] = {
-                "threat_row": self.threat_row,
-                "exfil_pts": w_exf,
-                "integrity_pts": w_int,
-                "backup_pts": w_bak,
-            }
         return obs
 
     def _build_red_observation(self, seat: AgentSeat) -> dict[str, Any]:
@@ -1788,12 +1805,13 @@ class CyberBattleEngine:
             "asset_inventory": host_inventory,
             "credentials_catalog": [
                 {
-                    "cred_id": c["cred_id"],
+                    "cred_id": cid,
                     "kind": c["kind"],
                     "rotated": c["rotated"],
                     **({"pending_rotation": True} if c.get("pending_rotate_turns", 0) > 0 else {}),
                 }
-                for c in sorted(self.credentials.values(), key=lambda c: c["cred_id"])
+                for cid in sorted(self.credentials)
+                for c in (self.credentials[cid],)
             ],
             "recent_siem_alerts": (
                 select_recent_alerts(scoped, self.turn, 16)
@@ -2442,6 +2460,7 @@ class CyberBattleEngine:
         note_cap = self.board_note_cap
         fallback = f"note_{self._action_seq}" if discussion is None else f"plan_{discussion}_{self._msg_seq}"
         for side, b in pending_board:
+            self._board_rev[side] += 1
             counts[f"{side}_board_updates"] += 1
             key = str(b.get("key") or fallback)[:key_cap]
             if self.clean_physics and bool(b.get("delete")):

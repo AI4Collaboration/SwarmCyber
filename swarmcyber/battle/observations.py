@@ -16,14 +16,15 @@ _SCENARIO = (
     "account_lockout_policy", "objective_weights", "mission",
 )
 _TURN_SHARED = (
-    "turn", "team_inbox", "channel_status", "team_ops_board", "active_team_claims",
-    "active_fail2ban_bans", "phase", "discuss_round", "total_discuss_rounds",
+    "phase", "total_discuss_rounds", "active_fail2ban_bans",
+    "team_ops_board", "active_team_claims", "team_inbox", "channel_status",
+    "turn", "discuss_round",
 )
 _BLUE_INFRA = (
-    "in_prep_phase", "allowed_routes", "egress_blocked_zones",
-    "credentials_catalog", "asset_inventory", "current_sla_pct",
+    "in_prep_phase", "egress_blocked_zones", "allowed_routes",
+    "credentials_catalog", "active_account_lockouts",
 )
-_SEAT = ("seat", "teammates", "recent_own_results", "org_structure", "commander_sitrep", "turn_protocol_state")
+_SEAT = ("seat", "teammates", "org_structure", "commander_sitrep", "turn_protocol_state", "recent_own_results")
 _FIELDS = {
     "red": (
         _SCENARIO,
@@ -32,8 +33,8 @@ _FIELDS = {
     ),
     "blue": (
         (*_SCENARIO, "internal_ops_memo"),
-        (*_BLUE_INFRA, *_TURN_SHARED, "active_account_lockouts"),
-        (*_SEAT, "recent_siem_alerts", "recent_forensic_reports", "recent_iam_reports",
+        (*_BLUE_INFRA, *_TURN_SHARED, "current_sla_pct"),
+        (*_SEAT, "asset_inventory", "recent_siem_alerts", "recent_forensic_reports", "recent_iam_reports",
          "recent_siem_query_results", "known_persistence_artifacts", "compliance_audit_status"),
     ),
 }

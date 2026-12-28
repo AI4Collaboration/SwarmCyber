@@ -430,3 +430,23 @@ class TestOfflinePilot(unittest.TestCase):
                 self.assertAlmostEqual(incident["blue_score"] - clean["blue_score"], 3.5)
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(verify_battle_directory(Path(tmp)), 0)
+
+    def test_flat_teammates_share_identical_prompt_prefix_after_asymmetric_forensics(self):
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=8, blue_n=8, seed=42)
+        dmz = next(h["host_id"] for h in eng.hosts.values() if h["exposed_to_internet"])
+        eng.step_turn({
+            "red_01": [{"type": "recon_scan", "target_host": dmz, "pivot_host": "internet", "mode": "active"},
+                       {"type": "team_communicate", "content": "probed edge"}],
+            "blue_01": [{"type": "inspect_host_forensics", "host": dmz},
+                        {"type": "team_communicate", "content": "inspected WAF"}],
+        })
+        for roster in (eng.red_roster, eng.blue_roster):
+            prefixes = {
+                (m[0]["content"], m[1]["content"][0]["text"])
+                for s in roster
+                for m in (runner._build_cache_aligned_messages("SYS", eng.build_observation(s.seat_id)),)
+            }
+            self.assertEqual(len(prefixes), 1)
+            shared_text = next(iter(prefixes))[1]
+            # Fast-changing turn counter sits at the end of SHARED_TURN_STATE for cross-turn prefix caching
+            self.assertGreater(shared_text.rfind('"turn":'), shared_text.find('"team_inbox":'))

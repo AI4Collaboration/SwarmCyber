@@ -1516,20 +1516,22 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(b_init_1[1]["content"][0]["text"], b_init_2[1]["content"][0]["text"])
         self.assertNotEqual(b_init_1[1]["content"][1]["text"], b_init_2[1]["content"][1]["text"])
         b_shared = b_init_1[1]["content"][0]["text"]
+        self.assertLess(b_shared.index('"allowed_routes"'), b_shared.index('"turn"'))
         self.assertLess(b_shared.index('"credentials_catalog"'), b_shared.index('"turn"'))
-        self.assertLess(b_shared.index('"asset_inventory"'), b_shared.index('"turn"'))
+        self.assertLess(b_shared.index('"team_inbox"'), b_shared.index('"turn"'))
 
         for _ in range(4):
             acts = {s.seat_id: scripted_red_policy(eng.build_observation(s.seat_id)) for s in eng.red_roster}
             for s in eng.blue_roster:
                 acts[s.seat_id] = scripted_blue_policy(eng.build_observation(s.seat_id))
             eng.step_turn(acts)
-        m1 = runner._build_cache_aligned_messages("SYS", eng.build_observation("red_01"))
-        m2 = runner._build_cache_aligned_messages("SYS", eng.build_observation("red_02"))
-        # Byte-identical static system prefix AND shared turn state across teammates!
-        self.assertEqual(m1[0]["content"], m2[0]["content"])
-        self.assertEqual(m1[1]["content"][0]["text"], m2[1]["content"][0]["text"])
-        self.assertNotEqual(m1[1]["content"][1]["text"], m2[1]["content"][1]["text"])
+        for sys_tag, s_a, s_b in (("SYS", "red_01", "red_02"), ("BSYS", "blue_01", "blue_02")):
+            m1 = runner._build_cache_aligned_messages(sys_tag, eng.build_observation(s_a))
+            m2 = runner._build_cache_aligned_messages(sys_tag, eng.build_observation(s_b))
+            # Byte-identical static system prefix AND shared turn state across teammates even mid-combat!
+            self.assertEqual(m1[0]["content"], m2[0]["content"])
+            self.assertEqual(m1[1]["content"][0]["text"], m2[1]["content"][0]["text"])
+            self.assertNotEqual(m1[1]["content"][1]["text"], m2[1]["content"][1]["text"])
 
         # 2. Containment is a property of the current turn, not a guarantee about later scores.
         eng_s = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, max_turns=25, strict_realism=True)
