@@ -545,12 +545,13 @@ class TestRunCosts(unittest.TestCase):
         from swarmcyber.battle.scenarios import list_scenarios
 
         valid_scenarios = set(list_scenarios(include_live=True))
-        allowed_models = {"kimi", "deepseek", "glm", "gpt63", "opus56", "opus55", "gemini4", "scripted"}
+        allowed_models = {"kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4", "scripted"}
         expected_counts = {
             "smoke": 3,
             "breakpoint": 18,
             "blue_scale": 9,
             "oss_core": 38,
+            "flash_soc": 42,
             "alignment": 18,
         }
         for name, expected in expected_counts.items():
@@ -567,6 +568,11 @@ class TestRunCosts(unittest.TestCase):
                     if j.get(mix_key):
                         for part in j[mix_key].split(","):
                             self.assertIn(part.split(":")[0].strip(), allowed_models)
+        fsoc_jobs = batch.build_suite("flash_soc")
+        self.assertEqual(batch.build_suite("def_swarm"), fsoc_jobs)
+        self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 24)
+        self.assertTrue(all(j["red_n"] in (1, 2) and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
+        self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"kimi", "glm53"})
         q_jobs = batch.build_suite("quarterly")
         self.assertEqual(len(q_jobs), 144)
         self.assertEqual(len({j["scenario_id"] for j in q_jobs}), 36)
@@ -740,10 +746,10 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("80 matches planned", text)
-            self.assertIn("675 fewer planned calls", text)
+            self.assertIn("116 matches planned", text)
+            self.assertIn("1,050 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 17899)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 23524)
         self.assertEqual(list(self.root.iterdir()), [])
         with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
               self.assertRaises(SystemExit) as error):

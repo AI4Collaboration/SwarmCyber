@@ -704,8 +704,12 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         eng_v.step_turn({"red_01": [{"type": "recon_scan", "target_host": target_hid, "pivot_host": "internet", "mode": "active"}]})
         self.assertIn((target_hid, vid), eng_v._red_shared_known_vulns("red_02"))
 
-        # 5) Balanced 3-model open-weight Hetero-3 mix covers all 3 OSS families evenly across seats and sensor layers
-        from swarmcyber.battle.batch import build_oss_core_suite, hetero3_mix
+        # 5) Balanced 3-model open-weight Hetero-3 mix & 2-family Flash-2 mix cover all 4 SOC sensor layers evenly
+        from swarmcyber.battle.batch import (
+            build_oss_core_suite,
+            flash2_mix,
+            hetero3_mix,
+        )
 
         mix_models = parse_model_mix(hetero3_mix(12), 12, "kimi")
         roster = build_roster("blue", 12, ["z1", "z2"], obs_mode="sharded")
@@ -718,6 +722,18 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         for mdl in ("kimi", "deepseek", "glm"):
             self.assertEqual(by_mdl_counts[mdl], 4)
             self.assertEqual(by_mdl_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
+
+        for shift in (0, 1, 2):
+            f2_models = parse_model_mix(flash2_mix(8, shift), 8, "deepseek")
+            roster8 = build_roster("blue", 8, ["z1", "z2"], obs_mode="sharded")
+            f2_layers: dict[str, set[str]] = {}
+            f2_counts: dict[str, int] = {}
+            for seat, mdl in zip(roster8, f2_models, strict=True):
+                f2_layers.setdefault(mdl, set()).add(seat.sensor_layer)
+                f2_counts[mdl] = f2_counts.get(mdl, 0) + 1
+            for mdl in ("deepseek", "glm"):
+                self.assertEqual(f2_counts[mdl], 4)
+                self.assertEqual(f2_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
         oss_jobs = build_oss_core_suite()
         self.assertEqual(len(oss_jobs), 38)
         self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in oss_jobs))
