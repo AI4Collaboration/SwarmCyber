@@ -476,6 +476,24 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(seen[1]["messages"][1]["content"].startswith("SHARED_BLOCK\nSEAT_DELTA"))
         self.assertEqual(summarize_usage({"prompt_tokens": 500, "cache_read_input_tokens": 400})["cached_tokens"], 400)
 
+        # Third-party Anthropic proxies also receive cache_control on Claude, and fall back cleanly if rejected
+        proxy = LLMClient(api_key="sk-proxy", base_url="https://proxy.invalid/v1", max_retries=2, sleep_fn=lambda _: None)
+        proxy_seen = []
+        proxy_replies = iter([
+            (400, {}, '{"error": {"message": "system content must be a string"}}'),
+            (200, {}, '{"choices": [{"message": {"content": "{\\"actions\\": []}"}}]}'),
+        ])
+
+        def _proxy_post(body, headers, *, read_timeout=None):
+            proxy_seen.append(json.loads(body.decode("utf-8")))
+            return next(proxy_replies)
+
+        proxy._post_raw = _proxy_post
+        proxy.chat(model="anthropic/claude-opus-5.6", messages=msgs, require_json_key="actions")
+        self.assertEqual(proxy_seen[0]["messages"][0]["content"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertIsInstance(proxy_seen[1]["messages"][0]["content"], str)
+        self.assertIsInstance(proxy_seen[1]["messages"][1]["content"], str)
+
     def test_length_truncation_repair_includes_concise_reasoning_hint(self):
         client = LLMClient(api_key="sk-test-fake", base_url="https://openrouter.ai/api/v1", max_retries=2, sleep_fn=lambda _: None)
         sent = []

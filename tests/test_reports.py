@@ -256,6 +256,10 @@ class TestReports(unittest.TestCase):
         self.assertNotIn(b"not-for-cache", next(self.cache.rglob("*.cache")).read_bytes())
         discussion.unlink()
         self.assertIn("3 LLM calls", self.capture(analyze.mode_audit))
+        turn.write_text(json.dumps({"seat_outputs": {
+            "one": {"usage": {"calls": 1, "prompt_tokens": 1000, "cached_tokens": 800}},
+        }}))
+        self.assertIn("cache=80.0% (800/1,000 tok)", self.capture(analyze.mode_audit))
         turn.write_text(json.dumps({"seat_outputs": {"local": {"model": "scripted", "usage": {}}}}))
         self.assertIn("0 LLM calls", self.capture(analyze.mode_audit))
 

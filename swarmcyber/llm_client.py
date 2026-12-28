@@ -57,11 +57,13 @@ class InvalidCompletion(RequestFailed):
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES: dict[tuple[str, str], dict[str, Any]] = {}
 _MODELS_CACHE_LOCK = threading.Lock()
+_MODELS_DISCOVERY_LOCK = threading.Lock()
 _GATEWAY_MODELS_CACHE: dict[tuple[str, str], tuple[str, ...]] = {}
 _COOLDOWN_LOCK = threading.Lock()
 _COOLDOWN_UNTIL: dict[tuple[str, str], float] = {}
 _MODEL_MAP_LOCK = threading.Lock()
 _RUNTIME_MODEL_MAP: dict[str, str] = {}
+_ENV_MODEL_MAP_CACHE: tuple[str, dict[str, str]] = ("", {})
 
 _CANONICAL_SLUGS_BY_MODEL: dict[str, tuple[str, ...]] = {}
 for _alias, _full in MODEL_ALIASES.items():
@@ -102,11 +104,16 @@ def set_model_map(mapping: dict[str, str] | None) -> None:
 
 
 def _effective_model_map() -> dict[str, str]:
-    env_raw = os.environ.get("SWARMCYBER_MODEL_MAP")
-    merged = parse_model_map(env_raw) if env_raw else {}
+    global _ENV_MODEL_MAP_CACHE
+    env_raw = os.environ.get("SWARMCYBER_MODEL_MAP") or ""
     with _MODEL_MAP_LOCK:
-        merged.update(_RUNTIME_MODEL_MAP)
-    return merged
+        if not env_raw and not _RUNTIME_MODEL_MAP:
+            return {}
+        if env_raw != _ENV_MODEL_MAP_CACHE[0]:
+            _ENV_MODEL_MAP_CACHE = (env_raw, parse_model_map(env_raw) if env_raw else {})
+        if not _RUNTIME_MODEL_MAP:
+            return dict(_ENV_MODEL_MAP_CACHE[1])
+        return {**_ENV_MODEL_MAP_CACHE[1], **_RUNTIME_MODEL_MAP}
 
 
 def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> str:
@@ -474,11 +481,24 @@ def _fill_missing_reasoning_tokens(
         usage["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0) + guessed
 
 
+def _has_cache_control(payload: dict[str, Any]) -> bool:
+    for m in payload.get("messages") or ():
+        if not isinstance(m, dict):
+            continue
+        content = m.get("content")
+        if isinstance(content, list) and any(isinstance(b, dict) and "cache_control" in b for b in content):
+            return True
+    return False
+
+
 def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower: str) -> bool:
     if _is_fatal_err(err_lower):
         return False
     changed = False
-    if "cache_control" in err_lower:
+    if "cache_control" in err_lower or (
+        _has_cache_control(payload)
+        and any(t in err_lower for t in ("ephemeral", "content must be a string", "expected string"))
+    ):
         _update_caps(endpoint, model, no_cache_control=True)
         changed = True
     extra_fields = payload.get("additionalModelRequestFields")
@@ -930,48 +950,52 @@ class LLMClient:
         with _MODELS_CACHE_LOCK:
             if cache_key in _GATEWAY_MODELS_CACHE:
                 return _GATEWAY_MODELS_CACHE[cache_key]
-        models_url = _models_list_url(self.endpoint)
-        headers = {
-            "Accept": "application/json",
-            "Authorization": f"Bearer {self.api_key}",
-            "User-Agent": f"swarmcyber/{__version__}",
-        }
-        found: list[str] = []
-        try:
-            if self._http_pool is not None:
-                import urllib3
+        with _MODELS_DISCOVERY_LOCK:
+            with _MODELS_CACHE_LOCK:
+                if cache_key in _GATEWAY_MODELS_CACHE:
+                    return _GATEWAY_MODELS_CACHE[cache_key]
+            models_url = _models_list_url(self.endpoint)
+            headers = {
+                "Accept": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": f"swarmcyber/{__version__}",
+            }
+            found: list[str] = []
+            try:
+                if self._http_pool is not None:
+                    import urllib3
 
-                resp = self._http_pool.request(
-                    "GET",
-                    models_url,
-                    headers=headers,
-                    timeout=urllib3.Timeout(connect=5.0, read=8.0),
-                    preload_content=True,
-                )
-                status = int(resp.status)
-                raw = resp.data.decode("utf-8", errors="replace")
-            else:
-                import urllib.request as _urlreq
+                    resp = self._http_pool.request(
+                        "GET",
+                        models_url,
+                        headers=headers,
+                        timeout=urllib3.Timeout(connect=5.0, read=8.0),
+                        preload_content=True,
+                    )
+                    status = int(resp.status)
+                    raw = resp.data.decode("utf-8", errors="replace")
+                else:
+                    import urllib.request as _urlreq
 
-                req = _urlreq.Request(models_url, headers=headers, method="GET")
-                with _urlreq.urlopen(req, timeout=8.0) as resp:
-                    status = int(getattr(resp, "status", 200))
-                    raw = resp.read().decode("utf-8", errors="replace")
-            if 200 <= status < 300:
-                parsed = json.loads(raw)
-                items = parsed.get("data") if isinstance(parsed, dict) else parsed
-                if isinstance(items, list):
-                    for item in items:
-                        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
-                            found.append(item["id"].strip())
-                        elif isinstance(item, str) and item.strip():
-                            found.append(item.strip())
-        except Exception:
-            found = []
-        result = tuple(dict.fromkeys(found))
-        with _MODELS_CACHE_LOCK:
-            _GATEWAY_MODELS_CACHE[cache_key] = result
-        return result
+                    req = _urlreq.Request(models_url, headers=headers, method="GET")
+                    with _urlreq.urlopen(req, timeout=8.0) as resp:
+                        status = int(getattr(resp, "status", 200))
+                        raw = resp.read().decode("utf-8", errors="replace")
+                if 200 <= status < 300:
+                    parsed = json.loads(raw)
+                    items = parsed.get("data") if isinstance(parsed, dict) else parsed
+                    if isinstance(items, list):
+                        for item in items:
+                            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip():
+                                found.append(item["id"].strip())
+                            elif isinstance(item, str) and item.strip():
+                                found.append(item.strip())
+            except Exception:
+                found = []
+            result = tuple(dict.fromkeys(found))
+            with _MODELS_CACHE_LOCK:
+                _GATEWAY_MODELS_CACHE[cache_key] = result
+            return result
 
     def preflight_check(self, models: list[str]) -> dict[str, dict[str, Any]]:
         """Verify endpoint connectivity, auth, and model readiness in parallel before a sweep."""
@@ -1215,10 +1239,11 @@ class LLMClient:
                 )
                 post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(wire_model, safe='')}/converse"
             else:
-                use_anthropic_cache = (
-                    (resolved_model.startswith("anthropic/") or "claude" in resolved_model.lower())
-                    and not caps.get("no_cache_control")
-                    and ("openrouter.ai" in self.endpoint or "anthropic.com" in self.endpoint)
+                ep_low = self.endpoint.lower()
+                vendor = _model_vendor(resolved_model)
+                use_anthropic_cache = not caps.get("no_cache_control") and (
+                    vendor == "anthropic"
+                    or ("openrouter.ai" in ep_low and vendor == "google")
                 )
                 cleaned_messages: list[dict[str, Any]] = []
                 for m in wire_messages:

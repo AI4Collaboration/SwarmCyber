@@ -1506,8 +1506,19 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             scripted_red_policy,
         )
 
-        # 1. Verify prefix-cache identity across teammates on the same turn
+        # 1. Verify prefix-cache identity across BOTH Red and sharded Blue teammates
         eng = CyberBattleEngine("live_2026_it_exfil", red_n=8, blue_n=4, seed=42, max_turns=25, strict_realism=True)
+        b_init_1 = runner._build_cache_aligned_messages("BSYS", eng.build_observation("blue_01"))
+        b_init_2 = runner._build_cache_aligned_messages("BSYS", eng.build_observation("blue_02"))
+        # Sharded Blue peers (WAF vs EDR) share byte-identical system AND SHARED_TURN_STATE blocks,
+        # with slow-changing catalogs placed ahead of `turn` for cross-turn prefix caching.
+        self.assertEqual(b_init_1[0]["content"], b_init_2[0]["content"])
+        self.assertEqual(b_init_1[1]["content"][0]["text"], b_init_2[1]["content"][0]["text"])
+        self.assertNotEqual(b_init_1[1]["content"][1]["text"], b_init_2[1]["content"][1]["text"])
+        b_shared = b_init_1[1]["content"][0]["text"]
+        self.assertLess(b_shared.index('"credentials_catalog"'), b_shared.index('"turn"'))
+        self.assertLess(b_shared.index('"asset_inventory"'), b_shared.index('"turn"'))
+
         for _ in range(4):
             acts = {s.seat_id: scripted_red_policy(eng.build_observation(s.seat_id)) for s in eng.red_roster}
             for s in eng.blue_roster:

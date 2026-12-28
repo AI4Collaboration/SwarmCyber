@@ -7,24 +7,34 @@ _ALERT_FIELDS = ("turn", "host", "zone", "source", "severity")
 _ALERT_ORDER = itemgetter(*_ALERT_FIELDS)
 
 # The same ordered fields define what is allowed and how it is serialized.
+# Place static fields in _SCENARIO (cached in `system`), slow-changing shared
+# catalogs ahead of fast-changing turn fields in SHARED_TURN_STATE, and all
+# seat/layer-sharded fields in SEAT_STATE so teammates share an identical prefix.
 _SCENARIO = (
     "scenario_id", "side", "max_turns", "blue_prep_turns", "team_size", "comm_enabled",
     "obs_mode", "budget_mode", "team_action_cap", "zones", "fail2ban_policy",
     "account_lockout_policy", "objective_weights", "mission",
 )
-_TURN = (
+_TURN_SHARED = (
     "turn", "team_inbox", "channel_status", "team_ops_board", "active_team_claims",
-    "active_fail2ban_bans", "active_account_lockouts", "phase", "discuss_round", "total_discuss_rounds",
+    "active_fail2ban_bans", "phase", "discuss_round", "total_discuss_rounds",
+)
+_BLUE_INFRA = (
+    "in_prep_phase", "allowed_routes", "egress_blocked_zones",
+    "credentials_catalog", "asset_inventory", "current_sla_pct",
 )
 _SEAT = ("seat", "teammates", "recent_own_results", "org_structure", "commander_sitrep", "turn_protocol_state")
 _FIELDS = {
-    "red": (_SCENARIO, _TURN, (*_SEAT, "known_hosts", "available_credentials")),
-    "blue": (
+    "red": (
         _SCENARIO,
-        (*_TURN, "in_prep_phase", "current_sla_pct", "allowed_routes", "egress_blocked_zones",
-         "asset_inventory", "credentials_catalog", "recent_siem_alerts", "internal_ops_memo"),
-        (*_SEAT, "recent_forensic_reports", "recent_iam_reports", "recent_siem_query_results",
-         "known_persistence_artifacts", "compliance_audit_status"),
+        _TURN_SHARED,
+        (*_SEAT, "active_account_lockouts", "known_hosts", "available_credentials"),
+    ),
+    "blue": (
+        (*_SCENARIO, "internal_ops_memo"),
+        (*_BLUE_INFRA, *_TURN_SHARED, "active_account_lockouts"),
+        (*_SEAT, "recent_siem_alerts", "recent_forensic_reports", "recent_iam_reports",
+         "recent_siem_query_results", "known_persistence_artifacts", "compliance_audit_status"),
     ),
 }
 _PUBLIC_KEYS = {side: frozenset().union(*groups) for side, groups in _FIELDS.items()}

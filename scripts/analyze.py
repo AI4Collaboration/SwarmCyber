@@ -160,29 +160,35 @@ def _error_id(label: str) -> str:
 
 
 def _audit_counts(record: dict) -> list:
-    calls = responses = 0
+    calls = responses = prompt_tok = cached_tok = 0
     errors = []
     for output in record["seat_outputs"].values():
         if output.get("budget_exhausted") or output.get("model") == "scripted":
             continue
-        count = recorded_calls(output.get("usage"))
+        usage = output.get("usage")
+        count = recorded_calls(usage)
         error = output.get("error")
         calls += count
+        if isinstance(usage, dict):
+            prompt_tok += int(usage.get("prompt_tokens") or 0)
+            cached_tok += int(usage.get("cached_tokens") or 0)
         if count or error:
             responses += 1
         if error:
             errors.append(_error_id(str(error)[:70]))
-    return [calls, responses, errors]
+    return [calls, responses, prompt_tok, cached_tok, errors]
 
 
 def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
-    report = MatchReport(root, "usage-v2", include=_checkpoint, refresh=refresh)
-    calls = responses = 0
+    report = MatchReport(root, "usage-v3", include=_checkpoint, refresh=refresh)
+    calls = responses = prompt_tok = cached_tok = 0
     err_kinds: Counter[str] = Counter()
     examples = {}
-    for path, (requests, outputs, errors) in report.rows(_audit_counts, workers=workers):
+    for path, (requests, outputs, p_tok, c_tok, errors) in report.rows(_audit_counts, workers=workers):
         calls += requests
         responses += outputs
+        prompt_tok += p_tok
+        cached_tok += c_tok
         for key in errors:
             err_kinds[key] += 1
             examples.setdefault(key, path)
@@ -201,7 +207,12 @@ def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
     report.save()
     errs = sum(err_kinds.values())
     pct = 100.0 * errs / max(1, responses)
-    print(f"Audit ({root}): {calls:,} LLM calls | {responses:,} responses | {errs} errors ({pct:.4f}%)")
+    cache_suffix = (
+        f" | cache={100.0 * cached_tok / prompt_tok:.1f}% ({cached_tok:,}/{prompt_tok:,} tok)"
+        if cached_tok > 0 and prompt_tok > 0
+        else ""
+    )
+    print(f"Audit ({root}): {calls:,} LLM calls | {responses:,} responses | {errs} errors ({pct:.4f}%){cache_suffix}")
     for key, count in top:
         print(f"  {count:4d}  {labels[key]}")
 

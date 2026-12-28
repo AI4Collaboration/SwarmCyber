@@ -565,6 +565,7 @@ def run_suite_jobs(
                     k: res[k]
                     for k in ("scores", "replay_verification", "turns_completed", "max_turns", "stopped_early", "failed_responses")
                 }
+                summary["usage"] = res.get("usage") or {}
                 return j["match_id"], summary, time.monotonic() - t0
             except Exception as exc:
                 if isinstance(exc, (FatalAPIError, RequestFailed)) or fail_fast:
@@ -601,10 +602,15 @@ def run_suite_jobs(
                     summaries_out[mid] = res
                 sc = res["scores"]
                 errors = sum(res["failed_responses"].values())
+                usage_map = res.get("usage") or {}
+                p_tok = sum(int((u or {}).get("prompt_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
+                c_tok = sum(int((u or {}).get("cached_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
+                cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
                 print(
                     f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
                     f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
                     f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
+                    + cache_tag
                     + (f" Failed responses={errors}" if errors else "")
                     + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
                     flush=True,
@@ -913,35 +919,46 @@ def _run_selected(args: argparse.Namespace) -> None:
                    verify=args.verify, fail_fast=args.fail_fast, early_stop=args.early_stop,
                    preflighted=set() if args.preflight else None)
     tot_ok = tot_fail = 0
-    for s, jobs, s_dir in selected:
-        if s == "breakpoint":
-            ok_n, fail_n = run_adaptive_breakpoint_suite(
-                s_dir,
-                blue_model=args.blue_model,
-                red_model=args.red_model,
-                max_r=args.max_r,
-                filter_str=args.filter,
-                exclude_str=args.exclude_filter,
-                seed=getattr(args, "seed", None),
-                **options,
-            )
-        else:
-            ok_n, fail_n = run_suite_jobs(s, jobs, s_dir, **options)
-        tot_ok += ok_n
-        tot_fail += fail_n
+    try:
+        for s, jobs, s_dir in selected:
+            if s == "breakpoint":
+                ok_n, fail_n = run_adaptive_breakpoint_suite(
+                    s_dir,
+                    blue_model=args.blue_model,
+                    red_model=args.red_model,
+                    max_r=args.max_r,
+                    filter_str=args.filter,
+                    exclude_str=args.exclude_filter,
+                    seed=getattr(args, "seed", None),
+                    **options,
+                )
+            else:
+                ok_n, fail_n = run_suite_jobs(s, jobs, s_dir, **options)
+            tot_ok += ok_n
+            tot_fail += fail_n
 
-    print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
-    if not args.dry_run:
-        if shared and not tot_fail:
-            index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
-            save_report(index, shared)
-            print(f"Shared control paths: {index}")
-        calls_total = (
-            client.calls_started
-            if client is not None
-            else ((red_client.calls_started if red_client else 0) + (blue_client.calls_started if blue_client else 0))
-        )
-        print(f"API requests started this invocation: {calls_total}")
+        print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
+        if not args.dry_run:
+            if shared and not tot_fail:
+                index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
+                save_report(index, shared)
+                print(f"Shared control paths: {index}")
+            calls_total = (
+                client.calls_started
+                if client is not None
+                else ((red_client.calls_started if red_client else 0) + (blue_client.calls_started if blue_client else 0))
+            )
+            print(f"API requests started this invocation: {calls_total}")
+            gate_stats = {}
+            for c_obj in (client, red_client, blue_client):
+                if c_obj is not None:
+                    gate_stats.update(c_obj.stats_summary())
+            if gate_stats:
+                print(f"Model gate stats: {gate_stats}")
+    finally:
+        for c_obj in (client, red_client, blue_client):
+            if c_obj is not None:
+                c_obj.close()
     if tot_fail > 0:
         sys.exit(1)
 
