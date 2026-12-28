@@ -26,6 +26,7 @@ from swarmcyber.llm_client import (
     _parse_reset_duration,
     _retry_delay,
     _sanitize,
+    _uses_anthropic_adaptive_thinking,
     add_usage,
     chat_completions_url,
     extract_json_object,
@@ -35,6 +36,7 @@ from swarmcyber.llm_client import (
     set_model_map,
     summarize_usage,
 )
+from swarmcyber.usage import fallback_reasoning_tokens
 
 
 class TestLLMClientHelpers(unittest.TestCase):
@@ -300,6 +302,94 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(_negotiate_400(ep, mdl, {}, "unknown field cache_control"))
         self.assertTrue(_CAPABILITIES[(ep, mdl)]["no_cache_control"])
         _CAPABILITIES.pop((ep, mdl), None)
+        think_payload = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}, "temperature": 0.2}
+        self.assertTrue(_negotiate_400(ep, mdl, think_payload, "temperature may only be set to 1 when thinking is enabled"))
+        self.assertTrue(_CAPABILITIES[(ep, mdl)]["no_temperature"])
+        self.assertNotIn("no_anthropic_thinking", _CAPABILITIES[(ep, mdl)])
+        self.assertNotIn("no_reasoning_effort", _CAPABILITIES[(ep, mdl)])
+        _CAPABILITIES.pop((ep, mdl), None)
+        self.assertTrue(_negotiate_400(ep, mdl, {"thinking": {"type": "adaptive"}}, "unknown field: thinking"))
+        self.assertTrue(_CAPABILITIES[(ep, mdl)]["no_anthropic_thinking"])
+        _CAPABILITIES.pop((ep, mdl), None)
+
+    def test_opus56_adaptive_thinking_payload_and_reasoning_content_fallback(self):
+        self.assertTrue(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.6"))
+        self.assertTrue(_uses_anthropic_adaptive_thinking("claude-opus-5-6"))
+        self.assertFalse(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.5"))
+        self.assertFalse(_uses_anthropic_adaptive_thinking("openai/gpt-6.3-astra"))
+        self.assertEqual(fallback_reasoning_tokens({"reasoning_content": "A" * 400}), 100)
+        self.assertEqual(fallback_reasoning_tokens({"content": '{"actions": []}'}), 0)
+        reported = summarize_usage({"completion_tokens_details": {"reasoning_tokens": 20}, "prompt_tokens": 1, "completion_tokens": 2})
+        self.assertEqual(reported["reasoning_tokens"], 20)
+
+        thinking = "A" * 400
+        axon = LLMClient(api_key="sk", base_url="https://lmportal.invalid/v1", sleep_fn=lambda _: None)
+        seen: list[dict] = []
+
+        def _axon_post(body, headers, *, read_timeout=None):
+            req = json.loads(body.decode("utf-8"))
+            seen.append(req)
+            return 200, {}, json.dumps({
+                "id": "c1",
+                "model": req["model"],
+                "choices": [{"message": {"content": '{"actions": []}', "reasoning_content": thinking}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 8,
+                    "total_tokens": 18,
+                    "completion_tokens_details": {"reasoning_tokens": 0},
+                },
+            })
+
+        axon._post_raw = _axon_post
+        out = axon.chat(
+            model="anthropic/claude-opus-5.6",
+            messages=[{"role": "user", "content": "act"}],
+            temperature=0.2,
+            reasoning_effort="high",
+            require_json_key="actions",
+        )
+        self.assertEqual(seen[0]["thinking"], {"type": "adaptive"})
+        self.assertEqual(seen[0]["output_config"], {"effort": "high"})
+        self.assertNotIn("reasoning_effort", seen[0])
+        self.assertNotIn("temperature", seen[0])
+        self.assertEqual(out["usage"]["reasoning_tokens"], 100)
+
+        gpt = axon.chat(
+            model="openai/gpt-6.3-astra",
+            messages=[{"role": "user", "content": "act"}],
+            reasoning_effort="high",
+            require_json_key="actions",
+        )
+        self.assertEqual(seen[1]["reasoning_effort"], "high")
+        self.assertNotIn("thinking", seen[1])
+        self.assertNotIn("output_config", seen[1])
+        self.assertEqual(gpt["usage"]["reasoning_tokens"], 100)
+
+        or_client = LLMClient(api_key="sk", base_url="https://openrouter.ai/api/v1", sleep_fn=lambda _: None)
+        or_seen: list[dict] = []
+
+        def _or_post(body, headers, *, read_timeout=None):
+            req = json.loads(body.decode("utf-8"))
+            or_seen.append(req)
+            return 200, {}, json.dumps({
+                "id": "or1",
+                "model": req["model"],
+                "choices": [{"message": {"content": '{"actions": []}'}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6,
+                          "completion_tokens_details": {"reasoning_tokens": 12}},
+            })
+
+        or_client._post_raw = _or_post
+        billed = or_client.chat(
+            model="anthropic/claude-opus-5.6",
+            messages=[{"role": "user", "content": "act"}],
+            reasoning_effort="high",
+            require_json_key="actions",
+        )
+        self.assertEqual(or_seen[0]["reasoning"], {"effort": "high"})
+        self.assertNotIn("thinking", or_seen[0])
+        self.assertEqual(billed["usage"]["reasoning_tokens"], 12)
 
     def test_preflight_check(self):
         client = LLMClient(api_key="sk-test-fake", base_url="https://api.example.com/v1", sleep_fn=lambda _: None)

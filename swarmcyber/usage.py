@@ -3,6 +3,36 @@
 _TOKEN_FIELDS = ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens")
 
 
+def _detail_reasoning_tokens(details: object) -> int:
+    if not isinstance(details, dict):
+        return 0
+    return int(details.get("reasoning_tokens") or details.get("thinking_tokens") or 0)
+
+
+def fallback_reasoning_tokens(message: dict | None) -> int:
+    """Estimate thinking tokens from message text when the gateway reports 0."""
+    if not isinstance(message, dict):
+        return 0
+    chunks: list[str] = []
+    for key in ("reasoning_content", "reasoning"):
+        val = message.get(key)
+        if isinstance(val, str) and val.strip():
+            chunks.append(val)
+    content = message.get("content")
+    if isinstance(content, list):
+        for blk in content:
+            if not isinstance(blk, dict):
+                continue
+            if blk.get("type") not in ("thinking", "reasoning"):
+                continue
+            piece = blk.get("thinking") or blk.get("text") or ""
+            if isinstance(piece, str) and piece.strip():
+                chunks.append(piece)
+    if not chunks:
+        return 0
+    return max(1, (len("\n".join(chunks)) + 3) // 4)
+
+
 def summarize_usage(usage: dict) -> dict:
     """Normalize provider-specific token and cost fields before accumulation."""
     if not isinstance(usage, dict):
@@ -25,7 +55,13 @@ def summarize_usage(usage: dict) -> dict:
         # Native Anthropic input_tokens excludes cache reads and writes.
         prompt = int(usage["input_tokens"] or 0) + cached_tokens + int(usage.get("cache_creation_input_tokens") or 0)
     completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or usage.get("outputTokens") or 0)
-    reasoning = (comp_details.get("reasoning_tokens") if isinstance(comp_details, dict) else 0) or usage.get("reasoning_tokens") or 0
+    reasoning = (
+        _detail_reasoning_tokens(comp_details)
+        or usage.get("reasoning_tokens")
+        or usage.get("thinking_tokens")
+        or _detail_reasoning_tokens(usage.get("output_tokens_details"))
+        or 0
+    )
     return {
         "prompt_tokens": prompt,
         "cached_tokens": cached_tokens,

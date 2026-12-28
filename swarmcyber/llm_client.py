@@ -26,7 +26,7 @@ from swarmcyber.model_catalog import (
     OSS_MODELS as OSS_MODELS,
 )
 from swarmcyber.serialization import canonical_digest as canonical_digest, compact_json
-from swarmcyber.usage import add_usage, summarize_usage
+from swarmcyber.usage import add_usage, fallback_reasoning_tokens, summarize_usage
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -402,6 +402,21 @@ def _is_fatal_err(err_lower: str) -> bool:
     )
 
 
+def _uses_anthropic_adaptive_thinking(model: str) -> bool:
+    """Opus 5.6+ uses adaptive thinking; older Claude still uses reasoning_effort."""
+    slug = model.lower().replace("_", "-")
+    return "claude" in slug and ("opus-5.6" in slug or "opus-5-6" in slug)
+
+
+def _fill_missing_reasoning_tokens(usage: dict[str, Any], data: dict[str, Any], message: dict[str, Any]) -> None:
+    reported = int(summarize_usage(data.get("usage") or {}).get("reasoning_tokens") or 0)
+    if reported:
+        return
+    guessed = fallback_reasoning_tokens(message)
+    if guessed:
+        usage["reasoning_tokens"] = int(usage.get("reasoning_tokens") or 0) + guessed
+
+
 def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower: str) -> bool:
     if _is_fatal_err(err_lower):
         return False
@@ -410,18 +425,30 @@ def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower
         _update_caps(endpoint, model, no_cache_control=True)
         changed = True
     extra_fields = payload.get("additionalModelRequestFields")
+    has_anthropic_thinking = "thinking" in payload or "output_config" in payload
     has_reasoning = (
         "reasoning_effort" in payload
         or "reasoning" in payload
+        or has_anthropic_thinking
         or (isinstance(extra_fields, dict) and "reasoning_effort" in extra_fields)
     )
-    if has_reasoning and any(t in err_lower for t in ("reasoning_effort", "reasoning", "thinking", "effort")):
-        _update_caps(endpoint, model, no_reasoning_effort=True)
-        changed = True
     inf_cfg = payload.get("inferenceConfig")
     has_temp = "temperature" in payload or (isinstance(inf_cfg, dict) and "temperature" in inf_cfg)
     if has_temp and "temperature" in err_lower:
         _update_caps(endpoint, model, no_temperature=True)
+        changed = True
+    # Temperature+thinking errors mean drop temperature, not thinking.
+    if has_anthropic_thinking and "temperature" not in err_lower and any(
+        t in err_lower for t in ("thinking", "output_config", "effort")
+    ):
+        _update_caps(endpoint, model, no_anthropic_thinking=True)
+        changed = True
+    elif (
+        has_reasoning
+        and not has_anthropic_thinking
+        and any(t in err_lower for t in ("reasoning_effort", "reasoning", "thinking", "effort"))
+    ):
+        _update_caps(endpoint, model, no_reasoning_effort=True)
         changed = True
     if "max_tokens" in payload and (
         "max_completion_tokens" in err_lower
@@ -1130,6 +1157,16 @@ class LLMClient:
                 if reasoning_effort in EFFORT_LEVELS and not caps.get("no_reasoning_effort"):
                     if "openrouter.ai" in self.endpoint:
                         payload["reasoning"] = {"effort": reasoning_effort}
+                    elif (
+                        _uses_anthropic_adaptive_thinking(resolved_model)
+                        and reasoning_effort != "none"
+                        and not caps.get("no_anthropic_thinking")
+                    ):
+                        # Opus 5.6 ignores OpenAI-style reasoning_effort on Anthropic
+                        # proxies. Adaptive thinking is controlled by output_config.
+                        payload["thinking"] = {"type": "adaptive"}
+                        payload["output_config"] = {"effort": reasoning_effort}
+                        payload.pop("temperature", None)
                     else:
                         payload["reasoning_effort"] = reasoning_effort
                 elif (
@@ -1277,6 +1314,7 @@ class LLMClient:
                     format_retry = True
                     continue
                 raise InvalidCompletion(f"{actor} ({resolved_model}): missing message in response", usage)
+            _fill_missing_reasoning_tokens(usage, data if isinstance(data, dict) else {}, message)
 
             refusal = message.get("refusal")
             text = extract_message_text(message)
