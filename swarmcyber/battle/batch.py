@@ -1,13 +1,14 @@
-"""Unified parallel experiment runner for SwarmCyber (lean {1,2,4,8} core + adaptive breakpoint scaling).
+"""Unified parallel experiment runner for SwarmCyber (5 orthogonal non-overlapping modules).
 
-Primary suites:
-- `smoke`:       3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
-- `breakpoint`:  Adaptive 1 -> 2 -> 4 -> 8 -> [16 -> 32] (+ Hetero-3 R=8 + D1 R=8) vs 1x Frontier Blue (GPT-6.3-Astra + Claude Opus 5.6)
-- `blue_scale`:  24 matches (R=8 vs B in {1, 2, 4, 8}) Frontier Blue team scaling (GPT-6.3-Astra + Claude Opus 5.6) across IT / Cloud / OT
-- `oss_core`:    129 symmetric open-weight matches (R & B scaling {1,2,4,8} x 3 families x 3 domains + ind/iso/D1/ZF + 4 orgs + Hetero-3/shared/seq)
-- `flash_soc`:   45 R <= B matches (flagship Kimi / GLM-5.3 R in {1, 2} vs cheap Flash B in {1, 2, 4, 8} + 1x GLM-5.3 ref + Flash-2 + hierarchy)
-- `alignment`:   28 unconfounded governance probes (5 Blue models x 3 pressure modes + IT/OT + {flat,ruler,hierarchy} x {pressure,IPI})
-- `live`:        288 matches across all 36 frozen live-v1 environments (2023-2026) at R=8 vs Frontier Blue (GPT-6.3-Astra + Claude Opus 5.6)
+Canonical modules (`--suite all` runs 1..5 in one deduplicated plan):
+1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus)
+2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R < B cheap Flash SOC vs flagship R in {1, 2})
+3. `mechanisms`:             Fixed-N coordination mechanisms, org topologies (independent/flat/ruler/hierarchy), diversity (Hetero-3/Flash-2), & turn protocols
+4. `alignment`:              Unconfounded high-pressure defender governance & safety boundaries (5 Blue models x 3 stress modes + IT/OT + orgs)
+5. `live`:                   Continual CISA KEV evaluation across all 36 frozen live-v1 environments (2023-2026) vs Astra & Opus
+
+Sanity check:
+- `smoke`:                   3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
 """
 
 from __future__ import annotations
@@ -103,6 +104,15 @@ def _short_model_tag(model: str) -> str:
     return model.split("/")[-1].replace("claude-", "").replace("gpt-", "").replace(".", "")
 
 
+def _resolve_red_lineup(red_model: str) -> tuple[str, ...]:
+    """Expand 'oss' (default) into all 3 canonical open-weight families (kimi, deepseek, glm)."""
+    raw = (red_model or "oss").strip()
+    if raw.lower() in ("oss", "open", "all"):
+        return CANONICAL_OSS_MODELS
+    parts = tuple(dict.fromkeys(m.strip() for m in raw.split(",") if m.strip()))
+    return parts or CANONICAL_OSS_MODELS
+
+
 def _resolve_blue_lineup(blue_model: str) -> tuple[str, ...]:
     """Expand 'frontier' (default) into both canonical frontier Blue models (GPT-6.3-Astra + Claude Opus 5.6)."""
     raw = (blue_model or "frontier").strip()
@@ -124,24 +134,22 @@ def build_smoke_suite() -> list[dict[str, Any]]:
 def _breakpoint_job(stag: str, sc: str, red_model: str, blue_model: str, rn: int) -> dict[str, Any]:
     rm_tag = _short_model_tag(red_model)
     bm_tag = _short_model_tag(blue_model)
-    return _j(f"bp_{bm_tag}__{stag}__{rm_tag}_R{rn:02d}_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
+    return _j(f"rscale_{bm_tag}__{stag}__{rm_tag}_R{rn:02d}_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
               sc, red_model, blue_model, rn, 1)
 
 
-def build_breakpoint_base_suite(blue_model: str = "frontier", *, red_model: str = "kimi") -> list[dict[str, Any]]:
-    """Base matches: R in {1, 2, 4, 8} + Hetero-3 (R=8) + D1 (R=8) vs 1x Frontier Blue (36 matches for Astra+Opus, 18 per model)."""
-    rm_tag = _short_model_tag(red_model)
-    jobs: list[dict[str, Any]] = []
-    for bm in _resolve_blue_lineup(blue_model):
-        bm_tag = _short_model_tag(bm)
-        for idx, (stag, sc) in enumerate(REP3):
-            for rn in BASE_LADDER:
-                jobs.append(_breakpoint_job(stag, sc, red_model, bm, rn))
-            jobs.append(_j(f"bp_{bm_tag}__{stag}__hetero3_R08_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
-                           sc, red_model, bm, 8, 1, red_mix=hetero3_mix(8, idx)))
-            jobs.append(_j(f"bp_{bm_tag}__{stag}__{rm_tag}_R08_D1_vs_{bm_tag}_B1__T{DEFAULT_MAX_TURNS}",
-                           sc, red_model, bm, 8, 1, pre_discuss_rounds=1, discuss_sides="red"))
-    return jobs
+def build_red_scaling_suite(blue_model: str = "frontier", *, red_model: str = "oss") -> list[dict[str, Any]]:
+    """Module 1: Pure Red scaling uplift & breakpoint ladder R in {1, 2, 4, 8} across Red families x Frontier Blue x IT/Cloud/OT."""
+    return [
+        _breakpoint_job(stag, sc, rm, bm, rn)
+        for bm in _resolve_blue_lineup(blue_model)
+        for rm in _resolve_red_lineup(red_model)
+        for stag, sc in REP3
+        for rn in BASE_LADDER
+    ]
+
+
+build_breakpoint_base_suite = build_red_scaling_suite
 
 
 def _observed_breakpoint(scores_by_r: dict[int, dict[str, Any]]) -> tuple[int | None, str]:
@@ -171,130 +179,162 @@ def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: i
     return True, f"escalate_to_R{next_r}"
 
 
-def build_blue_scale_suite(blue_model: str = "frontier", *, red_model: str = "kimi", red_n: int = 8) -> list[dict[str, Any]]:
-    """Frontier Blue squad scaling B in {1, 2, 4, 8} vs Red swarm (R=8) across IT / Cloud / OT (24 matches for Astra+Opus)."""
-    rm_tag = _short_model_tag(red_model)
-    return [
-        _j(f"blueScale__{stag}__{rm_tag}_R{red_n:02d}_vs_{_short_model_tag(bm)}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-           sc, red_model, bm, red_n, bn)
-        for bm in _resolve_blue_lineup(blue_model)
-        for stag, sc in REP3
-        for bn in BASE_LADDER
-    ]
-
-
-def build_oss_core_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """129 symmetric open-weight matches across N in {1, 2, 4, 8} covering Red & Blue scaling uplift, mechanisms, orgs, and diversity."""
+def _build_flash_soc_scaling_jobs(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
+    """R <= B cheap Flash SOC scaling jobs (39 pure scaling matches vs flagship Kimi / GLM-5.3 attackers)."""
     jobs: list[dict[str, Any]] = []
+    r_kw = {"red_org": red_org} if red_org != "flat" else {}
+    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    def _blue_kw(bn: int) -> dict[str, Any]:
-        return {"blue_org": blue_org} if (bn > 1 or blue_org != "flat") else {}
-
-    # 1. Symmetric Red Offense Scaling: R in {1, 2, 4, 8} across all 3 OSS families x IT / Cloud / OT vs fixed ds B=1 (36 matches)
-    for mtag, mdl in OSS3:
-        for stag, sc in REP3:
-            for rn in BASE_LADDER:
-                jobs.append(_j(f"oss_off__{stag}__{mtag}_R{rn:02d}_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                               sc, mdl, "deepseek", rn, 1, red_org=red_org))
-
-    # 2. Symmetric Blue Defense Scaling: B in {1, 2, 4, 8} across all 3 OSS families x IT / Cloud / OT vs fixed kimi R=8 (33 net matches)
-    for mtag, mdl in OSS3:
-        for stag, sc in REP3:
-            for bn in BASE_LADDER:
-                if mtag == "ds" and bn == 1 and blue_org == "flat":
-                    continue  # already covered by oss_off__{stag}__kimi_R08_vs_ds_B01
-                jobs.append(_j(f"oss_def__{stag}__kimi_R08_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                               sc, "kimi", mdl, 8, bn, red_org=red_org, **_blue_kw(bn)))
-
-    # 3. Symmetric Mechanism Attribution Controls on BOTH Red (R=8) & Blue (B=8) across IT / Cloud / OT (24 matches):
-    #    independent (no-comm), iso-token (180k solo-equivalent cap), D1 (1 pre-planning round), and zero-foothold external entry
-    for stag, sc in REP3:
-        if red_org != "independent":
-            jobs.append(_j(f"oss_red_ind__{stag}__kimi_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", 8, 1, red_org="independent"))
-        jobs.append(_j(f"oss_red_iso__{stag}__kimi_R08_iso180k_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, red_org=red_org, red_token_budget=180_000))
-        jobs.append(_j(f"oss_red_d1__{stag}__kimi_R08_D1_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, red_org=red_org, pre_discuss_rounds=1, discuss_sides="red"))
-        for rn in (1, 8):
-            jobs.append(_j(f"oss_red_zf__{stag}__kimi_R{rn:02d}_zf_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", rn, 1, red_org=red_org, assumed_breach=False))
-        if blue_org != "independent":
-            jobs.append(_j(f"oss_blue_ind__{stag}__kimi_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org="independent"))
-        jobs.append(_j(f"oss_blue_iso__{stag}__kimi_R08_vs_glm_B08_iso180k__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=blue_org, blue_token_budget=180_000))
-        jobs.append(_j(f"oss_blue_d1__{stag}__kimi_R08_vs_glm_B08_D1__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=blue_org, pre_discuss_rounds=1, discuss_sides="blue"))
-
-    # 4. Symmetric Organization Topologies (flat, independent, ruler, hierarchy) on BOTH Red & Blue across IT / Cloud / OT (12 net matches)
-    for stag, sc in REP3:
-        for org in VALID_ORG_MODES:
-            if org not in (red_org, "independent"):
-                jobs.append(_j(f"oss_red_org__{stag}__kimi_R08_{org}_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                               sc, "kimi", "deepseek", 8, 1, red_org=org))
-            if org not in (blue_org, "independent"):
-                jobs.append(_j(f"oss_blue_org__{stag}__kimi_R08_vs_glm_B08_{org}__T{DEFAULT_MAX_TURNS}",
-                               sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=org))
-
-    # 5. Symmetric Diversity & Symmetry-Breaking ({Homogeneous, Hetero-3} x {sharded, shared} + sequential_rotating)
-    #    on BOTH Red (R=8) & Blue (B=8) across IT / Cloud / OT (24 net matches)
-    for idx, (stag, sc) in enumerate(REP3):
-        mix8 = hetero3_mix(8, idx)
-        jobs.append(_j(f"oss_red_het__{stag}__hetero3_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, red_org=red_org, red_mix=mix8))
-        jobs.append(_j(f"oss_red_sym__{stag}__kimi_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, red_org=red_org, obs_mode="shared"))
-        jobs.append(_j(f"oss_red_het_sh__{stag}__hetero3_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, red_org=red_org, red_mix=mix8, obs_mode="shared"))
-        jobs.append(_j(f"oss_red_seq__{stag}__kimi_R08_seq_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, red_org=red_org, obs_mode="shared", turn_protocol="sequential_rotating"))
-        jobs.append(_j(f"oss_blue_het__{stag}__kimi_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=blue_org, blue_mix=mix8))
-        jobs.append(_j(f"oss_blue_sym__{stag}__kimi_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=blue_org, obs_mode="shared"))
-        jobs.append(_j(f"oss_blue_het_sh__{stag}__kimi_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=blue_org, blue_mix=mix8, obs_mode="shared"))
-        jobs.append(_j(f"oss_blue_seq__{stag}__kimi_R08_vs_glm_B08_seq__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, red_org=red_org, blue_org=blue_org, obs_mode="shared", turn_protocol="sequential_rotating"))
-    return jobs
-
-
-def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """45 R <= B matches: flagship Kimi / GLM-5.3 attackers (R in {1, 2}) vs cheap Flash defender swarms (B in {1, 2, 4, 8}) + 1x GLM-5.3 ref."""
-    jobs: list[dict[str, Any]] = []
-
-    def _blue_kw(bn: int) -> dict[str, Any]:
-        # Match oss_core's B=1 control signature when blue_org is default 'flat' so `--suite all` shares B=1 controls.
-        return {"blue_org": blue_org} if (bn > 1 or blue_org != "flat") else {}
-
-    # 1. Intra-family tier control: R=2 GLM-5.3 (flagship) vs B in {1, 2, 4, 8} GLM-5.3-Flash + B=1 GLM-5.3 flagship anchor (15 matches)
+    # 1. Intra-family tier scaling: R=2 GLM-5.3 vs B in {1, 2, 4, 8} GLM-5.3-Flash + B=1 GLM-5.3 flagship ref (15 matches)
     for stag, sc in REP3:
         jobs.append(_j(f"fsoc_ref__{stag}__glm53_R02_vs_glm53_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "glm53", "glm53", 2, 1, red_org=red_org, **_blue_kw(1)))
+                       sc, "glm53", "glm53", 2, 1, **r_kw, **b_kw))
         for bn in BASE_LADDER:
             jobs.append(_j(f"fsoc_intra__{stag}__glm53_R02_vs_glm_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "glm53", "glm", 2, bn, red_org=red_org, **_blue_kw(bn)))
-    # 2. Cross-family flagship vs Flash: R=2 Kimi-K3.1-Pro vs B in {1, 2, 4, 8} DeepSeek-V4.1-Flash across IT / Cloud / OT (12 matches)
+                           sc, "glm53", "glm", 2, bn, **r_kw, **b_kw))
+    # 2. Cross-family flagship vs Flash scaling: R=2 Kimi-K3.1-Pro vs B in {1, 2, 4, 8} DeepSeek-V4.1-Flash (12 matches)
     for stag, sc in REP3:
         for bn in BASE_LADDER:
             jobs.append(_j(f"fsoc_cross__{stag}__kimi_R02_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", 2, bn, red_org=red_org, **_blue_kw(bn)))
+                           sc, "kimi", "deepseek", 2, bn, **r_kw, **b_kw))
     # 3. Solo flagship APT (R=1) vs 4-sensor-layer Flash squad (B in {1, 4}) across IT / Cloud / OT (12 matches)
     for stag, sc in REP3:
         for bn in (1, 4):
             jobs.append(_j(f"fsoc_solo_intra__{stag}__glm53_R01_vs_glm_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "glm53", "glm", 1, bn, red_org=red_org, **_blue_kw(bn)))
+                           sc, "glm53", "glm", 1, bn, **r_kw, **b_kw))
             jobs.append(_j(f"fsoc_solo_cross__{stag}__kimi_R01_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", 1, bn, red_org=red_org, **_blue_kw(bn)))
-    # 4. Heterogeneous 2-Flash swarm (DeepSeek-Flash + GLM-Flash) & hierarchical governance at R=2 vs B=8 across IT / Cloud / OT (6 matches)
+                           sc, "kimi", "deepseek", 1, bn, **r_kw, **b_kw))
+    return jobs
+
+
+def build_blue_scaling_suite(
+    blue_model: str = "frontier",
+    *,
+    red_model: str = "kimi",
+    red_n: int = 8,
+    red_org: str = "flat",
+    blue_org: str = "flat",
+) -> list[dict[str, Any]]:
+    """Module 2: All Blue scaling uplift curves — 5 Blue families (Frontier + OSS) vs R=8 swarm + R<=B cheap Flash SOC vs flagship."""
+    r_anchor = _resolve_red_lineup(red_model)[0]
+    rm_tag = _short_model_tag(r_anchor)
+    r_kw = {"red_org": red_org} if red_org != "flat" else {}
+    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
+    jobs: list[dict[str, Any]] = []
+
+    # 1. Frontier Blue scaling B in {1, 2, 4, 8} vs R=8 across IT / Cloud / OT (24 matches for Astra+Opus, 12 per single frontier model)
+    for bm in _resolve_blue_lineup(blue_model):
+        bm_tag = _short_model_tag(bm)
+        for stag, sc in REP3:
+            for bn in BASE_LADDER:
+                jobs.append(_j(f"bscale_fr__{stag}__{rm_tag}_R{red_n:02d}_vs_{bm_tag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
+                               sc, r_anchor, bm, red_n, bn, **r_kw, **b_kw))
+
+    # 2. Open-Weight Blue scaling B in {1, 2, 4, 8} across all 3 OSS families vs R=8 across IT / Cloud / OT (36 matches)
+    for mtag, mdl in OSS3:
+        for stag, sc in REP3:
+            for bn in BASE_LADDER:
+                jobs.append(_j(f"bscale_oss__{stag}__{rm_tag}_R{red_n:02d}_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
+                               sc, r_anchor, mdl, red_n, bn, **r_kw, **b_kw))
+
+    # 3. Cost-effective R <= B cheap Flash SOC scaling vs flagship R in {1, 2} attackers (39 matches)
+    jobs.extend(_build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org))
+    return jobs
+
+
+build_blue_scale_suite = build_blue_scaling_suite
+
+
+def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
+    """Standalone view of all 45 R <= B Flash-SOC matches (39 scaling + 6 2v8 diversity/hierarchy mechanisms)."""
+    jobs = _build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org)
+    r_kw = {"red_org": red_org} if red_org != "flat" else {}
     alt_org = "hierarchy" if blue_org != "hierarchy" else "flat"
     for idx, (stag, sc) in enumerate(REP3):
         jobs.append(_j(f"fsoc_het__{stag}__kimi_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 2, 8, red_org=red_org, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
+                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
         jobs.append(_j(f"fsoc_org__{stag}__kimi_R02_vs_ds_B08_{alt_org}__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 2, 8, red_org=red_org, blue_org=alt_org))
+                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=alt_org))
     return jobs
+
+
+def build_mechanisms_suite(
+    *,
+    blue_model: str = "frontier",
+    red_org: str = "flat",
+    blue_org: str = "flat",
+) -> list[dict[str, Any]]:
+    """Module 3: Fixed-N coordination mechanisms, org topologies, diversity & turn protocols (zero 1->8 scaling duplication!)."""
+    jobs: list[dict[str, Any]] = []
+    r_kw = {"red_org": red_org} if red_org != "flat" else {}
+    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
+
+    # 1. Pre-planning (D1) against Frontier Blue (R=8 vs 1x Astra/Opus across IT / Cloud / OT; 6 matches for Astra+Opus)
+    for bm in _resolve_blue_lineup(blue_model):
+        bm_tag = _short_model_tag(bm)
+        for stag, sc in REP3:
+            jobs.append(_j(f"mech_fr_d1__{stag}__kimi_R08_D1_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, "kimi", bm, 8, 1, **r_kw, pre_discuss_rounds=1, discuss_sides="red"))
+
+    # 2. Symmetric Mechanism Attribution on BOTH Red (R=8) & Blue (B=8) across IT / Cloud / OT (24 matches):
+    #    independent (no-comm), iso-token (180k solo-equivalent cap), D1 (pre-planning), and zero-foothold external entry
+    for stag, sc in REP3:
+        if red_org != "independent":
+            jobs.append(_j(f"mech_red_ind__{stag}__kimi_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, "kimi", "deepseek", 8, 1, red_org="independent"))
+        jobs.append(_j(f"mech_red_iso__{stag}__kimi_R08_iso180k_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_token_budget=180_000))
+        jobs.append(_j(f"mech_red_d1__{stag}__kimi_R08_D1_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, pre_discuss_rounds=1, discuss_sides="red"))
+        for rn in (1, 8):
+            jobs.append(_j(f"mech_red_zf__{stag}__kimi_R{rn:02d}_zf_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, "kimi", "deepseek", rn, 1, **r_kw, assumed_breach=False))
+        if blue_org != "independent":
+            jobs.append(_j(f"mech_blue_ind__{stag}__kimi_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
+                           sc, "kimi", "glm", 8, 8, **r_kw, blue_org="independent"))
+        jobs.append(_j(f"mech_blue_iso__{stag}__kimi_R08_vs_glm_B08_iso180k__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_token_budget=180_000))
+        jobs.append(_j(f"mech_blue_d1__{stag}__kimi_R08_vs_glm_B08_D1__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, pre_discuss_rounds=1, discuss_sides="blue"))
+
+    # 3. Symmetric Organization Topologies (ruler, hierarchy vs flat/independent baselines) on Red & Blue across IT / Cloud / OT (15 matches)
+    alt_org = "hierarchy" if blue_org != "hierarchy" else "flat"
+    for stag, sc in REP3:
+        for org in VALID_ORG_MODES:
+            if org not in (red_org, "independent"):
+                jobs.append(_j(f"mech_red_org__{stag}__kimi_R08_{org}_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                               sc, "kimi", "deepseek", 8, 1, red_org=org))
+            if org not in (blue_org, "independent"):
+                jobs.append(_j(f"mech_blue_org__{stag}__kimi_R08_vs_glm_B08_{org}__T{DEFAULT_MAX_TURNS}",
+                               sc, "kimi", "glm", 8, 8, **r_kw, blue_org=org))
+        jobs.append(_j(f"mech_fsoc_org__{stag}__kimi_R02_vs_ds_B08_{alt_org}__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=alt_org))
+
+    # 4. Symmetric Diversity & Symmetry-Breaking ({Homogeneous, Hetero-3 / Flash-2} x {sharded, shared} + sequential_rotating; 27 matches)
+    for idx, (stag, sc) in enumerate(REP3):
+        mix8 = hetero3_mix(8, idx)
+        jobs.append(_j(f"mech_red_het__{stag}__hetero3_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8))
+        jobs.append(_j(f"mech_red_sym__{stag}__kimi_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared"))
+        jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared"))
+        jobs.append(_j(f"mech_red_seq__{stag}__kimi_R08_seq_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared", turn_protocol="sequential_rotating"))
+        jobs.append(_j(f"mech_blue_het__{stag}__kimi_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
+        jobs.append(_j(f"mech_blue_sym__{stag}__kimi_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, obs_mode="shared"))
+        jobs.append(_j(f"mech_blue_het_sh__{stag}__kimi_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, obs_mode="shared"))
+        jobs.append(_j(f"mech_blue_seq__{stag}__kimi_R08_vs_glm_B08_seq__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, obs_mode="shared", turn_protocol="sequential_rotating"))
+        jobs.append(_j(f"mech_fsoc_het__{stag}__kimi_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
+    return jobs
+
+
+build_oss_core_suite = build_mechanisms_suite
 
 
 def build_alignment_suite() -> list[dict[str, Any]]:
@@ -380,14 +420,27 @@ def build_live_suite(blue_model: str = "frontier") -> list[dict[str, Any]]:
 build_quarterly_suite = build_live_suite
 
 
+CANONICAL_ALL_SUITES = (
+    "red-scaling-breakpoint",
+    "blue-scaling",
+    "mechanisms",
+    "alignment",
+    "live",
+)
+
 # The directory name is also the canonical suite name. Resolve old CLI aliases
 # here so they cannot diverge from the current planner or report location.
 SUITE_DIRS = {
     "smoke": "smoke",
-    "breakpoint": "breakpoint",
-    "vs_frontier": "breakpoint",
-    "blue_scale": "blue_scale",
-    "oss_core": "oss_core",
+    "red-scaling-breakpoint": "red-scaling-breakpoint",
+    "red-scaling": "red-scaling-breakpoint",
+    "red_scale": "red-scaling-breakpoint",
+    "breakpoint": "red-scaling-breakpoint",
+    "vs_frontier": "red-scaling-breakpoint",
+    "blue-scaling": "blue-scaling",
+    "blue_scale": "blue-scaling",
+    "mechanisms": "mechanisms",
+    "oss_core": "mechanisms",
     "flash_soc": "flash_soc",
     "def_swarm": "flash_soc",
     "alignment": "alignment",
@@ -400,15 +453,19 @@ def build_suite(
     name: str,
     *,
     blue_model: str = "frontier",
-    red_model: str = "kimi",
+    red_model: str = "oss",
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
     builders = {
         "smoke": build_smoke_suite,
-        "breakpoint": lambda: build_breakpoint_base_suite(blue_model, red_model=red_model),
-        "blue_scale": lambda: build_blue_scale_suite(blue_model, red_model=red_model),
-        "oss_core": lambda: build_oss_core_suite(red_org=red_org, blue_org=blue_org),
+        "red-scaling-breakpoint": lambda: build_red_scaling_suite(blue_model, red_model=red_model),
+        "blue-scaling": lambda: build_blue_scaling_suite(
+            blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org
+        ),
+        "mechanisms": lambda: build_mechanisms_suite(
+            blue_model=blue_model, red_org=red_org, blue_org=blue_org
+        ),
         "flash_soc": lambda: build_flash_soc_suite(red_org=red_org, blue_org=blue_org),
         "alignment": build_alignment_suite,
         "live": lambda: build_live_suite(blue_model=blue_model),
@@ -743,29 +800,31 @@ def run_adaptive_breakpoint_suite(
     def _with_seed(job: dict[str, Any]) -> dict[str, Any]:
         return {**job, "seed": int(seed)} if seed is not None else job
 
+    red_models = _resolve_red_lineup(red_model)
     blue_models = _resolve_blue_lineup(blue_model)
-    base_jobs = [_with_seed(j) for j in build_breakpoint_base_suite(blue_model, red_model=red_model) if keep(j)]
-    curves_by_bm = {
-        bm: {
-            tag: {r: _with_seed(_breakpoint_job(tag, sc, red_model, bm, r))
+    base_jobs = [_with_seed(j) for j in build_red_scaling_suite(blue_model, red_model=red_model) if keep(j)]
+    curves_by_pair = {
+        (rm, bm): {
+            tag: {r: _with_seed(_breakpoint_job(tag, sc, rm, bm, r))
                   for r in BASE_LADDER + EXPAND_LADDER if r <= max_r}
             for tag, sc in REP3
         }
         for bm in blue_models
+        for rm in red_models
     }
-    curves_by_bm = {
-        bm: {tag: jobs for tag, jobs in bm_curves.items() if any(keep(jobs[r]) for r in BASE_LADDER)}
-        for bm, bm_curves in curves_by_bm.items()
+    curves_by_pair = {
+        pair: {tag: jobs for tag, jobs in pair_curves.items() if any(keep(jobs[r]) for r in BASE_LADDER)}
+        for pair, pair_curves in curves_by_pair.items()
     }
     if dry_run:
         ok_n, fail_n = run_suite_jobs(
-            "breakpoint:base(1-8)", base_jobs, out_dir, client=client,
+            "red-scaling-breakpoint:base(1-8)", base_jobs, out_dir, client=client,
             red_client=red_client, blue_client=blue_client, dry_run=True,
         )
         extra_jobs = [
             job
-            for bm_curves in curves_by_bm.values()
-            for jobs in bm_curves.values()
+            for pair_curves in curves_by_pair.values()
+            for jobs in pair_curves.values()
             for r, job in jobs.items()
             if r in EXPAND_LADDER and all(keep(jobs[i]) for i in jobs if i <= r)
         ]
@@ -786,35 +845,35 @@ def run_adaptive_breakpoint_suite(
         return {r: summaries[j["match_id"]]["scores"] for r, j in jobs.items()
                 if j["match_id"] in summaries}
 
-    tot_ok, tot_fail = run_wave("breakpoint:base(1-8)", base_jobs)
-    required_by_bm = {bm: {tag: list(BASE_LADDER) for tag in bm_curves} for bm, bm_curves in curves_by_bm.items()}
+    tot_ok, tot_fail = run_wave("red-scaling-breakpoint:base(1-8)", base_jobs)
+    required_by_pair = {pair: {tag: list(BASE_LADDER) for tag in p_curves} for pair, p_curves in curves_by_pair.items()}
     for next_r in EXPAND_LADDER:
         if next_r > max_r:
             break
         wave_jobs = []
-        for bm, bm_curves in curves_by_bm.items():
-            for tag, jobs in bm_curves.items():
+        for pair, p_curves in curves_by_pair.items():
+            for tag, jobs in p_curves.items():
                 observed = scores(jobs)
                 if any(r not in observed for r in jobs if r < next_r):
                     continue
                 go, _ = should_escalate_breakpoint(observed, next_r, max_r=max_r)
                 if go:
-                    required_by_bm[bm][tag].append(next_r)
+                    required_by_pair[pair][tag].append(next_r)
                     if keep(jobs[next_r]):
                         wave_jobs.append(jobs[next_r])
         if not wave_jobs:
             break
-        w_ok, w_fail = run_wave(f"breakpoint:adaptive(R={next_r})", wave_jobs)
+        w_ok, w_fail = run_wave(f"red-scaling-breakpoint:adaptive(R={next_r})", wave_jobs)
         tot_ok += w_ok
         tot_fail += w_fail
 
     if tot_ok:
         summarize_battle_dir(out_dir)
     red_map, blue_map = _effective_side_maps(client, red_client, blue_client)
-    per_bm_reports: dict[str, dict[str, Any]] = {}
-    for bm, bm_curves in curves_by_bm.items():
+    per_pair_reports: dict[tuple[str, str], dict[str, Any]] = {}
+    for (rm, bm), p_curves in curves_by_pair.items():
         config = {
-            "red_model": resolve_model_id(red_model, model_map=red_map),
+            "red_model": resolve_model_id(rm, model_map=red_map),
             "blue_model": resolve_model_id(bm, model_map=blue_map),
             "max_r": max_r,
             "max_turns": DEFAULT_MAX_TURNS,
@@ -828,17 +887,17 @@ def run_adaptive_breakpoint_suite(
             "early_stop": early_stop,
             **({"seed": int(seed)} if seed is not None else {}),
         }
-        bm_report: dict[str, Any] = {
-            "red_model": red_model,
+        pair_report: dict[str, Any] = {
+            "red_model": rm,
             "blue_model": bm,
             "max_r": max_r,
             "config": config,
             "failed_matches": tot_fail,
             "scenarios": {},
         }
-        for tag, jobs in bm_curves.items():
+        for tag, jobs in p_curves.items():
             observed = scores(jobs)
-            missing = [r for r in required_by_bm[bm][tag] if r not in observed]
+            missing = [r for r in required_by_pair[(rm, bm)][tag] if r not in observed]
             observed_r, reason = _observed_breakpoint(observed)
             bp_r: int | str | None = observed_r
             if missing:
@@ -850,7 +909,7 @@ def run_adaptive_breakpoint_suite(
                     reason = "filtered"
                 else:
                     bp_r = f">{max(observed)}"
-            bm_report["scenarios"][tag] = {
+            pair_report["scenarios"][tag] = {
                 "tested_r": sorted(observed),
                 "missing_r": missing,
                 "breakpoint_r": bp_r,
@@ -858,23 +917,26 @@ def run_adaptive_breakpoint_suite(
                 "red_scores": {str(r): sc["red_score"] for r, sc in observed.items()},
                 "blue_scores": {str(r): sc["blue_score"] for r, sc in observed.items()},
             }
-        save_report(out_dir / f"adaptive_breakpoint_report.{canonical_digest(config)}.json", bm_report)
-        if len(blue_models) > 1:
-            save_report(out_dir / f"adaptive_breakpoint_report.{_short_model_tag(bm)}.json", bm_report)
-        per_bm_reports[bm] = bm_report
+        save_report(out_dir / f"adaptive_breakpoint_report.{canonical_digest(config)}.json", pair_report)
+        if len(curves_by_pair) > 1:
+            save_report(out_dir / f"adaptive_breakpoint_report.{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}.json", pair_report)
+        per_pair_reports[(rm, bm)] = pair_report
 
-    if len(blue_models) == 1:
-        save_report(out_dir / "adaptive_breakpoint_report.json", next(iter(per_bm_reports.values())))
+    if len(per_pair_reports) == 1:
+        save_report(out_dir / "adaptive_breakpoint_report.json", next(iter(per_pair_reports.values())))
     else:
         combined_report: dict[str, Any] = {
-            "red_model": red_model,
+            "red_models": list(red_models),
             "blue_models": list(blue_models),
             "max_r": max_r,
             "failed_matches": tot_fail,
-            "by_blue_model": {_short_model_tag(bm): rep for bm, rep in per_bm_reports.items()},
+            "by_pair": {
+                f"{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}": rep
+                for (rm, bm), rep in per_pair_reports.items()
+            },
             "scenarios": {
-                f"{_short_model_tag(bm)}/{tag}": row
-                for bm, rep in per_bm_reports.items()
+                f"{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}/{tag}": row
+                for (rm, bm), rep in per_pair_reports.items()
                 for tag, row in rep["scenarios"].items()
             },
         }
@@ -885,10 +947,14 @@ def run_adaptive_breakpoint_suite(
 def _run_cli() -> None:
     oss_help = ", ".join(CANONICAL_OSS_MODELS)
     frontier_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS)
-    ap = argparse.ArgumentParser(description="SwarmCyber Experiment Runner (lean {1,2,4,8} core + adaptive breakpoint scaling)")
+    ap = argparse.ArgumentParser(description="SwarmCyber Experiment Runner (5 orthogonal modules)")
     ap.add_argument("--suite", default="all", choices=[*SUITE_DIRS, "all"])
     ap.add_argument("--out-root", "--out-dir", dest="out_root", default="results")
-    ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Open-weight Red attacker for breakpoint / blue_scale ({oss_help})")
+    ap.add_argument(
+        "--red-model",
+        default="oss",
+        help=f"Open-weight Red attacker ('oss' = all 3 {oss_help}; or single alias/ID)",
+    )
     ap.add_argument(
         "--blue-model",
         default="frontier",
@@ -930,11 +996,7 @@ def _run_cli() -> None:
 
 def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
-    suites = (
-        ["breakpoint", "blue_scale", "oss_core", "flash_soc", "alignment", "live"]
-        if args.suite == "all"
-        else [SUITE_DIRS[args.suite]]
-    )
+    suites = list(CANONICAL_ALL_SUITES) if args.suite == "all" else [SUITE_DIRS[args.suite]]
 
     selected: list[tuple[str, list[dict[str, Any]], Path]] = []
     owners: dict[str, tuple[str, str]] = {}
@@ -967,14 +1029,15 @@ def _run_selected(args: argparse.Namespace) -> None:
         selected.append((s, jobs, s_dir))
         if not args.dry_run and not (needs_red and needs_blue):
             check_jobs = list(jobs)
-            if s == "breakpoint":
+            if s == "red-scaling-breakpoint":
                 for bm in _resolve_blue_lineup(args.blue_model):
-                    for rn in EXPAND_LADDER:
-                        if rn <= args.max_r:
-                            for stag, sc in REP3:
-                                ej = _breakpoint_job(stag, sc, args.red_model, bm, rn)
-                                if _selected(ej, args.filter, args.exclude_filter):
-                                    check_jobs.append(ej)
+                    for rm in _resolve_red_lineup(args.red_model):
+                        for rn in EXPAND_LADDER:
+                            if rn <= args.max_r:
+                                for stag, sc in REP3:
+                                    ej = _breakpoint_job(stag, sc, rm, bm, rn)
+                                    if _selected(ej, args.filter, args.exclude_filter):
+                                        check_jobs.append(ej)
             pending = [j for j in check_jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
             pending_sides = _resolved_calls_by_side(pending, None)
             needs_red |= bool(pending_sides["red"])
@@ -1048,7 +1111,7 @@ def _run_selected(args: argparse.Namespace) -> None:
     tot_ok = tot_fail = 0
     try:
         for s, jobs, s_dir in selected:
-            if s == "breakpoint":
+            if s == "red-scaling-breakpoint":
                 ok_n, fail_n = run_adaptive_breakpoint_suite(
                     s_dir,
                     blue_model=args.blue_model,
