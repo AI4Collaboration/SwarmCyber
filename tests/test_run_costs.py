@@ -449,6 +449,42 @@ class TestRunCosts(unittest.TestCase):
         self.assertTrue((self.root / "transient" / "m0" / "match.json").is_file())
         self.assertTrue((self.root / "transient" / "m1" / "match.json").is_file())
 
+    def test_pilot_to_multiseed_all_reuses_seed42_and_isolates_other_seeds(self):
+        out = self.root / "multiseed"
+        rep_job = dict(match_id="m_rep", scenario_id="live_2026_it_exfil", max_turns=1,
+                       red_n=1, red_model="scripted", blue_n=1, blue_model="mock")
+        other_job = dict(match_id="m_extra", scenario_id="live_2026_it_integrity", max_turns=1,
+                         red_n=1, red_model="scripted", blue_n=1, blue_model="mock")
+        fake_plan = {"mechanisms": [rep_job, other_job]}
+
+        # Step 1: Run `--suite pilot` (runs only `rep_job` at default seed=42 -> 1 API call)
+        with (
+            patch("sys.argv", ["run", "--suite", "pilot", "--out-root", str(out), "--base-url", self.client.endpoint]),
+            patch.object(batch, "build_suite", side_effect=lambda name, **kw: list(fake_plan.get(name, []))),
+            patch.object(batch, "LLMClient", return_value=self.client),
+            redirect_stdout(io.StringIO()),
+        ):
+            batch.main()
+        self.assertEqual(self.client.calls_started, 1)
+        self.assertTrue((out / "mechanisms" / "m_rep" / "match.json").is_file())
+        self.assertFalse((out / "mechanisms" / "m_extra" / "match.json").is_file())
+
+        # Step 2: Run `--suite all --seeds 3` on the SAME `--out-root`:
+        # Seed 42 reuses `m_rep` with 0 calls (runs only `m_extra`), while Seeds 101 & 202 run both (`1 + 2 + 2 = 5` new calls)
+        with (
+            patch("sys.argv", ["run", "--suite", "all", "--seeds", "3", "--out-root", str(out), "--base-url", self.client.endpoint, "--verify"]),
+            patch.object(batch, "build_suite", side_effect=lambda name, **kw: list(fake_plan.get(name, []))),
+            patch.object(batch, "LLMClient", return_value=self.client),
+            redirect_stdout(io.StringIO()),
+        ):
+            batch.main()
+        self.assertEqual(self.client.calls_started, 6)  # 1 (pilot) + 5 (remaining 3-seed) = 6 total, zero wasted calls!
+        rows = json.loads((out / "battle_summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual({r["seed"] for r in rows}, {42, 101, 202})
+        self.assertTrue((out / "mechanisms" / "m_rep__s101" / "match.json").is_file())
+        self.assertTrue((out / "mechanisms" / "m_rep__s202" / "match.json").is_file())
+
     def test_verify_detects_usage_edits_even_if_actions_are_unchanged(self):
         runner.run_battle_match(**self.options)
         with redirect_stdout(io.StringIO()):
@@ -564,7 +600,7 @@ class TestRunCosts(unittest.TestCase):
         allowed_models = {"kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4", "scripted"}
         expected_counts = {
             "smoke": 3,
-            "pilot": 177,
+            "pilot": 207,
             "red-scaling-breakpoint": 36,
             "blue-scaling": 261,
             "mechanisms": 81,
@@ -818,29 +854,59 @@ class TestRunCosts(unittest.TestCase):
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
 
-        # Default `--suite pilot` runs the 1-night 3-pillar REP3 subset (252 matches, 53,646 calls)
+        # Default `--suite pilot` covers 100% of (side, model, env) triples across all 6 models & all 9 live_2026 envs (312 matches, 67,596 calls)
         argv_pilot = ["run", "--suite", "pilot", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_pilot), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_pilot):
             batch.main()
         text_pilot = stdout_pilot.getvalue()
-        self.assertIn("252 matches planned", text_pilot)
+        self.assertIn("312 matches planned", text_pilot)
         self.assertIn("1,350 fewer planned calls", text_pilot)
         counts_pilot = re.findall(r"Fresh run: ([\d,]+) model calls", text_pilot)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 53646)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 67596)
 
-        # Every match in `build_pilot_suite()` is an exact zero-waste subset of `all`
+        # Verify 100% (side, model, scenario_id) coverage (90/90 triples) AND exact zero-waste subset of `all`
+        from swarmcyber.llm_client import resolve_model_id
+
+        def _triples(jobs_iter):
+            return {
+                (side, resolve_model_id(mdl), j["scenario_id"])
+                for j in jobs_iter
+                for side in ("red", "blue")
+                for mdl, _ in model_groups(j.get(f"{side}_mix") or "", j[f"{side}_n"], j[f"{side}_model"])
+            }
+
+        all_jobs_raw = [j for s in batch.CANONICAL_ALL_SUITES for j in batch.build_suite(s)]
+        pilot_jobs_raw = batch.build_suite("pilot")
+        self.assertEqual(_triples(pilot_jobs_raw), _triples(all_jobs_raw))
+        self.assertEqual(len(_triples(pilot_jobs_raw)), 90)
+
         all_union = {
             (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
-            for s in batch.CANONICAL_ALL_SUITES
-            for j in batch.build_suite(s)
+            for j in all_jobs_raw
         }
         pilot_union = {
             (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
-            for j in batch.build_suite("pilot")
+            for j in pilot_jobs_raw
         }
-        self.assertEqual(len(pilot_union), 252)
+        self.assertEqual(len(pilot_union), 312)
         self.assertTrue(pilot_union.issubset(all_union))
+
+        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1,746 collision-free matches with 54 deduplicated controls
+        argv_3seed = ["run", "--suite", "all", "--seeds", "3", "--dry-run", "--out-root", str(self.root)]
+        with (patch("sys.argv", argv_3seed), patch.object(batch, "LLMClient", side_effect=AssertionError),
+              redirect_stdout(io.StringIO()) as stdout_3seed):
+            batch.main()
+        text_3seed = stdout_3seed.getvalue()
+        self.assertIn("1746 matches planned", text_3seed)
+        self.assertIn("12,150 fewer planned calls", text_3seed)
+        counts_3seed = re.findall(r"Fresh run: ([\d,]+) model calls", text_3seed)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 112746)
+        # Seed 42 keeps canonical match_id (reusing `pilot`); Seeds 101/202 suffix `__s101`/`__s202` with zero path collision
+        j0 = pilot_jobs_raw[0]
+        self.assertEqual(batch._apply_seed(j0, 42)["match_id"], j0["match_id"])
+        self.assertTrue(batch._apply_seed(j0, 101)["match_id"].endswith("__s101"))
+        self.assertTrue(batch._apply_seed(j0, 202)["match_id"].endswith("__s202"))
 
         # Default `--suite all` unifies all 3 orthogonal pillars across the 9-env live_2026 grid with symmetric Astra + Opus
         argv_default = ["run", "--suite", "all", "--dry-run", "--out-root", str(self.root)]

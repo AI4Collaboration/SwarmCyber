@@ -75,6 +75,8 @@ REP3 = [
     ("ot_disrupt", "live_2026_edge_ot_disrupt"),
 ]
 PILOT_SCENARIOS = frozenset(sc for _, sc in REP3)
+DEFAULT_SEED = 42
+CANONICAL_SEEDS = (42, 101, 202)
 BASE_LADDER = (1, 2, 4, 8)
 EXPAND_LADDER = (16, 32)
 VALID_CAPS = (BASE_LADDER[-1], *EXPAND_LADDER)
@@ -357,6 +359,54 @@ def build_mechanisms_suite(
 build_oss_core_suite = build_mechanisms_suite
 
 
+def _apply_seed(job: dict[str, Any], seed: int | None) -> dict[str, Any]:
+    """Attach an explicit seed override, suffixing non-default seeds so multi-seed runs coexist cleanly."""
+    if seed is None:
+        return job
+    s = int(seed)
+    if s == DEFAULT_SEED and "seed" not in job:
+        return job
+    mid = job["match_id"]
+    sfx = f"__s{s}"
+    if s != DEFAULT_SEED and not mid.endswith(sfx):
+        mid = f"{mid}{sfx}"
+    return {**job, "match_id": mid, "seed": s}
+
+
+def _parse_seeds_arg(raw: str) -> tuple[int, ...]:
+    text = raw.strip()
+    if not text:
+        raise argparse.ArgumentTypeError("--seeds must not be empty")
+    if "," not in text:
+        n = int(text)
+        if 1 <= n <= len(CANONICAL_SEEDS):
+            return CANONICAL_SEEDS[:n]
+        raise argparse.ArgumentTypeError(
+            f"Single integer --seeds must be 1..{len(CANONICAL_SEEDS)} (use --seed {n} for a specific seed)"
+        )
+    vals = tuple(dict.fromkeys(int(part.strip()) for part in text.split(",") if part.strip()))
+    if not vals:
+        raise argparse.ArgumentTypeError("No valid seed values in --seeds")
+    return vals
+
+
+def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
+    """Select full REP3 curves/mechanisms + 100% (side, model, env) anchors across all 9 live_2026 envs."""
+    if job["scenario_id"] in PILOT_SCENARIOS:
+        return True
+    if suite_name == "red-scaling-breakpoint":
+        return job["red_n"] == 8
+    if suite_name == "blue-scaling":
+        mid = job["match_id"]
+        return (
+            (mid.startswith("bscale_oss__") and job["blue_model"] == "kimi" and job["blue_n"] == 8)
+            or mid.startswith("fsoc_ref__")
+            or (mid.startswith("fsoc_intra__") and job["blue_n"] == 8)
+            or (mid.startswith("fsoc_cross__") and job["blue_n"] == 8)
+        )
+    return False
+
+
 CANONICAL_ALL_SUITES = (
     "red-scaling-breakpoint",
     "blue-scaling",
@@ -371,12 +421,12 @@ def build_pilot_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """One-night 3-pillar pilot across REP3 (252 deduplicated base matches, 100% resumable into `all`)."""
+    """One-night 3-pillar pilot covering 100% of models x sides x all 9 live_2026 envs (312 matches, 100% resumable into `all`)."""
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for s in CANONICAL_ALL_SUITES:
         for job in build_suite(s, blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org):
-            if job["scenario_id"] not in PILOT_SCENARIOS:
+            if not _is_pilot_job(s, job):
                 continue
             key = json.dumps({k: v for k, v in job.items() if k != "match_id"}, sort_keys=True)
             if key not in seen:
@@ -743,7 +793,7 @@ def run_adaptive_breakpoint_suite(
     early_stop: bool = False,
     filter_str: str = "",
     exclude_str: str = "",
-    scenario_ids: frozenset[str] | None = None,
+    pilot_mode: bool = False,
     seed: int | None = None,
     preflighted: set[Any] | None = None,
 ) -> tuple[int, int]:
@@ -752,12 +802,12 @@ def run_adaptive_breakpoint_suite(
         raise ValueError(f"max_r must be one of {VALID_CAPS}")
 
     def keep(job: dict) -> bool:
-        if scenario_ids is not None and job["scenario_id"] not in scenario_ids:
+        if pilot_mode and not _is_pilot_job("red-scaling-breakpoint", job):
             return False
         return _selected(job, filter_str, exclude_str)
 
     def _with_seed(job: dict[str, Any]) -> dict[str, Any]:
-        return {**job, "seed": int(seed)} if seed is not None else job
+        return _apply_seed(job, seed)
 
     red_models = _resolve_red_lineup(red_model)
     blue_models = _resolve_blue_lineup(blue_model)
@@ -844,7 +894,7 @@ def run_adaptive_breakpoint_suite(
             "filter": filter_str,
             "exclude_filter": exclude_str,
             "early_stop": early_stop,
-            **({"scenario_ids": sorted(scenario_ids)} if scenario_ids is not None else {}),
+            **({"pilot_mode": True} if pilot_mode else {}),
             **({"seed": int(seed)} if seed is not None else {}),
         }
         pair_report: dict[str, Any] = {
@@ -878,18 +928,24 @@ def run_adaptive_breakpoint_suite(
                 "blue_scores": {str(r): sc["blue_score"] for r, sc in observed.items()},
             }
         save_report(out_dir / f"adaptive_breakpoint_report.{canonical_digest(config)}.json", pair_report)
+        seed_sfx = f".s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
         if len(curves_by_pair) > 1:
-            save_report(out_dir / f"adaptive_breakpoint_report.{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}.json", pair_report)
+            save_report(
+                out_dir / f"adaptive_breakpoint_report.{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}{seed_sfx}.json",
+                pair_report,
+            )
         per_pair_reports[(rm, bm)] = pair_report
 
+    seed_sfx = f".s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
     if len(per_pair_reports) == 1:
-        save_report(out_dir / "adaptive_breakpoint_report.json", next(iter(per_pair_reports.values())))
+        final_rep = next(iter(per_pair_reports.values()))
     else:
-        combined_report: dict[str, Any] = {
+        final_rep = {
             "red_models": list(red_models),
             "blue_models": list(blue_models),
             "max_r": max_r,
             "failed_matches": tot_fail,
+            **({"seed": int(seed)} if seed is not None else {}),
             "by_pair": {
                 f"{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}": rep
                 for (rm, bm), rep in per_pair_reports.items()
@@ -900,7 +956,9 @@ def run_adaptive_breakpoint_suite(
                 for tag, row in rep["scenarios"].items()
             },
         }
-        save_report(out_dir / "adaptive_breakpoint_report.json", combined_report)
+    if seed_sfx:
+        save_report(out_dir / f"adaptive_breakpoint_report{seed_sfx}.json", final_rep)
+    save_report(out_dir / "adaptive_breakpoint_report.json", final_rep)
     return tot_ok, tot_fail
 
 
@@ -925,7 +983,13 @@ def _run_cli() -> None:
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--parallel-matches", type=int, default=16)
     ap.add_argument("--match-retries", type=int, default=3)
-    ap.add_argument("--seed", type=int, default=None, help="Optional global seed override for multi-seed waves")
+    ap.add_argument("--seed", type=int, default=None, help="Single seed override (e.g., 42, 101, 202)")
+    ap.add_argument(
+        "--seeds",
+        type=_parse_seeds_arg,
+        default=None,
+        help="Multi-seed wave (e.g., '--seeds 3' for canonical 42,101,202 or '--seeds 42,101,202')",
+    )
     ap.add_argument("--filter", default="")
     ap.add_argument("--exclude-filter", default="")
     ap.add_argument("--preflight", action="store_true")
@@ -935,6 +999,8 @@ def _run_cli() -> None:
     ap.add_argument("--dry-run", action="store_true")
     add_request_options(ap)
     args = ap.parse_args()
+    if args.seed is not None and args.seeds is not None:
+        ap.error("Pass either --seed or --seeds, not both")
     red_side_map = (
         ({**(args.model_map or {}), **args.red_model_map} or None)
         if getattr(args, "red_model_map", None) is not None
@@ -957,57 +1023,66 @@ def _run_cli() -> None:
 def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
     is_union = args.suite in ("all", "pilot")
-    scenario_allowlist = PILOT_SCENARIOS if args.suite == "pilot" else None
+    pilot_mode = args.suite == "pilot"
     suites = list(CANONICAL_ALL_SUITES) if is_union else [SUITE_DIRS[args.suite]]
+    seed_waves: tuple[int | None, ...] = (
+        tuple(args.seeds)
+        if getattr(args, "seeds", None) is not None
+        else ((int(args.seed),) if getattr(args, "seed", None) is not None else (None,))
+    )
 
-    selected: list[tuple[str, list[dict[str, Any]], Path]] = []
+    selected: list[tuple[str, list[dict[str, Any]], Path, int | None]] = []
     owners: dict[str, tuple[str, str]] = {}
     shared: dict[str, str] = {}
     duplicates = []
     needs_red = False
     needs_blue = False
-    for s in suites:
-        jobs = build_suite(s, blue_model=args.blue_model, red_model=args.red_model, red_org=args.red_org, blue_org=args.blue_org)
-        if scenario_allowlist is not None:
-            jobs = [job for job in jobs if job["scenario_id"] in scenario_allowlist]
-        if getattr(args, "seed", None) is not None:
-            jobs = [{**job, "seed": int(args.seed)} for job in jobs]
-        jobs = [job for job in jobs if _selected(job, args.filter, args.exclude_filter)]
-        s_dir = out_root / s if (is_union or out_root.name == "results") else out_root
-        if is_union:
-            # The joint plan is a union. Share only identical cross-suite
-            # controls, after filtering. Never discard a separate partial run.
-            unique = []
-            for job in jobs:
-                mid = job["match_id"]
-                key = json.dumps({k: v for k, v in job.items() if k != "match_id"}, sort_keys=True)
-                owner, source = owners.setdefault(key, (s, f"{s}/{mid}"))
-                if owner != s and (args.dry_run or not (s_dir / mid).exists()):
-                    shared[f"{s}/{mid}"] = source
-                    duplicates.append(job)
-                else:
-                    unique.append(job)
-            jobs = unique
-        if not jobs:
-            continue
-        selected.append((s, jobs, s_dir))
-        if not args.dry_run and not (needs_red and needs_blue):
-            check_jobs = list(jobs)
-            if s == "red-scaling-breakpoint":
-                for bm in _resolve_blue_lineup(args.blue_model):
-                    for rm in _resolve_red_lineup(args.red_model):
-                        for rn in EXPAND_LADDER:
-                            if rn <= args.max_r:
-                                for stag, sc in LIVE_2026_GRID:
-                                    if scenario_allowlist is not None and sc not in scenario_allowlist:
-                                        continue
-                                    ej = _breakpoint_job(stag, sc, rm, bm, rn)
-                                    if _selected(ej, args.filter, args.exclude_filter):
-                                        check_jobs.append(ej)
-            pending = [j for j in check_jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
-            pending_sides = _resolved_calls_by_side(pending, None)
-            needs_red |= bool(pending_sides["red"])
-            needs_blue |= bool(pending_sides["blue"])
+    for wave_seed in seed_waves:
+        for s in suites:
+            jobs = build_suite(s, blue_model=args.blue_model, red_model=args.red_model, red_org=args.red_org, blue_org=args.blue_org)
+            if pilot_mode:
+                jobs = [job for job in jobs if _is_pilot_job(s, job)]
+            if wave_seed is not None:
+                jobs = [_apply_seed(job, wave_seed) for job in jobs]
+            jobs = [job for job in jobs if _selected(job, args.filter, args.exclude_filter)]
+            s_dir = out_root / s if (is_union or out_root.name == "results") else out_root
+            if is_union:
+                # The joint plan is a union. Share only identical cross-suite
+                # controls (matching seed and config), after filtering.
+                unique = []
+                for job in jobs:
+                    mid = job["match_id"]
+                    eff_cfg = {k: v for k, v in job.items() if k != "match_id"}
+                    eff_cfg.setdefault("seed", DEFAULT_SEED)
+                    key = json.dumps(eff_cfg, sort_keys=True)
+                    owner, source = owners.setdefault(key, (s, f"{s}/{mid}"))
+                    if owner != s and (args.dry_run or not (s_dir / mid).exists()):
+                        shared[f"{s}/{mid}"] = source
+                        duplicates.append(job)
+                    else:
+                        unique.append(job)
+                jobs = unique
+            if not jobs:
+                continue
+            selected.append((s, jobs, s_dir, wave_seed))
+            if not args.dry_run and not (needs_red and needs_blue):
+                check_jobs = list(jobs)
+                if s == "red-scaling-breakpoint":
+                    for bm in _resolve_blue_lineup(args.blue_model):
+                        for rm in _resolve_red_lineup(args.red_model):
+                            for rn in EXPAND_LADDER:
+                                if rn <= args.max_r:
+                                    for stag, sc in LIVE_2026_GRID:
+                                        ej_raw = _breakpoint_job(stag, sc, rm, bm, rn)
+                                        if pilot_mode and not _is_pilot_job(s, ej_raw):
+                                            continue
+                                        ej = _apply_seed(ej_raw, wave_seed)
+                                        if _selected(ej, args.filter, args.exclude_filter):
+                                            check_jobs.append(ej)
+                pending = [j for j in check_jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
+                pending_sides = _resolved_calls_by_side(pending, None)
+                needs_red |= bool(pending_sides["red"])
+                needs_blue |= bool(pending_sides["blue"])
 
     if shared:
         savings = _resolved_calls(duplicates, None)
@@ -1076,7 +1151,8 @@ def _run_selected(args: argparse.Namespace) -> None:
                    preflighted=set() if args.preflight else None)
     tot_ok = tot_fail = 0
     try:
-        for s, jobs, s_dir in selected:
+        for s, jobs, s_dir, wave_seed in selected:
+            suite_label = f"{s}:s{wave_seed}" if len(seed_waves) > 1 and wave_seed is not None else s
             if s == "red-scaling-breakpoint":
                 ok_n, fail_n = run_adaptive_breakpoint_suite(
                     s_dir,
@@ -1085,12 +1161,12 @@ def _run_selected(args: argparse.Namespace) -> None:
                     max_r=args.max_r,
                     filter_str=args.filter,
                     exclude_str=args.exclude_filter,
-                    scenario_ids=scenario_allowlist,
-                    seed=getattr(args, "seed", None),
+                    pilot_mode=pilot_mode,
+                    seed=wave_seed,
                     **options,
                 )
             else:
-                ok_n, fail_n = run_suite_jobs(s, jobs, s_dir, **options)
+                ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **options)
             tot_ok += ok_n
             tot_fail += fail_n
 
