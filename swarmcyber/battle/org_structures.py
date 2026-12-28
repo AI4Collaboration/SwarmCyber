@@ -458,7 +458,7 @@ def filter_inbox_for_org(
     }
 
 
-def format_org_prompt_addendum(side: str, org_info: dict[str, Any]) -> str:
+def format_org_prompt_addendum(org_info: dict[str, Any]) -> str:
     """Neutral channel-routing rules appended ONLY when org_mode is `ruler` or `hierarchy` (zero prescribed duties)."""
     mode = org_info.get("org_mode")
     if mode not in ("ruler", "hierarchy"):

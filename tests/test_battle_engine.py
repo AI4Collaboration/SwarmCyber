@@ -180,7 +180,7 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
 class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
     def test_sharded_observability_and_zero_leakage(self):
         eng = CyberBattleEngine("it_exfil_pii", red_n=4, blue_n=4, seed=42, obs_mode="sharded", assumed_breach=False)
-        red_sets = [set(h["host_id"] for h in eng.build_observation(s.seat_id)["known_hosts"]) for s in eng.red_roster]
+        red_sets = [{h["host_id"] for h in eng.build_observation(s.seat_id)["known_hosts"]} for s in eng.red_roster]
         self.assertTrue(all(len(rs) == 2 for rs in red_sets))
         blue_layers = [eng.build_observation(s.seat_id)["seat"]["sensor_layer"] for s in eng.blue_roster]
         self.assertEqual(set(blue_layers), {"WAF", "EDR", "IAM", "NetFlow"})
@@ -711,7 +711,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         roster = build_roster("blue", 12, ["z1", "z2"], obs_mode="sharded")
         by_mdl_layers = {}
         by_mdl_counts = {}
-        for seat, mdl in zip(roster, mix_models):
+        for seat, mdl in zip(roster, mix_models, strict=True):
             by_mdl_layers.setdefault(mdl, set()).add(seat.sensor_layer)
             by_mdl_counts[mdl] = by_mdl_counts.get(mdl, 0) + 1
         self.assertEqual(set(by_mdl_layers.keys()), {"kimi", "deepseek", "glm"})
@@ -1420,12 +1420,19 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_all_45_scenarios_pass_strict_cisa_kev_provenance_and_semantics(self):
         """Check the configured provenance rules against the local CISA KEV snapshot and frozen multi-source intel."""
-        from swarmcyber.live.intel import load_intel_snapshot
+        from swarmcyber.live.intel import kev_index_from_snapshot, load_intel_snapshot
         from swarmcyber.live.validator import gate2_kev_provenance
-        kev_idx = {v["cveID"]: v for v in self._catalog()["vulnerabilities"]}
+
         snap = load_intel_snapshot()
         intel_idx = (snap or {}).get("cves") if snap else None
         attack_idx = (snap or {}).get("attack_techniques") if snap else None
+        kev_path = Path(__file__).resolve().parent.parent / "scenarios" / "live" / "kev_cache.json"
+        if kev_path.is_file():
+            kev_idx = {v["cveID"]: v for v in json.loads(kev_path.read_text(encoding="utf-8"))["vulnerabilities"]}
+        elif snap is not None:
+            kev_idx = kev_index_from_snapshot(snap)
+        else:
+            self.skipTest("Local CISA KEV catalog and frozen intel snapshot missing")
         for raw in self._scenarios():
             is_live = raw["scenario_id"].startswith("live_")
             yr = raw["scenario_id"].split("_")[1] if is_live else None

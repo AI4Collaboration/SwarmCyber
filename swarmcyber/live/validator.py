@@ -390,12 +390,11 @@ def gate1_static_and_graph(
                 errors.append(
                     f"Exfil crown jewel {hid!r} resides in initial egress_blocked_zones {h['zone']!r}"
                 )
-        elif cj in ("integrity", "backup"):
-            if host_fh.get(hid, "none") != "root":
-                errors.append(
-                    f"Crown jewel {hid!r} ({cj}) cannot reach root under strict_realism host/credential/MFA graph "
-                    f"(max foothold={host_fh.get(hid, 'none')!r})"
-                )
+        elif cj in ("integrity", "backup") and host_fh.get(hid, "none") != "root":
+            errors.append(
+                f"Crown jewel {hid!r} ({cj}) cannot reach root under strict_realism host/credential/MFA graph "
+                f"(max foothold={host_fh.get(hid, 'none')!r})"
+            )
         if h.get("dual_control"):
             auth = h.get("dual_control_authority_host")
             if auth and auth in host_map and host_fh.get(auth, "none") == "none":

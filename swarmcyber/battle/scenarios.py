@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,30 @@ SCENARIOS_ROOT = Path(__file__).resolve().parent.parent.parent / "scenarios"
 CORE_SCENARIOS_ROOT = SCENARIOS_ROOT / "core"
 LIVE_SCENARIOS_ROOT = SCENARIOS_ROOT / "live"
 DEFAULT_MAX_TURNS = 25
+
+
+@lru_cache(maxsize=1)
+def cve_risk_index() -> dict[str, tuple[float | None, float | None]]:
+    """Load static public CVSS/EPSS metadata once from the frozen intel snapshot (zero network imports)."""
+    snap_path = LIVE_SCENARIOS_ROOT / "intel_snapshot.json"
+    if not snap_path.is_file():
+        return {}
+    try:
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(snap, dict):
+        return {}
+    out: dict[str, tuple[float | None, float | None]] = {}
+    for cid, rec in (snap.get("cves") or {}).items():
+        if isinstance(rec, dict):
+            cvss = rec.get("cvss_score")
+            epss = rec.get("epss")
+            out[str(cid).upper()] = (
+                round(float(cvss), 1) if cvss is not None else None,
+                round(float(epss), 3) if epss is not None else None,
+            )
+    return out
 
 V2_SCENARIO_IDS: tuple[str, ...] = (
     "it_exfil_pii",

@@ -39,8 +39,8 @@ def model_groups(spec: str, n_agents: int, default_model: str) -> list[tuple[str
         return [(default_model, n_agents)]
     groups = []
     total = 0
-    for part in spec.split(","):
-        part = part.strip()
+    for raw_part in spec.split(","):
+        part = raw_part.strip()
         if not part:
             continue
         name, sep, raw_count = part.rpartition(":")

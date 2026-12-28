@@ -238,7 +238,7 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
         if not pending:
             return
         pending.sort(key=lambda job: job[0][1])
-        rows, xs, ys = zip(*pending)
+        rows, xs, ys = zip(*pending, strict=True)
         if workers > 1 and len(rows) >= 16 and observations >= _MIN_PARALLEL_OBSERVATIONS:
             if pool is None:
                 from concurrent.futures import ProcessPoolExecutor
@@ -250,7 +250,7 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
             results = pool.map(_mi_z, xs, ys, chunksize=math.ceil(len(rows) / workers))
         else:
             results = map(_mi_z, xs, ys)
-        for row, value in zip(rows, results):
+        for row, value in zip(rows, results, strict=True):
             row[2] = value
         pending.clear()
         observations = 0

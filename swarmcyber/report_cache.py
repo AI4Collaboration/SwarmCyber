@@ -239,7 +239,7 @@ class MatchReport:
                 chunksize = min(64, max(1, len(misses) // (4 * workers)))
                 results = pool.map(_project, (k for k, _ in misses), repeat(project),
                                    repeat(self._stable_before), repeat(None), repeat(self._decode), chunksize=chunksize)
-                for (_, slot), result in zip(misses, results):
+                for (_, slot), result in zip(misses, results, strict=True):
                     store(slot, result)
             else:
                 for key, slot in misses:

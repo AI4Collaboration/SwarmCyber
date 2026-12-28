@@ -288,9 +288,7 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
     include_toks = [tok for tok in include.split("|") if tok] if include else [""]
     if not any(tok in mid for tok in include_toks):
         return False
-    if exclude and any(tok in mid for tok in exclude.split("|") if tok):
-        return False
-    return True
+    return not (exclude and any(tok in mid for tok in exclude.split("|") if tok))
 
 
 def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, Any]]:

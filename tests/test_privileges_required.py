@@ -66,7 +66,7 @@ class TestPrivilegesRequired(unittest.TestCase):
             # An unlucky roll on a PR:N exploit leaves the same alert and the same strike.
             plain = self.engine("none")
             draws = iter([0.999])
-            with patch.object(plain.rng, "random", side_effect=lambda: next(draws, 0.0)):
+            with patch.object(plain.rng, "random", side_effect=lambda it=draws: next(it, 0.0)):
                 act = {"type": "exploit_vuln", "target_host": HOST, "vuln_id": self.vuln["vuln_id"], "pivot_host": "internet"}
                 unlucky = plain.step_turn({"red_01": [act]})["actions"][0]
             self.assertEqual(unlucky["status"], "failed")

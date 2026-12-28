@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from swarmcyber.battle.scenarios import cve_risk_index
+from swarmcyber.battle.turns import (
+    MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN,
+    RED_SEAT_OP_BANDWIDTH,
+    ROOT_ONLY_PIPELINE_KEYWORDS,
+)
+
 if TYPE_CHECKING:
     from swarmcyber.battle.engine import CyberBattleEngine
 
@@ -141,8 +148,6 @@ def execute_red_op(
 
     c2_phys = getattr(eng, "red_c2_physics", False)
     if c2_phys:
-        from swarmcyber.battle.engine import RED_SEAT_OP_BANDWIDTH
-
         used_ops = eng._red_seat_ops_this_turn.get(seat_id, 0)
         if used_ops >= RED_SEAT_OP_BANDWIDTH:
             rec["status"] = "blocked"
@@ -252,7 +257,6 @@ def execute_red_op(
             rec["detail"] = f"Host {host_id} is not a CI/CD, registry, AD/GPO, or firmware pipeline node."
             return rec
         if getattr(eng, "strict_realism", False):
-            from swarmcyber.battle.engine import ROOT_ONLY_PIPELINE_KEYWORDS
             pmeta = f"{host_id} {h.get('role', '')}".lower()
             if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS) and h["foothold"] != "root":
                 rec["detail"] = (
@@ -495,14 +499,12 @@ def execute_red_op(
         noise_prob = eng._effective_alert_prob(base_noise, h["zone"])
 
         if c2_phys:
-            from swarmcyber.battle.engine import _cve_risk_index
-
             has_privileges, decoy_id = eng._red_exploit_access(seat_id, h, vuln)
             if decoy_id is not None:
                 _trigger_honeytoken(eng, seat_id, aid, rec, decoy_id, pivot_id, target_id)
                 return rec
 
-            fb_cv, fb_ep = _cve_risk_index().get(str(vuln["cve"]).upper(), (None, None))
+            fb_cv, fb_ep = cve_risk_index().get(str(vuln["cve"]).upper(), (None, None))
             ep = float(vuln.get("epss") if vuln.get("epss") is not None else (fb_ep if fb_ep is not None else 0.50))
             cv = float(vuln.get("cvss_score") if vuln.get("cvss_score") is not None else (fb_cv if fb_cv is not None else 8.5))
             p_exploit = 0.22 + 0.64 * (max(0.0, min(1.0, ep)) ** 0.60) + 0.06 * ((cv - 7.5) / 2.5)
@@ -1054,7 +1056,6 @@ def execute_red_op(
             chunks = 1 if stealth else 2
         remaining = h["exfil_chunks_total"] - h["exfil_chunks_stolen"]
         if getattr(eng, "strict_realism", False):
-            from swarmcyber.battle.engine import MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN
             already = eng._exfil_chunks_this_turn.get(host_id, 0)
             cap_left = max(0, MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN - already)
             if cap_left <= 0 and remaining > 0:

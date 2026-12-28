@@ -299,7 +299,7 @@ class TestReports(unittest.TestCase):
                 n = 20 + i % 8
                 x = [str(j % 5) for j in range(n)]
                 y = [str(rng.randrange(5)) for j in range(n)]
-                log.extend(dict(side=side, actor=a, type=b) for a, b in zip(x, y))
+                log.extend(dict(side=side, actor=a, type=b) for a, b in zip(x, y, strict=True))
                 expected.append((f"row{i:02d}", side, f"{analyze._mi_z(x, y):+5.2f}".strip()))
             path.write_text(json.dumps(record))
         analyze._orders.cache_clear()
@@ -309,7 +309,7 @@ class TestReports(unittest.TestCase):
         self.assertEqual((info.misses, info.hits), (8, 40))
         lines = first.splitlines()
         self.assertEqual(len(lines), len(expected))
-        for line, (name, side, z) in zip(lines, expected):
+        for line, (name, side, z) in zip(lines, expected, strict=True):
             self.assertTrue(line.startswith("  " + name))
             self.assertIn(side, line)
             self.assertTrue(line.rstrip().endswith(z))
@@ -322,7 +322,7 @@ class TestReports(unittest.TestCase):
 
             def mi(values):
                 return sum(count / n * math.log2(count * n / (x[i] * y[j]))
-                           for (i, j), count in Counter(zip(a, values)).items())
+                           for (i, j), count in Counter(zip(a, values, strict=True)).items())
 
             rng = random.Random(seed)
             sample = b.copy()

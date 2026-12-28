@@ -81,8 +81,8 @@ def parse_model_map(raw: str | None) -> dict[str, str]:
             raise ValueError("Model map JSON must be an object mapping alias -> model_id")
         return {str(k).strip().lower(): str(v).strip() for k, v in parsed.items() if str(v).strip()}
     out: dict[str, str] = {}
-    for item in s.split(","):
-        item = item.strip()
+    for raw_item in s.split(","):
+        item = raw_item.strip()
         if not item:
             continue
         if "=" not in item:
