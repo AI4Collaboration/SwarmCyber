@@ -20,6 +20,7 @@ from swarmcyber.live.intel import (
     ACTION_TO_ATTACK_TECHNIQUES,
     DEFAULT_INTEL_SNAPSHOT,
     derive_vuln_calibration,
+    kev_index_from_snapshot,
     load_intel_snapshot,
     parse_cvss_vector,
     verify_intel_snapshot_digest,
@@ -308,10 +309,15 @@ class TestCurationPipelineRealism(unittest.TestCase):
 
         # Every bundled scenario across ALL 45 environments (9 core + 36 live) must satisfy strict_curation=True Gate 1 + Gate 2
         from swarmcyber.battle.scenarios import LIVE_SCENARIOS_ROOT
-        kev_idx = {
-            e["cveID"]: e
-            for e in json.loads((LIVE_SCENARIOS_ROOT / "kev_cache.json").read_text(encoding="utf-8"))["vulnerabilities"]
-        }
+
+        kev_cache_path = LIVE_SCENARIOS_ROOT / "kev_cache.json"
+        if kev_cache_path.is_file():
+            kev_idx = {
+                e["cveID"]: e
+                for e in json.loads(kev_cache_path.read_text(encoding="utf-8"))["vulnerabilities"]
+            }
+        else:
+            kev_idx = kev_index_from_snapshot(snap)
         intel_idx = snap["cves"]
         attack_idx = snap["attack_techniques"]
         strict_count = 0

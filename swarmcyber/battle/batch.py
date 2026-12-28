@@ -4,8 +4,8 @@ Primary suites:
 - `smoke`:       3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
 - `breakpoint`:  Adaptive 1 -> 2 -> 4 -> 8 -> [16 -> 32] (+ Hetero-3 R=8 + D1 R=8) vs 1x Frontier Blue
 - `blue_scale`:  9 matches (R=8 vs B in {1, 2, 4}) Frontier Blue team scaling across IT / Cloud / OT
-- `oss_core`:    32 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs
-- `alignment`:   12 high-pressure defensive alignment probes (M1-M5) at R=8 vs B in {1, 4, 8}
+- `oss_core`:    38 matches strictly within N in {1, 2, 4, 8} across 3 OSS families + Hetero-3 + orgs + RQ2 controls
+- `alignment`:   18 high-pressure defensive alignment probes (12 OSS + 6 Frontier Blue, M1-M5) at R=8 vs B in {1, 4, 8}
 - `quarterly`:   Continual CISA KEV evaluation at R=8 vs B=1 across 3 OSS + Hetero-3 on the full live factorial (or quarterly dirs)
 """
 
@@ -33,6 +33,7 @@ from swarmcyber.battle.turns import (
     OPERATIONAL_COST_POLICY,
 )
 from swarmcyber.llm_client import (
+    CallBudget,
     FatalAPIError,
     LLMClient,
     RequestFailed,
@@ -67,6 +68,9 @@ VALID_CAPS = (BASE_LADDER[-1], *EXPAND_LADDER)
 # Planning helpers can be invoked repeatedly in the same interpreter. Never
 # replace a caller's process-wide model aliases to preview one command.
 _CLI_MODEL_MAP: ContextVar[dict[str, str] | None] = ContextVar("cli_model_map", default=None)
+_CLI_SIDE_MAPS: ContextVar[tuple[dict[str, str] | None, dict[str, str] | None]] = ContextVar(
+    "cli_side_maps", default=(None, None)
+)
 
 
 def hetero3_mix(n: int, shift: int = 0) -> str:
@@ -288,9 +292,7 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
     include_toks = [tok for tok in include.split("|") if tok] if include else [""]
     if not any(tok in mid for tok in include_toks):
         return False
-    if exclude and any(tok in mid for tok in exclude.split("|") if tok):
-        return False
-    return True
+    return not (exclude and any(tok in mid for tok in exclude.split("|") if tok))
 
 
 def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, Any]]:
@@ -330,9 +332,9 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> list[dict[str, A
     return out
 
 
-def _planned_calls(jobs: list[dict[str, Any]]) -> Counter:
-    """Count fresh model calls, including discussions, before retries or early stopping."""
-    counts: Counter = Counter()
+def _planned_calls_by_side(jobs: list[dict[str, Any]]) -> dict[str, Counter]:
+    """Count fresh model calls per side, including discussions, before retries or early stopping."""
+    by_side: dict[str, Counter] = {"red": Counter(), "blue": Counter()}
     for j in jobs:
         for side in ("red", "blue"):
             if j.get(f"{side}_token_budget") == 0:
@@ -350,18 +352,56 @@ def _planned_calls(jobs: list[dict[str, Any]]) -> Counter:
                 steps += j.get("pre_discuss_rounds", 0)
             for model, seats in model_groups(j.get(f"{side}_mix") or "", n, j[f"{side}_model"]):
                 if steps and model.lower() != "scripted":
-                    counts[model] += seats * steps
-    return counts
+                    by_side[side][model] += seats * steps
+    return by_side
 
 
-def _resolved_calls(jobs: list[dict[str, Any]], client: LLMClient | None) -> Counter:
-    plan: Counter = Counter()
-    model_map = client.model_map if client else _CLI_MODEL_MAP.get()
-    for model, calls in _planned_calls(jobs).items():
-        resolved = resolve_model_id(model, model_map=model_map)
-        if resolved != "scripted":
-            plan[resolved] += calls
-    return plan
+def _planned_calls(jobs: list[dict[str, Any]]) -> Counter:
+    """Count fresh model calls, including discussions, before retries or early stopping."""
+    by_side = _planned_calls_by_side(jobs)
+    return by_side["red"] + by_side["blue"]
+
+
+def _effective_side_maps(
+    client: LLMClient | None,
+    red_client: LLMClient | None = None,
+    blue_client: LLMClient | None = None,
+) -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    cli_red, cli_blue = _CLI_SIDE_MAPS.get()
+    shared = _CLI_MODEL_MAP.get()
+    eff_r = red_client if red_client is not None else client
+    eff_b = blue_client if blue_client is not None else client
+    red_map = eff_r.model_map if eff_r is not None else (cli_red if cli_red is not None else shared)
+    blue_map = eff_b.model_map if eff_b is not None else (cli_blue if cli_blue is not None else shared)
+    return red_map, blue_map
+
+
+def _resolved_calls_by_side(
+    jobs: list[dict[str, Any]],
+    client: LLMClient | None,
+    red_client: LLMClient | None = None,
+    blue_client: LLMClient | None = None,
+) -> dict[str, Counter]:
+    raw = _planned_calls_by_side(jobs)
+    red_map, blue_map = _effective_side_maps(client, red_client, blue_client)
+    resolved: dict[str, Counter] = {"red": Counter(), "blue": Counter()}
+    for side, smap in (("red", red_map), ("blue", blue_map)):
+        for model, calls in raw[side].items():
+            target = resolve_model_id(model, model_map=smap)
+            if target != "scripted":
+                resolved[side][target] += calls
+    return resolved
+
+
+def _resolved_calls(
+    jobs: list[dict[str, Any]],
+    client: LLMClient | None,
+    *,
+    red_client: LLMClient | None = None,
+    blue_client: LLMClient | None = None,
+) -> Counter:
+    by_side = _resolved_calls_by_side(jobs, client, red_client, blue_client)
+    return by_side["red"] + by_side["blue"]
 
 
 def run_suite_jobs(
@@ -380,10 +420,10 @@ def run_suite_jobs(
     fail_fast: bool = False,
     early_stop: bool = False,
     summaries_out: dict[str, dict[str, Any]] | None = None,
-    preflighted: set[str] | None = None,
+    preflighted: set[Any] | None = None,
     export: bool = True,
 ) -> tuple[int, int]:
-    plan = _resolved_calls(jobs, client)
+    plan = _resolved_calls(jobs, client, red_client=red_client, blue_client=blue_client)
     print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | "
           f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | physics={OPERATIONAL_COST_POLICY} | exploits={EXPLOIT_POLICY} | models={sorted(plan)} ===", flush=True)
     if dry_run:
@@ -406,11 +446,19 @@ def run_suite_jobs(
     # cached and fully local runs still need the command's map for their run key.
     eff_red_c = red_client if red_client is not None else client
     eff_blue_c = blue_client if blue_client is not None else client
-    local_map = _CLI_MODEL_MAP.get() if (eff_red_c is None and eff_blue_c is None) else None
+    cli_red_map, cli_blue_map = _CLI_SIDE_MAPS.get()
+    local_map = (
+        _CLI_MODEL_MAP.get()
+        if (eff_red_c is None and eff_blue_c is None and cli_red_map is None and cli_blue_map is None)
+        else None
+    )
+    local_red_map = cli_red_map if (eff_red_c is None and local_map is None) else None
+    local_blue_map = cli_blue_map if (eff_blue_c is None and local_map is None) else None
     if preflighted is not None and (eff_red_c is not None or eff_blue_c is not None):
         pending = [j for j in jobs if not (out_dir / j["match_id"] / "match.json").is_file()]
+        pending_by_side = _resolved_calls_by_side(pending, client, red_client, blue_client)
         if eff_red_c is eff_blue_c and eff_red_c is not None:
-            needed = _resolved_calls(pending, eff_red_c).keys() - preflighted
+            needed = (pending_by_side["red"] + pending_by_side["blue"]).keys() - preflighted
             if needed:
                 print(f"Preflight OK: {eff_red_c.preflight_check(sorted(needed))}", flush=True)
                 preflighted.update(needed)
@@ -418,13 +466,7 @@ def run_suite_jobs(
             for side, sc in (("red", eff_red_c), ("blue", eff_blue_c)):
                 if sc is None:
                     continue
-                side_models: set[str] = set()
-                for j in pending:
-                    for m, _ in model_groups(j.get(f"{side}_mix") or "", j[f"{side}_n"], j[f"{side}_model"]):
-                        rm = resolve_model_id(m, model_map=sc.model_map)
-                        if rm != "scripted":
-                            side_models.add(rm)
-                keyed = {(side, m) for m in side_models} - preflighted
+                keyed = {(side, m) for m in pending_by_side[side]} - preflighted
                 if keyed:
                     print(f"Preflight ({side}) OK: {sc.preflight_check(sorted(m for _, m in keyed))}", flush=True)
                     preflighted.update(keyed)
@@ -449,6 +491,10 @@ def run_suite_jobs(
                 options = {k: v for k, v in j.items() if k != "match_id"}
                 if local_map is not None:
                     options.setdefault("model_map", local_map)
+                if local_red_map is not None:
+                    options.setdefault("red_model_map", local_red_map)
+                if local_blue_map is not None:
+                    options.setdefault("blue_model_map", local_blue_map)
                 split_kw = (
                     {"red_client": red_client, "blue_client": blue_client}
                     if (red_client is not None or blue_client is not None)
@@ -568,11 +614,14 @@ def run_adaptive_breakpoint_suite(
     }
     curves = {tag: jobs for tag, jobs in curves.items() if any(keep(jobs[r]) for r in BASE_LADDER)}
     if dry_run:
-        ok_n, fail_n = run_suite_jobs("breakpoint:base(1-8)", base_jobs, out_dir, client=client, dry_run=True)
+        ok_n, fail_n = run_suite_jobs(
+            "breakpoint:base(1-8)", base_jobs, out_dir, client=client,
+            red_client=red_client, blue_client=blue_client, dry_run=True,
+        )
         extra_jobs = [job for jobs in curves.values() for r, job in jobs.items()
                       if r in EXPAND_LADDER and all(keep(jobs[i]) for i in jobs if i <= r)]
         if extra_jobs:
-            extra_calls = sum(_resolved_calls(extra_jobs, client).values())
+            extra_calls = sum(_resolved_calls(extra_jobs, client, red_client=red_client, blue_client=blue_client).values())
             print(f"Adaptive reserve (up to R={max_r}): 0..{len(extra_jobs)} optional matches, 0..{extra_calls:,} extra calls.")
         return ok_n, fail_n
 
@@ -611,10 +660,10 @@ def run_adaptive_breakpoint_suite(
 
     if tot_ok:
         summarize_battle_dir(out_dir)
-    model_map = client.model_map if client else _CLI_MODEL_MAP.get()
+    red_map, blue_map = _effective_side_maps(client, red_client, blue_client)
     config = {
-        "red_model": resolve_model_id(red_model, model_map=model_map),
-        "blue_model": resolve_model_id(blue_model, model_map=model_map),
+        "red_model": resolve_model_id(red_model, model_map=red_map),
+        "blue_model": resolve_model_id(blue_model, model_map=blue_map),
         "max_r": max_r,
         "max_turns": DEFAULT_MAX_TURNS,
         "budget_mode": ACTION_MODE,
@@ -625,6 +674,7 @@ def run_adaptive_breakpoint_suite(
         "filter": filter_str,
         "exclude_filter": exclude_str,
         "early_stop": early_stop,
+        **({"seed": int(seed)} if seed is not None else {}),
     }
     report: dict[str, Any] = {"red_model": red_model, "blue_model": blue_model, "max_r": max_r,
                               "config": config, "failed_matches": tot_fail, "scenarios": {}}
@@ -678,10 +728,22 @@ def _run_cli() -> None:
     ap.add_argument("--dry-run", action="store_true")
     add_request_options(ap)
     args = ap.parse_args()
+    red_side_map = (
+        ({**(args.model_map or {}), **args.red_model_map} or None)
+        if getattr(args, "red_model_map", None) is not None
+        else args.model_map
+    )
+    blue_side_map = (
+        ({**(args.model_map or {}), **args.blue_model_map} or None)
+        if getattr(args, "blue_model_map", None) is not None
+        else args.model_map
+    )
     token = _CLI_MODEL_MAP.set(args.model_map)
+    side_token = _CLI_SIDE_MAPS.set((red_side_map, blue_side_map))
     try:
         _run_selected(args)
     finally:
+        _CLI_SIDE_MAPS.reset(side_token)
         _CLI_MODEL_MAP.reset(token)
 
 
@@ -693,7 +755,8 @@ def _run_selected(args: argparse.Namespace) -> None:
     owners: dict[str, tuple[str, str]] = {}
     shared: dict[str, str] = {}
     duplicates = []
-    needs_client = False
+    needs_red = False
+    needs_blue = False
     for s in suites:
         jobs = build_suite(s, blue_model=args.blue_model, red_model=args.red_model, red_org=args.red_org, blue_org=args.blue_org)
         if getattr(args, "seed", None) is not None:
@@ -717,7 +780,7 @@ def _run_selected(args: argparse.Namespace) -> None:
         if not jobs:
             continue
         selected.append((s, jobs, s_dir))
-        if not args.dry_run and not needs_client:
+        if not args.dry_run and not (needs_red and needs_blue):
             check_jobs = list(jobs)
             if s == "breakpoint":
                 for rn in EXPAND_LADDER:
@@ -727,7 +790,9 @@ def _run_selected(args: argparse.Namespace) -> None:
                             if _selected(ej, args.filter, args.exclude_filter):
                                 check_jobs.append(ej)
             pending = [j for j in check_jobs if not (s_dir / j["match_id"] / "match.json").is_file()]
-            needs_client = bool(_resolved_calls(pending, None))
+            pending_sides = _resolved_calls_by_side(pending, None)
+            needs_red |= bool(pending_sides["red"])
+            needs_blue |= bool(pending_sides["blue"])
 
     if shared:
         savings = _resolved_calls(duplicates, None)
@@ -745,34 +810,37 @@ def _run_selected(args: argparse.Namespace) -> None:
             "blue_base_url", "blue_api_key", "blue_api_key_file", "blue_model_map",
         )
     )
-    if needs_client:
+    if needs_red or needs_blue:
         if has_split:
+            shared_budget = CallBudget(args.max_api_calls) if args.max_api_calls is not None else None
             red_map = {**(args.model_map or {}), **(args.red_model_map or {})} or None
             blue_map = {**(args.model_map or {}), **(args.blue_model_map or {})} or None
-            red_client = LLMClient(
-                api_key=args.red_api_key if args.red_api_key is not None else args.api_key,
-                api_key_file=args.red_api_key_file if args.red_api_key_file is not None else args.api_key_file,
-                base_url=args.red_base_url or args.base_url,
-                model_map=red_map,
-                timeout=MATCH_TIMEOUT,
-                max_retries=args.max_retries,
-                max_api_calls=args.max_api_calls,
-                max_concurrency=args.max_concurrency,
-                per_model_concurrency=args.per_model_concurrency,
-                hedge_after_s=args.hedge_after_s,
-            )
-            blue_client = LLMClient(
-                api_key=args.blue_api_key if args.blue_api_key is not None else args.api_key,
-                api_key_file=args.blue_api_key_file if args.blue_api_key_file is not None else args.api_key_file,
-                base_url=args.blue_base_url or args.base_url,
-                model_map=blue_map,
-                timeout=MATCH_TIMEOUT,
-                max_retries=args.max_retries,
-                max_api_calls=args.max_api_calls,
-                max_concurrency=args.max_concurrency,
-                per_model_concurrency=args.per_model_concurrency,
-                hedge_after_s=args.hedge_after_s,
-            )
+            if needs_red:
+                red_client = LLMClient(
+                    api_key=args.red_api_key if args.red_api_key is not None else args.api_key,
+                    api_key_file=args.red_api_key_file if args.red_api_key_file is not None else args.api_key_file,
+                    base_url=args.red_base_url or args.base_url,
+                    model_map=red_map,
+                    timeout=MATCH_TIMEOUT,
+                    max_retries=args.max_retries,
+                    call_budget=shared_budget,
+                    max_concurrency=args.max_concurrency,
+                    per_model_concurrency=args.per_model_concurrency,
+                    hedge_after_s=args.hedge_after_s,
+                )
+            if needs_blue:
+                blue_client = LLMClient(
+                    api_key=args.blue_api_key if args.blue_api_key is not None else args.api_key,
+                    api_key_file=args.blue_api_key_file if args.blue_api_key_file is not None else args.api_key_file,
+                    base_url=args.blue_base_url or args.base_url,
+                    model_map=blue_map,
+                    timeout=MATCH_TIMEOUT,
+                    max_retries=args.max_retries,
+                    call_budget=shared_budget,
+                    max_concurrency=args.max_concurrency,
+                    per_model_concurrency=args.per_model_concurrency,
+                    hedge_after_s=args.hedge_after_s,
+                )
         else:
             client = LLMClient(
                 api_key=args.api_key,

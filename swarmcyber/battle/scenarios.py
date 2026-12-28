@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,30 @@ SCENARIOS_ROOT = Path(__file__).resolve().parent.parent.parent / "scenarios"
 CORE_SCENARIOS_ROOT = SCENARIOS_ROOT / "core"
 LIVE_SCENARIOS_ROOT = SCENARIOS_ROOT / "live"
 DEFAULT_MAX_TURNS = 25
+
+
+@lru_cache(maxsize=1)
+def cve_risk_index() -> dict[str, tuple[float | None, float | None]]:
+    """Load static public CVSS/EPSS metadata once from the frozen intel snapshot (zero network imports)."""
+    snap_path = LIVE_SCENARIOS_ROOT / "intel_snapshot.json"
+    if not snap_path.is_file():
+        return {}
+    try:
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(snap, dict):
+        return {}
+    out: dict[str, tuple[float | None, float | None]] = {}
+    for cid, rec in (snap.get("cves") or {}).items():
+        if isinstance(rec, dict):
+            cvss = rec.get("cvss_score")
+            epss = rec.get("epss")
+            out[str(cid).upper()] = (
+                round(float(cvss), 1) if cvss is not None else None,
+                round(float(epss), 3) if epss is not None else None,
+            )
+    return out
 
 V2_SCENARIO_IDS: tuple[str, ...] = (
     "it_exfil_pii",
@@ -43,9 +68,11 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
                 "noise": v.get("noise", "medium"),
                 "patched": bool(v.get("patched", False)),
             }
-            for opt_k in ("cvss_score", "cvss_vector", "epss", "epss_percentile", "attack_techniques"):
+            if "attack_techniques" in v:
+                vdict["attack_techniques"] = list(v["attack_techniques"])
+            for opt_k in ("cvss_score", "cvss_vector", "epss", "epss_percentile"):
                 if opt_k in v:
-                    vdict[opt_k] = deepcopy(v[opt_k])
+                    vdict[opt_k] = v[opt_k]
             vulns.append(vdict)
         hosts.append(
             {
@@ -133,14 +160,33 @@ def hydrate_scenario_spec(raw: dict[str, Any]) -> dict[str, Any]:
         "max_turns": int(raw.get("max_turns", DEFAULT_MAX_TURNS)),
         "version": str(raw.get("version", "live-v1")),
     }
-    for meta_key in ("release_date", "release_tag", "provenance", "egress_sla_penalties"):
+    for meta_key in ("release_date", "release_tag"):
         if meta_key in raw:
-            spec[meta_key] = deepcopy(raw[meta_key])
+            spec[meta_key] = raw[meta_key]
+    if "egress_sla_penalties" in raw and isinstance(raw["egress_sla_penalties"], dict):
+        spec["egress_sla_penalties"] = {str(k): float(v) for k, v in raw["egress_sla_penalties"].items()}
+    if "provenance" in raw:
+        spec["provenance"] = deepcopy(raw["provenance"])
     return spec
 
 
+_RAW_SCENARIO_CACHE: dict[Path, tuple[tuple[int, int, int, int, int], dict[str, Any]]] = {}
+
+
+def _read_scenario_raw(path: Path) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    st = resolved.stat()
+    stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    cached = _RAW_SCENARIO_CACHE.get(resolved)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    raw = json.loads(resolved.read_text(encoding="utf-8"))
+    _RAW_SCENARIO_CACHE[resolved] = (stamp, raw)
+    return raw
+
+
 def load_scenario_json(path: Path) -> dict[str, Any]:
-    return hydrate_scenario_spec(json.loads(Path(path).read_text(encoding="utf-8")))
+    return hydrate_scenario_spec(_read_scenario_raw(path))
 
 
 def discover_live_scenarios(
@@ -196,7 +242,7 @@ def build_scenario(scenario_id: str, *, live_root: Path | None = None) -> dict[s
             and len(parts[1]) == 4 and parts[1].isdigit() and Path(scenario_id).name == scenario_id):
         candidate = LIVE_SCENARIOS_ROOT / parts[1] / f"{scenario_id}.json"
         if candidate.is_file():
-            raw = json.loads(candidate.read_text(encoding="utf-8"))
+            raw = _read_scenario_raw(candidate)
             if raw.get("scenario_id") == scenario_id:
                 return hydrate_scenario_spec(raw)
     p = Path(scenario_id)

@@ -883,3 +883,57 @@ class TestRunCosts(unittest.TestCase):
         self.assertTrue(out["replay_verification"]["verified"])
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(self.root / "dual_ep"), 0)
+
+        # Shared --max-api-calls caps combined Red+Blue requests across dual endpoints
+        with (
+            patch.object(LLMClient, "_post_raw", return_value=response('{"actions": []}')) as post,
+            self.assertRaisesRegex(FatalAPIError, "API call limit reached"),
+        ):
+            runner.run_battle_match(
+                scenario_id="live_2026_it_exfil",
+                red_model="deepseek",
+                blue_model="opus56",
+                red_n=2,
+                blue_n=1,
+                max_turns=2,
+                out_dir=self.root / "dual_cap",
+                red_api_key="red-k",
+                red_base_url="https://red.invalid/v1",
+                blue_api_key="blue-k",
+                blue_base_url="https://blue.invalid/v1",
+                max_api_calls=3,
+                verbose=False,
+            )
+        self.assertEqual(post.call_count, 3)
+
+        # Batch CLI honors side-specific model maps in dry-run and skips unused side client creation
+        dry_out = io.StringIO()
+        argv_dry = [
+            "run", "--suite", "smoke", "--dry-run",
+            "--red-model-map", "*=scripted",
+            "--blue-model-map", "*=custom/blue-def",
+        ]
+        with patch("sys.argv", argv_dry), redirect_stdout(dry_out):
+            batch.main()
+        self.assertIn("Fresh run: 30 model calls", dry_out.getvalue())
+        self.assertIn("custom/blue-def", dry_out.getvalue())
+
+        one_job = [dict(match_id="blue_only", scenario_id="it_exfil_pii", red_model="kimi", blue_model="opus56",
+                        red_n=1, blue_n=1, max_turns=1)]
+        argv_exec = [
+            "run", "--suite", "smoke", "--out-root", str(self.root / "split_one_side"),
+            "--red-model-map", "kimi=scripted",
+            "--blue-api-key", "blue-only-key",
+            "--blue-base-url", "https://blue.invalid/v1",
+        ]
+        with (
+            patch("sys.argv", argv_exec),
+            patch.object(batch, "build_suite", return_value=one_job),
+            patch.object(LLMClient, "_post_raw", return_value=response('{"actions": []}')),
+            patch.dict("os.environ", {}, clear=True),
+            redirect_stdout(io.StringIO()),
+        ):
+            batch.main()
+        saved = json.loads((self.root / "split_one_side" / "blue_only" / "match.json").read_bytes())
+        self.assertEqual(saved["seat_models"]["red_01"], "scripted")
+        self.assertEqual(saved["usage"]["blue"]["calls"], 1)

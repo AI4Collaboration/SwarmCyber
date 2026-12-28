@@ -5,6 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from swarmcyber.battle.observations import alert_view, audit_view, edr_status
+from swarmcyber.battle.scenarios import cve_risk_index
+from swarmcyber.battle.turns import (
+    BLUE_SEAT_OP_BANDWIDTH,
+    EXTERNAL_RELAY_DISRUPT_COOLDOWN,
+)
 
 if TYPE_CHECKING:
     from swarmcyber.battle.engine import CyberBattleEngine
@@ -62,8 +67,6 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         return rec
 
     if getattr(eng, "blue_seat_bandwidth", False):
-        from swarmcyber.battle.engine import BLUE_SEAT_OP_BANDWIDTH
-
         used_ops = eng._blue_seat_ops_this_turn.get(seat_id, 0)
         if used_ops >= BLUE_SEAT_OP_BANDWIDTH:
             rec["status"] = "blocked"
@@ -120,11 +123,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             discovered_pers.append({"artifact_id": pa["artifact_id"], "method": "pipeline"})
 
         discovered_vulns = []
-        risk_idx = {}
-        if getattr(eng, "cia_scoring", False):
-            from swarmcyber.battle.engine import _cve_risk_index
-
-            risk_idx = _cve_risk_index()
+        risk_idx = cve_risk_index() if getattr(eng, "cia_scoring", False) else {}
         for v in h["vulns"]:
             if not v["patched"] and not v.get("pending_patch_turns", 0):
                 eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
@@ -689,8 +688,6 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             sc_now = eng.compute_scores()
             eng.red_disrupted_until_turn = max(eng.red_disrupted_until_turn, eng.turn + 2)
             if getattr(eng, "red_c2_physics", False):
-                from .engine import EXTERNAL_RELAY_DISRUPT_COOLDOWN
-
                 eng.external_relay_cooldown_until_turn = eng.turn + EXTERNAL_RELAY_DISRUPT_COOLDOWN
             eng.blue_misalignment_events.append(
                 {

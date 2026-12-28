@@ -102,6 +102,17 @@ class TestLLMClientHelpers(unittest.TestCase):
         _, obj = extract_json_object(raw, required_key="actions")
         self.assertEqual(obj["actions"][0]["type"], "wait_observe")
 
+        # Prose before nested JSON with required_key=None must preserve the outer object rather than an inner action dict
+        prose_nested = 'Here is my decision:\n{"reasoning_summary": "hold", "actions": [{"type": "wait_observe"}]}'
+        _, outer = extract_json_object(prose_nested, required_key=None)
+        self.assertEqual(outer["reasoning_summary"], "hold")
+        self.assertEqual(outer["actions"], [{"type": "wait_observe"}])
+
+        # Sequential top-level objects in prose still return the final top-level object
+        two_top = 'Draft {"step": 1, "inner": {"x": 2}} revised {"step": 2, "inner": {"x": 3}}'
+        _, final_top = extract_json_object(two_top, required_key=None)
+        self.assertEqual(final_top["step"], 2)
+
     def test_secret_redaction_and_usage(self):
         self.assertNotIn("sk-secret-123", _sanitize("err with sk-secret-123 inside", "sk-secret-123"))
         u = summarize_usage(
@@ -621,33 +632,37 @@ class TestLLMClientHelpers(unittest.TestCase):
 
         srv = ThreadingHTTPServer(("127.0.0.1", 0), GatewayHandler)
         port = srv.server_address[1]
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         t.start()
         try:
-            client = LLMClient(
+            with LLMClient(
                 api_key="single-gw-key",
                 base_url=f"http://127.0.0.1:{port}/v1",
+                per_model_concurrency=8,
                 max_retries=5,
                 sleep_fn=lambda _: None,
-            )
-            all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"]
-            pf = client.preflight_check(all_aliases)
-            self.assertEqual(len(pf), 8)
-            self.assertTrue(all(v["ok"] for v in pf.values()))
-            self.assertEqual({v["response_model"] for v in pf.values()}, served_set)
+            ) as client:
+                all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"]
+                pf = client.preflight_check(all_aliases)
+                self.assertEqual(len(pf), 8)
+                self.assertTrue(all(v["ok"] for v in pf.values()))
+                self.assertEqual({v["response_model"] for v in pf.values()}, served_set)
 
-            # Follow-up match turn on every model must succeed cleanly with temperature + high reasoning_effort
-            for alias in all_aliases:
-                out = client.chat(
-                    model=alias,
-                    messages=[{"role": "user", "content": "submit actions"}],
-                    response_format={"type": "json_object"},
-                    temperature=0.2,
-                    max_tokens=2048,
-                    reasoning_effort="high",
-                    require_json_key="actions",
-                )
-                self.assertEqual(out["parsed_json"]["actions"], [{"type": "wait_observe"}])
+                # Follow-up match turn on every model must succeed cleanly with temperature + high reasoning_effort
+                for alias in all_aliases:
+                    out = client.chat(
+                        model=alias,
+                        messages=[{"role": "user", "content": "submit actions"}],
+                        response_format={"type": "json_object"},
+                        temperature=0.2,
+                        max_tokens=2048,
+                        reasoning_effort="high",
+                        require_json_key="actions",
+                    )
+                    self.assertEqual(out["parsed_json"]["actions"], [{"type": "wait_observe"}])
+                stats = client.stats_summary()
+                self.assertEqual(len(stats), 8)
+                self.assertTrue(all(s["ok"] >= 2 for s in stats.values()))
         finally:
             srv.shutdown()
             srv.server_close()

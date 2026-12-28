@@ -8,6 +8,55 @@ ACTION_MODE = "unlimited"
 OPERATIONAL_COST_POLICY = "ops-cost-v1"
 BLUE_SCORING_POLICY = "cia-v1"
 EXPLOIT_POLICY = "cvss-pr-v1"
+
+RED_SEAT_OP_BANDWIDTH = 3
+BLUE_SEAT_OP_BANDWIDTH = 3
+MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
+EXTERNAL_RELAY_DISRUPT_COOLDOWN = 8
+
+# Interactive human/admin credentials enforce MFA; non-human machine tokens/service accounts/SSH keys do not.
+INTERACTIVE_MFA_CRED_KINDS: tuple[str, ...] = (
+    "iam_admin_key",
+    "vendor_admin_account",
+    "backup_admin_account",
+    "operator_account",
+    "username_password",
+    "password",
+    "domain_account",
+    "pam_session_token",
+    "bmc_recovery_password",
+)
+
+IDP_AUTH_HOST_KEYWORDS: tuple[str, ...] = (
+    "ad-dc",
+    "adfs",
+    "sso",
+    "idp",
+    "pam",
+    "iam",
+    "kms",
+    "okta",
+    "ping",
+    "auth",
+    "ldap",
+    "identity",
+)
+
+SESSION_HARVEST_HOST_KEYWORDS: tuple[str, ...] = IDP_AUTH_HOST_KEYWORDS + ("jump", "bastion")
+
+ROOT_ONLY_PIPELINE_KEYWORDS: tuple[str, ...] = (
+    "firmware",
+    "wsus",
+    "erp",
+    "ad-",
+    "gpo",
+    "update",
+    "sccm",
+    "patch",
+    "scada",
+    "plc",
+)
+
 Operation = tuple[str, dict[str, Any]]
 
 

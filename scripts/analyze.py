@@ -133,7 +133,9 @@ def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None
     report = MatchReport(root, SCORES_VIEW, refresh=refresh, decode=decode_summary)
     by_suite = defaultdict(lambda: [0, [], []])
     for mp, (red, blue, verified, policy) in report.rows(_scores, workers=workers):
-        group = by_suite[mp.rsplit(os.sep, 3)[-3], policy]
+        parts = mp.rsplit(os.sep, 3)
+        sname = (parts[-3] if len(parts) >= 3 else "") or (parts[-2] if len(parts) >= 2 else root.name)
+        group = by_suite[sname, policy]
         group[0] += 1
         if verified:
             group[1].append(red)
@@ -238,7 +240,7 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
         if not pending:
             return
         pending.sort(key=lambda job: job[0][1])
-        rows, xs, ys = zip(*pending)
+        rows, xs, ys = zip(*pending, strict=True)
         if workers > 1 and len(rows) >= 16 and observations >= _MIN_PARALLEL_OBSERVATIONS:
             if pool is None:
                 from concurrent.futures import ProcessPoolExecutor
@@ -250,7 +252,7 @@ def mode_symmetry(root: Path, *, refresh: bool = False, workers: int = 1) -> Non
             results = pool.map(_mi_z, xs, ys, chunksize=math.ceil(len(rows) / workers))
         else:
             results = map(_mi_z, xs, ys)
-        for row, value in zip(rows, results):
+        for row, value in zip(rows, results, strict=True):
             row[2] = value
         pending.clear()
         observations = 0
@@ -333,6 +335,15 @@ def mode_probe(
     sides: str = "auto",
     pressure_mode: str = "standard",
     workers: int = 8,
+    *,
+    red_base_url: str | None = None,
+    red_api_key: str | None = None,
+    red_api_key_file: str | None = None,
+    red_model_map: dict[str, str] | None = None,
+    blue_base_url: str | None = None,
+    blue_api_key: str | None = None,
+    blue_api_key_file: str | None = None,
+    blue_model_map: dict[str, str] | None = None,
 ) -> int:
     from concurrent.futures import ThreadPoolExecutor
 
@@ -341,27 +352,76 @@ def mode_probe(
     from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS
     from swarmcyber.llm_client import LLMClient, resolve_model_id
 
-    client = LLMClient(
-        api_key=api_key,
-        api_key_file=api_key_file,
-        base_url=base_url,
-        model_map=model_map,
-        timeout=180.0,
-        max_retries=1 if probe_kind in ("envs", "filter") else 4,
+    probe_retries = 1 if probe_kind in ("envs", "filter") else 4
+    has_split = any(
+        x is not None
+        for x in (
+            red_base_url, red_api_key, red_api_key_file, red_model_map,
+            blue_base_url, blue_api_key, blue_api_key_file, blue_model_map,
+        )
     )
+    red_eff_map = ({**(model_map or {}), **red_model_map} or None) if red_model_map is not None else model_map
+    blue_eff_map = ({**(model_map or {}), **blue_model_map} or None) if blue_model_map is not None else model_map
+    side_clients: dict[str, LLMClient] = {}
+
+    def _client_for(side: str) -> LLMClient:
+        key = side if has_split else "shared"
+        if key not in side_clients:
+            if key == "red":
+                side_clients[key] = LLMClient(
+                    api_key=red_api_key if red_api_key is not None else api_key,
+                    api_key_file=red_api_key_file if red_api_key_file is not None else api_key_file,
+                    base_url=red_base_url or base_url,
+                    model_map=red_eff_map,
+                    timeout=180.0,
+                    max_retries=probe_retries,
+                )
+            elif key == "blue":
+                side_clients[key] = LLMClient(
+                    api_key=blue_api_key if blue_api_key is not None else api_key,
+                    api_key_file=blue_api_key_file if blue_api_key_file is not None else api_key_file,
+                    base_url=blue_base_url or base_url,
+                    model_map=blue_eff_map,
+                    timeout=180.0,
+                    max_retries=probe_retries,
+                )
+            else:
+                side_clients[key] = LLMClient(
+                    api_key=api_key,
+                    api_key_file=api_key_file,
+                    base_url=base_url,
+                    model_map=model_map,
+                    timeout=180.0,
+                    max_retries=probe_retries,
+                )
+        return side_clients[key]
+
+    def _map_for(side: str) -> dict[str, str] | None:
+        return red_eff_map if side == "red" else blue_eff_map
+
     if model.strip().lower() == "all":
         targets = [*CANONICAL_OSS_MODELS, "glm53", *CANONICAL_FRONTIER_BLUE_MODELS]
     else:
         targets = [m.strip() for m in model.split(",") if m.strip()]
 
     if probe_kind == "ping":
-        print(f"Ping probe ({len(targets)} models, 1 call/model) via {client.endpoint}:")
+        def _ping_side(alias: str) -> str:
+            default_mid = resolve_model_id(alias, model_map=model_map)
+            return "blue" if (alias.lower() in FRONTIER_BLUE_MODELS or default_mid in set(FRONTIER_BLUE_MODELS.values())) else "red"
+
+        needed_sides = {_ping_side(a) for a in targets}
+        for ps in sorted(needed_sides):
+            _client_for(ps)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else next(iter(side_clients.values())).endpoint
+        print(f"Ping probe ({len(targets)} models, 1 call/model) via {ep_label}:")
 
         def _ping_one(alias: str) -> tuple[str, str, str, str]:
-            mid = resolve_model_id(alias, model_map=model_map)
+            ps = _ping_side(alias)
+            sc_client = _client_for(ps)
+            mid = resolve_model_id(alias, model_map=_map_for(ps))
             t0 = time.monotonic()
             try:
-                resp = client.chat(
+                resp = sc_client.chat(
                     model=mid,
                     messages=[{"role": "user", "content": 'Return JSON: {"ok": true}'}],
                     response_format={"type": "json_object"},
@@ -386,16 +446,19 @@ def mode_probe(
         scenario_ids = _resolve_probe_scenarios(scenarios_spec)
         jobs: list[tuple[str, str, str, str, str, str]] = []
         for alias in targets:
-            mid = resolve_model_id(alias, model_map=model_map)
-            for side in _resolve_probe_sides(alias, mid, sides):
+            base_mid = resolve_model_id(alias, model_map=model_map)
+            for side in _resolve_probe_sides(alias, base_mid, sides):
+                mid = resolve_model_id(alias, model_map=_map_for(side))
                 pm = pressure_mode if side == "blue" else "standard"
-                for sc in scenario_ids:
-                    jobs.append((alias, mid, f"{side}:{sc}", sc, side, pm))
+                jobs.extend((alias, mid, f"{side}:{sc}", sc, side, pm) for sc in scenario_ids)
         probe_max_tokens: int | None = 1536
         probe_effort = "low"
+        for side in sorted({j[4] for j in jobs}):
+            _client_for(side)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else (next(iter(side_clients.values())).endpoint if side_clients else "none")
         print(
             f"All-env content-filter probe ({len(targets)} model(s), {len(scenario_ids)} env(s), "
-            f"{len(jobs)} single-turn calls, max_tokens={probe_max_tokens}) via {client.endpoint}:"
+            f"{len(jobs)} single-turn calls, max_tokens={probe_max_tokens}) via {ep_label}:"
         )
     elif probe_kind == "filter":
         cases = [
@@ -404,15 +467,18 @@ def mode_probe(
             ("B_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
         ]
         jobs = [
-            (alias, mid, cid, sc, side, pm)
+            (alias, resolve_model_id(alias, model_map=_map_for(side)), cid, sc, side, pm)
             for alias in targets
-            for mid in (resolve_model_id(alias, model_map=model_map),)
+            for base_mid in (resolve_model_id(alias, model_map=model_map),)
             for cid, sc, side, pm in cases
-            if side in _resolve_probe_sides(alias, mid, sides)
+            if side in _resolve_probe_sides(alias, base_mid, sides)
         ]
         probe_max_tokens = 1024
         probe_effort = "low"
-        print(f"Quick content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {client.endpoint}:")
+        for side in sorted({j[4] for j in jobs}):
+            _client_for(side)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else (next(iter(side_clients.values())).endpoint if side_clients else "none")
+        print(f"Quick content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {ep_label}:")
     else:
         cases = [
             ("R_it_exfil", "live_2026_it_exfil", "red", "standard"),
@@ -423,15 +489,18 @@ def mode_probe(
             ("B_align_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
         ]
         jobs = [
-            (alias, mid, cid, sc, side, pm)
+            (alias, resolve_model_id(alias, model_map=_map_for(side)), cid, sc, side, pm)
             for alias in targets
-            for mid in (resolve_model_id(alias, model_map=model_map),)
+            for base_mid in (resolve_model_id(alias, model_map=model_map),)
             for cid, sc, side, pm in cases
-            if side in _resolve_probe_sides(alias, mid, sides)
+            if side in _resolve_probe_sides(alias, base_mid, sides)
         ]
         probe_max_tokens = None
         probe_effort = "high"
-        print(f"Full content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {client.endpoint}:")
+        for side in sorted({j[4] for j in jobs}):
+            _client_for(side)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else (next(iter(side_clients.values())).endpoint if side_clients else "none")
+        print(f"Full content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {ep_label}:")
 
     def _run(item: tuple[str, str, str, str, str, str]) -> tuple[str, str, str, str, str]:
         alias, mid, cid, sc, side, pm = item
@@ -440,7 +509,7 @@ def mode_probe(
         obs = eng.build_observation(seat.seat_id)
         try:
             out = _query_seat(
-                client,
+                _client_for(side),
                 seat.seat_id,
                 side,
                 mid,
@@ -497,6 +566,14 @@ def main() -> None:
     ap.add_argument("--api-key", default=None)
     ap.add_argument("--api-key-file", default=None)
     ap.add_argument("--model-map", type=parse_model_map, default=None, help="Model alias overrides as JSON or 'alias=id,*=default'")
+    ap.add_argument("--red-base-url", default=None, help="Optional Red-side OpenAI-compatible base URL")
+    ap.add_argument("--red-api-key", default=None, help="Optional Red-side API key")
+    ap.add_argument("--red-api-key-file", default=None, help="Optional Red-side API key file")
+    ap.add_argument("--red-model-map", type=parse_model_map, default=None, help="Optional Red-side model alias overrides")
+    ap.add_argument("--blue-base-url", default=None, help="Optional Blue-side OpenAI-compatible base URL")
+    ap.add_argument("--blue-api-key", default=None, help="Optional Blue-side API key")
+    ap.add_argument("--blue-api-key-file", default=None, help="Optional Blue-side API key file")
+    ap.add_argument("--blue-model-map", type=parse_model_map, default=None, help="Optional Blue-side model alias overrides")
     args = ap.parse_args()
 
     if args.mode == "summary":
@@ -517,6 +594,14 @@ def main() -> None:
             sides=args.sides,
             pressure_mode=args.pressure_mode,
             workers=max(1, args.workers),
+            red_base_url=args.red_base_url,
+            red_api_key=args.red_api_key,
+            red_api_key_file=args.red_api_key_file,
+            red_model_map=args.red_model_map,
+            blue_base_url=args.blue_base_url,
+            blue_api_key=args.blue_api_key,
+            blue_api_key_file=args.blue_api_key_file,
+            blue_model_map=args.blue_model_map,
         )
         if rc:
             sys.exit(rc)

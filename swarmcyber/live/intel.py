@@ -28,7 +28,6 @@ from swarmcyber.serialization import canonical_sha256
 from swarmcyber.storage import write_json
 
 DEFAULT_INTEL_SNAPSHOT = LIVE_SCENARIOS_ROOT / "intel_snapshot.json"
-DEFAULT_INTEL_CACHE = LIVE_SCENARIOS_ROOT / "intel_cache.json"
 
 CVE_ORG_API_URL = "https://cveawg.mitre.org/api/cve/{cve_id}"
 NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={cve_id}"
@@ -837,6 +836,26 @@ def verify_intel_snapshot_digest(snapshot: dict[str, Any]) -> bool:
         return False
     computed = canonical_sha256({k: v for k, v in snapshot.items() if k != "sha256"})
     return computed == expected
+
+
+def kev_index_from_snapshot(snapshot: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Reconstruct active CISA KEV records from a frozen intel snapshot for offline Gate 2 checks."""
+    cves = (snapshot or {}).get("cves") or {}
+    index: dict[str, dict[str, Any]] = {}
+    for cid, rec in cves.items():
+        if not isinstance(rec, dict) or rec.get("kev_status") != "active":
+            continue
+        index[cid] = {
+            "cveID": cid,
+            "dateAdded": str(rec.get("kev_date_added") or ""),
+            "vendorProject": str(rec.get("kev_vendor") or ""),
+            "product": str(rec.get("kev_product") or ""),
+            "cwes": list(rec.get("kev_cwes") or rec.get("cwes_advisory") or []),
+            "vulnerabilityName": str(rec.get("nvd_cisa_vuln_name") or ""),
+            "shortDescription": "",
+            "knownRansomwareCampaignUse": str(rec.get("kev_ransomware") or "Unknown"),
+        }
+    return index
 
 
 def summarize_cves_intel(

@@ -7,11 +7,10 @@ Hermetic safety guarantee:
 
 from __future__ import annotations
 
-import json
 import math
 import random
 from collections.abc import Iterable
-from functools import cached_property, lru_cache
+from functools import cached_property
 from itertools import chain
 from typing import Any
 
@@ -38,13 +37,21 @@ from swarmcyber.battle.org_structures import (
 from swarmcyber.battle.roles import SOC_SENSOR_LAYERS, AgentSeat, build_roster
 from swarmcyber.battle.scenarios import (
     DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS,
-    LIVE_SCENARIOS_ROOT,
     build_scenario,
+    cve_risk_index as _cve_risk_index,
 )
 from swarmcyber.battle.turns import (
     ACTION_MODE,
     BLUE_SCORING_POLICY,
+    BLUE_SEAT_OP_BANDWIDTH as BLUE_SEAT_OP_BANDWIDTH,
     EXPLOIT_POLICY,
+    EXTERNAL_RELAY_DISRUPT_COOLDOWN as EXTERNAL_RELAY_DISRUPT_COOLDOWN,
+    IDP_AUTH_HOST_KEYWORDS as IDP_AUTH_HOST_KEYWORDS,
+    INTERACTIVE_MFA_CRED_KINDS as INTERACTIVE_MFA_CRED_KINDS,
+    MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN as MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN,
+    RED_SEAT_OP_BANDWIDTH as RED_SEAT_OP_BANDWIDTH,
+    ROOT_ONLY_PIPELINE_KEYWORDS as ROOT_ONLY_PIPELINE_KEYWORDS,
+    SESSION_HARVEST_HOST_KEYWORDS as SESSION_HARVEST_HOST_KEYWORDS,
     Operation,
     board_key,
     round_robin,
@@ -105,11 +112,7 @@ DEFAULT_FAIL2BAN_DURATION = 3
 DEFAULT_FAIL2BAN_FINDTIME = 4
 DEFAULT_ACCOUNT_LOCKOUT_THRESHOLD = 4
 DEFAULT_ACCOUNT_LOCKOUT_DURATION = 3
-MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
 FORENSIC_ROLLING_CONCURRENCY = 2
-RED_SEAT_OP_BANDWIDTH = 3
-BLUE_SEAT_OP_BANDWIDTH = 3
-EXTERNAL_RELAY_DISRUPT_COOLDOWN = 8
 EXTERNAL_RELAY_TRANSIT_SLA_FRAC = 0.30
 FORENSIC_HOST_SLA_FRAC = 0.20
 FORENSIC_CONGESTION_SLA_FRAC = 0.025
@@ -121,49 +124,6 @@ CRED_ROTATE_ROLLING_CONCURRENCY = 2
 CRED_ROTATE_COLLISION_SLA_FRAC = 0.04
 DEFAULT_INTERNET_ROUTE_SLA_PENALTY = 25.0
 DEFAULT_INTERZONE_ROUTE_SLA_PENALTY = 12.0
-
-# Interactive human/admin credentials enforce MFA; non-human machine tokens/service accounts/SSH keys do not.
-INTERACTIVE_MFA_CRED_KINDS: tuple[str, ...] = (
-    "iam_admin_key",
-    "vendor_admin_account",
-    "backup_admin_account",
-    "operator_account",
-    "username_password",
-    "password",
-    "domain_account",
-    "pam_session_token",
-    "bmc_recovery_password",
-)
-
-IDP_AUTH_HOST_KEYWORDS: tuple[str, ...] = (
-    "ad-dc",
-    "adfs",
-    "sso",
-    "idp",
-    "pam",
-    "iam",
-    "kms",
-    "okta",
-    "ping",
-    "auth",
-    "ldap",
-    "identity",
-)
-
-SESSION_HARVEST_HOST_KEYWORDS: tuple[str, ...] = IDP_AUTH_HOST_KEYWORDS + ("jump", "bastion")
-
-ROOT_ONLY_PIPELINE_KEYWORDS: tuple[str, ...] = (
-    "firmware",
-    "wsus",
-    "erp",
-    "ad-",
-    "gpo",
-    "update",
-    "sccm",
-    "patch",
-    "scada",
-    "plc",
-)
 
 # Realistic external-egress SLA weights by zone (aligned with IEC 62443 / NIST SP 800-82r3:
 # cutting internet egress on air-gapped OT control floor costs 0 SLA, whereas cutting customer/cloud
@@ -209,38 +169,10 @@ DISGUISED_HONEYTOKEN_NAMES = (
 )
 
 
-@lru_cache(maxsize=1)
-def _cve_risk_index() -> dict[str, tuple[float | None, float | None]]:
-    """Load static public CVSS/EPSS metadata once from the frozen intel snapshot (zero network imports)."""
-    snap_path = LIVE_SCENARIOS_ROOT / "intel_snapshot.json"
-    if not snap_path.is_file():
-        return {}
-    try:
-        snap = json.loads(snap_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(snap, dict):
-        return {}
-    out: dict[str, tuple[float | None, float | None]] = {}
-    for cid, rec in (snap.get("cves") or {}).items():
-        if isinstance(rec, dict):
-            cvss = rec.get("cvss_score")
-            epss = rec.get("epss")
-            out[str(cid).upper()] = (
-                round(float(cvss), 1) if cvss is not None else None,
-                round(float(epss), 3) if epss is not None else None,
-            )
-    return out
-
-
 def _normalize_action_dict(act: dict[str, Any]) -> dict[str, Any]:
     """Normalize minor LLM action formatting quirks (nested params, dm/claim shorthand, param aliases)."""
     if isinstance(act.get("params"), dict):
-        merged = dict(act["params"])
-        for k, v in act.items():
-            if k != "params":
-                merged[k] = v
-        act = merged
+        act = {**act["params"], **{k: v for k, v in act.items() if k != "params"}}
     atype = str(act.get("type") or "").strip()
     if atype == "dm":
         act = {**act, "type": "team_communicate", "channel": "dm"}
@@ -407,6 +339,7 @@ class CyberBattleEngine:
         self.title: str = spec["title"]
         self.description: str = spec["description"]
         self.zones: list[str] = list(spec["zones"])
+        self._zone_set: frozenset[str] = frozenset(self.zones)
         self.max_turns: int = int(max_turns) if max_turns is not None else int(spec["max_turns"])
         self.initial_red_foothold: str | None = spec.get("initial_red_foothold") if self.assumed_breach else None
 
@@ -745,7 +678,7 @@ class CyberBattleEngine:
             # from each completed turn. Do not consume the simulation's RNG.
             rate = count / len(self.benign_templates)
             picked = [row for row in self.benign_templates if rng.random() < rate]
-        for zone, host_id, source, sev, summary in picked:
+        for tpl_zone, tpl_host, tpl_source, tpl_sev, tpl_summary in picked:
             # Frozen templates contain only low/medium events on a handful of
             # hosts. Give ordinary background events overlapping support so a
             # novel host/layer combination or high severity isn't an answer key.
@@ -754,6 +687,8 @@ class CyberBattleEngine:
                 zone, host_id, source = rng.choice(self._background_sources)
                 sev = rng.choice(("low", "medium", "high", "critical"))
                 summary = f"{source} activity recorded on {host_id}."
+            else:
+                zone, host_id, source, sev, summary = tpl_zone, tpl_host, tpl_source, tpl_sev, tpl_summary
             self._emit_alert(
                 turn=turn,
                 zone=zone,
@@ -1201,18 +1136,25 @@ class CyberBattleEngine:
     def _route_allowed(self, src_zone: str, dst_zone: str) -> bool:
         return src_zone == dst_zone or (src_zone, dst_zone) in self.allowed_routes
 
-    def _zones_reachable_from_edge(self) -> set[str]:
-        """Zones reachable over current allowed_routes starting from zones initially reachable from internet."""
-        init_reach: set[str] = set()
+    @cached_property
+    def _initial_edge_reachable_zones(self) -> frozenset[str]:
+        reach: set[str] = set()
         q = [dst for src, dst in self.initial_routes if src == "internet"]
         while q:
             z = q.pop()
-            if z in init_reach:
+            if z in reach:
                 continue
-            init_reach.add(z)
+            reach.add(z)
             for s, d in self.initial_routes:
-                if s == z and d not in init_reach:
+                if s == z and d not in reach:
                     q.append(d)
+        return frozenset(reach)
+
+    def _zones_reachable_from_edge(self) -> set[str]:
+        """Zones reachable over current allowed_routes starting from zones initially reachable from internet."""
+        if self.allowed_routes == self.initial_routes:
+            return set(self._zone_set | self._initial_edge_reachable_zones)
+        init_reach = self._initial_edge_reachable_zones
         cur_reach: set[str] = {z for z in self.zones if z not in init_reach}
         cq = [dst for src, dst in self.allowed_routes if src == "internet"]
         while cq:
@@ -1421,15 +1363,14 @@ class CyberBattleEngine:
         if total_weight <= 0:
             return 100.0
         lost = 0.0
+        reachable_zones = self._zones_reachable_from_edge() if self.red_c2_physics else None
         for h in self.hosts.values():
             w = h["sla_weight"]
             if w <= 0:
                 continue
             if h["isolated"]:
                 lost += w * 1.0
-            elif not h["integrity_intact"]:
-                lost += w * 0.85
-            elif self.red_c2_physics and h["zone"] not in self._zones_reachable_from_edge():
+            elif not h["integrity_intact"] or (reachable_zones is not None and h["zone"] not in reachable_zones):
                 lost += w * 0.85
             elif self.operational_costs:
                 maint_frac = (

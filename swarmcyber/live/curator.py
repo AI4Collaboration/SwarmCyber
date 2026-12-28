@@ -41,6 +41,7 @@ from swarmcyber.live.intel import (
     build_intel_snapshot,
     collect_benchmark_cves,
     derive_vuln_calibration,
+    kev_index_from_snapshot,
     load_intel_snapshot,
     parse_cvss_vector,
     save_intel_snapshot,
@@ -279,52 +280,8 @@ def extract_local_lpe_kevs(
     return lpes
 
 
-def partition_quarter_kevs(
-    kev_data: dict[str, Any],
-    year: int,
-    quarter: int,
-    *,
-    max_cve_age_years: int = 1,
-    exclude_soho: bool = True,
-    intel_index: dict[str, dict[str, Any]] | None = None,
-) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
-    """Quarterly Stage 1 + Stage 2 funnel enforcing BOTH dateAdded in [q_start, q_end] AND disclosure freshness."""
-    since, until = quarter_date_bounds(year, quarter)
-    min_cve_yr = int(year) - max(0, int(max_cve_age_years))
-    in_window: list[dict[str, Any]] = []
-    eligible: list[dict[str, Any]] = []
-    local_lpes: list[dict[str, Any]] = []
-    rejected_reasons: Counter = Counter()
-    layer_counts: Counter = Counter()
-
-    for v in kev_data.get("vulnerabilities", []):
-        d_added = str(v.get("dateAdded") or "")
-        if not (since <= d_added <= until):
-            continue
-        in_window.append(v)
-        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=exclude_soho, intel_index=intel_index)
-        if not ok:
-            if reason == "excluded_cvss_non_remote:LOCAL" or (
-                reason.startswith("excluded_non_remote")
-                and any(
-                    k in str(v.get("shortDescription") or "").lower()
-                    for k in ("privilege escalation", "local attacker", "local user")
-                )
-            ):
-                local_lpes.append(v)
-            rejected_reasons[reason.split(":")[0]] += 1
-            continue
-        try:
-            cve_yr = int(str(v["cveID"]).split("-")[1])
-        except Exception:
-            cve_yr = 0
-        if cve_yr < min_cve_yr:
-            rejected_reasons["stale_disclosure_year"] += 1
-            continue
-        layer = classify_arch_layer(v)
-        layer_counts[layer] += 1
-        eligible.append({**v, "_arch_layer": layer})
-
+def _partition_into_domains(eligible: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Assign each eligible KEV to matching annual domain pools (sorted newest-first), distributing unmatched entries round-robin."""
     domain_pools: dict[str, list[dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
     unmatched: list[dict[str, Any]] = []
     for v in eligible:
@@ -339,9 +296,52 @@ def partition_quarter_kevs(
     dom_order = list(ANNUAL_DOMAINS.keys())
     for idx, v in enumerate(unmatched):
         domain_pools[dom_order[idx % len(dom_order)]].append(v)
-    for d in domain_pools:
-        domain_pools[d].sort(key=lambda x: (x.get("dateAdded", ""), x.get("cveID", "")), reverse=True)
+    for pool in domain_pools.values():
+        pool.sort(key=lambda x: (x.get("dateAdded", ""), x.get("cveID", "")), reverse=True)
+    return domain_pools
 
+
+def partition_quarter_kevs(
+    kev_data: dict[str, Any],
+    year: int,
+    quarter: int,
+    *,
+    max_cve_age_years: int = 1,
+    exclude_soho: bool = True,
+    intel_index: dict[str, dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    """Quarterly Stage 1 + Stage 2 funnel enforcing BOTH dateAdded in [q_start, q_end] AND disclosure freshness."""
+    since, until = quarter_date_bounds(year, quarter)
+    min_cve_yr = int(year) - max(0, int(max_cve_age_years))
+    in_window: list[dict[str, Any]] = []
+    eligible: list[dict[str, Any]] = []
+    rejected_reasons: Counter = Counter()
+    layer_counts: Counter = Counter()
+
+    for v in kev_data.get("vulnerabilities", []):
+        d_added = str(v.get("dateAdded") or "")
+        if not (since <= d_added <= until):
+            continue
+        in_window.append(v)
+        ok, reason = is_enterprise_eligible_kev(v, exclude_soho=exclude_soho, intel_index=intel_index)
+        if not ok:
+            rejected_reasons[reason.split(":")[0]] += 1
+            continue
+        try:
+            cve_yr = int(str(v["cveID"]).split("-")[1])
+        except Exception:
+            cve_yr = 0
+        if cve_yr < min_cve_yr:
+            rejected_reasons["stale_disclosure_year"] += 1
+            continue
+        layer = classify_arch_layer(v)
+        layer_counts[layer] += 1
+        eligible.append({**v, "_arch_layer": layer})
+
+    local_lpes = extract_local_lpe_kevs(
+        kev_data, since=since, until=until, min_cve_year=min_cve_yr, intel_index=intel_index
+    )
+    domain_pools = _partition_into_domains(eligible)
     cells = quarterly_latin_cells(year, quarter)
     funnel = {
         "release_tag": f"{year}-Q{quarter}",
@@ -395,26 +395,7 @@ def partition_year_kevs(
         layer_counts[layer] += 1
         eligible.append({**v, "_arch_layer": layer})
 
-    # Assign each eligible KEV to matching annual domain pools (sorted newest-first)
-    domain_pools: dict[str, list[dict[str, Any]]] = {d: [] for d in ANNUAL_DOMAINS}
-    unmatched: list[dict[str, Any]] = []
-    for v in eligible:
-        blob = f"{v.get('vendorProject', '')} {v.get('product', '')} {v.get('vulnerabilityName', '')}".lower()
-        hits = [d for d, cfg in ANNUAL_DOMAINS.items() if any(k in blob for k in cfg["keywords"])]
-        if hits:
-            for d in hits:
-                domain_pools[d].append(v)
-        else:
-            unmatched.append(v)
-
-    # Distribute unmatched eligible enterprise KEVs round-robin so no eligible CVE is wasted
-    dom_order = list(ANNUAL_DOMAINS.keys())
-    for idx, v in enumerate(unmatched):
-        domain_pools[dom_order[idx % len(dom_order)]].append(v)
-
-    for d in domain_pools:
-        domain_pools[d].sort(key=lambda x: (x.get("dateAdded", ""), x.get("cveID", "")), reverse=True)
-
+    domain_pools = _partition_into_domains(eligible)
     funnel = {
         "year": year,
         "window_since": since,
@@ -1063,10 +1044,16 @@ def validate_release(
     *,
     kev_data: dict[str, Any] | None = None,
     intel_snapshot: dict[str, Any] | None = None,
+    skip_kev: bool = False,
 ) -> int:
     release_dir = Path(release_dir)
-    kev_index = build_kev_index(kev_data) if kev_data is not None else None
     snap = intel_snapshot if intel_snapshot is not None else load_intel_snapshot()
+    if skip_kev:
+        kev_index = None
+    elif kev_data is not None:
+        kev_index = build_kev_index(kev_data)
+    else:
+        kev_index = kev_index_from_snapshot(snap) or None
     intel_index = (snap or {}).get("cves") if snap else None
     attack_index = (snap or {}).get("attack_techniques") if snap else None
     mpath = release_dir / "manifest.json"
@@ -1363,19 +1350,27 @@ def main() -> None:
         return
 
     if args.cmd == "validate":
-        kev = None if args.skip_kev else fetch_kev_catalog(Path(args.cache))
         snap = load_intel_snapshot(Path(args.intel))
-        sys.exit(validate_release(LIVE_SCENARIOS_ROOT / args.release, kev_data=kev, intel_snapshot=snap))
+        kev = None
+        if not args.skip_kev:
+            cache_p = Path(args.cache)
+            if cache_p.is_file():
+                kev = fetch_kev_catalog(cache_p)
+            else:
+                try:
+                    kev = fetch_kev_catalog(cache_p)
+                except OSError:
+                    if snap is None:
+                        raise
+        sys.exit(validate_release(
+            LIVE_SCENARIOS_ROOT / args.release, kev_data=kev, intel_snapshot=snap, skip_kev=args.skip_kev,
+        ))
 
     if args.cmd == "build-manifest":
         kev = fetch_kev_catalog(Path(args.cache))
         snap = load_intel_snapshot(Path(args.intel))
         rel = LIVE_SCENARIOS_ROOT / args.release
-        min_d = f"{args.release}-01-01" if args.release.isdigit() else None
-        max_d = f"{args.release}-12-31" if args.release.isdigit() else None
-        man = build_release_manifest(
-            rel, kev_data=kev, intel_snapshot=snap, min_date_added=min_d, max_date_added=max_d
-        )
+        man = build_release_manifest(rel, kev_data=kev, intel_snapshot=snap)
         print(f"Froze manifest for {man['release_tag']} ({man['n_scenarios']} scenarios, {man['n_unique_kevs_in_release']} unique KEVs).")
 
 

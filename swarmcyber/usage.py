@@ -38,13 +38,21 @@ def fallback_reasoning_tokens(message: dict | None) -> int:
                 chunks.append(piece)
     if not chunks:
         return 0
-    return max(1, (len("\n".join(chunks)) + 3) // 4)
+    total_chars = sum(len(c) for c in chunks) + len(chunks) - 1
+    return max(1, (total_chars + 3) // 4)
 
 
-def summarize_usage(usage: dict) -> dict:
+def summarize_usage(usage: dict | None) -> dict:
     """Normalize provider-specific token and cost fields before accumulation."""
-    if not isinstance(usage, dict):
-        usage = {}
+    if not isinstance(usage, dict) or not usage:
+        return {
+            "prompt_tokens": 0,
+            "cached_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+        }
     comp_details = usage.get("completion_tokens_details") or {}
     prompt_details = usage.get("prompt_tokens_details") or {}
     cached = prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None

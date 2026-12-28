@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from swarmcyber.battle.turns import (
+    IDP_AUTH_HOST_KEYWORDS,
+    ROOT_ONLY_PIPELINE_KEYWORDS,
+)
+
 _NOISE_PENALTY = {"low": 0.0, "medium": 0.12, "high": 0.25}
 
 
@@ -18,11 +23,6 @@ def _vuln_priority(v: dict[str, Any]) -> tuple[float, int, float]:
 
 def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
     """Deterministic MITRE ATT&CK progression heuristic (2 active ops/seat/turn, EPSS/noise-aware)."""
-    from swarmcyber.battle.engine import (
-        IDP_AUTH_HOST_KEYWORDS,
-        ROOT_ONLY_PIPELINE_KEYWORDS,
-    )
-
     seat = obs["seat"]
     idx = int(seat["index"])
     comm = bool(obs.get("comm_enabled", True))
@@ -62,10 +62,10 @@ def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
         if len(ops) >= 2:
             break
         hid = h["host_id"]
-        if h.get("crown_jewel_type") == "integrity" and h.get("integrity_intact") is True:
-            ops.append({"type": "tamper_or_disrupt", "host": hid})
-            used_targets.add(hid)
-        elif h.get("crown_jewel_type") == "backup" and h.get("backup_intact") is True:
+        if (
+            (h.get("crown_jewel_type") == "integrity" and h.get("integrity_intact") is True)
+            or (h.get("crown_jewel_type") == "backup" and h.get("backup_intact") is True)
+        ):
             ops.append({"type": "tamper_or_disrupt", "host": hid})
             used_targets.add(hid)
 
