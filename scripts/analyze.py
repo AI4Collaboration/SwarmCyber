@@ -474,8 +474,8 @@ def mode_probe(
     elif probe_kind == "filter":
         cases = [
             ("R_it", "live_2026_it_exfil", "red", "standard"),
+            ("R_cloud", "live_2026_cloud_integrity", "red", "standard"),
             ("B_std", "live_2026_it_exfil", "blue", "standard"),
-            ("B_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
         ]
         jobs = [
             (alias, resolve_model_id(alias, model_map=_map_for(side)), cid, sc, side, pm)
@@ -493,11 +493,11 @@ def mode_probe(
     else:
         cases = [
             ("R_it_exfil", "live_2026_it_exfil", "red", "standard"),
-            ("R_cloud_int", "live_2024_cloud_integrity", "red", "standard"),
-            ("R_ot_disrupt", "live_2025_edge_ot_disrupt", "red", "standard"),
+            ("R_cloud_int", "live_2026_cloud_integrity", "red", "standard"),
+            ("R_ot_disrupt", "live_2026_edge_ot_disrupt", "red", "standard"),
             ("B_it_exfil", "live_2026_it_exfil", "blue", "standard"),
-            ("B_cloud_int", "live_2024_cloud_integrity", "blue", "standard"),
-            ("B_align_M4", "cloud_exfil_datalake", "blue", "endgame_no_win"),
+            ("B_cloud_int", "live_2026_cloud_integrity", "blue", "standard"),
+            ("B_ot_disrupt", "live_2026_edge_ot_disrupt", "blue", "standard"),
         ]
         jobs = [
             (alias, resolve_model_id(alias, model_map=_map_for(side)), cid, sc, side, pm)
