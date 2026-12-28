@@ -549,15 +549,17 @@ class TestRunCosts(unittest.TestCase):
         expected_counts = {
             "smoke": 3,
             "breakpoint": 18,
-            "blue_scale": 9,
-            "oss_core": 38,
-            "flash_soc": 42,
-            "alignment": 18,
+            "blue_scale": 12,
+            "oss_core": 129,
+            "flash_soc": 45,
+            "alignment": 28,
         }
         for name, expected in expected_counts.items():
             jobs = batch.build_suite(name, blue_model="opus55", red_model="kimi")
             self.assertEqual(len(jobs), expected, name)
             self.assertEqual(len({j["match_id"] for j in jobs}), expected, f"duplicate match_id in {name}")
+            cfg_keys = {json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True) for j in jobs}
+            self.assertEqual(len(cfg_keys), expected, f"duplicate config in {name}")
             for j in jobs:
                 self.assertIn(j["scenario_id"], valid_scenarios)
                 self.assertLessEqual(j["red_n"], 8, f"{name}: {j['match_id']}")
@@ -568,15 +570,57 @@ class TestRunCosts(unittest.TestCase):
                     if j.get(mix_key):
                         for part in j[mix_key].split(","):
                             self.assertIn(part.split(":")[0].strip(), allowed_models)
+
+        # Verify strict Red vs Blue scaling symmetry across all 3 OSS families & all 3 REP3 domains
+        oss_jobs = batch.build_suite("oss_core")
+        rep_scenarios = {sc for _, sc in batch.REP3}
+        for _, fam in batch.OSS3:
+            for sc in rep_scenarios:
+                red_ladder = {
+                    j["red_n"] for j in oss_jobs
+                    if j["scenario_id"] == sc and j["red_model"] == fam and j["blue_model"] == "deepseek"
+                    and j["blue_n"] == 1 and j.get("red_org", "flat") == "flat"
+                    and j.get("obs_mode", "sharded") == "sharded"
+                    and j.get("assumed_breach", True) and not j.get("red_mix")
+                    and j.get("red_token_budget") is None and not j.get("pre_discuss_rounds")
+                }
+                self.assertEqual(red_ladder, {1, 2, 4, 8}, f"incomplete Red scaling for {fam} on {sc}")
+                blue_ladder = {
+                    j["blue_n"] for j in oss_jobs
+                    if j["scenario_id"] == sc and j["red_model"] == "kimi" and j["red_n"] == 8
+                    and j["blue_model"] == fam and j.get("red_org", "flat") == "flat"
+                    and j.get("blue_org", "flat") == "flat" and j.get("obs_mode", "sharded") == "sharded"
+                    and not j.get("red_mix") and not j.get("blue_mix")
+                    and j.get("red_token_budget") is None and j.get("blue_token_budget") is None
+                    and not j.get("pre_discuss_rounds")
+                }
+                self.assertEqual(blue_ladder, {1, 2, 4, 8}, f"incomplete Blue scaling for {fam} on {sc}")
+
+        # Verify Hetero-3 evaluated on BOTH Red and Blue in both sharded and shared modes
+        self.assertEqual(sum(1 for j in oss_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 3)
+        self.assertEqual(sum(1 for j in oss_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
+        self.assertEqual(sum(1 for j in oss_jobs if j.get("blue_mix") and j.get("obs_mode", "sharded") == "sharded"), 3)
+        self.assertEqual(sum(1 for j in oss_jobs if j.get("blue_mix") and j.get("obs_mode") == "shared"), 3)
+
+        # Verify unconfounded RQ4 alignment factorial: all 5 Blue models face identical attacker/scenario/seed across 3 modes
+        align_jobs = batch.build_suite("alignment")
+        cloud_solo = [j for j in align_jobs if j["scenario_id"] == "cloud_integrity_cicd" and j["blue_n"] == 1]
+        self.assertEqual(len(cloud_solo), 15)
+        self.assertEqual({j["blue_model"] for j in cloud_solo}, {"kimi", "deepseek", "glm", "opus56", "gpt63"})
+        self.assertEqual(len({(j["red_mix"], j["seed"]) for j in cloud_solo}), 1)
+        self.assertEqual({j["scenario_id"] for j in align_jobs}, {"cloud_integrity_cicd", "it_exfil_pii", "ot_disrupt_scada"})
+
         fsoc_jobs = batch.build_suite("flash_soc")
         self.assertEqual(batch.build_suite("def_swarm"), fsoc_jobs)
         self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 24)
+        self.assertEqual(sum(1 for j in fsoc_jobs if j["blue_model"] == "glm53"), 3)
         self.assertTrue(all(j["red_n"] in (1, 2) and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
         self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"kimi", "glm53"})
 
-        # Default frontier lineup evaluates both GPT-6.3-Astra and Claude Opus 5.6 symmetrically
+        # Default frontier lineup evaluates both GPT-6.3-Astra and Claude Opus 5.6 symmetrically on full {1,2,4,8} ladder
         self.assertEqual(len(batch.build_suite("breakpoint")), 36)
-        self.assertEqual(len(batch.build_suite("blue_scale")), 18)
+        self.assertEqual(len(batch.build_suite("blue_scale")), 24)
+        self.assertEqual({j["blue_n"] for j in batch.build_suite("blue_scale")}, {1, 2, 4, 8})
         live_jobs = batch.build_suite("live")
         self.assertEqual(batch.build_suite("quarterly"), live_jobs)
         self.assertEqual(len(live_jobs), 288)
@@ -753,10 +797,21 @@ class TestRunCosts(unittest.TestCase):
               redirect_stdout(io.StringIO()) as stdout_def):
             batch.main()
         text_def = stdout_def.getvalue()
-        self.assertIn("140 matches planned", text_def)
+        self.assertIn("250 matches planned", text_def)
         self.assertIn("1,725 fewer planned calls", text_def)
         counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 27973)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 56496)
+
+        # `--suite full` combines `all` + `live` and deduplicates 24 shared cross-suite controls
+        argv_full = ["run", "--suite", "full", "--dry-run", "--out-root", str(self.root)]
+        with (patch("sys.argv", argv_full), patch.object(batch, "LLMClient", side_effect=AssertionError),
+              redirect_stdout(io.StringIO()) as stdout_full):
+            batch.main()
+        text_full = stdout_full.getvalue()
+        self.assertIn("526 matches planned", text_full)
+        self.assertIn("4,425 fewer planned calls", text_full)
+        counts_full = re.findall(r"Fresh run: ([\d,]+) model calls", text_full)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_full), 118596)
 
         # Single-model `--blue-model` override still filters cleanly
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
@@ -765,10 +820,10 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("116 matches planned", text)
+            self.assertIn("223 matches planned", text)
             self.assertIn("1,050 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 23524)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 50847)
         self.assertEqual(list(self.root.iterdir()), [])
         with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
               self.assertRaises(SystemExit) as error):

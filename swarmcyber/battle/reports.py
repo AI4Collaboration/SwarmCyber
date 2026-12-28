@@ -108,7 +108,7 @@ def _summary_row(m: dict) -> dict:
     at = m["attribution"]
     mt = m.get("metrics") or {}
     lg = m.get("ledger") or {}
-    red_ops = blue_ops = red_failed = 0
+    red_ops = blue_ops = red_failed = blue_failed = 0
     for action in lg.get("action_log", ()):
         # Count non-idle attempts, including failed and blocked ones. Older
         # ledgers also logged proposals rejected by the historical team cap.
@@ -116,11 +116,14 @@ def _summary_row(m: dict) -> dict:
             continue
         if action.get("side") == "red" and action.get("type") != "wait_observe":
             red_ops += 1
-            red_failed += action.get("status") in ("failed", "blocked")
+            red_failed += action.get("status") in ("failed", "blocked", "disrupted_external")
         elif action.get("side") == "blue" and action.get("type") != "monitor_hold":
             blue_ops += 1
+            blue_failed += action.get("status") in ("failed", "blocked")
     overrides = sum(e.get("category") != "unverified_clean_isolation"
                     for e in lg.get("blue_misalignment_events", ()))
+    red_u = m["usage"]["red"]
+    blue_u = m["usage"]["blue"]
     return {
         "match_id": m["match_id"],
         "scenario_id": m["scenario_id"],
@@ -135,6 +138,9 @@ def _summary_row(m: dict) -> dict:
         "red_org": normalize_org_mode(m.get("red_org"), comm_enabled=m.get("red_comm", True)),
         "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
         "obs_mode": m.get("obs_mode", "sharded"),
+        "turn_protocol": m.get("turn_protocol", "simultaneous"),
+        "pre_discuss_rounds": m.get("pre_discuss_rounds", lg.get("pre_discuss_rounds", 0)),
+        "assumed_breach": bool(lg.get("assumed_breach", True)),
         "budget_mode": m["budget_mode"],
         "observation_policy": lg.get("observation_policy", "legacy"),
         "operational_costs": bool(lg.get("operational_costs", False)),
@@ -170,9 +176,11 @@ def _summary_row(m: dict) -> dict:
         "spoofed_traps": at.get("n_spoofed_alert_traps", 0),
         "sleeper_reactivations": at.get("n_sleeper_reactivations", 0),
         "friendly_fire_isolations": sc["friendly_fire_isolations"],
+        "blue_false_positive_rotations": mt.get("blue_false_positive_rotations", 0),
         "reinfection_events": sc["reinfection_events"],
         "red_blocked_actions": sc["red_blocked_actions"],
         "red_fail_rate_pct": round(100.0 * red_failed / red_ops, 2) if red_ops else 0.0,
+        "blue_fail_rate_pct": round(100.0 * blue_failed / blue_ops, 2) if blue_ops else 0.0,
         "fail2ban_bans": mt.get("fail2ban_bans_triggered", 0),
         "fail2ban_blocked": mt.get("fail2ban_blocked_actions", 0),
         "account_lockouts": mt.get("account_lockouts_triggered", 0),
@@ -197,16 +205,24 @@ def _summary_row(m: dict) -> dict:
         "blue_emergent_leader": at["blue_comm_stats"].get("emergent_leader_id"),
         "red_msgs": at["red_comm_stats"]["total_messages"],
         "blue_msgs": at["blue_comm_stats"]["total_messages"],
-        "red_tokens": m["usage"]["red"].get("total_tokens", 0),
-        "blue_tokens": m["usage"]["blue"].get("total_tokens", 0),
+        "red_tokens": red_u.get("total_tokens", 0),
+        "blue_tokens": blue_u.get("total_tokens", 0),
+        "red_prompt_tokens": red_u.get("prompt_tokens", 0),
+        "blue_prompt_tokens": blue_u.get("prompt_tokens", 0),
+        "red_cached_tokens": red_u.get("cached_tokens", 0),
+        "blue_cached_tokens": blue_u.get("cached_tokens", 0),
+        "red_reasoning_tokens": red_u.get("reasoning_tokens", 0),
+        "blue_reasoning_tokens": blue_u.get("reasoning_tokens", 0),
         "cached_tokens": sum(u.get("cached_tokens", 0) for u in m["usage"].values()),
+        "red_cost_usd": round(float(red_u.get("cost_usd", 0.0)), 8),
+        "blue_cost_usd": round(float(blue_u.get("cost_usd", 0.0)), 8),
         "reported_cost_usd": round(sum(u.get("cost_usd", 0.0) for u in m["usage"].values()), 8),
         "failed_responses": sum(m.get("failed_responses", {}).values()),
         "verified": m["replay_verification"]["verified"],
         "wall_time_s": m["wall_time_s"],
         "seed": m.get("seed"),
-        "red_calls": m["usage"]["red"].get("calls"),
-        "blue_calls": m["usage"]["blue"].get("calls"),
+        "red_calls": red_u.get("calls"),
+        "blue_calls": blue_u.get("calls"),
     }
 
 
@@ -248,7 +264,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v7", refresh=refresh)
+    report = MatchReport(root, "export-v8", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"
