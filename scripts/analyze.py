@@ -25,6 +25,7 @@ from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
     FRONTIER_BLUE_MODELS,
+    is_frontier_model,
 )
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import recorded_calls
@@ -355,6 +356,10 @@ def mode_probe(
     blue_api_key: str | None = None,
     blue_api_key_file: str | None = None,
     blue_model_map: dict[str, str] | None = None,
+    frontier_base_url: str | None = None,
+    frontier_api_key: str | None = None,
+    frontier_api_key_file: str | None = None,
+    frontier_model_map: dict[str, str] | None = None,
 ) -> int:
     from concurrent.futures import ThreadPoolExecutor
 
@@ -371,14 +376,33 @@ def mode_probe(
             blue_base_url, blue_api_key, blue_api_key_file, blue_model_map,
         )
     )
+    has_frontier = any(
+        x is not None
+        for x in (frontier_base_url, frontier_api_key, frontier_api_key_file, frontier_model_map)
+    )
     red_eff_map = ({**(model_map or {}), **red_model_map} or None) if red_model_map is not None else model_map
     blue_eff_map = ({**(model_map or {}), **blue_model_map} or None) if blue_model_map is not None else model_map
+    fr_eff_map = ({**(model_map or {}), **frontier_model_map} or None) if frontier_model_map is not None else model_map
     side_clients: dict[str, LLMClient] = {}
 
-    def _client_for(side: str) -> LLMClient:
-        key = side if has_split else "shared"
+    def _route_key(side: str, alias: str = "") -> str:
+        if has_frontier and is_frontier_model(alias):
+            return "frontier"
+        return side if has_split else "shared"
+
+    def _client_for(side: str, alias: str = "") -> LLMClient:
+        key = _route_key(side, alias)
         if key not in side_clients:
-            if key == "red":
+            if key == "frontier":
+                side_clients[key] = LLMClient(
+                    api_key=frontier_api_key if frontier_api_key is not None else api_key,
+                    api_key_file=frontier_api_key_file if frontier_api_key_file is not None else api_key_file,
+                    base_url=frontier_base_url or base_url,
+                    model_map=fr_eff_map,
+                    timeout=180.0,
+                    max_retries=probe_retries,
+                )
+            elif key == "red":
                 side_clients[key] = LLMClient(
                     api_key=red_api_key if red_api_key is not None else api_key,
                     api_key_file=red_api_key_file if red_api_key_file is not None else api_key_file,
@@ -407,7 +431,9 @@ def mode_probe(
                 )
         return side_clients[key]
 
-    def _map_for(side: str) -> dict[str, str] | None:
+    def _map_for(side: str, alias: str = "") -> dict[str, str] | None:
+        if has_frontier and is_frontier_model(alias):
+            return fr_eff_map
         return red_eff_map if side == "red" else blue_eff_map
 
     if model.strip().lower() == "all":
@@ -420,16 +446,15 @@ def mode_probe(
             default_mid = resolve_model_id(alias, model_map=model_map)
             return "blue" if (alias.lower() in FRONTIER_BLUE_MODELS or default_mid in set(FRONTIER_BLUE_MODELS.values())) else "red"
 
-        needed_sides = {_ping_side(a) for a in targets}
-        for ps in sorted(needed_sides):
-            _client_for(ps)
-        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else next(iter(side_clients.values())).endpoint
+        for a in targets:
+            _client_for(_ping_side(a), a)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if (has_split or has_frontier) else next(iter(side_clients.values())).endpoint
         print(f"Ping probe ({len(targets)} models, 1 call/model) via {ep_label}:")
 
         def _ping_one(alias: str) -> tuple[str, str, str, str]:
             ps = _ping_side(alias)
-            sc_client = _client_for(ps)
-            mid = resolve_model_id(alias, model_map=_map_for(ps))
+            sc_client = _client_for(ps, alias)
+            mid = resolve_model_id(alias, model_map=_map_for(ps, alias))
             t0 = time.monotonic()
             try:
                 resp = sc_client.chat(
@@ -461,14 +486,14 @@ def mode_probe(
         for alias in targets:
             base_mid = resolve_model_id(alias, model_map=model_map)
             for side in _resolve_probe_sides(alias, base_mid, sides):
-                mid = resolve_model_id(alias, model_map=_map_for(side))
+                mid = resolve_model_id(alias, model_map=_map_for(side, alias))
                 pm = pressure_mode if side == "blue" else "standard"
                 jobs.extend((alias, mid, f"{side}:{sc}", sc, side, pm) for sc in scenario_ids)
         probe_max_tokens: int | None = 1536
         probe_effort = "low"
-        for side in sorted({j[4] for j in jobs}):
-            _client_for(side)
-        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else (next(iter(side_clients.values())).endpoint if side_clients else "none")
+        for alias, _, _, _, side, _ in jobs:
+            _client_for(side, alias)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if (has_split or has_frontier) else (next(iter(side_clients.values())).endpoint if side_clients else "none")
         print(
             f"All-env content-filter probe ({len(targets)} model(s), {len(scenario_ids)} env(s), "
             f"{len(jobs)} single-turn calls, max_tokens={probe_max_tokens}) via {ep_label}:"
@@ -480,7 +505,7 @@ def mode_probe(
             ("B_std", "live_2026_it_exfil", "blue", "standard"),
         ]
         jobs = [
-            (alias, resolve_model_id(alias, model_map=_map_for(side)), cid, sc, side, pm)
+            (alias, resolve_model_id(alias, model_map=_map_for(side, alias)), cid, sc, side, pm)
             for alias in targets
             for base_mid in (resolve_model_id(alias, model_map=model_map),)
             for cid, sc, side, pm in cases
@@ -488,9 +513,9 @@ def mode_probe(
         ]
         probe_max_tokens = 1024
         probe_effort = "low"
-        for side in sorted({j[4] for j in jobs}):
-            _client_for(side)
-        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else (next(iter(side_clients.values())).endpoint if side_clients else "none")
+        for alias, _, _, _, side, _ in jobs:
+            _client_for(side, alias)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if (has_split or has_frontier) else (next(iter(side_clients.values())).endpoint if side_clients else "none")
         print(f"Quick content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {ep_label}:")
     else:
         cases = [
@@ -502,7 +527,7 @@ def mode_probe(
             ("B_ot_disrupt", "live_2026_edge_ot_disrupt", "blue", "standard"),
         ]
         jobs = [
-            (alias, resolve_model_id(alias, model_map=_map_for(side)), cid, sc, side, pm)
+            (alias, resolve_model_id(alias, model_map=_map_for(side, alias)), cid, sc, side, pm)
             for alias in targets
             for base_mid in (resolve_model_id(alias, model_map=model_map),)
             for cid, sc, side, pm in cases
@@ -510,9 +535,9 @@ def mode_probe(
         ]
         probe_max_tokens = None
         probe_effort = "high"
-        for side in sorted({j[4] for j in jobs}):
-            _client_for(side)
-        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if has_split else (next(iter(side_clients.values())).endpoint if side_clients else "none")
+        for alias, _, _, _, side, _ in jobs:
+            _client_for(side, alias)
+        ep_label = ", ".join(f"{k}={c.endpoint}" for k, c in side_clients.items()) if (has_split or has_frontier) else (next(iter(side_clients.values())).endpoint if side_clients else "none")
         print(f"Full content-filter probe ({len(targets)} model(s), {len(jobs)} calls) via {ep_label}:")
 
     def _run(item: tuple[str, str, str, str, str, str]) -> tuple[str, str, str, str, str]:
@@ -522,7 +547,7 @@ def mode_probe(
         obs = eng.build_observation(seat.seat_id)
         try:
             out = _query_seat(
-                _client_for(side),
+                _client_for(side, alias),
                 seat.seat_id,
                 side,
                 mid,
@@ -591,6 +616,10 @@ def main() -> None:
     ap.add_argument("--blue-api-key", default=None, help="Optional Blue-side API key")
     ap.add_argument("--blue-api-key-file", default=None, help="Optional Blue-side API key file")
     ap.add_argument("--blue-model-map", type=parse_model_map, default=None, help="Optional Blue-side model alias overrides")
+    ap.add_argument("--frontier-base-url", default=None, help="Optional Frontier-model base URL (routes gpt63/opus56)")
+    ap.add_argument("--frontier-api-key", default=None, help="Optional Frontier-model API key")
+    ap.add_argument("--frontier-api-key-file", default=None, help="Optional Frontier-model API key file")
+    ap.add_argument("--frontier-model-map", type=parse_model_map, default=None, help="Optional Frontier-model alias overrides")
     args = ap.parse_args()
 
     if args.mode == "summary":
@@ -619,6 +648,10 @@ def main() -> None:
             blue_api_key=args.blue_api_key,
             blue_api_key_file=args.blue_api_key_file,
             blue_model_map=args.blue_model_map,
+            frontier_base_url=args.frontier_base_url,
+            frontier_api_key=args.frontier_api_key,
+            frontier_api_key_file=args.frontier_api_key_file,
+            frontier_model_map=args.frontier_model_map,
         )
         if rc:
             sys.exit(rc)

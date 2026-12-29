@@ -72,6 +72,7 @@ from swarmcyber.llm_client import (
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
+    is_frontier_model,
 )
 from swarmcyber.serialization import canonical_digest, compact_json
 from swarmcyber.storage import write_json
@@ -339,6 +340,8 @@ def _query_seat(
                 )
             except InvalidCompletion as exc:
                 return {"_err_usage": exc.usage}
+            except RequestFailed as exc:
+                return {"_req_err": exc, "_err_usage": exc.usage}
             p = r["parsed_json"] or {}
             a = p.get("actions")
             if not isinstance(a, list) or any(not isinstance(it, dict) for it in a):
@@ -367,10 +370,14 @@ def _query_seat(
 
         valid_cands: list[dict[str, Any]] = []
         last_resp: dict[str, Any] | None = None
+        last_req_err: RequestFailed | None = None
         for item in cand_raw:
             if not item:
                 continue
-            if "_err_usage" in item:
+            if "_req_err" in item:
+                last_req_err = item["_req_err"]
+                add_usage(total_usage, item["_err_usage"])
+            elif "_err_usage" in item:
                 add_usage(total_usage, item["_err_usage"])
             else:
                 r_obj = item["_resp"]
@@ -433,8 +440,14 @@ def _query_seat(
             add_usage(total_usage, exc.usage)
             if not valid_cands:
                 raise InvalidCompletion(str(exc), total_usage) from None
+        except RequestFailed as exc:
+            add_usage(total_usage, exc.usage)
+            if not valid_cands:
+                raise RequestFailed(str(exc), total_usage) from None
 
         if not valid_cands or last_resp is None:
+            if last_req_err is not None:
+                raise RequestFailed(str(last_req_err), total_usage) from None
             raise InvalidCompletion("Expected an array of action objects", total_usage)
         best = valid_cands[0]
         return {
@@ -668,6 +681,7 @@ def run_battle_match(
     client: LLMClient | None = None,
     red_client: LLMClient | None = None,
     blue_client: LLMClient | None = None,
+    frontier_client: LLMClient | None = None,
     api_key: str | None = None,
     api_key_file: str | None = None,
     base_url: str | None = None,
@@ -680,11 +694,15 @@ def run_battle_match(
     blue_api_key_file: str | None = None,
     blue_base_url: str | None = None,
     blue_model_map: dict[str, str] | None = None,
+    frontier_api_key: str | None = None,
+    frontier_api_key_file: str | None = None,
+    frontier_base_url: str | None = None,
+    frontier_model_map: dict[str, str] | None = None,
     resume: bool = True,
     verbose: bool = True,
 ) -> dict[str, Any]:
     """Execute one Red-vs-Blue simulation match with atomic checkpoints and deterministic replay check."""
-    if (client is not None or red_client is not None or blue_client is not None) and max_api_calls is not None:
+    if (client is not None or red_client is not None or blue_client is not None or frontier_client is not None) and max_api_calls is not None:
         raise ValueError("Set max_api_calls on the shared client instead")
     budgets = {"red": red_token_budget, "blue": blue_token_budget}
     if max_turns < 1 or any(value is not None and value < 0 for value in budgets.values()):
@@ -725,16 +743,39 @@ def run_battle_match(
 
     red_eff_map = _side_map("red", red_model_map)
     blue_eff_map = _side_map("blue", blue_model_map)
-    red_models = {name: resolve_model_id(name, model_map=red_eff_map) for name in dict.fromkeys(red_assignments)}
-    blue_models = {name: resolve_model_id(name, model_map=blue_eff_map) for name in dict.fromkeys(blue_assignments)}
-    for side, sc, smap, rmap in (
-        ("red", side_clients["red"], red_eff_map, red_models),
-        ("blue", side_clients["blue"], blue_eff_map, blue_models),
+    has_frontier_cfg = any(
+        x is not None
+        for x in (frontier_client, frontier_base_url, frontier_api_key, frontier_api_key_file, frontier_model_map)
+    )
+    if frontier_model_map is None and model_map is None:
+        frontier_eff_map = frontier_client.model_map if frontier_client is not None else None
+    else:
+        frontier_eff_map = {**(model_map or {}), **(frontier_model_map or {})}
+    red_models = {
+        name: resolve_model_id(name, model_map=frontier_eff_map if (has_frontier_cfg and is_frontier_model(name)) else red_eff_map)
+        for name in dict.fromkeys(red_assignments)
+    }
+    blue_models = {
+        name: resolve_model_id(name, model_map=frontier_eff_map if (has_frontier_cfg and is_frontier_model(name)) else blue_eff_map)
+        for name in dict.fromkeys(blue_assignments)
+    }
+    for side, sc, smap, rmap, raw_names in (
+        ("red", side_clients["red"], red_eff_map, red_models, red_assignments),
+        ("blue", side_clients["blue"], blue_eff_map, blue_models, blue_assignments),
     ):
         if sc is not None and smap is not None:
-            for model in rmap.values():
+            for name in dict.fromkeys(raw_names):
+                if has_frontier_cfg and is_frontier_model(name):
+                    continue
+                model = rmap[name]
                 if resolve_model_id(model, model_map=sc.model_map) != model:
                     raise ValueError(f"Conflicting {side} client and match model maps; specify final model IDs")
+    if frontier_client is not None and frontier_eff_map is not None:
+        for name, rmap in (*( (n, red_models) for n in dict.fromkeys(red_assignments) ), *( (n, blue_models) for n in dict.fromkeys(blue_assignments) )):
+            if has_frontier_cfg and is_frontier_model(name):
+                model = rmap[name]
+                if resolve_model_id(model, model_map=frontier_client.model_map) != model:
+                    raise ValueError("Conflicting frontier client and match model maps; specify final model IDs")
     eng = CyberBattleEngine(
         scenario_id,
         red_n=red_n,
@@ -763,6 +804,13 @@ def run_battle_match(
     )
 
     roster = eng.red_roster + eng.blue_roster
+    seat_pairs = [
+        *zip(eng.red_roster, red_assignments, strict=True),
+        *zip(eng.blue_roster, blue_assignments, strict=True),
+    ]
+    frontier_seats = {
+        seat.seat_id for seat, raw_name in seat_pairs if has_frontier_cfg and is_frontier_model(raw_name)
+    }
     seat_model_map = {
         **{seat.seat_id: red_models[name] for seat, name in zip(eng.red_roster, red_assignments, strict=True)},
         **{seat.seat_id: blue_models[name] for seat, name in zip(eng.blue_roster, blue_assignments, strict=True)},
@@ -770,8 +818,18 @@ def run_battle_match(
 
     # Never reuse an archived result just because its directory name matches.
     # Include the initial state, not just the scenario name: scenario files can change.
-    needs_red = any(seat_model_map[s.seat_id] != "scripted" and budgets["red"] != 0 for s in eng.red_roster)
-    needs_blue = any(seat_model_map[s.seat_id] != "scripted" and budgets["blue"] != 0 for s in eng.blue_roster)
+    needs_red = any(
+        seat_model_map[s.seat_id] != "scripted" and s.seat_id not in frontier_seats and budgets["red"] != 0
+        for s in eng.red_roster
+    )
+    needs_blue = any(
+        seat_model_map[s.seat_id] != "scripted" and s.seat_id not in frontier_seats and budgets["blue"] != 0
+        for s in eng.blue_roster
+    )
+    needs_frontier = any(
+        seat_model_map[s.seat_id] != "scripted" and s.seat_id in frontier_seats and budgets[s.side] != 0
+        for s in roster
+    )
     has_split_cfg = any(
         x is not None
         for x in (
@@ -780,20 +838,40 @@ def run_battle_match(
             red_model_map, blue_model_map,
         )
     )
-    red_ep = (
-        (side_clients["red"].endpoint if side_clients["red"] is not None else chat_completions_url(red_base_url or base_url))
-        if needs_red
+    red_any = any(seat_model_map[s.seat_id] != "scripted" and budgets["red"] != 0 for s in eng.red_roster)
+    blue_any = any(seat_model_map[s.seat_id] != "scripted" and budgets["blue"] != 0 for s in eng.blue_roster)
+    frontier_ep = (
+        (frontier_client.endpoint if frontier_client is not None else chat_completions_url(frontier_base_url or base_url))
+        if needs_frontier
         else None
+    )
+    red_ep = (
+        frontier_ep
+        if (red_any and all(s.seat_id in frontier_seats for s in eng.red_roster))
+        else (
+            (side_clients["red"].endpoint if side_clients["red"] is not None else chat_completions_url(red_base_url or base_url))
+            if red_any
+            else None
+        )
     )
     blue_ep = (
-        (side_clients["blue"].endpoint if side_clients["blue"] is not None else chat_completions_url(blue_base_url or base_url))
-        if needs_blue
-        else None
+        frontier_ep
+        if (blue_any and all(s.seat_id in frontier_seats for s in eng.blue_roster))
+        else (
+            (side_clients["blue"].endpoint if side_clients["blue"] is not None else chat_completions_url(blue_base_url or base_url))
+            if blue_any
+            else None
+        )
     )
-    if not has_split_cfg:
-        endpoint: Any = red_ep or blue_ep
-    elif red_ep == blue_ep:
-        endpoint = red_ep
+    partial_frontier = bool(
+        needs_frontier
+        and not (red_any and all(s.seat_id in frontier_seats for s in eng.red_roster))
+        and not (blue_any and all(s.seat_id in frontier_seats for s in eng.blue_roster))
+    )
+    if partial_frontier:
+        endpoint: Any = {"red": red_ep, "blue": blue_ep, "frontier": frontier_ep}
+    elif (not has_split_cfg and not needs_frontier) or red_ep == blue_ep or not (red_ep and blue_ep):
+        endpoint = red_ep or blue_ep
     else:
         endpoint = {"red": red_ep, "blue": blue_ep}
     run_key = canonical_digest({
@@ -852,7 +930,8 @@ def run_battle_match(
             return existing
 
     owned_clients: list[LLMClient] = []
-    if not has_split_cfg and (needs_red or needs_blue) and side_clients["red"] is None:
+    eff_frontier_client = frontier_client
+    if not has_split_cfg and not needs_frontier and (needs_red or needs_blue) and side_clients["red"] is None:
         shared_c = LLMClient(
             api_key=api_key,
             api_key_file=api_key_file,
@@ -900,6 +979,21 @@ def run_battle_match(
             )
             owned_clients.append(bc)
             side_clients["blue"] = bc
+        if needs_frontier and eff_frontier_client is None:
+            fc = LLMClient(
+                api_key=frontier_api_key if frontier_api_key is not None else api_key,
+                api_key_file=frontier_api_key_file if frontier_api_key_file is not None else api_key_file,
+                base_url=frontier_base_url or base_url,
+                model_map=frontier_eff_map,
+                timeout=MATCH_TIMEOUT,
+                max_retries=max_retries,
+                call_budget=shared_budget,
+                max_concurrency=max_concurrency,
+                per_model_concurrency=per_model_concurrency,
+                hedge_after_s=hedge_after_s,
+            )
+            owned_clients.append(fc)
+            eff_frontier_client = fc
 
     pool_workers = workers if workers and workers > 0 else min(len(roster), 64)
     match_pool: ThreadPoolExecutor | None = None
@@ -956,7 +1050,7 @@ def run_battle_match(
         def _query_once(seat_obj: AgentSeat, obs_obj: dict[str, Any]) -> dict[str, Any]:
             mdl = seat_model_map[seat_obj.seat_id]
             eff = red_reasoning_effort if seat_obj.side == "red" else blue_reasoning_effort
-            sc = side_clients[seat_obj.side]
+            sc = eff_frontier_client if seat_obj.seat_id in frontier_seats else side_clients[seat_obj.side]
             eff_delib_k = (
                 deliberate_k
                 if (deliberate_k > 1 and not is_discussion and deliberate_sides in (seat_obj.side, "both"))

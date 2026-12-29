@@ -29,3 +29,9 @@ CANONICAL_FRONTIER_BLUE_MODELS = tuple(_FRONTIER)
 OSS_MODELS = {**_aliases(_OPEN), **_aliases(_OPEN_EXTRA)}
 FRONTIER_BLUE_MODELS = {**_aliases(_FRONTIER), **_aliases(_FRONTIER_EXTRA)}
 MODEL_ALIASES = {**OSS_MODELS, **FRONTIER_BLUE_MODELS}
+_FRONTIER_IDS = frozenset(FRONTIER_BLUE_MODELS.values())
+
+
+def is_frontier_model(name: str) -> bool:
+    raw = (name or "").strip()
+    return raw.lower() in FRONTIER_BLUE_MODELS or raw in _FRONTIER_IDS

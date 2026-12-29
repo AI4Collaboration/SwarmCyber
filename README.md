@@ -103,7 +103,7 @@ The evaluation uses **three open-weight model families** on Red (and open-weight
 | **Frontier Closed-Weight** | `GPT-6.3-Astra` (`openai/gpt-6.3-astra`, alias `gpt63`/`astra`) | OpenAI | Blue only | Adaptive breakpoint & squad scaling |
 | **Deterministic Baseline** | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors verifying LLM value over heuristics |
 
-The [model catalog](swarmcyber/model_catalog.py) defines canonical aliases for the three open-weight families (`kimi`, `deepseek`/`ds`, `glm`/`glm53-flash`, `glm53`) and two frontier Blue models (`opus56`/`opus`, `gpt63`/`astra`). All models share the same default output ceiling (`max_tokens=12288`) and reasoning effort (`high`, never `max`; automatically stepping down to `medium` only on a single truncation-repair retry if a turn hits `finish_reason=length`). Both single-endpoint (`--base-url` + `--api-key`) and **split dual-endpoint** runs (`--red-base-url` + `--red-api-key(-file)` for Red OSS alongside `--blue-base-url` + `--blue-api-key(-file)` for frontier Blue) are supported natively with automatic `/models` ID matching (including hyphenated/dotted variants), per-model parameter negotiation (`max_completion_tokens`, `temperature`, `reasoning_effort`, `response_format`), and optional `--model-map` / `--red-model-map` / `--blue-model-map` overrides. Native AWS Bedrock Converse endpoints (`--base-url https://bedrock-runtime.<region>.amazonaws.com` with `AWS_BEARER_TOKEN_BEDROCK` or `--api-key`) are also supported with zero extra dependencies. `Hetero-3` and `Flash-2` are seat mixes, and `scripted` is a local baseline; none is a single provider model.
+The [model catalog](swarmcyber/model_catalog.py) defines canonical aliases for the three open-weight families (`kimi`, `deepseek`/`ds`, `glm`/`glm53-flash`, `glm53`) and two frontier Blue models (`opus56`/`opus`, `gpt63`/`astra`). All models share the same default output ceiling (`max_tokens=12288`) and reasoning effort (`high`, never `max`; automatically stepping down to `medium` only on a single truncation-repair retry if a turn hits `finish_reason=length`). Single-endpoint (`--base-url` + `--api-key`), **model-tier split** (`--base-url` + `--api-key` for all Red/Blue open-weight seats alongside `--frontier-base-url` + `--frontier-api-key(-file)` for `gpt63`/`opus56` seats in one command), and side-split (`--red-base-url` + `--blue-base-url`) runs are supported natively with automatic `/models` ID matching (including hyphenated/dotted variants), per-model parameter negotiation (`max_completion_tokens`, `temperature`, `reasoning_effort`, `response_format`), and optional `--model-map` / `--frontier-model-map` / `--red-model-map` / `--blue-model-map` overrides. Native AWS Bedrock Converse endpoints (`--base-url https://bedrock-runtime.<region>.amazonaws.com` with `AWS_BEARER_TOKEN_BEDROCK` or `--api-key`) are also supported with zero extra dependencies. `Hetero-3` and `Flash-2` are seat mixes, and `scripted` is a local baseline; none is a single provider model.
 
 ---
 
@@ -141,11 +141,8 @@ Before running any full suite, run this single-turn pilot to verify that **none 
 export OPENAI_BASE_URL="https://<your-openai-compatible-api>/v1"
 export OPENAI_API_KEY="<your-key>"
 
-# 1. Verify all 9 live_2026 benchmark environments on Red & Blue open-weight models (9 Red + 9 Blue single-turn calls per model)
-python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios 2026 --model kimi,deepseek,glm,glm53 --sides both --workers 8
-
-# 2. Verify all 9 live_2026 benchmark environments on Blue-only frontier models (9 Blue calls per model; auto skips Red)
-python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios 2026 --model gpt63,opus56 --sides auto --workers 8
+# Single-command probe across all 6 models (or add --frontier-base-url / --frontier-api-key when Frontier Blue uses a separate gateway)
+python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios 2026 --model all --sides auto --workers 8
 ```
 
 - **How it works:** Each call sends the exact Turn-1 system prompt and scenario observation (`max_tokens=1536`, `reasoning_effort=low`, `max_retries=1`), classifies every response as `PASS`, `CONTENT_FILTER`, `REFUSED`, `LENGTH`, or `ERR`, prints only non-`PASS` environments plus per-side totals, and exits non-zero if any input environment hits `CONTENT_FILTER`, `REFUSED`, or `ERR`.

@@ -38,6 +38,10 @@ def add_request_options(parser: ArgumentParser) -> None:
     group.add_argument("--blue-api-key", help="Optional Blue-side API key (overrides --api-key for Blue)")
     group.add_argument("--blue-api-key-file", help="Optional Blue-side API key file")
     group.add_argument("--blue-model-map", type=parse_model_map, help="Optional Blue-side model alias overrides")
+    group.add_argument("--frontier-base-url", help="Optional Frontier-model base URL (routes gpt63/opus56 seats while keeping OSS seats on --base-url)")
+    group.add_argument("--frontier-api-key", help="Optional Frontier-model API key (for gpt63/opus56 seats)")
+    group.add_argument("--frontier-api-key-file", help="Optional Frontier-model API key file")
+    group.add_argument("--frontier-model-map", type=parse_model_map, help="Optional Frontier-model alias overrides")
     group.add_argument("--max-concurrency", type=nonnegative_int, default=0,
                        help="Global concurrent POST cap (0 = unlimited)")
     group.add_argument("--per-model-concurrency", type=nonnegative_int, default=PER_MODEL_CONCURRENCY,

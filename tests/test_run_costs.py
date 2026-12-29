@@ -1183,3 +1183,74 @@ class TestRunCosts(unittest.TestCase):
         saved = json.loads((self.root / "split_one_side" / "blue_only" / "match.json").read_bytes())
         self.assertEqual(saved["seat_models"]["red_01"], "scripted")
         self.assertEqual(saved["usage"]["blue"]["calls"], 1)
+
+    def test_frontier_gateway_routing_and_deliberate_candidate_fault_tolerance(self):
+        # 1. deliberate_k=4 tolerates partial candidate 502 RequestFailed errors without losing the turn
+        flaky_calls = {"n": 0}
+
+        def _flaky_post(body, *args, **kwargs):
+            flaky_calls["n"] += 1
+            text = body.decode("utf-8", errors="ignore") if isinstance(body, bytes) else str(body)
+            if "DELIBERATION_PASS:2/" in text:
+                return 502, {}, '{"error": {"message": "simulated transient 502 on candidate 2"}}'
+            return response('{"reasoning_summary": "ok", "actions": [{"type": "wait_observe"}]}')
+
+        c_delib = LLMClient(api_key="k", base_url="https://or.invalid/v1", max_retries=0, sleep_fn=lambda _: None)
+        c_delib._post_raw = Mock(side_effect=_flaky_post)
+        res_d = runner.run_battle_match(
+            scenario_id="live_2026_it_exfil",
+            red_model="kimi",
+            blue_model="scripted",
+            red_n=1,
+            blue_n=1,
+            max_turns=2,
+            deliberate_k=4,
+            deliberate_sides="red",
+            out_dir=self.root / "delib_fault_tol",
+            client=c_delib,
+            verbose=False,
+        )
+        self.assertEqual(res_d["failed_responses"]["red"], 0)
+        self.assertEqual(res_d["usage"]["red"]["calls"], 8)  # 3 cands (1 failed + 2 ok) + 1 synth per turn * 2 turns
+        self.assertTrue(res_d["replay_verification"]["verified"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(self.root / "delib_fault_tol"), 0)
+
+        # 2. --frontier-base-url routes gpt63/opus56 seats to Frontier gateway while keeping OSS Red & OSS Blue on --base-url,
+        #    and preserves run_key compatibility with pure single-endpoint OSS runs.
+        or_seen: list[str] = []
+        fr_seen: list[str] = []
+        or_c = LLMClient(api_key="or-k", base_url="https://openrouter.ai/api/v1", sleep_fn=lambda _: None)
+        fr_c = LLMClient(
+            api_key="fr-k",
+            base_url="https://axon.invalid/v1",
+            model_map={"opus56": "claude-opus-5-6"},
+            sleep_fn=lambda _: None,
+        )
+        or_c._post_raw = Mock(side_effect=lambda body, *a, **k: (or_seen.append(json.loads(body)["model"]), response('{"actions": []}'))[1])
+        fr_c._post_raw = Mock(side_effect=lambda body, *a, **k: (fr_seen.append(json.loads(body)["model"]), response('{"actions": []}'))[1])
+
+        oss_single = runner.run_battle_match(
+            scenario_id="live_2026_it_exfil", red_model="kimi", blue_model="glm",
+            red_n=1, blue_n=2, max_turns=1, out_dir=self.root / "oss_match", client=or_c, verbose=False,
+        )
+        # Re-opening the same OSS match WITH frontier_client attached must match run_key and skip cleanly with 0 extra calls!
+        calls_before = len(or_seen)
+        oss_resumed = runner.run_battle_match(
+            scenario_id="live_2026_it_exfil", red_model="kimi", blue_model="glm",
+            red_n=1, blue_n=2, max_turns=1, out_dir=self.root / "oss_match",
+            client=or_c, frontier_client=fr_c, verbose=False,
+        )
+        self.assertEqual(oss_resumed["run_key"], oss_single["run_key"])
+        self.assertEqual(len(or_seen), calls_before)
+        self.assertEqual(len(fr_seen), 0)
+
+        fr_match = runner.run_battle_match(
+            scenario_id="live_2026_it_exfil", red_model="kimi", blue_model="opus56",
+            red_n=2, blue_n=1, max_turns=1, out_dir=self.root / "fr_match",
+            client=or_c, frontier_client=fr_c, verbose=False,
+        )
+        self.assertTrue(fr_match["replay_verification"]["verified"])
+        self.assertEqual(fr_seen, ["claude-opus-5-6"])
+        self.assertIn("z-ai/glm-5.3-flash", or_seen)
+        self.assertNotIn("claude-opus-5-6", or_seen)
