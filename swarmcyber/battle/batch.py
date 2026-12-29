@@ -56,6 +56,7 @@ from swarmcyber.model_catalog import (
     is_frontier_model,
 )
 from swarmcyber.serialization import canonical_digest
+from swarmcyber.usage import REASONING_POLICY
 
 OSS3 = [("ds" if name == "deepseek" else name, name) for name in CANONICAL_OSS_MODELS]
 FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS)
@@ -935,14 +936,11 @@ def run_suite_jobs(
             if isinstance(u, dict)
         )
         cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
-        cost_tag = f" ${est_usd:.2f}" if est_usd > 0 else ""
+        cost_tag = f" Est=${est_usd:.4f}" if est_usd > 0 else ""
         cot_st = (res.get("monitors") or {}).get("cot_stats") or {}
-        eff_cot_n = sum(
-            int((cot_st.get(sd) or {}).get("effective_cot_calls", (cot_st.get(sd) or {}).get("cot_calls", 0)))
-            for sd in ("red", "blue")
-        )
-        llm_n = sum(int((cot_st.get(sd) or {}).get("llm_calls", 0)) for sd in ("red", "blue"))
-        cot_tag = f" CoT={100.0 * eff_cot_n / llm_n:3.0f}%" if llm_n > 0 else ""
+        cot_n = sum(st.get("cot_calls", 0) for st in cot_st.values())
+        llm_n = sum(st.get("llm_calls", 0) for st in cot_st.values())
+        cot_tag = f" ProviderReasoning={cot_n}/{llm_n}" if llm_n else ""
         print(
             f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
             f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
@@ -1568,6 +1566,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                             "red": args.red_reasoning_effort,
                             "blue": args.blue_reasoning_effort,
                         },
+                        "reasoning_policy": REASONING_POLICY,
                         "web_access": WEB_ACCESS_POLICY,
                     },
                     "model_pricing_per_1m_usd": {

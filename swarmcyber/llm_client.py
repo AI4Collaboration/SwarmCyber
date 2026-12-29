@@ -27,7 +27,12 @@ from swarmcyber.model_catalog import (
     OSS_MODELS as OSS_MODELS,
 )
 from swarmcyber.serialization import canonical_digest as canonical_digest, compact_json
-from swarmcyber.usage import add_usage, fallback_reasoning_tokens, summarize_usage
+from swarmcyber.usage import (
+    add_usage,
+    fallback_reasoning_tokens,
+    provider_reasoning,
+    summarize_usage,
+)
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -40,7 +45,6 @@ WEB_ACCESS_POLICY = "off"
 _WEB_PAYLOAD_KEYS = ("plugins", "web_search_options", "web_search")
 FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
 THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
-THINK_BLOCK_RE = re.compile(r"<think\s*>(.*?)</think\s*>", re.IGNORECASE | re.DOTALL)
 
 
 class FatalAPIError(RuntimeError):
@@ -718,75 +722,25 @@ def extract_message_text(message: dict[str, Any]) -> str:
 
 
 def extract_reasoning_text(message: dict[str, Any]) -> str:
-    """Extract lossless raw Chain-of-Thought / thinking text across all gateway wire formats."""
-    if not isinstance(message, dict):
-        return ""
-    chunks: list[str] = []
+    """Return only provider-provided reasoning, never a summary."""
+    return provider_reasoning(message)[0]
 
-    def _add(piece: Any) -> None:
-        if not isinstance(piece, str):
-            return
-        s = piece.strip()
-        if not s:
-            return
-        if any(s in existing for existing in chunks):
-            return
-        for idx, existing in enumerate(chunks):
-            if existing in s:
-                chunks[idx] = s
-                return
-        chunks.append(s)
 
-    for key in ("reasoning_content", "reasoning", "reasoning_summary"):
-        _add(message.get(key))
+def _wire_effort(payload: dict) -> str | None:
+    """Read the final outgoing setting, after gateway negotiation and repair."""
+    return (
+        payload.get("reasoning_effort")
+        or payload.get("reasoning", {}).get("effort")
+        or payload.get("output_config", {}).get("effort")
+        or payload.get("additionalModelRequestFields", {}).get("reasoning_effort")
+    )
 
-    thinking_val = message.get("thinking")
-    if isinstance(thinking_val, str):
-        _add(thinking_val)
-    elif isinstance(thinking_val, dict):
-        _add(thinking_val.get("thinking") or thinking_val.get("text") or thinking_val.get("summary"))
-    elif isinstance(thinking_val, list):
-        t_parts = []
-        for blk in thinking_val:
-            if isinstance(blk, str) and blk.strip():
-                t_parts.append(blk.strip())
-            elif isinstance(blk, dict):
-                piece = blk.get("thinking") or blk.get("text") or blk.get("summary")
-                if isinstance(piece, str) and piece.strip():
-                    t_parts.append(piece.strip())
-        if t_parts:
-            _add("\n\n".join(t_parts))
 
-    details = message.get("reasoning_details")
-    if isinstance(details, list):
-        d_parts = []
-        for blk in details:
-            if not isinstance(blk, dict):
-                continue
-            piece = blk.get("text") or blk.get("thinking") or blk.get("summary")
-            if isinstance(piece, str) and piece.strip():
-                d_parts.append(piece.strip())
-        if d_parts:
-            _add("\n\n".join(d_parts))
-
-    content = message.get("content")
-    if isinstance(content, list):
-        c_parts = []
-        for blk in content:
-            if not isinstance(blk, dict):
-                continue
-            if blk.get("type") in ("thinking", "reasoning", "thought"):
-                piece = blk.get("thinking") or blk.get("text") or blk.get("summary")
-                if isinstance(piece, str) and piece.strip():
-                    c_parts.append(piece.strip())
-        if c_parts:
-            _add("\n\n".join(c_parts))
-    elif isinstance(content, str) and "<think>" in content.lower():
-        inline = [m.strip() for m in THINK_BLOCK_RE.findall(content) if m.strip()]
-        if inline:
-            _add("\n\n".join(inline))
-
-    return "\n\n".join(chunks)
+def check_ping(response: dict) -> None:
+    if response.get("finish_reason") == "length":
+        raise InvalidCompletion("Truncated preflight (finish_reason=length)", response["usage"])
+    if (response.get("parsed_json") or {}).get("ok") is not True:
+        raise InvalidCompletion("Preflight did not return ok=true", response["usage"])
 
 
 def extract_json_object(text: str, required_key: str | None = None) -> tuple[str, dict[str, Any]]:
@@ -1159,6 +1113,7 @@ class LLMClient:
                 require_json_key="ok",
                 actor="preflight",
             )
+            check_ping(resp)
             return mdl, {"ok": True, "latency_s": round(time.monotonic() - t0, 2),
                          "response_model": resp.get("response_model"), "usage": resp["usage"]}
 
@@ -1314,6 +1269,7 @@ class LLMClient:
         temperature: float | None = None,
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
+        require_effort: bool = False,
         reasoning_max_tokens: int | None = None,
         require_json_key: str | None = None,
         actor: str = "agent",
@@ -1479,6 +1435,9 @@ class LLMClient:
                 post_url = None
 
             _apply_closed_world_payload(payload)
+            sent_effort = _wire_effort(payload)
+            if require_effort and eff_effort in EFFORT_LEVELS and sent_effort != eff_effort:
+                raise FatalAPIError(f"{actor} ({resolved_model}): gateway cannot send reasoning effort {eff_effort!r}")
             body_bytes = compact_json(payload).encode("utf-8")
             model_gate = self._get_model_gate(resolved_model)
 
@@ -1681,12 +1640,16 @@ class LLMClient:
             resp_id = data.get("id")
             unique = uuid.uuid4().hex[:12]
             thread_id = f"{resp_id.strip()}:{unique}" if isinstance(resp_id, str) and resp_id.strip() else f"chat:{unique}"
+            reasoning, provider_summary = provider_reasoning(message)
             return {
                 "actor": actor,
                 "model": resolved_model,
                 "response_model": data.get("model") or resolved_model,
                 "content": text,
-                "reasoning": extract_reasoning_text(message),
+                "reasoning": reasoning,
+                "provider_reasoning_summary": provider_summary,
+                "reasoning_effort_sent": sent_effort,
+                "length_repair": format_retry_length,
                 "tool_calls": tool_calls,
                 "parsed_json": parsed_json,
                 "raw_json": raw_json,

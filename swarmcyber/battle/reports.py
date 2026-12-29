@@ -262,6 +262,16 @@ def _summary_row(m: dict) -> dict:
         "seed": m.get("seed"),
         "red_calls": red_u.get("calls"),
         "blue_calls": blue_u.get("calls"),
+        "reasoning_policy": m.get("reasoning_policy", "legacy"),
+        **{
+            f"{side}_llm_responses": (cot_st.get(side) or {}).get("llm_calls", 0)
+            for side in ("red", "blue")
+        },
+        **{
+            f"{side}_reasoning_{source}": (cot_st.get(side) or {}).get("reasoning_sources", {}).get(source, 0)
+            for side in ("red", "blue")
+            for source in ("provider", "provider_summary", "structured_summary", "tokens_only", "none", "error")
+        },
         "red_cot_calls": (cot_st.get("red") or {}).get("cot_calls", 0),
         "blue_cot_calls": (cot_st.get("blue") or {}).get("cot_calls", 0),
         "red_effective_cot_calls": (cot_st.get("red") or {}).get("effective_cot_calls", 0),
@@ -323,7 +333,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v13", refresh=refresh)
+    report = MatchReport(root, "export-v14", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

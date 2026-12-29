@@ -14,15 +14,15 @@ from swarmcyber.llm_client import (
     CANONICAL_OSS_MODELS,
     DEFAULT_REASONING_EFFORT,
     EFFORT_LEVELS,
-    WEB_ACCESS_POLICY,
-    _apply_closed_world_payload,
     FRONTIER_BLUE_MODELS,
     MODEL_ALIASES,
     OSS_MODELS,
+    WEB_ACCESS_POLICY,
     FatalAPIError,
     LLMClient,
     RequestFailed,
     _AdaptiveModelGate,
+    _apply_closed_world_payload,
     _is_fatal_err,
     _model_vendor,
     _negotiate_400,
@@ -40,7 +40,7 @@ from swarmcyber.llm_client import (
     set_model_map,
     summarize_usage,
 )
-from swarmcyber.usage import fallback_reasoning_tokens
+from swarmcyber.usage import fallback_reasoning_tokens, provider_reasoning
 
 
 class TestLLMClientHelpers(unittest.TestCase):
@@ -103,6 +103,38 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertNotIn("web_search", payload)
         with self.assertRaisesRegex(ValueError, "online"):
             _apply_closed_world_payload({"model": "moonshotai/kimi-k3.1-pro:online"})
+
+    def test_provider_reasoning_is_separate_from_summary_and_usage(self):
+        message = {
+            "reasoning_summary": "gateway note",
+            "reasoning_details": [
+                {"type": "reasoning.summary", "text": "short note"},
+                {"type": "reasoning.encrypted", "data": "not text"},
+            ],
+            "content": '{"reasoning_summary":"<think>JSON note</think>","actions":[]}',
+        }
+        self.assertEqual(provider_reasoning(message), ("", "gateway note\n\nshort note"))
+        self.assertEqual(fallback_reasoning_tokens(message), 0)
+        text = "  provider text\n"
+        message.update(reasoning=text, reasoning_content=text)
+        self.assertEqual(provider_reasoning(message)[0], text)
+        self.assertEqual(fallback_reasoning_tokens(message), (len(text) + 3) // 4)
+
+    def test_required_effort_stops_before_an_unconfigured_retry(self):
+        with LLMClient(api_key="mock", base_url="https://unsupported.invalid/v1", max_retries=1) as client:
+            client._post_raw = Mock(return_value=(400, {}, '{"error":"unsupported reasoning_effort"}'))
+            with self.assertRaisesRegex(FatalAPIError, "reasoning effort"):
+                client.chat(model="fixture", messages=[], reasoning_effort="high", require_effort=True)
+            client._post_raw.assert_called_once()
+
+    def test_preflight_rejects_negative_and_truncated_acknowledgments(self):
+        for ok, finish in ((False, "stop"), ("true", "stop"), (True, "length")):
+            with self.subTest(ok=ok, finish=finish), LLMClient(api_key="mock", base_url="https://ping.invalid/v1") as client:
+                client._post_raw = Mock(return_value=(200, {}, json.dumps({"choices": [
+                    {"message": {"content": json.dumps({"ok": ok})}, "finish_reason": finish},
+                ]})))
+                with self.assertRaises(RequestFailed):
+                    client.preflight_check(["fixture"])
 
     def test_url_normalization(self):
         self.assertEqual(chat_completions_url("https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1/chat/completions")
@@ -741,7 +773,10 @@ class TestLLMClientHelpers(unittest.TestCase):
         # 2. Truncation repair (`finish_reason="length"`) steps reasoning_effort down ("high" -> "medium")
         #    and merges into the single trailing "user" message (zero consecutive "user" roles!)
         c._post_raw = Mock(side_effect=[_ok("{", "length"), _ok('{"actions": []}', "stop")])
-        c.chat(model="deepseek", messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "act"}], reasoning_effort="high", require_json_key="actions")
+        repaired = c.chat(model="deepseek", messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "act"}],
+                          reasoning_effort="high", require_effort=True, require_json_key="actions")
+        self.assertTrue(repaired["length_repair"])
+        self.assertEqual(repaired["reasoning_effort_sent"], "medium")
         sent_rep = [json.loads(ca.args[0]) for ca in c._post_raw.call_args_list]
         self.assertEqual([p["reasoning_effort"] for p in sent_rep], ["high", "medium"])
         self.assertEqual([m["role"] for m in sent_rep[1]["messages"]], ["system", "user"])

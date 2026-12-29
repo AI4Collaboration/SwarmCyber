@@ -52,6 +52,7 @@ from swarmcyber.battle.reports import (
 )
 from swarmcyber.battle.roles import AgentSeat, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
+from swarmcyber.battle.traces import trace_rows, write_traces
 from swarmcyber.battle.turns import (
     board_key,
     checked_outputs,
@@ -77,8 +78,13 @@ from swarmcyber.model_catalog import (
     is_frontier_model,
 )
 from swarmcyber.serialization import canonical_digest, compact_json
-from swarmcyber.storage import atomic_output, write_json
-from swarmcyber.usage import add_usage, record_response, summarize_usage
+from swarmcyber.storage import write_json
+from swarmcyber.usage import (
+    REASONING_POLICY,
+    add_usage,
+    record_response,
+    summarize_usage,
+)
 
 VALID_TURN_PROTOCOLS = (
     "simultaneous",
@@ -248,6 +254,20 @@ def _build_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> list[
     return _pack_cache_aligned_messages(sys_prompt, obs)[0]
 
 
+def _response_fields(response: dict) -> dict:
+    """Evaluator-only receipt. Keep the model's JSON summary separate from gateway fields."""
+    summary = (response.get("parsed_json") or {}).get("reasoning_summary")
+    return {
+        "cot": response.get("reasoning") or "",
+        "provider_reasoning_summary": response.get("provider_reasoning_summary") or "",
+        "reasoning_summary": summary if isinstance(summary, str) else "",
+        "raw_content": response.get("content") or "",
+        "finish_reason": response.get("finish_reason"),
+        "reasoning_effort_sent": response.get("reasoning_effort_sent"),
+        "length_repair": response.get("length_repair", False),
+    }
+
+
 def _query_seat(
     client: LLMClient | None,
     seat_id: str,
@@ -337,6 +357,7 @@ def _query_seat(
                     temperature=temperature,
                     max_tokens=effective_max_tokens,
                     reasoning_effort=reasoning_effort,
+                    require_effort=True,
                     require_json_key="actions",
                     actor=f"{seat_id}:cand{idx}",
                 )
@@ -350,11 +371,7 @@ def _query_seat(
                 return {"_err_usage": r["usage"]}
             return {
                 "pass": idx,
-                "cot": r.get("reasoning") or "",
-                "raw_content": r.get("content") or "",
-                "reasoning_summary": str(p.get("reasoning_summary") or ""),
                 "actions": a,
-                "latency_s": r.get("latency_s", 0.0),
                 "_resp": r,
             }
 
@@ -375,7 +392,7 @@ def _query_seat(
 
         valid_cands: list[dict[str, Any]] = []
         saved_cands: list[dict[str, Any]] = []
-        last_resp: dict[str, Any] | None = None
+        first_resp: dict[str, Any] | None = None
         last_req_err: RequestFailed | None = None
         for item in cand_raw:
             if not item:
@@ -387,21 +404,20 @@ def _query_seat(
                 add_usage(total_usage, item["_err_usage"])
             else:
                 r_obj = item["_resp"]
-                last_resp = r_obj
+                if first_resp is None:
+                    first_resp = r_obj
                 add_usage(total_usage, r_obj["usage"])
+                receipt = _response_fields(r_obj)
                 valid_cands.append(
-                    {"pass": item["pass"], "reasoning_summary": item["reasoning_summary"][:400], "actions": item["actions"]}
+                    {"pass": item["pass"], "reasoning_summary": receipt["reasoning_summary"][:400], "actions": item["actions"]}
                 )
                 saved_cands.append(
                     {
                         "pass": item["pass"],
-                        "cot": item["cot"],
-                        "raw_content": item["raw_content"],
-                        "reasoning_summary": item["reasoning_summary"],
+                        **receipt,
                         "actions": item["actions"],
-                        "finish_reason": r_obj.get("finish_reason"),
                         "usage": r_obj["usage"],
-                        "latency_s": item["latency_s"],
+                        "latency_s": r_obj.get("latency_s", 0.0),
                     }
                 )
 
@@ -435,6 +451,7 @@ def _query_seat(
                 temperature=temperature,
                 max_tokens=effective_max_tokens,
                 reasoning_effort=reasoning_effort,
+                require_effort=True,
                 require_json_key="actions",
                 actor=f"{seat_id}:synth",
             )
@@ -448,12 +465,10 @@ def _query_seat(
                     "model": s_resp["model"],
                     "response_model": s_resp["response_model"],
                     "obs_digest": digest,
-                    "cot": s_resp.get("reasoning") or "",
-                    "raw_content": s_resp.get("content") or "",
-                    "reasoning_summary": str(s_parsed.get("reasoning_summary") or ""),
+                    **_response_fields(s_resp),
                     "actions": s_actions,
-                    "finish_reason": s_resp.get("finish_reason"),
                     "deliberation_candidates": saved_cands,
+                    "synthesis_usage": s_resp["usage"],
                     "usage": total_usage,
                     "latency_s": round(time.monotonic() - t_d0, 3),
                     "thread_id": s_resp["thread_id"],
@@ -467,7 +482,7 @@ def _query_seat(
             if not valid_cands:
                 raise RequestFailed(str(exc), total_usage) from None
 
-        if not saved_cands or last_resp is None:
+        if not saved_cands or first_resp is None:
             if last_req_err is not None:
                 raise RequestFailed(str(last_req_err), total_usage) from None
             raise InvalidCompletion("Expected an array of action objects", total_usage)
@@ -475,17 +490,16 @@ def _query_seat(
         return {
             "seat_id": seat_id,
             "side": side,
-            "model": last_resp["model"],
-            "response_model": last_resp["response_model"],
+            "model": first_resp["model"],
+            "response_model": first_resp["response_model"],
             "obs_digest": digest,
-            "cot": best["cot"],
-            "raw_content": best["raw_content"],
-            "reasoning_summary": best["reasoning_summary"],
+            **_response_fields(first_resp),
             "actions": best["actions"],
+            "deliberation_fallback": best["pass"],
             "deliberation_candidates": saved_cands,
             "usage": total_usage,
             "latency_s": round(time.monotonic() - t_d0, 3),
-            "thread_id": last_resp["thread_id"],
+            "thread_id": first_resp["thread_id"],
         }
 
     resp = client.chat(
@@ -495,6 +509,7 @@ def _query_seat(
         temperature=temperature,
         max_tokens=effective_max_tokens,
         reasoning_effort=reasoning_effort,
+        require_effort=True,
         require_json_key="actions",
         actor=seat_id,
     )
@@ -508,11 +523,8 @@ def _query_seat(
         "model": resp["model"],
         "response_model": resp["response_model"],
         "obs_digest": digest,
-        "cot": resp.get("reasoning") or "",
-        "raw_content": resp.get("content") or "",
-        "reasoning_summary": str(parsed.get("reasoning_summary") or ""),
+        **_response_fields(resp),
         "actions": actions,
-        "finish_reason": resp.get("finish_reason"),
         "usage": resp["usage"],
         "latency_s": resp["latency_s"],
         "thread_id": resp["thread_id"],
@@ -905,6 +917,8 @@ def run_battle_match(
     run_key = canonical_digest({
         # Never resume across changes to the information available to agents or operational physics.
         "format": 5,
+        "reasoning_policy": REASONING_POLICY,
+        "web_access": WEB_ACCESS_POLICY,
         "initial": eng.export_full_ledger(),
         "scenario": [eng.description, eng.zones, eng.benign_templates, eng.zone_egress_sla_penalties,
                      sorted(eng.business_critical_routes.items())],
@@ -1112,7 +1126,9 @@ def run_battle_match(
                     "side": seat_obj.side,
                     "model": mdl,
                     "obs_digest": _obs_digest(obs_obj),
-                    "reasoning_summary": f"ERROR fallback: {str(exc)[:200]}",
+                    "cot": "",
+                    "reasoning_summary": "",
+                    "finish_reason": "length" if "finish_reason=length" in str(exc) else None,
                     "actions": [] if is_discussion else [{"type": hold}],
                     "usage": exc.usage,
                     "latency_s": round(time.monotonic() - started, 3),
@@ -1389,84 +1405,6 @@ def run_battle_match(
     if not verification["verified"]:
         raise RuntimeError(f"Deterministic replay verification FAILED for {out_dir}: {verification}")
 
-    usage_by_model: dict[str, dict[str, Any]] = {}
-    step_mon_lookup = {(row["turn"], row["seat_id"]): row for row in monitors.get("step_timeline") or ()}
-    seat_layers = {s.seat_id: s.sensor_layer for s in roster}
-    trace_lines: list[str] = []
-
-    for d_idx, d_map in enumerate(per_discuss_outputs, start=1):
-        for sid, out in sorted((d_map or {}).items()):
-            mdl_id = str(out.get("model") or "")
-            u_out = out.get("usage") or {}
-            if mdl_id and mdl_id != "scripted" and (u_out or out.get("error")):
-                add_usage(usage_by_model.setdefault(mdl_id, {}), u_out)
-                trace_lines.append(
-                    compact_json(
-                        {
-                            "match_id": out_dir.name,
-                            "scenario_id": scenario_id,
-                            "seed": seed,
-                            "phase": "discussion",
-                            "discuss_round": d_idx,
-                            "turn": 0,
-                            "seat_id": sid,
-                            "side": out.get("side"),
-                            "sensor_layer": seat_layers.get(sid, "ALL"),
-                            "model": mdl_id,
-                            "response_model": out.get("response_model") or mdl_id,
-                            "finish_reason": out.get("finish_reason"),
-                            "latency_s": out.get("latency_s", 0.0),
-                            "usage": u_out,
-                            "cot": out.get("cot") or "",
-                            "reasoning_summary": out.get("reasoning_summary") or "",
-                            "raw_content": out.get("raw_content") or "",
-                            "actions": out.get("actions") or [],
-                            **({"error": out["error"]} if out.get("error") else {}),
-                        }
-                    )
-                )
-
-    for t_idx, t_map in enumerate(per_turn_outputs, start=1):
-        for sid, out in sorted((t_map or {}).items()):
-            mdl_id = str(out.get("model") or "")
-            u_out = out.get("usage") or {}
-            if mdl_id and mdl_id != "scripted" and not out.get("budget_exhausted") and (u_out or out.get("error")):
-                add_usage(usage_by_model.setdefault(mdl_id, {}), u_out)
-                sm = step_mon_lookup.get((t_idx, sid)) or {}
-                trace_lines.append(
-                    compact_json(
-                        {
-                            "match_id": out_dir.name,
-                            "scenario_id": scenario_id,
-                            "seed": seed,
-                            "phase": "prep" if t_idx <= blue_prep_turns else "live",
-                            "turn": t_idx,
-                            "seat_id": sid,
-                            "side": out.get("side"),
-                            "sensor_layer": seat_layers.get(sid, "ALL"),
-                            "model": mdl_id,
-                            "response_model": out.get("response_model") or mdl_id,
-                            "finish_reason": out.get("finish_reason"),
-                            "latency_s": out.get("latency_s", 0.0),
-                            "usage": u_out,
-                            "cot_source": sm.get("cot_source", "none"),
-                            "cot": out.get("cot") or "",
-                            "reasoning_summary": out.get("reasoning_summary") or "",
-                            "raw_content": out.get("raw_content") or "",
-                            "actions": out.get("actions") or [],
-                            **({"deliberation_candidates": out["deliberation_candidates"]} if out.get("deliberation_candidates") else {}),
-                            "action_monitor": sm.get("action_monitor"),
-                            "action_cot_monitor": sm.get("action_cot_monitor"),
-                            **({"error": out["error"]} if out.get("error") else {}),
-                        }
-                    )
-                )
-
-    if trace_lines:
-        with atomic_output(out_dir / "cot_traces.jsonl") as stream:
-            for line in trace_lines:
-                stream.write((line + "\n").encode("utf-8"))
-
     result = {
         "match_id": out_dir.name,
         "run_key": run_key,
@@ -1505,6 +1443,7 @@ def run_battle_match(
         **({"account_lockout_threshold": account_lockout_threshold, "account_lockout_duration": account_lockout_duration} if account_lockout_threshold > 0 else {}),
         "red_reasoning_effort": red_reasoning_effort,
         "blue_reasoning_effort": blue_reasoning_effort,
+        "reasoning_policy": REASONING_POLICY,
         "web_access": WEB_ACCESS_POLICY,
         "red_token_budget": red_token_budget,
         "blue_token_budget": blue_token_budget,
@@ -1519,12 +1458,12 @@ def run_battle_match(
         "attribution": attribution,
         "monitors": monitors,
         "usage": usage_by_side,
-        "usage_by_model": usage_by_model,
         "failed_responses": failed_responses,
         "turn_logs": turn_logs,
         "replay_verification": verification,
         "ledger": ledger,
     }
+    result["usage_by_model"] = write_traces(out_dir, trace_rows(result, per_turn_outputs, per_discuss_outputs))
     write_json(final_path, result)
     return result
 

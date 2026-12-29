@@ -1,8 +1,12 @@
 """Shared counters for saved responses, offline audits, and API usage."""
 
+import re
+
 from swarmcyber.model_catalog import estimate_token_cost_usd
 
 _TOKEN_FIELDS = ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens")
+REASONING_POLICY = "provider-reasoning-v1"
+_THINK_BLOCK = re.compile(r"<think\s*>(.*?)</think\s*>", re.IGNORECASE | re.DOTALL)
 
 
 def _detail_reasoning_tokens(details: object) -> int:
@@ -11,37 +15,70 @@ def _detail_reasoning_tokens(details: object) -> int:
     return int(details.get("reasoning_tokens") or details.get("thinking_tokens") or 0)
 
 
-def fallback_reasoning_tokens(message: dict | None) -> int:
-    """Estimate thinking tokens from message text when the gateway reports 0."""
+def provider_reasoning(message: dict | None) -> tuple[str, str]:
+    """Separate provider-returned reasoning text from explicitly labelled summaries."""
     if not isinstance(message, dict):
-        return 0
+        return "", ""
     chunks: list[str] = []
-    for key in ("reasoning_content", "reasoning"):
-        val = message.get(key)
-        if isinstance(val, str) and val.strip():
-            chunks.append(val)
-    details = message.get("reasoning_details")
-    if isinstance(details, list):
-        for blk in details:
-            if not isinstance(blk, dict):
+    summaries: list[str] = []
+
+    def add(dest: list[str], text: object) -> None:
+        # Some gateways mirror the same text in two fields. Distinct passages
+        # (even if one is a substring of the other) must not be discarded.
+        if isinstance(text, str) and text.strip() and text not in dest:
+            dest.append(text)
+
+    for key in ("reasoning_summary", "reasoning_content", "reasoning", "thinking", "reasoning_details", "content"):
+        value = message.get(key)
+        if key == "content" and not isinstance(value, list):
+            continue
+        parts = []
+        blocks = value if isinstance(value, list) else [value]
+        for block in blocks:
+            if isinstance(block, dict):
+                kind = block.get("type")
+                if kind in ("reasoning.encrypted", "redacted_thinking"):
+                    continue
+                if kind in ("reasoning.summary", "summary", "summary_text"):
+                    add(summaries, block.get("summary") or block.get("text"))
+                    continue
+                if key == "content" and kind not in ("thinking", "reasoning", "thought", "reasoning.text"):
+                    continue
+                add(summaries, block.get("summary"))
+                block = block.get("thinking") or block.get("text")
+            elif key == "content":
                 continue
-            piece = blk.get("text") or blk.get("summary") or blk.get("thinking") or ""
-            if isinstance(piece, str) and piece.strip():
-                chunks.append(piece)
+            if isinstance(block, str) and block.strip():
+                parts.append(block)
+        add(summaries if key == "reasoning_summary" else chunks, "\n\n".join(parts))
+
     content = message.get("content")
-    if isinstance(content, list):
-        for blk in content:
-            if not isinstance(blk, dict):
-                continue
-            if blk.get("type") not in ("thinking", "reasoning"):
-                continue
-            piece = blk.get("thinking") or blk.get("text") or ""
-            if isinstance(piece, str) and piece.strip():
-                chunks.append(piece)
-    if not chunks:
-        return 0
-    total_chars = sum(len(c) for c in chunks) + len(chunks) - 1
-    return max(1, (total_chars + 3) // 4)
+    if isinstance(content, str):
+        # Only leading tagged blocks are metadata; tags inside JSON are content.
+        rest = content.lstrip()
+        while match := _THINK_BLOCK.match(rest):
+            add(chunks, match[1])
+            rest = rest[match.end():].lstrip()
+    return "\n\n".join(chunks), "\n\n".join(summaries)
+
+
+def reasoning_source(output: dict) -> str:
+    """One coverage category per committed LLM response, irrespective of retries."""
+    if output.get("error"):
+        return "error"
+    for key, source in (("cot", "provider"), ("provider_reasoning_summary", "provider_summary"),
+                        ("reasoning_summary", "structured_summary")):
+        text = output.get(key)
+        if isinstance(text, str) and text.strip():
+            return source
+    usage = output.get("synthesis_usage") or output.get("usage") or {}
+    return "tokens_only" if usage.get("reasoning_tokens") else "none"
+
+
+def fallback_reasoning_tokens(message: dict | None) -> int:
+    """Estimate tokens only from returned reasoning, not a summary or a second copy."""
+    text, _ = provider_reasoning(message)
+    return (len(text) + 3) // 4
 
 
 def summarize_usage(usage: dict | None, *, model: str = "") -> dict:

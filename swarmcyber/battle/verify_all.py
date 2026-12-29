@@ -14,11 +14,15 @@ from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
 from swarmcyber.battle.monitors import analyze_match_monitors
 from swarmcyber.battle.reports import check_summary
+from swarmcyber.battle.traces import trace_rows, verify_traces
 from swarmcyber.battle.turns import ACTION_MODE, checked_outputs, step_fields
-from swarmcyber.usage import record_response
+from swarmcyber.usage import REASONING_POLICY, record_response
+
+RECORD_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError)
 
 
-def _verify(mp: Path) -> None:
+def verify_match(mp: Path) -> tuple[dict, list[dict], list[dict]]:
+    """Return the match and the exact checkpoint outputs used for independent verification."""
     m = json.loads(mp.read_bytes())
     check_summary(m)
     ledger = m["ledger"]
@@ -45,8 +49,7 @@ def _verify(mp: Path) -> None:
     verify_turn_outputs: list[dict] = []
 
     def steps(kind: str, count: int) -> Iterator[dict]:
-        # Replay consumes discussion records first, then turns. Hash and count
-        # each checkpoint on the same read without retaining earlier responses.
+        # Hash, count and replay the same bytes; retain outputs only for monitored matches.
         nonlocal previous
         for number in range(1, count + 1):
             path = mp.parent / f"{kind}-{number:02d}.json"
@@ -92,21 +95,29 @@ def _verify(mp: Path) -> None:
         if attribution != m["attribution"]:
             raise ValueError("attribution mismatch")
         if "monitors" in m:
-            recomputed_mon = analyze_match_monitors(ledger, verify_turn_outputs, verify_discuss_outputs)
+            recomputed_mon = analyze_match_monitors(
+                ledger, verify_turn_outputs, verify_discuss_outputs, legacy="reasoning_policy" not in m,
+            )
             if recomputed_mon != m["monitors"]:
                 raise ValueError("monitors mismatch")
+        if "reasoning_policy" in m:
+            if m["reasoning_policy"] != REASONING_POLICY:
+                raise ValueError("unsupported reasoning_policy")
+            rows = trace_rows(m, verify_turn_outputs, verify_discuss_outputs)
+            verify_traces(mp.parent, rows, m["usage_by_model"])
     else:
         # Original records predate the additional attribution fields.
         for field in ("n_distributed_attack_handoffs", "n_distributed_defense_handoffs", "n_mutual_adaptation_chains"):
             if attribution[field] != m["attribution"][field]:
                 raise ValueError(f"attribution mismatch: {field}")
+    return m, verify_turn_outputs, verify_discuss_outputs
 
 
 def _verify_one_match(mp_str: str) -> tuple[str, bool, str]:
     mp = Path(mp_str)
     try:
-        _verify(mp)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        verify_match(mp)
+    except RECORD_ERRORS as exc:
         return mp.parent.name, False, str(exc)
     return mp.parent.name, True, ""
 

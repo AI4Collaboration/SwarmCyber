@@ -51,6 +51,81 @@ class TestRunCosts(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(self.root), 0)
 
+    def test_offline_probe_does_not_pass_truncated_or_empty_selection(self):
+        from scripts import analyze
+
+        for content in ('{"actions":[]}', "{"):
+            with self.subTest(content=content), patch.object(LLMClient, "_post_raw", return_value=response(content, "length")), \
+                    redirect_stdout(io.StringIO()) as log:
+                rc = analyze.mode_probe("fixture", self.client.endpoint, "mock", None,
+                                        scenarios_spec="it_exfil_pii", sides="blue")
+                self.assertEqual(rc, 1)
+                self.assertIn("0/1 PASS", log.getvalue())
+                self.assertIn("LENGTH=1", log.getvalue())
+        with redirect_stdout(io.StringIO()), patch.object(LLMClient, "_post_raw", side_effect=AssertionError):
+            self.assertEqual(analyze.mode_probe("fixture", None, None, None, scenarios_spec="2001"), 1)
+
+    def test_reasoning_coverage_excludes_summaries_token_counts_and_errors(self):
+        from scripts import analyze
+
+        notes = [
+            {"reasoning": "provider text"},
+            {"reasoning_summary": "gateway note"},
+            {"content": '{"actions": [],"reasoning_summary":"teammate"}'},
+            {},
+            {"content": '{"actions": false}'},
+        ]
+        self.client._post_raw.side_effect = [
+            (200, {}, json.dumps({"choices": [{"message": {"content": '{"actions":[]}', **note}, "finish_reason": "stop"}],
+                                  "usage": {"prompt_tokens": 5, "completion_tokens": 5, "reasoning_tokens": 2}}))
+            for note in notes
+        ]
+        result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "max_turns": len(notes)})
+        mon = result["monitors"]
+        stats = mon["cot_stats"]["blue"]
+        self.assertEqual(stats["cot_calls"], 1)
+        self.assertEqual(stats["cot_coverage_pct"], 20.0)
+        self.assertEqual(stats["effective_cot_coverage_pct"], 20.0)
+        self.assertEqual(stats["reasoning_sources"], {
+            "provider": 1, "provider_summary": 1, "structured_summary": 1, "tokens_only": 1, "error": 1,
+        })
+        self.assertEqual(mon["action_cot_monitor"]["blue"]["cot_only_flagged_steps"], 0)
+        traces = [json.loads(line) for line in (self.root / "cot_traces.jsonl").read_bytes().splitlines()]
+        self.assertEqual(traces[1]["provider_reasoning_summary"], "gateway note")
+        self.assertEqual(traces[1]["cot"], "")
+        self.assertEqual(traces[2]["reasoning_summary"], "teammate")
+        self.assertEqual(traces[4]["reasoning_summary"], "")
+        with redirect_stdout(io.StringIO()) as log:
+            analyze.mode_audit(self.root)
+            analyze.mode_monitor(self.root)
+            self.assertEqual(verify_battle_directory(self.root), 0)
+        self.assertIn("cot=20.0%", log.getvalue())
+        self.assertIn("Provider reasoning: 1/5 seat responses", log.getvalue())
+
+    def test_verification_reconciles_derived_traces_and_model_totals(self):
+        result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "blue_n": 2,
+                                            "pre_discuss_rounds": 2, "blue_prep_turns": 1, "max_turns": 2})
+        path = self.root / "cot_traces.jsonl"
+        original = path.read_bytes()
+        lines = original.splitlines(keepends=True)
+        self.assertEqual([json.loads(line).get("discuss_round") for line in lines[:4]], [1, 1, 2, 2])
+        self.assertEqual(json.loads(lines[4])["phase"], "prep")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(self.root), 0)
+            for change in ({"actions": [{"type": "fixture"}]}, {"usage": {"estimated_cost_usd": 42}},
+                           {"reasoning_summary": "changed"}, {"action_monitor": None}, {"cot": "edited"}):
+                with self.subTest(change=change):
+                    last = json.loads(lines[-1]) | change
+                    path.write_bytes(b"".join(lines[:-1]) + json.dumps(last).encode() + b"\n")
+                    self.assertEqual(verify_battle_directory(self.root), 1)
+            for broken in (original + lines[0], b"".join(lines[:-1]), lines[2] + b"".join(lines[1:])):
+                path.write_bytes(broken)
+                self.assertEqual(verify_battle_directory(self.root), 1)
+            path.write_bytes(original)
+            result["usage_by_model"]["mock"]["calls"] += 1
+            (self.root / "match.json").write_text(json.dumps(result))
+            self.assertEqual(verify_battle_directory(self.root), 1)
+
     def test_zero_budget_holds_without_client_or_pre_match_requests(self):
         options = {**self.options, "client": None, "blue_n": 2, "blue_token_budget": 0,
                    "pre_discuss_rounds": 1}
