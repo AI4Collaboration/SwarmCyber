@@ -1,279 +1,215 @@
 #!/usr/bin/env python3
-"""Hard quality gate for a finished live suite. Exit 0 only if it is safe to spend more tokens.
-
-Checks completeness, protocol (reasoning=high, web_access=off, ops-cost-v2),
-independent replay, lossless CoT persistence, truncation, and technical errors.
-Does not call any model API.
-"""
+"""Offline checks of suite completeness, protocol, replay and provider receipts."""
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from swarmcyber.battle.batch import build_suite
-from swarmcyber.battle.verify_all import verify_battle_directory
+from swarmcyber.battle.batch import (
+    DEFAULT_SEED,
+    SUITE_DIRS,
+    _apply_seed,
+    _parse_seeds_arg,
+    build_suite,
+)
+from swarmcyber.battle.observations import OBSERVATION_POLICY
+from swarmcyber.battle.traces import TraceMismatch, llm_outputs
+from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
+from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
-
-# Any saved final seat output still marked length means repair failed.
-# Any LLM call with reasoning_tokens>0 but empty cot is a capture bug.
-MAX_ERROR_SEATS = 0
-MAX_LENGTH_FINISH = 0
-MAX_MISSING_REASONING_COT = 0
-MIN_MODEL_COT_COVERAGE_PCT = 80.0
+from swarmcyber.storage import atomic_output, write_json
+from swarmcyber.usage import REASONING_POLICY, add_usage, reasoning_source
 
 
-def _load(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_bytes())
-
-
-def _llm_seat_outputs(match_dir: Path) -> list[tuple[str, str, dict[str, Any]]]:
-    """Return (phase_file, seat_id, output) for every non-scripted LLM seat in checkpoints."""
-    rows: list[tuple[str, str, dict[str, Any]]] = []
-    for kind in ("discuss", "turn"):
-        for path in sorted(match_dir.glob(f"{kind}-*.json")):
-            rec = _load(path)
-            outputs = rec.get("seat_outputs") or {}
-            if not isinstance(outputs, dict):
-                continue
-            for sid, out in outputs.items():
-                if not isinstance(out, dict):
-                    continue
-                if out.get("budget_exhausted") or str(out.get("model") or "") == "scripted":
-                    continue
-                if not (out.get("usage") or out.get("error")):
-                    continue
-                rows.append((path.name, sid, out))
-    return rows
-
-
-def _iter_traces(path: Path) -> list[dict[str, Any]]:
-    lines: list[dict[str, Any]] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip():
-            continue
-        lines.append(json.loads(raw))
-    return lines
-
-
-def gate_root(root: Path, *, suite: str = "pilot") -> int:
-    fails: list[str] = []
-    warns: list[str] = []
-    expected_ids = {job["match_id"] for job in build_suite(suite)}
-    found: dict[str, Path] = {}
-    for match_path in root.rglob("match.json"):
-        found[match_path.parent.name] = match_path.parent
-
-    missing = sorted(expected_ids - found.keys())
-    extra = sorted(found.keys() - expected_ids)
-    if missing:
-        fails.append(f"missing {len(missing)}/{len(expected_ids)} planned {suite} match.json (e.g. {missing[:3]})")
-    print(f"IDs: expected={len(expected_ids)} found={len(found)} missing={len(missing)} extra_ok={len(extra)}")
-
-    if missing:
-        _print_report(fails, warns)
-        return 1
-
-    verify_rc = verify_battle_directory(root, workers=1)
-    if verify_rc != 0:
-        fails.append("independent replay verify_all failed")
-
-    by_model_llm = Counter()
-    by_model_cot = Counter()
-    by_model_eff = Counter()
-    n_length = 0
-    n_missing_reason_cot = 0
-    n_error_seats = 0
-    n_no_traces = 0
-    n_trace_mismatch = 0
-    n_think8_missing_cands = 0
-    protocol_bad = 0
-    example_budget = 8
-
-    for mid in sorted(expected_ids):
-        mdir = found[mid]
-        mp = mdir / "match.json"
-        try:
-            match = _load(mp)
-        except (OSError, ValueError) as exc:
-            fails.append(f"{mid}: unreadable match.json ({exc})")
-            continue
-
-        if not (match.get("replay_verification") or {}).get("verified"):
-            fails.append(f"{mid}: replay_verification.verified is not true")
-        if match.get("red_reasoning_effort") != DEFAULT_REASONING_EFFORT:
-            protocol_bad += 1
-            fails.append(f"{mid}: red_reasoning_effort={match.get('red_reasoning_effort')!r} want {DEFAULT_REASONING_EFFORT}")
-        if match.get("blue_reasoning_effort") != DEFAULT_REASONING_EFFORT:
-            protocol_bad += 1
-            fails.append(f"{mid}: blue_reasoning_effort={match.get('blue_reasoning_effort')!r} want {DEFAULT_REASONING_EFFORT}")
-        if match.get("observation_policy") != "evidence-v1":
-            fails.append(f"{mid}: observation_policy={match.get('observation_policy')!r}")
-        if match.get("exploit_policy") != "cvss-pr-v1":
-            fails.append(f"{mid}: exploit_policy={match.get('exploit_policy')!r}")
-        if not match.get("calibrated_v2"):
-            fails.append(f"{mid}: calibrated_v2 missing (not ops-cost-v2/calibrated live record)")
-        if match.get("web_access") not in (None, WEB_ACCESS_POLICY):
-            fails.append(f"{mid}: web_access={match.get('web_access')!r}")
-        for side in ("red", "blue"):
-            mdl = str(match.get(f"{side}_model") or "")
-            if mdl.lower().endswith(":online"):
-                fails.append(f"{mid}: {side}_model uses :online web-search suffix")
-        if not match.get("monitors"):
-            fails.append(f"{mid}: monitors missing")
-        if not match.get("usage_by_model"):
-            fails.append(f"{mid}: usage_by_model missing")
-        failed = match.get("failed_responses") or {}
-        n_error_seats += int(failed.get("red") or 0) + int(failed.get("blue") or 0)
-
-        seats = _llm_seat_outputs(mdir)
-        traces_path = mdir / "cot_traces.jsonl"
-        if not traces_path.is_file():
-            n_no_traces += 1
-            fails.append(f"{mid}: missing cot_traces.jsonl ({len(seats)} LLM seats)")
-            traces: list[dict[str, Any]] = []
-        else:
-            try:
-                traces = _iter_traces(traces_path)
-            except (OSError, ValueError) as exc:
-                traces = []
-                fails.append(f"{mid}: cot_traces.jsonl unreadable ({exc})")
-
-        if traces_path.is_file() and len(traces) != len(seats):
-            n_trace_mismatch += 1
-            fails.append(f"{mid}: cot_traces.jsonl has {len(traces)} lines vs {len(seats)} LLM checkpoint seats")
-
-        trace_by_key = {(str(t.get("turn")), str(t.get("seat_id")), str(t.get("phase") or "")): t for t in traces}
-        want_cands = "think8" in mid
-        for fname, sid, out in seats:
-            mdl = str(out.get("model") or "unknown")
-            by_model_llm[mdl] += 1
-            cot = str(out.get("cot") or "")
-            summary = str(out.get("reasoning_summary") or "")
-            if cot.strip():
-                by_model_cot[mdl] += 1
-            if cot.strip() or summary.strip():
-                by_model_eff[mdl] += 1
-            if str(out.get("finish_reason") or "") == "length":
-                n_length += 1
-            usage = out.get("usage") or {}
-            rtok = int(usage.get("reasoning_tokens") or 0)
-            if rtok > 0 and not cot.strip():
-                n_missing_reason_cot += 1
-            if out.get("error"):
-                n_error_seats += 1
-            if want_cands and fname.startswith("turn-"):
-                cands = out.get("deliberation_candidates")
-                if not isinstance(cands, list) or not cands:
-                    n_think8_missing_cands += 1
-            turn_n = fname.split("-", 1)[-1].split(".", 1)[0].lstrip("0") or "0"
-            if fname.startswith("discuss-"):
-                key_candidates = [("0", sid, "discussion")]
-            else:
-                key_candidates = [
-                    (str(int(turn_n)), sid, "live"),
-                    (str(int(turn_n)), sid, "prep"),
-                ]
-            if traces:
-                hit = next((trace_by_key[k] for k in key_candidates if k in trace_by_key), None)
-                if hit is None:
-                    n_trace_mismatch += 1
-                    if example_budget > 0:
-                        example_budget -= 1
-                        fails.append(f"{mid}: {fname} seat {sid} missing from cot_traces.jsonl")
-                elif str(hit.get("cot") or "") != cot:
-                    n_trace_mismatch += 1
-                    if example_budget > 0:
-                        example_budget -= 1
-                        fails.append(
-                            f"{mid}: {fname} seat {sid} cot != cot_traces.jsonl (truncated or rewritten)"
-                        )
-
-    if n_error_seats > MAX_ERROR_SEATS:
-        fails.append(f"LLM seat errors={n_error_seats} (max {MAX_ERROR_SEATS})")
-    if n_length > MAX_LENGTH_FINISH:
-        fails.append(f"saved finish_reason=length seats={n_length} (max {MAX_LENGTH_FINISH}; truncation unrepaired)")
-    if n_missing_reason_cot > MAX_MISSING_REASONING_COT:
-        fails.append(
-            f"reasoning_tokens>0 but empty cot={n_missing_reason_cot} (CoT capture bug; max {MAX_MISSING_REASONING_COT})"
-        )
-    if n_no_traces:
-        fails.append(f"{n_no_traces} matches missing cot_traces.jsonl")
-    if n_think8_missing_cands:
-        fails.append(f"Solo-8x-Thinking seats missing deliberation_candidates={n_think8_missing_cands}")
-    if n_trace_mismatch:
-        fails.append(f"cot_traces.jsonl missing or rewritten vs checkpoints: {n_trace_mismatch} seats")
-
-    print("CoT coverage by model (cot / llm seats, effective includes reasoning_summary-only):")
-    for mdl, n in sorted(by_model_llm.items()):
-        cot_n = by_model_cot[mdl]
-        eff_n = by_model_eff[mdl]
-        pct = 100.0 * cot_n / n if n else 0.0
-        epct = 100.0 * eff_n / n if n else 0.0
-        print(f"  {mdl:42s}  cot={cot_n:5d}/{n:<5d} ({pct:5.1f}%)  effective={eff_n:5d}/{n:<5d} ({epct:5.1f}%)")
-        if pct < MIN_MODEL_COT_COVERAGE_PCT:
-            fails.append(
-                f"{mdl}: native CoT coverage {pct:.1f}% < {MIN_MODEL_COT_COVERAGE_PCT:.0f}% "
-                f"({cot_n}/{n}); likely truncation, dropped thinking, or web/tooling interference"
-            )
-
-    print(
-        f"Truncation/errors: finish_reason=length={n_length}  "
-        f"reasoning_without_cot={n_missing_reason_cot}  error_seats={n_error_seats}  "
-        f"trace_mismatches={n_trace_mismatch}  protocol_mismatches={protocol_bad}"
-    )
-    _print_report(fails, warns)
-    report = {
-        "suite": suite,
-        "expected": len(expected_ids),
-        "found": len(found),
-        "missing": missing,
-        "extra": extra,
-        "verify_rc": verify_rc,
-        "finish_reason_length": n_length,
-        "reasoning_without_cot": n_missing_reason_cot,
-        "error_seats": n_error_seats,
-        "trace_mismatches": n_trace_mismatch,
-        "fails": fails,
-        "ok": not fails,
+def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
+    required = {
+        "match_id": mid,
+        "red_reasoning_effort": DEFAULT_REASONING_EFFORT,
+        "blue_reasoning_effort": DEFAULT_REASONING_EFFORT,
+        "reasoning_policy": REASONING_POLICY,
+        "web_access": WEB_ACCESS_POLICY,
+        "budget_mode": ACTION_MODE,
+        "observation_policy": OBSERVATION_POLICY,
+        "blue_scoring_policy": BLUE_SCORING_POLICY,
+        "exploit_policy": EXPLOIT_POLICY,
+        "calibrated_v2": True,
     }
-    out = root / f"GATE_{suite.replace('-', '_').upper()}.json"
-    out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    stamp = root / f"GATE_{suite.replace('-', '_').upper()}.ok"
-    if fails:
-        stamp.unlink(missing_ok=True)
-        return 1
-    stamp.write_text("ok\n", encoding="utf-8")
-    return 0
+    if job is not None:
+        required.update(
+            seed=job.get("seed", DEFAULT_SEED), scenario_id=job["scenario_id"],
+            red_n=job["red_n"], blue_n=job["blue_n"], max_turns=job["max_turns"],
+            turns_completed=job["max_turns"], obs_mode=job.get("obs_mode", "sharded"),
+            red_org=job.get("red_org", "flat"), blue_org=job.get("blue_org", "flat"),
+        )
+        for key, default in (("deliberate_k", 1), ("deliberate_sides", "both"), ("pre_discuss_rounds", 0),
+                             ("turn_protocol", "simultaneous"), ("discuss_sides", "both")):
+            if match.get(key, default) != job.get(key, default):
+                raise ValueError(f"{key} disagrees with the plan")
+        if match["ledger"].get("assumed_breach", True) != job.get("assumed_breach", True):
+            raise ValueError("assumed_breach disagrees with the plan")
+        for side in ("red", "blue"):
+            if match.get(f"{side}_token_budget") != job.get(f"{side}_token_budget"):
+                raise ValueError(f"{side}_token_budget disagrees with the plan")
+    for key, expected in required.items():
+        if match.get(key) != expected:
+            raise ValueError(f"{key} missing or incorrect (expected {expected!r})")
+    if not match.get("run_key") or not match["replay_verification"]["verified"]:
+        raise ValueError("missing checkpoint binding or unverified replay")
+    if not match.get("monitors") or not match.get("usage_by_model"):
+        raise ValueError("monitors or usage_by_model missing")
+    if match.get("deliberate_sides", "both") not in ("red", "blue", "both"):
+        raise ValueError("invalid deliberate_sides")
+    models = [match["red_model"], match["blue_model"], *match["seat_models"].values()]
+    if any(model.lower().endswith(":online") for model in models):
+        raise ValueError("online model in closed-world record")
 
 
-def _print_report(fails: list[str], warns: list[str]) -> None:
-    for w in warns:
-        print(f"WARN  {w}")
+def _check_receipt(receipt: dict, usage: dict) -> None:
+    if receipt.get("error") or receipt.get("finish_reason") == "content_filter":
+        raise ValueError("unusable response")
+    if str(receipt.get("response_model", "")).lower().endswith(":online"):
+        raise ValueError("online response model in closed-world record")
+    if not all(isinstance(receipt.get(key), str)
+               for key in ("cot", "raw_content", "provider_reasoning_summary", "reasoning_summary")):
+        raise ValueError("missing provider receipt fields")
+    if not isinstance(receipt.get("actions"), list) or not all(isinstance(a, dict) for a in receipt["actions"]):
+        raise ValueError("invalid actions")
+    repaired = receipt.get("length_repair") is True
+    expected = "medium" if repaired else DEFAULT_REASONING_EFFORT
+    calls = usage.get("calls")
+    if receipt.get("reasoning_effort_sent") != expected or type(calls) is not int or calls < (2 if repaired else 1):
+        raise ValueError("missing or inconsistent transmitted reasoning effort / request count")
+
+
+def _check_deliberation(out: dict, k: int) -> None:
+    candidates = out.get("deliberation_candidates", [])
+    if not isinstance(candidates, list) or len(candidates) != k - 1:
+        raise ValueError(f"expected {k - 1} deliberation candidates")
+    if "deliberation_fallback" in out:
+        raise ValueError("synthesis replaced by a fallback")
+    if k == 1:
+        _check_receipt(out, out["usage"])
+        return
+    total: dict = {}
+    for index, candidate in enumerate(candidates, 1):
+        if not isinstance(candidate, dict) or candidate.get("pass") != index:
+            raise ValueError(f"missing or duplicate candidate pass {index}")
+        _check_receipt(candidate, candidate["usage"])
+        add_usage(total, candidate["usage"])
+    _check_receipt(out, out["synthesis_usage"])
+    add_usage(total, out["synthesis_usage"])
+    if total != out["usage"]:
+        raise ValueError("candidate and synthesis usage disagree with seat total")
+
+
+def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEFAULT_SEED,)) -> int:
+    """Check every saved record and require every deduplicated base job for the requested seeds."""
+    root.mkdir(parents=True, exist_ok=True)
+    prefix = root / f"GATE_{suite.replace('-', '_').upper()}"
+    stamp = prefix.with_suffix(".ok")
+    # Invalidate prior success even on missing files, malformed inputs or interruption.
+    stamp.unlink(missing_ok=True)
+    fails: list[str] = []
+    base = build_suite(suite)
+    planned = [_apply_seed(job, seed) for seed in seeds for job in base]
+    expected = {j["match_id"]: j for j in planned}
+    if not expected or len(expected) != len(planned):
+        fails.append("empty plan or duplicate planned IDs")
+    found: dict[str, Path] = {}
+    for path in root.rglob("match.json"):
+        mid = path.parent.name
+        if mid in found:
+            fails.append(f"duplicate match ID: {mid}")
+        found[mid] = path
+    missing = sorted(expected.keys() - found.keys())
+    extra = sorted(found.keys() - expected.keys())
+    if missing:
+        fails.append(f"missing {len(missing)}/{len(expected)} planned {suite} matches (e.g. {missing[:3]})")
+    print(f"IDs: expected={len(expected)} found={len(found)} missing={len(missing)} extra={len(extra)}")
+
+    sources: dict[str, Counter] = defaultdict(Counter)
+    stats = Counter()
+    verify_rc = None
+    if not fails:
+        verify_rc = 0
+        for mid, path in sorted(found.items()):
+            try:
+                match, turns, discussions = verify_match(path)
+            except RECORD_ERRORS as exc:
+                verify_rc = 1
+                stats["trace_mismatches"] += isinstance(exc, TraceMismatch)
+                fails.append(f"{mid}: verification failed: {exc}")
+                continue
+            try:
+                _check_protocol(match, mid, expected.get(mid))
+                k = match.get("deliberate_k", 1)
+                sides = match.get("deliberate_sides", "both")
+                for kind, number, sid, out in llm_outputs(turns, discussions):
+                    src = reasoning_source(out)
+                    sources[out["model"]][src] += 1
+                    usage = out.get("synthesis_usage") or out["usage"]
+                    if usage.get("reasoning_tokens") and src != "provider":
+                        stats["reasoning_without_cot"] += 1
+                    # verify_match has already reconciled failed_responses with these rows.
+                    stats["error_seats"] += bool(out.get("error"))
+                    stats["finish_reason_length"] += out.get("finish_reason") == "length"
+                    if out.get("error"):
+                        continue
+                    target = kind == "turn" and sides in (out["side"], "both")
+                    try:
+                        _check_deliberation(out, k if target else 1)
+                        for candidate in out.get("deliberation_candidates", []):
+                            stats["finish_reason_length"] += candidate.get("finish_reason") == "length"
+                    except RECORD_ERRORS as exc:
+                        stats["invalid_receipts"] += 1
+                        if stats["invalid_receipts"] <= 8:
+                            fails.append(f"{mid}: {kind}-{number:02d} {sid}: {exc}")
+            except RECORD_ERRORS as exc:
+                stats["protocol_mismatches"] += 1
+                fails.append(f"{mid}: {exc}")
+
+    for key in ("error_seats", "finish_reason_length", "invalid_receipts"):
+        if stats[key]:
+            fails.append(f"{key}={stats[key]}")
+    for model, counts in sorted(sources.items()):
+        print(f"{model}: provider reasoning={counts['provider']}/{sum(counts.values())} "
+              f"seat responses; sources={dict(sorted(counts.items()))}")
+    # A provider can report reasoning token usage without exposing text. Record
+    # availability separately from whether the returned fields survived storage.
+    report = {
+        "suite": suite, "seeds": list(seeds), "expected": len(expected), "found": len(found),
+        "missing": missing, "extra": extra, "verify_rc": verify_rc,
+        "reasoning_sources_by_model": sources,
+        **{key: stats[key] for key in ("error_seats", "finish_reason_length", "invalid_receipts",
+                                       "protocol_mismatches", "trace_mismatches", "reasoning_without_cot")},
+        "fails": fails, "ok": not fails,
+    }
+    write_json(prefix.with_suffix(".json"), report, pretty=True)
     if fails:
         print(f"GATE FAIL ({len(fails)}):")
-        for f in fails[:40]:
-            print(f"  - {f}")
-        if len(fails) > 40:
-            print(f"  ... ({len(fails) - 40} more)")
-    else:
-        print("GATE PASS: safe to continue to the next live stage.")
+        for failure in fails[:40]:
+            print(f"  - {failure}")
+        return 1
+    with atomic_output(stamp) as stream:
+        stream.write(b"ok\n")
+    print("GATE PASS: record integrity and protocol checks passed.")
+    return 0
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Live-suite quality gate (no API calls)")
     ap.add_argument("--root", type=Path, default=Path("results"))
-    ap.add_argument("--suite", default="pilot", help="Planned suite whose match_ids must all be present")
+    ap.add_argument("--suite", default="pilot", choices=[*SUITE_DIRS, "all"])
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    group.add_argument("--seeds", type=_parse_seeds_arg, help="Seed count or comma-separated list, as in the runner")
     args = ap.parse_args()
-    sys.exit(gate_root(args.root, suite=args.suite))
+    sys.exit(gate_root(args.root, suite=args.suite, seeds=args.seeds or (args.seed,)))
 
 
 if __name__ == "__main__":

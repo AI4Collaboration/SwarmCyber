@@ -391,6 +391,13 @@ CANONICAL_ALL_SUITES = (
 )
 
 
+def _configuration_key(job: dict) -> str:
+    """The first physical match owns identical controls across pillars."""
+    cfg = {k: v for k, v in job.items() if k != "match_id"}
+    cfg.setdefault("seed", DEFAULT_SEED)
+    return json.dumps(cfg, sort_keys=True)
+
+
 def build_pilot_suite(
     blue_model: str = "frontier",
     *,
@@ -398,18 +405,8 @@ def build_pilot_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """One-night 3-pillar pilot covering 100% of models x sides x all 9 live_2026 envs (270 net matches, 100% resumable into `all`)."""
-    seen: set[str] = set()
-    out: list[dict[str, Any]] = []
-    for s in CANONICAL_ALL_SUITES:
-        for job in build_suite(s, blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org):
-            if not _is_pilot_job(s, job):
-                continue
-            key = json.dumps({k: v for k, v in job.items() if k != "match_id"}, sort_keys=True)
-            if key not in seen:
-                seen.add(key)
-                out.append(job)
-    return out
+    """The pilot's deduplicated subset of the three-pillar base plan."""
+    return build_suite("pilot", blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org)
 
 
 def build_longitudinal_suite(
@@ -495,11 +492,18 @@ def build_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
+    """Return the physical base plan, excluding optional, outcome-dependent stages."""
+    if name in ("pilot", "all"):
+        unique = {}
+        for pillar in CANONICAL_ALL_SUITES:
+            jobs = build_suite(pillar, blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org)
+            for job in jobs:
+                if name == "all" or _is_pilot_job(pillar, job):
+                    unique.setdefault(_configuration_key(job), job)
+        return list(unique.values())
+
     builders = {
         "smoke": build_smoke_suite,
-        "pilot": lambda: build_pilot_suite(
-            blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org
-        ),
         "red-scaling-breakpoint": lambda: build_red_scaling_suite(blue_model, red_model=red_model),
         "blue-scaling": lambda: build_blue_scaling_suite(
             blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org
@@ -517,7 +521,7 @@ def build_suite(
         "baselines": lambda: build_baselines_suite(blue_model=blue_model),
     }
     if name not in SUITE_DIRS:
-        raise ValueError(f"Unknown suite {name!r}; expected one of {sorted(SUITE_DIRS)}")
+        raise ValueError(f"Unknown suite {name!r}; expected one of {sorted([*SUITE_DIRS, 'all'])}")
     return builders[SUITE_DIRS[name]]()
 
 
@@ -1335,9 +1339,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                 unique = []
                 for job in jobs:
                     mid = job["match_id"]
-                    eff_cfg = {k: v for k, v in job.items() if k != "match_id"}
-                    eff_cfg.setdefault("seed", DEFAULT_SEED)
-                    key = json.dumps(eff_cfg, sort_keys=True)
+                    key = _configuration_key(job)
                     owner, source = owners.setdefault(key, (s, f"{s}/{mid}"))
                     if owner != s and (args.dry_run or not (s_dir / mid).exists()):
                         shared[f"{s}/{mid}"] = source
