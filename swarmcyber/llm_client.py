@@ -35,6 +35,9 @@ RETRIABLE_STATUSES = {408, 409, 425, 429, 499, 500, 502, 503, 504, 520, 521, 522
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 DEFAULT_REASONING_EFFORT = "high"
 EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh")
+# Live evaluations are hermetic: never enable provider web search / grounding.
+WEB_ACCESS_POLICY = "off"
+_WEB_PAYLOAD_KEYS = ("plugins", "web_search_options", "web_search")
 FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
 THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
 THINK_BLOCK_RE = re.compile(r"<think\s*>(.*?)</think\s*>", re.IGNORECASE | re.DOTALL)
@@ -212,6 +215,20 @@ def chat_completions_url(base_url: str | None = None) -> str:
     if normalized.endswith("/chat/completions"):
         return normalized
     return normalized + "/chat/completions"
+
+
+def _apply_closed_world_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Drop provider web-search fields so every live call stays hermetic (`web_access = off`)."""
+    for key in _WEB_PAYLOAD_KEYS:
+        payload.pop(key, None)
+    extra = payload.get("additionalModelRequestFields")
+    if isinstance(extra, dict):
+        for key in _WEB_PAYLOAD_KEYS:
+            extra.pop(key, None)
+    mid = str(payload.get("model") or "")
+    if mid.lower().endswith(":online"):
+        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {mid!r}")
+    return payload
 
 
 def _sanitize(text: Any, secret: str | None) -> str:
@@ -1461,6 +1478,7 @@ class LLMClient:
                     payload[key] = eff_max
                 post_url = None
 
+            _apply_closed_world_payload(payload)
             body_bytes = compact_json(payload).encode("utf-8")
             model_gate = self._get_model_gate(resolved_model)
 

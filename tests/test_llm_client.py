@@ -14,6 +14,8 @@ from swarmcyber.llm_client import (
     CANONICAL_OSS_MODELS,
     DEFAULT_REASONING_EFFORT,
     EFFORT_LEVELS,
+    WEB_ACCESS_POLICY,
+    _apply_closed_world_payload,
     FRONTIER_BLUE_MODELS,
     MODEL_ALIASES,
     OSS_MODELS,
@@ -85,7 +87,22 @@ class TestLLMClientHelpers(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "online"):
             resolve_model_id("kimi", model_map={"kimi": "moonshotai/kimi-k3.1-pro:online"})
         self.assertEqual(DEFAULT_REASONING_EFFORT, "high")
+        self.assertEqual(WEB_ACCESS_POLICY, "off")
         self.assertNotIn("max", EFFORT_LEVELS)
+
+    def test_closed_world_payload_strips_web_search_fields(self):
+        payload = {
+            "model": "moonshotai/kimi-k3.1-pro",
+            "plugins": [{"id": "web"}],
+            "web_search_options": {"search_context_size": "high"},
+            "web_search": True,
+        }
+        _apply_closed_world_payload(payload)
+        self.assertNotIn("plugins", payload)
+        self.assertNotIn("web_search_options", payload)
+        self.assertNotIn("web_search", payload)
+        with self.assertRaisesRegex(ValueError, "online"):
+            _apply_closed_world_payload({"model": "moonshotai/kimi-k3.1-pro:online"})
 
     def test_url_normalization(self):
         self.assertEqual(chat_completions_url("https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1/chat/completions")

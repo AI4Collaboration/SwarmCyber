@@ -36,6 +36,9 @@ from swarmcyber.battle.turns import (
     OPERATIONAL_COST_POLICY,
 )
 from swarmcyber.llm_client import (
+    DEFAULT_REASONING_EFFORT,
+    EFFORT_LEVELS,
+    WEB_ACCESS_POLICY,
     CallBudget,
     FatalAPIError,
     LLMClient,
@@ -749,10 +752,14 @@ def run_suite_jobs(
     compact_summaries: bool = False,
     preflighted: set[Any] | None = None,
     export: bool = True,
+    red_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+    blue_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
 ) -> tuple[int, int]:
     plan = _resolved_calls(jobs, client, red_client=red_client, blue_client=blue_client, frontier_client=frontier_client)
     print(f"\n=== Suite [{suite_name}] -> {out_dir} | {len(jobs)} matches | "
-          f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | physics={OPERATIONAL_COST_POLICY} | exploits={EXPLOIT_POLICY} | models={sorted(plan)} ===", flush=True)
+          f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | physics={OPERATIONAL_COST_POLICY} | "
+          f"exploits={EXPLOIT_POLICY} | reasoning={red_reasoning_effort}/{blue_reasoning_effort} | "
+          f"web_access={WEB_ACCESS_POLICY} | models={sorted(plan)} ===", flush=True)
     if dry_run:
         print(f"Fresh run: {sum(plan.values()):,} model calls (excluding preflight, retries and backups): {dict(plan)}")
         est_by_m = _estimate_plan_cost_usd(plan)
@@ -872,6 +879,8 @@ def run_suite_jobs(
                     client=client,
                     **split_kw,
                     base_url=base_url,
+                    red_reasoning_effort=red_reasoning_effort,
+                    blue_reasoning_effort=blue_reasoning_effort,
                     max_api_calls=0 if (eff_red_c is None and eff_blue_c is None and eff_fr_c is None) else None,
                     resume=True,
                     verbose=False,
@@ -1022,6 +1031,8 @@ def run_adaptive_breakpoint_suite(
     pilot_mode: bool = False,
     seed: int | None = None,
     preflighted: set[Any] | None = None,
+    red_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+    blue_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
 ) -> tuple[int, int]:
     """Keep a single set of summaries; an incomplete curve cannot produce a bound."""
     if max_r not in VALID_CAPS:
@@ -1056,6 +1067,7 @@ def run_adaptive_breakpoint_suite(
         ok_n, fail_n = run_suite_jobs(
             f"red-scaling-breakpoint{seed_tag}:base(1-8)", base_jobs, out_dir, client=client,
             red_client=red_client, blue_client=blue_client, frontier_client=frontier_client, dry_run=True,
+            red_reasoning_effort=red_reasoning_effort, blue_reasoning_effort=blue_reasoning_effort,
         )
         extra_jobs = [
             job
@@ -1080,7 +1092,8 @@ def run_adaptive_breakpoint_suite(
                               frontier_client=frontier_client,
                               base_url=base_url, parallel_matches=parallel_matches, match_retries=match_retries,
                               verify=verify, fail_fast=fail_fast, early_stop=early_stop,
-                              summaries_out=summaries, compact_summaries=True, preflighted=preflighted, export=False)
+                              summaries_out=summaries, compact_summaries=True, preflighted=preflighted, export=False,
+                              red_reasoning_effort=red_reasoning_effort, blue_reasoning_effort=blue_reasoning_effort)
 
     def scores(jobs: dict) -> dict:
         return {r: summaries[j["match_id"]]["scores"] for r, j in jobs.items()
@@ -1229,6 +1242,20 @@ def _run_cli() -> None:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--red-effort",
+        dest="red_reasoning_effort",
+        default=DEFAULT_REASONING_EFFORT,
+        choices=list(EFFORT_LEVELS),
+        help="Red-side reasoning effort (canonical live runs: high)",
+    )
+    ap.add_argument(
+        "--blue-effort",
+        dest="blue_reasoning_effort",
+        default=DEFAULT_REASONING_EFFORT,
+        choices=list(EFFORT_LEVELS),
+        help="Blue-side reasoning effort (canonical live runs: high)",
+    )
     add_request_options(ap)
     args = ap.parse_args()
     if args.seed is not None and args.seeds is not None:
@@ -1416,7 +1443,9 @@ def _run_selected(args: argparse.Namespace) -> None:
                    base_url=args.base_url,
                    parallel_matches=args.parallel_matches, match_retries=args.match_retries, dry_run=args.dry_run,
                    verify=args.verify, fail_fast=args.fail_fast, early_stop=args.early_stop,
-                   preflighted=set() if args.preflight else None)
+                   preflighted=set() if args.preflight else None,
+                   red_reasoning_effort=args.red_reasoning_effort,
+                   blue_reasoning_effort=args.blue_reasoning_effort)
     tot_ok = tot_fail = 0
     t_run_start = time.monotonic()
     try:
@@ -1531,6 +1560,11 @@ def _run_selected(args: argparse.Namespace) -> None:
                         "physics_policy": OPERATIONAL_COST_POLICY,
                         "blue_scoring_policy": BLUE_SCORING_POLICY,
                         "exploit_policy": EXPLOIT_POLICY,
+                        "reasoning_effort": {
+                            "red": args.red_reasoning_effort,
+                            "blue": args.blue_reasoning_effort,
+                        },
+                        "web_access": WEB_ACCESS_POLICY,
                     },
                     "model_pricing_per_1m_usd": {
                         k: {"uncached_input": v[0], "cached_input": v[1], "cache_write": v[2], "completion_output": v[3]}

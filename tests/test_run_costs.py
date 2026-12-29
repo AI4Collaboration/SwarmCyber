@@ -923,6 +923,8 @@ class TestRunCosts(unittest.TestCase):
             batch.main()
         text_pilot = stdout_pilot.getvalue()
         self.assertIn("270 matches planned", text_pilot)
+        self.assertIn("reasoning=high/high", text_pilot)
+        self.assertIn("web_access=off", text_pilot)
         self.assertIn("1,350 fewer planned calls", text_pilot)
         counts_pilot = re.findall(r"Fresh run: ([\d,]+) model calls", text_pilot)
         self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 57525)

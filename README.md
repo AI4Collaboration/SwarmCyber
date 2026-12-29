@@ -133,6 +133,15 @@ python3 -m unittest discover -s tests -q
 
 ### Standard Execution Workflow (Dual-Gateway Ready, Zero-Waste Resume)
 
+**Canonical live protocol (must be recorded, not implied):**
+
+| Setting | Canonical value | How it is enforced |
+|---|---|---|
+| Reasoning | **`high`** on both sides (`--red-effort high --blue-effort high`; never `off` / `none` / `max`) | Default `DEFAULT_REASONING_EFFORT`; written on every `match.json` and `run_manifest.json`. One truncation-repair retry may step down to `medium` only if `finish_reason=length`. |
+| Web access | **`off`** | Outgoing payloads never send `plugins`, `web_search_options`, or `web_search`; `:online` model IDs are rejected; turn off any gateway “Auto Web Search / Grounding”. |
+
+After `--suite pilot` finishes, run `python3 scripts/gate_live.py --root results --suite pilot` **before** spending tokens on `--suite all`. The gate checks planned IDs, independent replay, `reasoning=high`, lossless `cot_traces.jsonl` vs checkpoints, unrepaired truncation, and CoT capture. Do not start the next stage unless it exits 0.
+
 Ensure server-side **Web Search / Grounding is disabled** on your API gateways, then run sequentially into a fresh `--out-root results` directory:
 
 ```bash
@@ -148,11 +157,21 @@ python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios 2026 --mod
 
 # Stage 1: Seed-42 Pilot (270 matches, 57,525 calls; 100% model x env coverage, 100% reused by Stage 2)
 python3 scripts/run.py --suite pilot --out-root results --preflight --verify \
+  --red-effort high --blue-effort high \
   --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
   --frontier-base-url "$AXONHUB_BASE_URL" --frontier-api-key "$AXONHUB_API_KEY"
+python3 scripts/gate_live.py --root results --suite pilot
 
-# Stage 2: Full 3-Seed Benchmark (1,548 base matches across seeds 42, 101, 202 + adaptive R=16/32; auto-skips Stage 1)
+# Stage 2: Seed-42 full 3-pillar grid (516 net matches; 100% reuses Stage 1). Only after the gate passes.
+python3 scripts/run.py --suite all --out-root results --preflight --verify \
+  --red-effort high --blue-effort high \
+  --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
+  --frontier-base-url "$AXONHUB_BASE_URL" --frontier-api-key "$AXONHUB_API_KEY"
+python3 scripts/gate_live.py --root results --suite all
+
+# Stage 2b (later): 3-seed (1,548 base matches across 42, 101, 202 + adaptive R=16/32). Seed 42 is reused.
 python3 scripts/run.py --suite all --seeds 3 --out-root results --preflight --verify \
+  --red-effort high --blue-effort high \
   --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
   --frontier-base-url "$AXONHUB_BASE_URL" --frontier-api-key "$AXONHUB_API_KEY"
 

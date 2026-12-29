@@ -62,6 +62,7 @@ from swarmcyber.battle.turns import (
 from swarmcyber.llm_client import (
     DEFAULT_REASONING_EFFORT,
     EFFORT_LEVELS,
+    WEB_ACCESS_POLICY,
     CallBudget,
     FatalAPIError,
     InvalidCompletion,
@@ -1504,6 +1505,7 @@ def run_battle_match(
         **({"account_lockout_threshold": account_lockout_threshold, "account_lockout_duration": account_lockout_duration} if account_lockout_threshold > 0 else {}),
         "red_reasoning_effort": red_reasoning_effort,
         "blue_reasoning_effort": blue_reasoning_effort,
+        "web_access": WEB_ACCESS_POLICY,
         "red_token_budget": red_token_budget,
         "blue_token_budget": blue_token_budget,
         "budget_exhausted_turns": budget_exhausted_turns,
