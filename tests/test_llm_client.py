@@ -685,6 +685,59 @@ class TestLLMClientHelpers(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_verified_cache_survives_flaky_node_400_and_length_repair_steps_down_effort(self):
+        c = LLMClient(api_key="k", base_url="https://proxy-pool.invalid/v1", sleep_fn=lambda _: None)
+        payloads: list[dict] = []
+
+        def _ok(txt='{"actions": []}', reason="stop"):
+            return 200, {}, json.dumps({
+                "choices": [{"message": {"content": txt}, "finish_reason": reason}],
+                "usage": {"prompt_tokens": 200, "completion_tokens": 20},
+            })
+
+        # 1. Opus call #1 succeeds with cache_control -> marks cache_control_verified=True.
+        #    Call #2 hits a flaky node returning 400 on cache_control -> retries locally WITHOUT poisoning call #3!
+        responses = iter([
+            _ok(),
+            (400, {}, '{"error":{"message":"cache_control ephemeral not supported on this backend"}}'),
+            _ok(),
+            _ok(),
+        ])
+
+        def _post(body, headers, **kw):
+            payloads.append(json.loads(body.decode("utf-8")))
+            return next(responses)
+
+        c._post_raw = Mock(side_effect=_post)
+        msgs = [
+            {"role": "system", "content": "SYS"},
+            {"role": "user", "content": [{"type": "text", "text": "SHARED", "_cache_breakpoint": True}, {"type": "text", "text": "SEAT"}]},
+        ]
+        c.chat(model="opus56", messages=msgs, reasoning_effort="high", require_json_key="actions")
+        c.chat(model="opus56", messages=msgs, reasoning_effort="high", require_json_key="actions")
+        c.chat(model="opus56", messages=msgs, reasoning_effort="high", require_json_key="actions")
+        self.assertEqual(len(payloads), 4)
+        self.assertIsInstance(payloads[0]["messages"][0]["content"], list)  # call #1 has cache_control
+        self.assertIsInstance(payloads[1]["messages"][0]["content"], list)  # call #2 attempt 1 has cache_control
+        self.assertIsInstance(payloads[2]["messages"][0]["content"], str)   # call #2 retry stripped locally
+        self.assertIsInstance(payloads[3]["messages"][0]["content"], list)  # call #3 STILL keeps cache_control!
+
+        # 2. Truncation repair (`finish_reason="length"`) steps reasoning_effort down ("high" -> "medium")
+        c._post_raw = Mock(side_effect=[_ok("{", "length"), _ok('{"actions": []}', "stop")])
+        c.chat(model="deepseek", messages=[{"role": "user", "content": "act"}], reasoning_effort="high", require_json_key="actions")
+        sent_r = [json.loads(ca.args[0])["reasoning_effort"] for ca in c._post_raw.call_args_list]
+        self.assertEqual(sent_r, ["high", "medium"])
+
+        # 3. OpenAI `gpt63` sends deterministic `prompt_cache_key` and negotiates cleanly on 400
+        c._post_raw = Mock(side_effect=[
+            (400, {}, '{"error":{"message":"extra_forbidden: prompt_cache_key"}}'),
+            _ok(),
+        ])
+        c.chat(model="gpt63", messages=[{"role": "system", "content": "STATIC_SYS"}, {"role": "user", "content": "act"}], require_json_key="actions")
+        sent_oa = [json.loads(ca.args[0]) for ca in c._post_raw.call_args_list]
+        self.assertTrue(sent_oa[0]["prompt_cache_key"].startswith("sc_"))
+        self.assertNotIn("prompt_cache_key", sent_oa[1])
+
 
 if __name__ == "__main__":
     unittest.main()

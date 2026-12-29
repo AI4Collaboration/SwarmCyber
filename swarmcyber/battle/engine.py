@@ -1820,7 +1820,26 @@ class CyberBattleEngine:
             ),
             **({"recent_siem_query_results": recent_batch(queries, self.turn, 1 if self.harness_v2 else 3)} if queries else {}),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
-            "recent_forensic_reports": recent_batch(self.blue_forensic_reports[seat.seat_id], self.turn, report_limit),
+            "recent_forensic_reports": (
+                recent_batch(self.blue_forensic_reports[seat.seat_id], self.turn, report_limit)
+                if self._legacy_replay
+                else [
+                    {
+                        **rep,
+                        "persistence_artifacts": [
+                            p for p in rep["persistence_artifacts"] if p["artifact_id"] not in self.revoked_artifacts
+                        ],
+                        "unpatched_vulns_found": [
+                            v for v in rep["unpatched_vulns_found"]
+                            if any(
+                                hv["vuln_id"] == v["vuln_id"] and not hv["patched"] and not hv.get("pending_patch_turns", 0)
+                                for hv in self.hosts[rep["host"]]["vulns"]
+                            )
+                        ],
+                    }
+                    for rep in recent_batch(self.blue_forensic_reports[seat.seat_id], self.turn, report_limit)
+                ]
+            ),
             "recent_iam_reports": recent_batch(self.blue_iam_reports[seat.seat_id], self.turn, report_limit),
             "mission": (
                 f"PRE-EXERCISE HARDENING WINDOW ({next_turn}/{self.blue_prep_turns}): "

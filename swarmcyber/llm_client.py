@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
@@ -493,15 +494,44 @@ def _has_cache_control(payload: dict[str, Any]) -> bool:
     return False
 
 
-def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower: str) -> bool:
+_STEP_DOWN_EFFORT = {"xhigh": "high", "high": "medium", "medium": "low", "low": "minimal"}
+
+
+def _negotiate_400(
+    endpoint: str,
+    model: str,
+    payload: dict[str, Any],
+    err_lower: str,
+    *,
+    verified_caps: dict[str, Any] | None = None,
+    local_overrides: dict[str, Any] | None = None,
+) -> bool:
     if _is_fatal_err(err_lower):
         return False
+    vc = verified_caps or {}
+
+    def _set_cap(key: str, val: Any, verified_flag: str = "") -> None:
+        # Once a feature has succeeded on this endpoint+model, a transient 400 from one
+        # flaky backend channel in a proxy pool applies only to this call's retry.
+        if verified_flag and vc.get(verified_flag) and local_overrides is not None:
+            local_overrides[key] = val
+        else:
+            _update_caps(endpoint, model, **{key: val})
+            if local_overrides is not None:
+                local_overrides[key] = val
+
     changed = False
+    if "prompt_cache_key" in payload and (
+        "prompt_cache_key" in err_lower
+        or any(t in err_lower for t in ("extra_forbidden", "extra inputs", "unknown field", "unrecognized field", "additional properties"))
+    ):
+        _set_cap("no_prompt_cache_key", True, "prompt_cache_key_verified")
+        changed = True
     if "cache_control" in err_lower or (
         _has_cache_control(payload)
         and any(t in err_lower for t in ("ephemeral", "content must be a string", "expected string"))
     ):
-        _update_caps(endpoint, model, no_cache_control=True)
+        _set_cap("no_cache_control", True, "cache_control_verified")
         changed = True
     extra_fields = payload.get("additionalModelRequestFields")
     has_anthropic_thinking = "thinking" in payload or "output_config" in payload
@@ -514,26 +544,26 @@ def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower
     inf_cfg = payload.get("inferenceConfig")
     has_temp = "temperature" in payload or (isinstance(inf_cfg, dict) and "temperature" in inf_cfg)
     if has_temp and "temperature" in err_lower:
-        _update_caps(endpoint, model, no_temperature=True)
+        _set_cap("no_temperature", True)
         changed = True
     # Temperature+thinking errors mean drop temperature, not thinking.
     if has_anthropic_thinking and "temperature" not in err_lower and any(
         t in err_lower for t in ("thinking", "output_config", "effort")
     ):
-        _update_caps(endpoint, model, no_anthropic_thinking=True)
+        _set_cap("no_anthropic_thinking", True, "thinking_verified")
         changed = True
     elif (
         has_reasoning
         and not has_anthropic_thinking
         and any(t in err_lower for t in ("reasoning_effort", "reasoning", "thinking", "effort"))
     ):
-        _update_caps(endpoint, model, no_reasoning_effort=True)
+        _set_cap("no_reasoning_effort", True, "reasoning_verified")
         changed = True
     if "max_tokens" in payload and (
         "max_completion_tokens" in err_lower
         or ("max_tokens" in err_lower and any(t in err_lower for t in ("unsupported", "not supported", "unrecognized", "invalid")))
     ):
-        _update_caps(endpoint, model, use_max_completion_tokens=True)
+        _set_cap("use_max_completion_tokens", True)
         changed = True
     rf = payload.get("response_format")
     if isinstance(rf, dict):
@@ -542,13 +572,13 @@ def _negotiate_400(endpoint: str, model: str, payload: dict[str, Any], err_lower
             t in err_lower
             for t in ("response_format", "json_schema", "structured", "schema", "strict", "grammar", "response_mime_type")
         ):
-            _update_caps(endpoint, model, response_format="json_object")
+            _set_cap("response_format", "json_object", "rf_verified")
             changed = True
         elif rtype == "json_object" and any(
             t in err_lower
             for t in ("response_format", "json_object", "json mode", "json_mode", "structured", "response_mime_type", "not support json")
         ):
-            _update_caps(endpoint, model, response_format="none")
+            _set_cap("response_format", "none", "rf_verified")
             changed = True
     return changed
 
@@ -1197,6 +1227,7 @@ class LLMClient:
         format_retry_length = False
         timeouts = 0
         tried_wire_models: set[str] = set()
+        local_overrides: dict[str, Any] = {}
         req_timeout = self._effective_timeout(resolved_model)
         started = time.monotonic()
 
@@ -1205,7 +1236,13 @@ class LLMClient:
         for attempt in range(self.max_retries + 1):
             can_retry = attempt < self.max_retries
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
-            caps = _get_caps(self.endpoint, resolved_model)
+            base_caps = _get_caps(self.endpoint, resolved_model)
+            caps = {**base_caps, **local_overrides} if local_overrides else base_caps
+            eff_effort = (
+                _STEP_DOWN_EFFORT.get(reasoning_effort or "", reasoning_effort)
+                if (format_retry and format_retry_length and reasoning_effort)
+                else reasoning_effort
+            )
             wire_model = str(caps.get("wire_model") or resolved_model)
             if "wire_model" not in caps and not self._is_bedrock:
                 with _MODELS_CACHE_LOCK:
@@ -1237,7 +1274,7 @@ class LLMClient:
                     wire_messages,
                     max_tokens=max_tokens,
                     temperature=temperature,
-                    reasoning_effort=reasoning_effort,
+                    reasoning_effort=eff_effort,
                     caps=caps,
                 )
                 post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(wire_model, safe='')}/converse"
@@ -1248,10 +1285,13 @@ class LLMClient:
                     vendor == "anthropic"
                     or ("openrouter.ai" in ep_low and vendor == "google")
                 )
+                sys_cache_seed = ""
                 cleaned_messages: list[dict[str, Any]] = []
                 for m in wire_messages:
                     role = m.get("role")
                     content = m.get("content")
+                    if role == "system" and isinstance(content, str) and not sys_cache_seed:
+                        sys_cache_seed = content
                     if isinstance(content, list):
                         blocks = []
                         for blk in content:
@@ -1279,6 +1319,13 @@ class LLMClient:
                     "model": wire_model,
                     "messages": wire_messages,
                 }
+                if (
+                    vendor == "openai"
+                    and "openrouter.ai" not in ep_low
+                    and sys_cache_seed
+                    and not caps.get("no_prompt_cache_key")
+                ):
+                    payload["prompt_cache_key"] = f"sc_{hashlib.sha256(sys_cache_seed.encode('utf-8')).hexdigest()[:24]}"
                 if tools:
                     payload["tools"] = tools
                     if tool_choice is not None:
@@ -1296,7 +1343,7 @@ class LLMClient:
                 reason_fields = chat_reasoning_fields(
                     model=resolved_model,
                     endpoint=self.endpoint,
-                    reasoning_effort=reasoning_effort,
+                    reasoning_effort=eff_effort,
                     reasoning_max_tokens=reasoning_max_tokens,
                     caps=caps,
                 )
@@ -1360,7 +1407,10 @@ class LLMClient:
                     ):
                         _update_caps(self.endpoint, resolved_model, response_format="none")
                         continue
-                    if status_code in (400, 422) and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
+                    if status_code in (400, 422) and _negotiate_400(
+                        self.endpoint, resolved_model, payload, err_lower,
+                        verified_caps=base_caps, local_overrides=local_overrides,
+                    ):
                         continue
                 is_rl = status_code in (429, 529)
                 if is_rl and model_gate is not None:
@@ -1407,7 +1457,10 @@ class LLMClient:
                 code = err_obj.get("code") if isinstance(err_obj, dict) else None
                 if can_retry and _try_fallback_wire_model(err_lower):
                     continue
-                if can_retry and str(code) in ("400", "422") and _negotiate_400(self.endpoint, resolved_model, payload, err_lower):
+                if can_retry and str(code) in ("400", "422") and _negotiate_400(
+                    self.endpoint, resolved_model, payload, err_lower,
+                    verified_caps=base_caps, local_overrides=local_overrides,
+                ):
                     continue
                 if _is_fatal_err(err_lower) or str(code) in {str(c) for c in FATAL_STATUSES}:
                     raise FatalAPIError(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
@@ -1477,6 +1530,20 @@ class LLMClient:
                         f"{actor} ({resolved_model}): empty assistant message (finish_reason={finish})", usage
                     )
 
+            verified_updates: dict[str, Any] = {}
+            if not self._is_bedrock:
+                if _has_cache_control(payload) and not base_caps.get("cache_control_verified"):
+                    verified_updates["cache_control_verified"] = True
+                if ("thinking" in payload or "output_config" in payload) and not base_caps.get("thinking_verified"):
+                    verified_updates["thinking_verified"] = True
+                elif ("reasoning_effort" in payload or "reasoning" in payload) and not base_caps.get("reasoning_verified"):
+                    verified_updates["reasoning_verified"] = True
+                if "response_format" in payload and not base_caps.get("rf_verified"):
+                    verified_updates["rf_verified"] = True
+                if "prompt_cache_key" in payload and not base_caps.get("prompt_cache_key_verified"):
+                    verified_updates["prompt_cache_key_verified"] = True
+            if verified_updates:
+                _update_caps(self.endpoint, resolved_model, **verified_updates)
             if model_gate is not None:
                 model_gate.on_success()
             self._record_latency(resolved_model, request_latency)

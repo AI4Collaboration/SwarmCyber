@@ -1533,6 +1533,29 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             self.assertEqual(m1[1]["content"][0]["text"], m2[1]["content"][0]["text"])
             self.assertNotEqual(m1[1]["content"][1]["text"], m2[1]["content"][1]["text"])
 
+        # Forensic reports prune already-patched CVEs & already-revoked artifacts so Blue never wastes turns re-patching
+        eng_f = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42)
+        fh_host = eng_f.initial_red_foothold
+        assert fh_host is not None
+        eng_f.step_turn({
+            "red_01": [{"type": "install_persistence", "host": fh_host, "method": "sleeper"}],
+            "blue_01": [{"type": "inspect_host_forensics", "host": fh_host}],
+        })
+        eng_f.step_turn({"red_01": [{"type": "wait_observe"}], "blue_01": [{"type": "inspect_host_forensics", "host": fh_host}]})
+        rep_before = eng_f.build_observation("blue_01")["recent_forensic_reports"][-1]
+        art_id = rep_before["persistence_artifacts"][0]["artifact_id"]
+        vid = rep_before["unpatched_vulns_found"][0]["vuln_id"]
+        eng_f.step_turn({
+            "red_01": [{"type": "wait_observe"}],
+            "blue_01": [
+                {"type": "revoke_persistence", "host": fh_host, "artifact_id": art_id},
+                {"type": "patch_vuln", "host": fh_host, "vuln_id": vid},
+            ],
+        })
+        rep_after = eng_f.build_observation("blue_01")["recent_forensic_reports"][-1]
+        self.assertEqual([p["artifact_id"] for p in rep_after["persistence_artifacts"]], [])
+        self.assertNotIn(vid, [v["vuln_id"] for v in rep_after["unpatched_vulns_found"]])
+
         # 2. Containment is a property of the current turn, not a guarantee about later scores.
         eng_s = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, max_turns=25, strict_realism=True)
         for h in eng_s.hosts.values():

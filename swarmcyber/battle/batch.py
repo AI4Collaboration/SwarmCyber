@@ -530,13 +530,30 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[
                 partial_counts[mid] = 0
         pending_jobs.append(j)
 
-    def _key(j: dict[str, Any]) -> tuple[int, int, str]:
-        mid = j["match_id"]
-        return (-partial_counts.get(mid, 0), -((j["red_n"] + j["blue_n"]) * j.get("max_turns", DEFAULT_MAX_TURNS)), mid)
+    def _serial_waves(j: dict[str, Any]) -> int:
+        proto = j.get("turn_protocol", "simultaneous")
+        turns = j.get("max_turns", DEFAULT_MAX_TURNS)
+        if proto in ("sequential", "sequential_rotating"):
+            return max(j["red_n"], j["blue_n"]) * turns
+        if proto in ("leader_first", "leader_first_rotating"):
+            return 2 * turns
+        return turns
 
-    heavy = sorted([j for j in pending_jobs if _glm_n(j) >= 4], key=_key)
-    light = sorted([j for j in pending_jobs if 0 < _glm_n(j) < 4], key=_key)
-    fast = sorted([j for j in pending_jobs if _glm_n(j) == 0], key=_key)
+    def _key(j: dict[str, Any]) -> tuple[int, int, int, str]:
+        mid = j["match_id"]
+        return (
+            -partial_counts.get(mid, 0),
+            -_serial_waves(j),
+            -((j["red_n"] + j["blue_n"]) * j.get("max_turns", DEFAULT_MAX_TURNS)),
+            mid,
+        )
+
+    def _is_heavy(j: dict[str, Any]) -> bool:
+        return _glm_n(j) >= 4 or j.get("turn_protocol", "simultaneous") != "simultaneous"
+
+    heavy = sorted([j for j in pending_jobs if _is_heavy(j)], key=_key)
+    light = sorted([j for j in pending_jobs if not _is_heavy(j) and 0 < _glm_n(j) < 4], key=_key)
+    fast = sorted([j for j in pending_jobs if not _is_heavy(j) and _glm_n(j) == 0], key=_key)
     out: list[dict[str, Any]] = list(done_jobs)
     ih = il = ifa = 0
     while ih < len(heavy) or il < len(light) or ifa < len(fast):
