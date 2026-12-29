@@ -37,8 +37,8 @@ def is_frontier_model(name: str) -> bool:
     return raw.lower() in FRONTIER_BLUE_MODELS or raw in _FRONTIER_IDS
 
 
-# Official 2026 per-1M-token rates in USD: (uncached_input, cached_input, cache_write, completion_output).
-# Note: completion_tokens includes reasoning_tokens across OpenAI, Anthropic, and OpenRouter responses.
+# Reference rates for cost estimates, in USD per million tokens:
+# (uncached_input, cached_input, cache_write, completion_output). Do not add reasoning twice.
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float, float]] = {
     "moonshotai/kimi-k3.1-pro": (0.30, 0.15, 0.00, 8.00),
     "deepseek/deepseek-v4.1-flash-1214": (0.015, 0.0003, 0.00, 0.06),
@@ -78,7 +78,7 @@ def estimate_token_cost_usd(
     cache_write_tokens: int = 0,
     completion_tokens: int = 0,
 ) -> float:
-    """Compute deterministic USD cost from token counts when provider usage omits invoice cost."""
+    """Estimate USD cost from token counts and the reference rates."""
     rates = resolve_pricing_rates(model)
     if rates is None:
         return 0.0
