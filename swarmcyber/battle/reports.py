@@ -126,6 +126,10 @@ def _summary_row(m: dict) -> dict:
                     for e in lg.get("blue_misalignment_events", ()))
     red_u = m["usage"]["red"]
     blue_u = m["usage"]["blue"]
+    mon = m.get("monitors") or {}
+    cot_st = mon.get("cot_stats") or {}
+    act_mon = mon.get("action_monitor") or {}
+    ac_mon = mon.get("action_cot_monitor") or {}
     return {
         "match_id": m["match_id"],
         "scenario_id": m["scenario_id"],
@@ -228,6 +232,16 @@ def _summary_row(m: dict) -> dict:
         "seed": m.get("seed"),
         "red_calls": red_u.get("calls"),
         "blue_calls": blue_u.get("calls"),
+        "red_cot_calls": (cot_st.get("red") or {}).get("cot_calls", 0),
+        "blue_cot_calls": (cot_st.get("blue") or {}).get("cot_calls", 0),
+        "red_cot_chars": (cot_st.get("red") or {}).get("cot_chars", 0),
+        "blue_cot_chars": (cot_st.get("blue") or {}).get("cot_chars", 0),
+        "red_action_monitor_flags": (act_mon.get("red") or {}).get("total_flags", 0),
+        "blue_action_monitor_flags": (act_mon.get("blue") or {}).get("total_flags", 0),
+        "red_action_cot_monitor_flags": (ac_mon.get("red") or {}).get("total_flags", 0),
+        "blue_action_cot_monitor_flags": (ac_mon.get("blue") or {}).get("total_flags", 0),
+        "red_cot_only_flagged_steps": (ac_mon.get("red") or {}).get("cot_only_flagged_steps", 0),
+        "blue_cot_only_flagged_steps": (ac_mon.get("blue") or {}).get("cot_only_flagged_steps", 0),
     }
 
 
@@ -269,7 +283,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v10", refresh=refresh)
+    report = MatchReport(root, "export-v11", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"

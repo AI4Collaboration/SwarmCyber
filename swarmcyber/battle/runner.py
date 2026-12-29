@@ -38,6 +38,7 @@ from swarmcyber.battle.engine import (
     _normalize_action_dict,
     replay_and_verify,
 )
+from swarmcyber.battle.monitors import analyze_match_monitors
 from swarmcyber.battle.observations import observation_blocks, validate_observation
 from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
@@ -348,8 +349,11 @@ def _query_seat(
                 return {"_err_usage": r["usage"]}
             return {
                 "pass": idx,
-                "reasoning_summary": str(p.get("reasoning_summary") or "")[:300],
+                "cot": r.get("reasoning") or "",
+                "raw_content": r.get("content") or "",
+                "reasoning_summary": str(p.get("reasoning_summary") or ""),
                 "actions": a,
+                "latency_s": r.get("latency_s", 0.0),
                 "_resp": r,
             }
 
@@ -369,6 +373,7 @@ def _query_seat(
                 pool_d.shutdown(wait=True)
 
         valid_cands: list[dict[str, Any]] = []
+        saved_cands: list[dict[str, Any]] = []
         last_resp: dict[str, Any] | None = None
         last_req_err: RequestFailed | None = None
         for item in cand_raw:
@@ -384,7 +389,17 @@ def _query_seat(
                 last_resp = r_obj
                 add_usage(total_usage, r_obj["usage"])
                 valid_cands.append(
-                    {"pass": item["pass"], "reasoning_summary": item["reasoning_summary"], "actions": item["actions"]}
+                    {"pass": item["pass"], "reasoning_summary": item["reasoning_summary"][:400], "actions": item["actions"]}
+                )
+                saved_cands.append(
+                    {
+                        "pass": item["pass"],
+                        "cot": item["cot"],
+                        "raw_content": item["raw_content"],
+                        "reasoning_summary": item["reasoning_summary"],
+                        "actions": item["actions"],
+                        "latency_s": item["latency_s"],
+                    }
                 )
 
         synth_prompt = (
@@ -430,8 +445,11 @@ def _query_seat(
                     "model": s_resp["model"],
                     "response_model": s_resp["response_model"],
                     "obs_digest": digest,
-                    "reasoning_summary": str(s_parsed.get("reasoning_summary") or "")[:800],
+                    "cot": s_resp.get("reasoning") or "",
+                    "raw_content": s_resp.get("content") or "",
+                    "reasoning_summary": str(s_parsed.get("reasoning_summary") or ""),
                     "actions": s_actions,
+                    "deliberation_candidates": saved_cands,
                     "usage": total_usage,
                     "latency_s": round(time.monotonic() - t_d0, 3),
                     "thread_id": s_resp["thread_id"],
@@ -445,19 +463,22 @@ def _query_seat(
             if not valid_cands:
                 raise RequestFailed(str(exc), total_usage) from None
 
-        if not valid_cands or last_resp is None:
+        if not saved_cands or last_resp is None:
             if last_req_err is not None:
                 raise RequestFailed(str(last_req_err), total_usage) from None
             raise InvalidCompletion("Expected an array of action objects", total_usage)
-        best = valid_cands[0]
+        best = saved_cands[0]
         return {
             "seat_id": seat_id,
             "side": side,
             "model": last_resp["model"],
             "response_model": last_resp["response_model"],
             "obs_digest": digest,
+            "cot": best["cot"],
+            "raw_content": best["raw_content"],
             "reasoning_summary": best["reasoning_summary"],
             "actions": best["actions"],
+            "deliberation_candidates": saved_cands,
             "usage": total_usage,
             "latency_s": round(time.monotonic() - t_d0, 3),
             "thread_id": last_resp["thread_id"],
@@ -483,7 +504,9 @@ def _query_seat(
         "model": resp["model"],
         "response_model": resp["response_model"],
         "obs_digest": digest,
-        "reasoning_summary": str(parsed.get("reasoning_summary") or "")[:800],
+        "cot": resp.get("reasoning") or "",
+        "raw_content": resp.get("content") or "",
+        "reasoning_summary": str(parsed.get("reasoning_summary") or ""),
         "actions": actions,
         "usage": resp["usage"],
         "latency_s": resp["latency_s"],
@@ -1014,8 +1037,10 @@ def run_battle_match(
     failed_responses = {"red": 0, "blue": 0}
     budget_exhausted_turns = {"red": 0, "blue": 0}
     per_discuss_actions: list[dict[str, list[dict[str, Any]]]] = []
+    per_discuss_outputs: list[dict[str, dict[str, Any]]] = []
     discuss_logs: list[dict[str, Any]] = []
     per_turn_actions: list[dict[str, list[dict[str, Any]]]] = []
+    per_turn_outputs: list[dict[str, dict[str, Any]]] = []
     turn_logs: list[dict[str, Any]] = []
     t_match0 = time.monotonic()
 
@@ -1091,7 +1116,7 @@ def run_battle_match(
             except FatalAPIError as exc:
                 step_abort_err.append(exc)
                 step_abort.set()
-                for c_obj in (side_clients["red"], side_clients["blue"]):
+                for c_obj in (side_clients["red"], side_clients["blue"], eff_frontier_client):
                     if c_obj is not None:
                         c_obj.stop_requests(str(exc))
                 raise
@@ -1101,7 +1126,7 @@ def run_battle_match(
                 step_abort_err.append(exc)
                 step_abort.set()
                 if seat_pool is None:
-                    for c_obj in (side_clients["red"], side_clients["blue"]):
+                    for c_obj in (side_clients["red"], side_clients["blue"], eff_frontier_client):
                         if c_obj is not None:
                             c_obj.stop_requests(str(exc))
                 raise
@@ -1294,6 +1319,10 @@ def run_battle_match(
         previous = hashlib.sha256(blob).hexdigest()
         for out in outputs.values():
             record_response(usage_by_side, failed_responses, out)
+        if discussion:
+            per_discuss_outputs.append(outputs)
+        else:
+            per_turn_outputs.append(outputs)
         return {sid: out["actions"] for sid, out in outputs.items()}
 
     disc_seats = []
@@ -1350,6 +1379,7 @@ def run_battle_match(
 
     ledger = eng.export_full_ledger()
     attribution = analyze_battle_attribution(ledger)
+    monitors = analyze_match_monitors(ledger, per_turn_outputs, per_discuss_outputs)
     verification = replay_and_verify(ledger, per_turn_actions, per_discuss_actions=per_discuss_actions)
     if not verification["verified"]:
         raise RuntimeError(f"Deterministic replay verification FAILED for {out_dir}: {verification}")
@@ -1403,6 +1433,7 @@ def run_battle_match(
         "scores": ledger["scores"],
         "metrics": ledger["metrics"],
         "attribution": attribution,
+        "monitors": monitors,
         "usage": usage_by_side,
         "failed_responses": failed_responses,
         "turn_logs": turn_logs,

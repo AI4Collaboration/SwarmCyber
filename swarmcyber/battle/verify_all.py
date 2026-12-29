@@ -12,6 +12,7 @@ from pathlib import Path
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
+from swarmcyber.battle.monitors import analyze_match_monitors
 from swarmcyber.battle.reports import check_summary
 from swarmcyber.battle.turns import ACTION_MODE, checked_outputs, step_fields
 from swarmcyber.usage import record_response
@@ -40,6 +41,9 @@ def _verify(mp: Path) -> None:
             and m.get("discuss_sides", "both") in (side, "both")
         }
 
+    verify_discuss_outputs: list[dict] = []
+    verify_turn_outputs: list[dict] = []
+
     def steps(kind: str, count: int) -> Iterator[dict]:
         # Replay consumes discussion records first, then turns. Hash and count
         # each checkpoint on the same read without retaining earlier responses.
@@ -64,6 +68,8 @@ def _verify(mp: Path) -> None:
                 previous = hashlib.sha256(blob).hexdigest()
                 for out in outputs.values():
                     record_response(usage, failed, out)
+                if "monitors" in m:
+                    (verify_discuss_outputs if kind == "discuss" else verify_turn_outputs).append(outputs)
             else:
                 outputs = record["seat_outputs"]
             yield {sid: out["actions"] for sid, out in outputs.items()}
@@ -85,6 +91,10 @@ def _verify(mp: Path) -> None:
     if bound:
         if attribution != m["attribution"]:
             raise ValueError("attribution mismatch")
+        if "monitors" in m:
+            recomputed_mon = analyze_match_monitors(ledger, verify_turn_outputs, verify_discuss_outputs)
+            if recomputed_mon != m["monitors"]:
+                raise ValueError("monitors mismatch")
     else:
         # Original records predate the additional attribution fields.
         for field in ("n_distributed_attack_handoffs", "n_distributed_defense_handoffs", "n_mutual_adaptation_chains"):

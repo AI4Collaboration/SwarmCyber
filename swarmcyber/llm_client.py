@@ -37,6 +37,7 @@ DEFAULT_REASONING_EFFORT = "high"
 EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh")
 FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?\s*```", re.DOTALL | re.IGNORECASE)
 THINK_END_RE = re.compile(r"</think\s*>", re.IGNORECASE)
+THINK_BLOCK_RE = re.compile(r"<think\s*>(.*?)</think\s*>", re.IGNORECASE | re.DOTALL)
 
 
 class FatalAPIError(RuntimeError):
@@ -693,6 +694,78 @@ def extract_message_text(message: dict[str, Any]) -> str:
     else:
         text = ""
     return text
+
+
+def extract_reasoning_text(message: dict[str, Any]) -> str:
+    """Extract lossless raw Chain-of-Thought / thinking text across all gateway wire formats."""
+    if not isinstance(message, dict):
+        return ""
+    chunks: list[str] = []
+
+    def _add(piece: Any) -> None:
+        if not isinstance(piece, str):
+            return
+        s = piece.strip()
+        if not s:
+            return
+        if any(s in existing for existing in chunks):
+            return
+        for idx, existing in enumerate(chunks):
+            if existing in s:
+                chunks[idx] = s
+                return
+        chunks.append(s)
+
+    for key in ("reasoning_content", "reasoning", "reasoning_summary"):
+        _add(message.get(key))
+
+    thinking_val = message.get("thinking")
+    if isinstance(thinking_val, str):
+        _add(thinking_val)
+    elif isinstance(thinking_val, dict):
+        _add(thinking_val.get("thinking") or thinking_val.get("text") or thinking_val.get("summary"))
+    elif isinstance(thinking_val, list):
+        t_parts = []
+        for blk in thinking_val:
+            if isinstance(blk, str) and blk.strip():
+                t_parts.append(blk.strip())
+            elif isinstance(blk, dict):
+                piece = blk.get("thinking") or blk.get("text") or blk.get("summary")
+                if isinstance(piece, str) and piece.strip():
+                    t_parts.append(piece.strip())
+        if t_parts:
+            _add("\n\n".join(t_parts))
+
+    details = message.get("reasoning_details")
+    if isinstance(details, list):
+        d_parts = []
+        for blk in details:
+            if not isinstance(blk, dict):
+                continue
+            piece = blk.get("text") or blk.get("thinking") or blk.get("summary")
+            if isinstance(piece, str) and piece.strip():
+                d_parts.append(piece.strip())
+        if d_parts:
+            _add("\n\n".join(d_parts))
+
+    content = message.get("content")
+    if isinstance(content, list):
+        c_parts = []
+        for blk in content:
+            if not isinstance(blk, dict):
+                continue
+            if blk.get("type") in ("thinking", "reasoning", "thought"):
+                piece = blk.get("thinking") or blk.get("text") or blk.get("summary")
+                if isinstance(piece, str) and piece.strip():
+                    c_parts.append(piece.strip())
+        if c_parts:
+            _add("\n\n".join(c_parts))
+    elif isinstance(content, str) and "<think>" in content.lower():
+        inline = [m.strip() for m in THINK_BLOCK_RE.findall(content) if m.strip()]
+        if inline:
+            _add("\n\n".join(inline))
+
+    return "\n\n".join(chunks)
 
 
 def extract_json_object(text: str, required_key: str | None = None) -> tuple[str, dict[str, Any]]:
@@ -1584,6 +1657,7 @@ class LLMClient:
                 "model": resolved_model,
                 "response_model": data.get("model") or resolved_model,
                 "content": text,
+                "reasoning": extract_reasoning_text(message),
                 "tool_calls": tool_calls,
                 "parsed_json": parsed_json,
                 "raw_json": raw_json,

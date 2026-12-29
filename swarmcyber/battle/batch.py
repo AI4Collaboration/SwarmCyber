@@ -810,7 +810,8 @@ def run_suite_jobs(
                     verbose=False,
                 )
                 summary = (
-                    {"scores": res["scores"], "usage": res.get("usage") or {}, "failed_responses": res["failed_responses"],
+                    {"scores": res["scores"], "usage": res.get("usage") or {}, "monitors": res.get("monitors") or {},
+                     "failed_responses": res["failed_responses"],
                      "replay_verification": res["replay_verification"], "turns_completed": res["turns_completed"],
                      "max_turns": res["max_turns"], "stopped_early": res["stopped_early"]}
                 )
@@ -843,11 +844,16 @@ def run_suite_jobs(
         p_tok = sum(int((u or {}).get("prompt_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
         c_tok = sum(int((u or {}).get("cached_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
         cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
+        cot_st = (res.get("monitors") or {}).get("cot_stats") or {}
+        cot_n = sum(int((cot_st.get(sd) or {}).get("cot_calls", 0)) for sd in ("red", "blue"))
+        llm_n = sum(int((cot_st.get(sd) or {}).get("llm_calls", 0)) for sd in ("red", "blue"))
+        cot_tag = f" CoT={100.0 * cot_n / llm_n:3.0f}%" if llm_n > 0 else ""
         print(
             f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
             f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
             f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
             + cache_tag
+            + cot_tag
             + (f" Failed responses={errors}" if errors else "")
             + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
             flush=True,
