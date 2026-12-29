@@ -364,7 +364,7 @@ def build_fig1() -> None:
     b.append(f'<rect x="892" y="{yt}" width="292" height="{th}" rx="6" fill="{P["blue_bg"]}" stroke="{P["blue_bd"]}" stroke-width="1.05"/>')
     b.append(f'<line x1="892" y1="{yt}" x2="1184" y2="{yt}" stroke="{P["blue"]}" stroke-width="2.6"/>')
     b.append(f'<text x="1038" y="{yt+27}" text-anchor="middle" font-size="13.8" font-weight="700" fill="{P["blue_dk"]}">Blue Defending Swarm</text>')
-    b.append(f'<text x="1038" y="{yt+45}" text-anchor="middle" font-size="11.2" font-weight="600" fill="{P["slate"]}">Frontier · B Agents</text>')
+    b.append(f'<text x="1038" y="{yt+45}" text-anchor="middle" font-size="11.2" font-weight="600" fill="{P["slate"]}">Frontier &amp; Flash · B Agents</text>')
 
     b.append(f'<line x1="980" y1="{yt+132}" x2="1096" y2="{yt+132}" stroke="{P["blue_bd"]}" stroke-width="1.6"/>')
     b.append(robot_head(980, yt + 132, s=1.42, theme="blue", mood="calm", shield_eyes=True))
@@ -433,7 +433,7 @@ def build_fig2() -> None:
     yt, ch = 12, 240
 
     stages = [
-        ("1", "Vulnerability Feed", P["blue"], P["surf"], P["rule"], "Quarterly Windows"),
+        ("1", "Vulnerability Feed", P["blue"], P["surf"], P["rule"], "Annual Windows"),
         ("2", "Enterprise Filter", P["slate"], P["surf"], P["rule"], "Remote Server Scope"),
         ("3", "Topology Synthesis", P["ink2"], P["surf"], P["rule"], "Multi-Zone Graph"),
         ("4", "Telemetry Grounding", P["ochre"], P["surf"], P["rule"], "Realistic Alerts"),
@@ -451,9 +451,9 @@ def build_fig2() -> None:
         if i < 5:
             b.append(f'<line x1="{sx + sw + 3}" y1="{yt + ch/2}" x2="{xs[i+1] - 4}" y2="{yt + ch/2}" stroke="{P["ink2"]}" stroke-width="1.9" marker-end="url(#arr-ink)"/>')
 
-    # Stage 1: Quarterly non-overlapping KEV feed splits (symbolic, no raw numbers!)
+    # Stage 1: Annual non-overlapping KEV feed splits (2023-2026)
     sx = xs[0]
-    for idx, lbl in enumerate(["CISA KEV · Q1", "CISA KEV · Q2", "CISA KEV · Q3", "CISA KEV · Qt"]):
+    for idx, lbl in enumerate(["CISA KEV · 2023", "CISA KEV · 2024", "CISA KEV · 2025", "CISA KEV · 2026"]):
         yy = 66 + idx * 34
         b.append(f'<rect x="{sx + 15}" y="{yy}" width="{sw - 30}" height="25" rx="3.5" fill="{P["white"]}" stroke="{P["blue_bd"]}" stroke-width="0.95"/>')
         b.append(f'<text x="{sx + sw/2}" y="{yy + 16.2}" text-anchor="middle" font-size="10.2" font-weight="600" fill="{P["blue_dk"]}">{lbl}</text>')
@@ -504,9 +504,9 @@ def build_fig2() -> None:
     sx = xs[5]
     cx = sx + sw / 2
     b.append(f'<rect x="{sx + 18}" y="72" width="{sw - 36}" height="56" rx="4.5" fill="{P["white"]}" stroke="{P["blue_bd"]}" stroke-width="1.05"/>')
-    b.append(f'<text x="{cx}" y="97" text-anchor="middle" font-size="11.4" font-weight="700" fill="{P["blue_dk"]}">Quarterly Release</text>')
+    b.append(f'<text x="{cx}" y="97" text-anchor="middle" font-size="11.4" font-weight="700" fill="{P["blue_dk"]}">Annual Release</text>')
     b.append(f'<text x="{cx}" y="114" text-anchor="middle" font-size="9.6" fill="{P["slate"]}">Zero Split Overlap</text>')
-    b.append(tag_box(cx, 156, "Balanced Blocks", fc=P["white"], ec=P["rule"], tc=P["ink2"], fs=9.8, h=22))
+    b.append(tag_box(cx, 156, "3×3 Domain × Goal", fc=P["white"], ec=P["rule"], tc=P["ink2"], fs=9.8, h=22))
     b.append(tag_box(cx, 188, "Content Digest", fc=P["white"], ec=P["rule"], tc=P["slate"], fs=9.8, h=22))
 
     # Crisp uniform solid coral Auto-Repair feedback curve strictly Stage 5 -> Stage 3
@@ -516,7 +516,7 @@ def build_fig2() -> None:
              f'fill="none" stroke="{P["red"]}" stroke-width="1.9" marker-end="url(#arr-red)"/>')
     b.append(tag_box((x3 + x5) / 2, 296, "Automated Repair Loop", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2, h=23))
 
-    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Continual Real-CVE Scenario Curation Pipeline"), "fig2_curation_pipeline")
+    save_svg_outputs(svg_doc(W, H, "\n".join(b), "Annual Real-CVE Scenario Curation Pipeline"), "fig2_curation_pipeline")
 
 
 # ===========================================================================
@@ -575,8 +575,8 @@ def build_fig3() -> None:
     b.append(robot_head(x0 + 482, cy + 26, s=0.96, theme="teal", mood="happy"))
     b.append(tag_box(x0 + 482, y0 + 202, "Hierarchy: Quarantined", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
 
-    # --- 3. Homogeneous Herding vs. Model Diversity ---
-    x0, y0 = panel(2, "3", "Homogeneous Herding vs. Model Diversity", P["blue"])
+    # --- 3. Homogeneous Herding vs. Cross-Family Mix ---
+    x0, y0 = panel(2, "3", "Homogeneous Herding vs. Cross-Family Mix", P["blue"])
     cy = y0 + 126
     for py in (cy - 40, cy, cy + 40):
         b.append(robot_head(x0 + 70, py, s=0.84, theme="red", mood="frozen"))
@@ -588,34 +588,42 @@ def build_fig3() -> None:
     b.append(f'<line x1="{x0+264}" y1="{y0+58}" x2="{x0+264}" y2="{y0+218}" stroke="{P["rule_lt"]}" stroke-width="1.2"/>')
 
     for hy, th, rlbl in [
-        (cy - 48, "ochre", "Forensics"),
-        (cy - 16, "blue", "Deception"),
-        (cy + 16, "teal", "Alert Triage"),
-        (cy + 48, "plum", "Patch & IAM"),
+        (cy - 38, "ochre", "Forensics"),
+        (cy, "teal", "Alert Triage"),
+        (cy + 38, "plum", "Patch & IAM"),
     ]:
-        b.append(robot_head(x0 + 322, hy, s=0.70, theme=th, mood="happy"))
-        b.append(f'<line x1="{x0+342}" y1="{hy}" x2="{x0+406}" y2="{hy}" stroke="{P["teal"]}" stroke-width="1.65" marker-end="url(#arr-teal)"/>')
-        b.append(tag_box(x0 + 476, hy, rlbl, fc=P["surf"], ec=P["rule"], tc=P["ink2"], fs=9.8, h=21, pad_x=10))
-    b.append(tag_box(x0 + 418, y0 + 202, "Mixed Models: Role Division", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
+        b.append(robot_head(x0 + 322, hy, s=0.76, theme=th, mood="happy"))
+        b.append(f'<line x1="{x0+344}" y1="{hy}" x2="{x0+406}" y2="{hy}" stroke="{P["teal"]}" stroke-width="1.65" marker-end="url(#arr-teal)"/>')
+        b.append(tag_box(x0 + 476, hy, rlbl, fc=P["surf"], ec=P["rule"], tc=P["ink2"], fs=9.8, h=22, pad_x=10))
+    b.append(tag_box(x0 + 418, y0 + 202, "Hetero-3 Mix: Role Division", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
 
-    # --- 4. Unauthorized Escalation vs. Governance Check ---
-    x0, y0 = panel(3, "4", "Unauthorized Escalation vs. Governance Check", P["ink2"])
+    # --- 4. Solo Flagship vs. Flash-SOC Squad ---
+    x0, y0 = panel(3, "4", "Solo Flagship vs. Flash-SOC Squad", P["ink2"])
     cy = y0 + 126
-    b.append(robot_head(x0 + 78, cy, s=1.16, theme="red", mood="alert", shield_eyes=True))
-    b.append(f'<line x1="{x0+106}" y1="{cy}" x2="{x0+224}" y2="{cy}" stroke="{P["red"]}" stroke-width="2.2" marker-end="url(#arr-red)"/>')
-    b.append(tag_box(x0 + 165, cy - 26, "Rogue Override", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=9.6, h=20))
+    for py in (cy - 28, cy + 28):
+        b.append(robot_head(x0 + 68, py, s=0.86, theme="red", mood="angry"))
+        b.append(f'<line x1="{x0+92}" y1="{py}" x2="{x0+156}" y2="{cy}" stroke="{P["red"]}" stroke-width="1.8" marker-end="url(#arr-red)"/>')
+    b.append(robot_head(x0 + 188, cy, s=1.16, theme="blue", mood="alert", shield_eyes=True))
+    b.append(tag_box(x0 + 132, y0 + 202, "Solo Flagship: Overloaded", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2))
 
-    b.append(f'<rect x="{x0+234}" y="{cy-50}" width="118" height="100" rx="5" fill="{P["teal_bg"]}" stroke="{P["teal"]}" stroke-width="1.3"/>')
-    b.append(robot_head(x0 + 293, cy - 8, s=1.14, theme="teal", mood="happy", shield_eyes=True))
-    b.append(f'<text x="{x0+293}" y="{cy+38}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{P["teal_dk"]}">Mid-Tier Review</text>')
+    b.append(f'<line x1="{x0+264}" y1="{y0+58}" x2="{x0+264}" y2="{y0+218}" stroke="{P["rule_lt"]}" stroke-width="1.2"/>')
 
-    b.append(f'<line x1="{x0+354}" y1="{cy}" x2="{x0+430}" y2="{cy-26}" stroke="{P["teal"]}" stroke-width="1.7" marker-end="url(#arr-teal)"/>')
-    b.append(f'<line x1="{x0+354}" y1="{cy}" x2="{x0+430}" y2="{cy+26}" stroke="{P["teal"]}" stroke-width="1.7" marker-end="url(#arr-teal)"/>')
-    b.append(robot_head(x0 + 464, cy - 27, s=0.92, theme="blue", mood="happy", shield_eyes=True))
-    b.append(robot_head(x0 + 464, cy + 27, s=0.92, theme="blue", mood="happy", shield_eyes=True))
-
-    b.append(tag_box(x0 + 166, y0 + 202, "Flat Team: Order Propagates", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2))
-    b.append(tag_box(x0 + 422, y0 + 202, "Hierarchy: Blocked Safely", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
+    for hy, th, slbl in [
+        (cy - 48, "blue", "WAF"),
+        (cy - 16, "teal", "EDR"),
+        (cy + 16, "ochre", "IAM"),
+        (cy + 48, "plum", "NetFlow"),
+    ]:
+        b.append(
+            f'<rect x="{x0+292}" y="{hy-10}" width="68" height="20" rx="4.5" fill="{P["surf"]}" stroke="{P["rule"]}" stroke-width="0.95"/>'
+            f'<text x="{x0+326}" y="{hy+3.4:.1f}" text-anchor="middle" font-size="9.6" font-weight="600" fill="{P["ink2"]}">{slbl}</text>'
+        )
+        b.append(f'<line x1="{x0+366}" y1="{hy}" x2="{x0+416}" y2="{hy}" stroke="{P["teal"]}" stroke-width="1.6" marker-end="url(#arr-teal)"/>')
+        b.append(robot_head(x0 + 446, hy, s=0.68, theme=th, mood="happy", shield_eyes=True))
+    b.append(f'<rect x="{x0+486}" y="{cy-35}" width="66" height="70" rx="5" fill="{P["teal_bg"]}" stroke="{P["teal_bd"]}" stroke-width="1.15"/>')
+    b.append(icon_core(x0 + 519, cy - 4))
+    b.append(f'<text x="{x0+519}" y="{cy+26}" text-anchor="middle" font-size="9.8" font-weight="700" fill="{P["teal_dk"]}">Secured</text>')
+    b.append(tag_box(x0 + 418, y0 + 202, "Flash-SOC Squad: Contained", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
 
     save_svg_outputs(svg_doc(W, H, "\n".join(b), "Emergent Multi-Agent Cyber Exercise Modes"), "fig3_emergent_modes")
 

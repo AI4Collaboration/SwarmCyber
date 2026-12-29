@@ -49,18 +49,18 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(set(OSS_MODELS.values()), {
             "moonshotai/kimi-k3.1-pro",
             "deepseek/deepseek-v4.1-flash-1214",
-            "deepseek/deepseek-v4.1-flash-1017",
             "z-ai/glm-5.3-flash",
             "z-ai/glm-5.3",
         })
         self.assertEqual(set(FRONTIER_BLUE_MODELS.values()), {
             "openai/gpt-6.3-astra",
             "anthropic/claude-opus-5.6",
-            "anthropic/claude-opus-5.5",
-            "google/gemini-4-neon",
         })
-        self.assertEqual(len(set(MODEL_ALIASES.values())), 9)
-        for dropped in ("nemotron", "nemotron-ultra", "luna", "sol", "terra", "gpt-6.1-sol", "gpt62", "gpt-6.2-astra", "gpt-6.2-sol"):
+        self.assertEqual(len(set(MODEL_ALIASES.values())), 6)
+        for dropped in (
+            "nemotron", "nemotron-ultra", "luna", "sol", "terra", "gpt-6.1-sol",
+            "gpt62", "gpt-6.2-astra", "gpt-6.2-sol", "opus55", "gemini4", "deepseek-1017",
+        ):
             self.assertNotIn(dropped, MODEL_ALIASES)
 
         self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
@@ -68,7 +68,6 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1214")
         self.assertEqual(resolve_model_id("ds"), "deepseek/deepseek-v4.1-flash-1214")
         self.assertEqual(resolve_model_id("deepseek-v4.1-flash"), "deepseek/deepseek-v4.1-flash-1214")
-        self.assertEqual(resolve_model_id("deepseek-1017"), "deepseek/deepseek-v4.1-flash-1017")
         self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm53-flash"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm-5.3-flash"), "z-ai/glm-5.3-flash")
@@ -80,10 +79,6 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("opus56"), "anthropic/claude-opus-5.6")
         self.assertEqual(resolve_model_id("opus"), "anthropic/claude-opus-5.6")
         self.assertEqual(resolve_model_id("claude-opus-5.6"), "anthropic/claude-opus-5.6")
-        self.assertEqual(resolve_model_id("opus55"), "anthropic/claude-opus-5.5")
-        self.assertEqual(resolve_model_id("claude-opus-5.5"), "anthropic/claude-opus-5.5")
-        self.assertEqual(resolve_model_id("gemini4"), "google/gemini-4-neon")
-        self.assertEqual(resolve_model_id("gemini-4-neon"), "google/gemini-4-neon")
         self.assertEqual(resolve_model_id("custom/model"), "custom/model")
         self.assertEqual(DEFAULT_REASONING_EFFORT, "high")
         self.assertNotIn("max", EFFORT_LEVELS)
@@ -329,7 +324,7 @@ class TestLLMClientHelpers(unittest.TestCase):
 
     def test_catalog_reasoning_payload_covers_every_model(self):
         catalog = sorted(set(MODEL_ALIASES.values()))
-        self.assertGreaterEqual(len(catalog), 8)
+        self.assertEqual(len(catalog), 6)
         or_ep = "https://openrouter.ai/api/v1"
         ax_ep = "https://lmportal.iefbr14.xyz/v1"
         known = {"anthropic", "openai", "google", "moonshot", "deepseek", "zai"}
@@ -582,7 +577,7 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(out["usage"]["total_tokens"], 145)
 
     def test_single_openai_compatible_gateway_queries_all_7_catalog_models(self):
-        """One OpenAI-compatible base_url + api_key must seamlessly query all 7 catalog models despite backend quirks."""
+        """One OpenAI-compatible base_url + api_key must seamlessly query all 6 catalog models despite backend quirks."""
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -593,8 +588,6 @@ class TestLLMClientHelpers(unittest.TestCase):
             "glm-5.3",
             "gpt-6.3-astra",
             "claude-opus-5-6",
-            "claude-opus-5-5",
-            "vertex/gemini-4-neon",
         ]
         served_set = set(served_models)
         seen_calls: list[dict] = []
@@ -633,9 +626,9 @@ class TestLLMClientHelpers(unittest.TestCase):
                         return self._send(400, {"error": {"message": "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens'."}})
                     if "temperature" in req:
                         return self._send(400, {"error": {"message": "temperature is not supported for reasoning models"}})
-                if mdl in ("claude-opus-5-5", "claude-opus-5-6") and "temperature" in req:
+                if mdl == "claude-opus-5-6" and "temperature" in req:
                     return self._send(400, {"error": {"message": "temperature may only be set to 1 when thinking is enabled"}})
-                if mdl == "vertex/gemini-4-neon" and "response_format" in req:
+                if mdl == "glm-5.3" and "response_format" in req:
                     return self._send(400, {"error": {"message": "response_mime_type json_mode is not supported on this route"}})
                 if mdl == "kimi-k3.1-pro" and "reasoning_effort" in req:
                     return self._send(400, {"error": {"message": "unknown field: reasoning_effort"}})
@@ -662,9 +655,9 @@ class TestLLMClientHelpers(unittest.TestCase):
                 max_retries=5,
                 sleep_fn=lambda _: None,
             ) as client:
-                all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"]
+                all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus56"]
                 pf = client.preflight_check(all_aliases)
-                self.assertEqual(len(pf), 8)
+                self.assertEqual(len(pf), 6)
                 self.assertTrue(all(v["ok"] for v in pf.values()))
                 self.assertEqual({v["response_model"] for v in pf.values()}, served_set)
 
@@ -681,7 +674,7 @@ class TestLLMClientHelpers(unittest.TestCase):
                     )
                     self.assertEqual(out["parsed_json"]["actions"], [{"type": "wait_observe"}])
                 stats = client.stats_summary()
-                self.assertEqual(len(stats), 8)
+                self.assertEqual(len(stats), 6)
                 self.assertTrue(all(s["ok"] >= 2 for s in stats.values()))
         finally:
             srv.shutdown()

@@ -657,7 +657,7 @@ class TestRunCosts(unittest.TestCase):
         from swarmcyber.battle.scenarios import list_scenarios
 
         valid_scenarios = set(list_scenarios(include_live=True))
-        allowed_models = {"kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4", "scripted"}
+        allowed_models = {"kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "scripted"}
         expected_counts = {
             "smoke": 3,
             "pilot": 216,
@@ -667,7 +667,7 @@ class TestRunCosts(unittest.TestCase):
             "flash_soc": 126,
         }
         for name, expected in expected_counts.items():
-            jobs = batch.build_suite(name, blue_model="opus55", red_model="kimi")
+            jobs = batch.build_suite(name, blue_model="opus56", red_model="kimi")
             self.assertEqual(len(jobs), expected, name)
             self.assertEqual(len({j["match_id"] for j in jobs}), expected, f"duplicate match_id in {name}")
             cfg_keys = {json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True) for j in jobs}
@@ -851,7 +851,7 @@ class TestRunCosts(unittest.TestCase):
         out_dir = self.root / "bp"
         with patch.object(batch, "run_suite_jobs", side_effect=fake_run_suite):
             ok_n, fail_n = batch.run_adaptive_breakpoint_suite(
-                out_dir, blue_model="opus55", red_model="kimi", max_r=32, client=self.client
+                out_dir, blue_model="opus56", red_model="kimi", max_r=32, client=self.client
             )
 
         # 36 base + 8 at R=16 (all except cloud_int) + 1 at R=32 (ot_disrupt only) = 45 matches
@@ -874,12 +874,12 @@ class TestRunCosts(unittest.TestCase):
 
     def test_breakpoint_cli_creates_client_when_base_done_but_adaptive_wave_pending(self):
         bp_dir = self.root / "bp_resume"
-        for j in batch.build_breakpoint_base_suite("opus55", red_model="kimi"):
+        for j in batch.build_breakpoint_base_suite("opus56", red_model="kimi"):
             d = bp_dir / j["match_id"]
             d.mkdir(parents=True, exist_ok=True)
             (d / "match.json").write_text("{}", encoding="utf-8")
         argv = [
-            "run", "--suite", "red-scaling-breakpoint", "--red-model", "kimi", "--blue-model", "opus55", "--max-r", "32",
+            "run", "--suite", "red-scaling-breakpoint", "--red-model", "kimi", "--blue-model", "opus56", "--max-r", "32",
             "--out-root", str(bp_dir), "--api-key", "mock", "--base-url", "https://offline.invalid/v1",
         ]
         with (
@@ -1017,8 +1017,8 @@ class TestRunCosts(unittest.TestCase):
               patch.object(batch, "summarize_battle_dir") as export):
             for model, exclude, reason, bp in (
                 ("gpt63", "", "full_exfil_breakthrough_at_R8", 8),
-                ("opus55", "", "incomplete", None),
-                ("opus55", "R16", "filtered", None),
+                ("opus56", "", "incomplete", None),
+                ("opus56", "R16", "filtered", None),
             ):
                 batch.run_adaptive_breakpoint_suite(self.root, client=self.client, red_model="kimi",
                                                     blue_model=model, exclude_str=exclude)
@@ -1068,8 +1068,6 @@ class TestRunCosts(unittest.TestCase):
             ("glm53", OSS_MODELS["glm53"]),
             ("gpt63", FRONTIER_BLUE_MODELS["gpt63"]),
             ("opus56", FRONTIER_BLUE_MODELS["opus56"]),
-            ("opus55", FRONTIER_BLUE_MODELS["opus55"]),
-            ("gemini4", FRONTIER_BLUE_MODELS["gemini4"]),
         ]:
             self.assertEqual(batch._short_model_tag(alias), batch._short_model_tag(full_id))
         # 3. Unified T=25 default horizon across scenarios, engine, runner, and batch + clean suite dirs
@@ -1088,7 +1086,7 @@ class TestRunCosts(unittest.TestCase):
         eng = battle_engine.CyberBattleEngine("it_exfil_pii", assumed_breach=False)
         obs = eng.build_observation("blue_01")
         caps_seen = {}
-        for alias in ("kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "opus55", "gemini4"):
+        for alias in ("kimi", "deepseek", "glm", "glm53", "gpt63", "opus56"):
             self.client._post_raw.reset_mock()
             runner._query_seat(self.client, "blue_01", "blue", alias, obs)
             sent_payload = json.loads(self.client._post_raw.call_args.args[0])

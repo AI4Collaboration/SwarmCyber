@@ -7,7 +7,6 @@ _OPEN = {
 }
 _OPEN_EXTRA = {
     "ds": ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
-    "deepseek-1017": ("deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"),
     "glm53": ("glm-5.3", "z-ai/glm-5.3"),
     "glm53-flash": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
 }
@@ -18,8 +17,6 @@ _FRONTIER = {
 _FRONTIER_EXTRA = {
     "astra": ("gpt-6.3-astra", "openai/gpt-6.3-astra"),
     "opus": ("claude-opus-5.6", "anthropic/claude-opus-5.6"),
-    "opus55": ("claude-opus-5.5", "anthropic/claude-opus-5.5"),
-    "gemini4": ("gemini-4-neon", "google/gemini-4-neon"),
 }
 
 

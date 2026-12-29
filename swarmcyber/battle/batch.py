@@ -1,7 +1,7 @@
 """Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules + 1-night pilot).
 
 Canonical modules (`--suite all` runs 1..3 across the 9-env 2026 CISA KEV 3x3 grid;
-`--suite pilot` runs 1..3 on the 3-env REP3 diagonal in one night, 100% resumable into `all`):
+`--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 324 matches, 100% resumable into `all`):
 1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus)
 2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R in {1, 2})
 3. `mechanisms`:             Fixed-N coordination mechanisms, org topologies (independent/flat/ruler/hierarchy), diversity (Hetero-3/Flash-2), & turn protocols
@@ -54,10 +54,7 @@ FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER
 _CANONICAL_SHORT_TAGS = {
     **{OSS_MODELS[name]: tag for tag, name in OSS3},
     OSS_MODELS["glm53"]: "glm53",
-    OSS_MODELS["deepseek-1017"]: "ds",
     **{FRONTIER_BLUE_MODELS[name]: name for name in CANONICAL_FRONTIER_BLUE_MODELS},
-    FRONTIER_BLUE_MODELS["opus55"]: "opus55",
-    FRONTIER_BLUE_MODELS["gemini4"]: "gemini4",
 }
 LIVE_2026_GRID = [
     ("it_exfil", "live_2026_it_exfil"),
@@ -428,7 +425,7 @@ def build_pilot_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """One-night 3-pillar pilot covering 100% of models x sides x all 9 live_2026 envs (312 matches, 100% resumable into `all`)."""
+    """One-night 3-pillar pilot covering 100% of models x sides x all 9 live_2026 envs (324 matches, 100% resumable into `all`)."""
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for s in CANONICAL_ALL_SUITES:
