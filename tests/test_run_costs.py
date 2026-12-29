@@ -660,11 +660,11 @@ class TestRunCosts(unittest.TestCase):
         allowed_models = {"kimi", "deepseek", "glm", "glm53", "gpt63", "opus56", "scripted"}
         expected_counts = {
             "smoke": 3,
-            "pilot": 216,
+            "pilot": 165,
             "red-scaling-breakpoint": 36,
-            "blue-scaling": 261,
-            "mechanisms": 90,
-            "flash_soc": 126,
+            "blue-scaling": 225,
+            "mechanisms": 51,
+            "flash_soc": 87,
         }
         for name, expected in expected_counts.items():
             jobs = batch.build_suite(name, blue_model="opus56", red_model="kimi")
@@ -707,7 +707,7 @@ class TestRunCosts(unittest.TestCase):
 
         # 2) Module 2 (`blue-scaling`) covers B in {1,2,4,8} across all 5 Blue families vs R=8 + R<=B Flash-SOC across all 9 live_2026 envs
         bscale_jobs = batch.build_suite("blue-scaling")
-        self.assertEqual(len(bscale_jobs), 297)
+        self.assertEqual(len(bscale_jobs), 261)
         self.assertEqual(batch.build_suite("blue_scale"), bscale_jobs)
         for fam in (*batch.CANONICAL_FRONTIER_BLUE_MODELS, *(m for _, m in batch.OSS3)):
             for sc in grid_scenarios:
@@ -717,16 +717,16 @@ class TestRunCosts(unittest.TestCase):
                 }
                 self.assertEqual(blue_ladder, {1, 2, 4, 8}, f"incomplete Blue scaling for {fam} on {sc}")
 
-        # 3) Module 3 (`mechanisms`) contains ONLY fixed-N mechanism/org/diversity/protocol/think8 ablations (zero 1->2->4->8 ladders)
+        # 3) Module 3 (`mechanisms`) contains ONLY core fixed-N causal ablations: Solo-8x-Thinking, No-Comm, & {Hom, Hetero-3/Flash-2} x {sharded, shared}
         mech_jobs = batch.build_suite("mechanisms")
-        self.assertEqual(len(mech_jobs), 99)
+        self.assertEqual(len(mech_jobs), 57)
         self.assertEqual(batch.build_suite("oss_core"), mech_jobs)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 12)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 9)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("blue_mix") and "kimi" in j["blue_mix"]), 6)
 
-        # Every mechanism ablation has its exact unablated (flat/sharded/D0/uncapped/assumed_breach/1x) baseline in the 3-pillar union
+        # Every mechanism ablation has its exact unablated (flat/sharded/1x) baseline in the 3-pillar union
         ablation_keys = {
             "red_org", "blue_org", "red_token_budget", "blue_token_budget",
             "pre_discuss_rounds", "discuss_sides", "assumed_breach",
@@ -748,9 +748,9 @@ class TestRunCosts(unittest.TestCase):
 
         fsoc_jobs = batch.build_suite("flash_soc")
         self.assertEqual(batch.build_suite("def_swarm"), fsoc_jobs)
-        self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 63)
+        self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 42)
         self.assertEqual(sum(1 for j in fsoc_jobs if j["blue_model"] == "glm53"), 9)
-        self.assertTrue(all(j["red_n"] in (1, 2) and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
+        self.assertTrue(all(j["red_n"] == 2 and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
         self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"kimi", "glm53"})
         mid = "rscale_opus56__it_exfil__kimi_R08_vs_opus56_B01__T25"
         self.assertFalse(batch._selected({"match_id": mid}, "", "__it_exfil__|__cloud_int__"))
@@ -916,16 +916,16 @@ class TestRunCosts(unittest.TestCase):
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
 
-        # Default `--suite pilot` covers 100% of (side, model, env) triples across all 6 models & all 9 live_2026 envs (324 matches, 70,821 calls)
+        # Default `--suite pilot` covers 100% of (side, model, env) triples across all 6 models & all 9 live_2026 envs (270 matches, 57,525 calls)
         argv_pilot = ["run", "--suite", "pilot", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_pilot), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_pilot):
             batch.main()
         text_pilot = stdout_pilot.getvalue()
-        self.assertIn("324 matches planned", text_pilot)
+        self.assertIn("270 matches planned", text_pilot)
         self.assertIn("1,350 fewer planned calls", text_pilot)
         counts_pilot = re.findall(r"Fresh run: ([\d,]+) model calls", text_pilot)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 70821)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 57525)
 
         # Verify 100% (side, model, scenario_id) coverage (90/90 triples) AND exact zero-waste subset of `all`
         from swarmcyber.llm_client import resolve_model_id
@@ -951,19 +951,19 @@ class TestRunCosts(unittest.TestCase):
             (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
             for j in pilot_jobs_raw
         }
-        self.assertEqual(len(pilot_union), 324)
+        self.assertEqual(len(pilot_union), 270)
         self.assertTrue(pilot_union.issubset(all_union))
 
-        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1,782 collision-free matches with 54 deduplicated controls
+        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1,548 collision-free matches with 54 deduplicated controls
         argv_3seed = ["run", "--suite", "all", "--seeds", "3", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_3seed), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_3seed):
             batch.main()
         text_3seed = stdout_3seed.getvalue()
-        self.assertIn("1782 matches planned", text_3seed)
+        self.assertIn("1548 matches planned", text_3seed)
         self.assertIn("12,150 fewer planned calls", text_3seed)
         counts_3seed = re.findall(r"Fresh run: ([\d,]+) model calls", text_3seed)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 115971)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 100575)
         # Seed 42 keeps canonical match_id (reusing `pilot`); Seeds 101/202 suffix `__s101`/`__s202` with zero path collision
         j0 = pilot_jobs_raw[0]
         self.assertEqual(batch._apply_seed(j0, 42)["match_id"], j0["match_id"])
@@ -976,10 +976,10 @@ class TestRunCosts(unittest.TestCase):
               redirect_stdout(io.StringIO()) as stdout_def):
             batch.main()
         text_def = stdout_def.getvalue()
-        self.assertIn("594 matches planned", text_def)
+        self.assertIn("516 matches planned", text_def)
         self.assertIn("4,050 fewer planned calls", text_def)
         counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 115971)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 100575)
 
         # Single-model `--blue-model` override still filters cleanly across all 3 pillars
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
@@ -988,10 +988,10 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("450 matches planned", text)
+            self.assertIn("375 matches planned", text)
             self.assertIn("2,025 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 92547)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 77850)
         self.assertEqual(list(self.root.iterdir()), [])
         with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
               self.assertRaises(SystemExit) as error):

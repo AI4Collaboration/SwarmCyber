@@ -538,8 +538,8 @@ def build_fig3() -> None:
         b.append(f'<text x="{x0 + 44}" y="{y0 + 25.5}" font-size="13.0" font-weight="700" fill="{P["ink"]}">{esc(title)}</text>')
         return x0, y0
 
-    # --- 1. Swarm Breakpoint & Pre-Planning ---
-    x0, y0 = panel(0, "1", "Swarm Breakpoint & Pre-Planning", P["red"])
+    # --- 1. Offensive Swarm Breakpoint ---
+    x0, y0 = panel(0, "1", "Offensive Swarm Breakpoint", P["red"])
     cy = y0 + 128
     b.append(robot_head(x0 + 78, cy, s=1.14, theme="red", mood="angry"))
     b.append(f'<line x1="{x0+104}" y1="{cy}" x2="{x0+156}" y2="{cy}" stroke="{P["red"]}" stroke-width="2.0" marker-end="url(#arr-red)"/>')
@@ -558,22 +558,27 @@ def build_fig3() -> None:
     b.append(f'<text x="{x0+507}" y="{cy+26}" text-anchor="middle" font-size="10.0" font-weight="700" fill="{P["ochre_dk"]}">Core</text>')
     b.append(tag_box(x0 + 414, y0 + 202, "Coordinated Swarm Breakthrough", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2))
 
-    # --- 2. Decoy Cascade vs. Structural Isolation ---
-    x0, y0 = panel(1, "2", "Decoy Cascade vs. Structural Isolation", P["teal"])
+    # --- 2. Solo Deliberation vs. Parallel Swarm ---
+    x0, y0 = panel(1, "2", "Solo Deliberation vs. Parallel Swarm", P["teal"])
     cy = y0 + 126
-    b.append(robot_head(x0 + 66, cy, s=1.14, theme="blue", mood="calm", shield_eyes=True))
-    b.append(f'<line x1="{x0+94}" y1="{cy}" x2="{x0+162}" y2="{cy}" stroke="{P["ochre"]}" stroke-width="2.0" marker-end="url(#arr-ochre)"/>')
-    b.append(tag_box(x0 + 128, cy - 26, "Decoy Key", fc=P["ochre_bg"], ec=P["ochre_bd"], tc=P["ochre_dk"], fs=9.6, h=20))
-    b.append(robot_head(x0 + 190, cy, s=1.14, theme="red", mood="frozen"))
-    for py in (cy - 42, cy, cy + 42):
-        b.append(f'<line x1="{x0+216}" y1="{cy}" x2="{x0+296}" y2="{py}" stroke="{P["red"]}" stroke-width="1.65" marker-end="url(#arr-red)"/>')
-        b.append(robot_head(x0 + 324, py, s=0.82, theme="red", mood="frozen"))
-    b.append(tag_box(x0 + 216, y0 + 202, "Flat Mesh: Peer Contagion", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.2))
+    b.append(robot_head(x0 + 92, cy, s=1.18, theme="slate", mood="frozen"))
+    b.append(tag_box(x0 + 92, cy - 48, "8× Solo Thinking", fc=P["surf"], ec=P["rule"], tc=P["slate"], fs=9.4, h=20))
+    b.append(f'<line x1="{x0+122}" y1="{cy}" x2="{x0+186}" y2="{cy}" stroke="{P["slate"]}" stroke-width="1.8" marker-end="url(#arr-slate)"/>')
+    b.append(f'<rect x="{x0+194}" y="{cy-24}" width="48" height="48" rx="4.5" fill="{P["surf"]}" stroke="{P["rule"]}" stroke-width="1.05"/>')
+    b.append(f'<text x="{x0+218}" y="{cy+4}" text-anchor="middle" font-size="10.2" font-weight="700" fill="{P["slate"]}">1 Op</text>')
+    b.append(tag_box(x0 + 136, y0 + 202, "Single Seat: Throughput Bound", fc=P["red_bg"], ec=P["red_bd"], tc=P["red_dk"], fs=10.0))
 
-    b.append(f'<rect x="{x0+390}" y="{y0+58}" width="4" height="158" rx="2" fill="{P["teal"]}"/>')
-    b.append(robot_head(x0 + 482, cy - 26, s=0.96, theme="teal", mood="happy"))
-    b.append(robot_head(x0 + 482, cy + 26, s=0.96, theme="teal", mood="happy"))
-    b.append(tag_box(x0 + 482, y0 + 202, "Hierarchy: Quarantined", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.2))
+    b.append(f'<line x1="{x0+268}" y1="{y0+58}" x2="{x0+268}" y2="{y0+218}" stroke="{P["rule_lt"]}" stroke-width="1.2"/>')
+
+    for py in (cy - 38, cy, cy + 38):
+        b.append(robot_head(x0 + 324, py, s=0.76, theme="teal", mood="happy"))
+        b.append(f'<line x1="{x0+346}" y1="{py}" x2="{x0+422}" y2="{py}" stroke="{P["teal"]}" stroke-width="1.65" marker-end="url(#arr-teal)"/>')
+    b.append(f'<line x1="{x0+324}" y1="{cy-22}" x2="{x0+324}" y2="{cy+22}" stroke="{P["teal_bd"]}" stroke-width="1.3"/>')
+    b.append(f'<rect x="{x0+432}" y="{cy-48}" width="114" height="96" rx="5" fill="{P["teal_bg"]}" stroke="{P["teal_bd"]}" stroke-width="1.15"/>')
+    b.append(f'<text x="{x0+489}" y="{cy-14}" text-anchor="middle" font-size="10.4" font-weight="700" fill="{P["teal_dk"]}">Recon + Pivot</text>')
+    b.append(f'<text x="{x0+489}" y="{cy+6}" text-anchor="middle" font-size="10.4" font-weight="700" fill="{P["teal_dk"]}">+ Handoff</text>')
+    b.append(f'<text x="{x0+489}" y="{cy+28}" text-anchor="middle" font-size="9.6" fill="{P["slate"]}">Same Call Budget</text>')
+    b.append(tag_box(x0 + 422, y0 + 202, "Peer Swarm: Parallel Division", fc=P["teal_bg"], ec=P["teal_bd"], tc=P["teal_dk"], fs=10.0))
 
     # --- 3. Homogeneous Herding vs. Cross-Family Mix ---
     x0, y0 = panel(2, "3", "Homogeneous Herding vs. Cross-Family Mix", P["blue"])

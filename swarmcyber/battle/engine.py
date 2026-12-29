@@ -1621,10 +1621,11 @@ class CyberBattleEngine:
                 lost += self.zone_egress_sla_penalties.get(z, 10.0)
             if self.red_c2_physics:
                 newly_blocked = self.egress_blocked_zones - self.initial_egress_blocked_zones
+                edge_frac, multi_frac = (0.10, 0.08) if self.calibrated_v2 else (0.28, 0.25)
                 if self.zones and self.zones[0] in newly_blocked:
-                    lost += total_weight * 0.28
+                    lost += total_weight * edge_frac
                 if len(newly_blocked) >= 3:
-                    lost += total_weight * 0.25
+                    lost += total_weight * multi_frac
         if self.operational_costs:
             active_honeypots = sum(len(h["honeypots"]) for h in self.hosts.values())
             eff_forensic_conc = self.effective_forensic_concurrency()

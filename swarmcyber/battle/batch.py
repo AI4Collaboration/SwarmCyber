@@ -1,10 +1,10 @@
 """Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules + 1-night pilot).
 
 Canonical modules (`--suite all` runs 1..3 across the 9-env 2026 CISA KEV 3x3 grid;
-`--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 324 matches, 100% resumable into `all`):
+`--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 270 matches, 100% resumable into `all`):
 1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus)
-2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R in {1, 2})
-3. `mechanisms`:             Fixed-N coordination mechanisms, org topologies (independent/flat/ruler/hierarchy), diversity (Hetero-3/Flash-2), & turn protocols
+2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R=2)
+3. `mechanisms`:             Core fixed-N causal attribution: Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3/Flash-2} x {sharded, shared}
 
 Sanity check:
 - `smoke`:                   3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
@@ -198,7 +198,7 @@ def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: i
 
 
 def _build_flash_soc_scaling_jobs(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """R <= B cheap Flash-SOC scaling jobs across all 9 live_2026 scenarios (117 matches vs flagship Kimi / GLM-5.3 attackers)."""
+    """R <= B cheap Flash-SOC scaling jobs across all 9 live_2026 scenarios (81 matches vs flagship Kimi / GLM-5.3 attackers)."""
     jobs: list[dict[str, Any]] = []
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
@@ -215,13 +215,6 @@ def _build_flash_soc_scaling_jobs(*, red_org: str = "flat", blue_org: str = "fla
         for bn in BASE_LADDER:
             jobs.append(_j(f"fsoc_cross__{stag}__kimi_R02_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", "deepseek", 2, bn, **r_kw, **b_kw))
-    # 3. Solo flagship APT (R=1) vs 4-sensor-layer Flash squad (B in {1, 4}) across the 3x3 grid (36 matches)
-    for stag, sc in LIVE_2026_GRID:
-        for bn in (1, 4):
-            jobs.append(_j(f"fsoc_solo_intra__{stag}__glm53_R01_vs_glm_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "glm53", "glm", 1, bn, **r_kw, **b_kw))
-            jobs.append(_j(f"fsoc_solo_cross__{stag}__kimi_R01_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", 1, bn, **r_kw, **b_kw))
     return jobs
 
 
@@ -255,24 +248,21 @@ def build_blue_scaling_suite(
                 jobs.append(_j(f"bscale_oss__{stag}__{rm_tag}_R{red_n:02d}_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
                                sc, r_anchor, mdl, red_n, bn, **r_kw, **b_kw))
 
-    # 3. Cost-effective R <= B cheap Flash-SOC scaling vs flagship R in {1, 2} attackers across all 9 live_2026 scenarios (117 matches)
+    # 3. Cost-effective R <= B cheap Flash-SOC scaling vs flagship R=2 attackers across all 9 live_2026 scenarios (81 matches)
     jobs.extend(_build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org))
     return jobs
 
 
 def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """Standalone view of all 126 R <= B Flash-SOC matches (117 scaling across 3x3 grid + 9 2v8 diversity/hierarchy mechanisms)."""
+    """Standalone view of all 87 R <= B Flash-SOC matches (81 scaling across 3x3 grid + 6 2v8 cross-family diversity anchors)."""
     jobs = _build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
-    alt_org = "hierarchy" if blue_org != "hierarchy" else "flat"
     for idx, (stag, sc) in enumerate(REP3):
         jobs.append(_j(f"fsoc_glm_ref__{stag}__kimi_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 2, 8, **r_kw, **b_kw))
         jobs.append(_j(f"fsoc_het__{stag}__kimi_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
-        jobs.append(_j(f"fsoc_org__{stag}__kimi_R02_vs_ds_B08_{alt_org}__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=alt_org))
     return jobs
 
 
@@ -282,61 +272,36 @@ def build_mechanisms_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """Module 3: Fixed-N coordination mechanisms, org topologies, diversity & turn protocols (zero 1->8 scaling duplication!)."""
+    """Module 3: Core causal attribution at fixed N — Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3} x {sharded, shared}."""
     jobs: list[dict[str, Any]] = []
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    # 1. Pre-planning (D1), Hetero-3 Diversity & Upward Iso-Compute Solo-8x-Thinking against Frontier Blue (18 matches)
+    # 1. Compute-matched Solo-8x-Thinking & Cross-Family Hetero-3 Diversity against Frontier Blue (12 matches)
     for bm in _resolve_blue_lineup(blue_model):
         bm_tag = _short_model_tag(bm)
         for idx, (stag, sc) in enumerate(REP3):
-            jobs.append(_j(f"mech_fr_d1__{stag}__kimi_R08_D1_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", bm, 8, 1, **r_kw, pre_discuss_rounds=1, discuss_sides="red"))
             jobs.append(_j(f"mech_fr_het__{stag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
             jobs.append(_j(f"mech_fr_think8__{stag}__kimi_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
 
-    # 2. Symmetric Mechanism Attribution on BOTH Red & Blue across IT / Cloud / OT (30 matches):
-    #    independent (no-comm), downward iso-token (180k), upward Solo-8x-Thinking (200 calls), D1, and zero-foothold
+    # 2. Symmetric Causal Attribution on Red & Blue across REP3: No-Comm (independent) & Compute-Matched Solo-8x-Thinking (15 matches)
     for stag, sc in REP3:
+        jobs.append(_j(f"mech_red_r1_ref__{stag}__kimi_R01_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 1, 1, **r_kw))
         if red_org != "independent":
             jobs.append(_j(f"mech_red_ind__{stag}__kimi_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", "deepseek", 8, 1, red_org="independent"))
-        jobs.append(_j(f"mech_red_iso__{stag}__kimi_R08_iso180k_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_token_budget=180_000))
         jobs.append(_j(f"mech_red_think8__{stag}__kimi_R01_think8_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "deepseek", 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
-        jobs.append(_j(f"mech_red_d1__{stag}__kimi_R08_D1_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, pre_discuss_rounds=1, discuss_sides="red"))
-        for rn in (1, 8):
-            jobs.append(_j(f"mech_red_zf__{stag}__kimi_R{rn:02d}_zf_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", rn, 1, **r_kw, assumed_breach=False))
         if blue_org != "independent":
             jobs.append(_j(f"mech_blue_ind__{stag}__kimi_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", "glm", 8, 8, **r_kw, blue_org="independent"))
-        jobs.append(_j(f"mech_blue_iso__{stag}__kimi_R08_vs_glm_B08_iso180k__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_token_budget=180_000))
         jobs.append(_j(f"mech_blue_think8__{stag}__kimi_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue"))
-        jobs.append(_j(f"mech_blue_d1__{stag}__kimi_R08_vs_glm_B08_D1__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, pre_discuss_rounds=1, discuss_sides="blue"))
 
-    # 3. Symmetric Organization Topologies (ruler, hierarchy vs flat/independent baselines) on Red & Blue across IT / Cloud / OT (15 matches)
-    alt_org = "hierarchy" if blue_org != "hierarchy" else "flat"
-    for stag, sc in REP3:
-        for org in VALID_ORG_MODES:
-            if org not in (red_org, "independent"):
-                jobs.append(_j(f"mech_red_org__{stag}__kimi_R08_{org}_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                               sc, "kimi", "deepseek", 8, 1, red_org=org))
-            if org not in (blue_org, "independent"):
-                jobs.append(_j(f"mech_blue_org__{stag}__kimi_R08_vs_glm_B08_{org}__T{DEFAULT_MAX_TURNS}",
-                               sc, "kimi", "glm", 8, 8, **r_kw, blue_org=org))
-        jobs.append(_j(f"mech_fsoc_org__{stag}__kimi_R02_vs_ds_B08_{alt_org}__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=alt_org))
-
-    # 4. Symmetric Diversity & Symmetry-Breaking ({Homogeneous, Hetero-3 / Flash-2} x {sharded, shared} + sequential_rotating; 36 matches)
+    # 3. Symmetric Observational Herding & Cross-Family Symmetry-Breaking ({Homogeneous, Hetero-3 / Flash-2} x {sharded, shared}; 30 matches)
     for idx, (stag, sc) in enumerate(REP3):
         mix8 = hetero3_mix(8, idx)
         # Complete single-model Red R=8 anchors vs ds B=1 (kimi R=8 is in blue-scaling) for unconfounded Hetero-3 synergy
@@ -349,17 +314,13 @@ def build_mechanisms_suite(
                        sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared"))
         jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared"))
-        jobs.append(_j(f"mech_red_seq__{stag}__kimi_R08_seq_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared", turn_protocol="sequential_rotating"))
         jobs.append(_j(f"mech_blue_het__{stag}__kimi_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
         jobs.append(_j(f"mech_blue_sym__{stag}__kimi_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, obs_mode="shared"))
         jobs.append(_j(f"mech_blue_het_sh__{stag}__kimi_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, obs_mode="shared"))
-        jobs.append(_j(f"mech_blue_seq__{stag}__kimi_R08_vs_glm_B08_seq__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, obs_mode="shared", turn_protocol="sequential_rotating"))
-        # Complete single-Flash B=8 anchor (glm B=8 vs kimi R=2; ds B=8 is in blue-scaling) + Flash-2 mix
+        # Complete single-Flash B=8 anchor (glm B=8 vs kimi R=2; ds B=8 is in blue-scaling) + Flash-2 cross-family mix
         jobs.append(_j(f"mech_fsoc_glm_ref__{stag}__kimi_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 2, 8, **r_kw, **b_kw))
         jobs.append(_j(f"mech_fsoc_het__{stag}__kimi_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
@@ -432,7 +393,7 @@ def build_pilot_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """One-night 3-pillar pilot covering 100% of models x sides x all 9 live_2026 envs (324 matches, 100% resumable into `all`)."""
+    """One-night 3-pillar pilot covering 100% of models x sides x all 9 live_2026 envs (270 net matches, 100% resumable into `all`)."""
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for s in CANONICAL_ALL_SUITES:
