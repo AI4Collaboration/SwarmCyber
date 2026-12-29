@@ -1108,7 +1108,7 @@ class LLMClient:
                 model=mdl,
                 messages=[{"role": "user", "content": 'Return JSON: {"ok": true}'}],
                 response_format={"type": "json_object"},
-                max_tokens=512,
+                max_tokens=2048,
                 reasoning_effort="low",
                 require_json_key="ok",
                 actor="preflight",
@@ -1604,6 +1604,10 @@ class LLMClient:
                         format_retry_length = finish == "length"
                         continue
                     raise InvalidCompletion(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})", usage) from None
+                if choice.get("finish_reason") == "length" and can_retry and not format_retry:
+                    format_retry = True
+                    format_retry_length = True
+                    continue
             elif not text and not tool_calls:
                 finish = choice.get("finish_reason")
                 if can_retry and not format_retry:

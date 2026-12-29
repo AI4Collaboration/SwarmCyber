@@ -349,31 +349,39 @@ def _query_seat(
                     ],
                 },
             ]
-            try:
-                r = client.chat(
-                    model=model,
-                    messages=cand_msgs,
-                    response_format={"type": "json_object"},
-                    temperature=temperature,
-                    max_tokens=effective_max_tokens,
-                    reasoning_effort=reasoning_effort,
-                    require_effort=True,
-                    require_json_key="actions",
-                    actor=f"{seat_id}:cand{idx}",
-                )
-            except InvalidCompletion as exc:
-                return {"_err_usage": exc.usage}
-            except RequestFailed as exc:
-                return {"_req_err": exc, "_err_usage": exc.usage}
-            p = r["parsed_json"] or {}
-            a = p.get("actions")
-            if not isinstance(a, list) or any(not isinstance(it, dict) for it in a):
-                return {"_err_usage": r["usage"]}
-            return {
-                "pass": idx,
-                "actions": a,
-                "_resp": r,
-            }
+            cand_usage = summarize_usage({}, model=model)
+            cand_usage["calls"] = 0
+            attempts = 2 if getattr(client, "max_retries", 0) > 0 else 1
+            for _ in range(attempts):
+                try:
+                    r = client.chat(
+                        model=model,
+                        messages=cand_msgs,
+                        response_format={"type": "json_object"},
+                        temperature=temperature,
+                        max_tokens=effective_max_tokens,
+                        reasoning_effort=reasoning_effort,
+                        require_effort=True,
+                        require_json_key="actions",
+                        actor=f"{seat_id}:cand{idx}",
+                    )
+                except InvalidCompletion as exc:
+                    add_usage(cand_usage, exc.usage)
+                    continue
+                except RequestFailed as exc:
+                    add_usage(cand_usage, exc.usage)
+                    return {"_req_err": exc, "_err_usage": cand_usage}
+                add_usage(cand_usage, r["usage"])
+                p = r["parsed_json"] or {}
+                a = p.get("actions")
+                if isinstance(a, list) and all(isinstance(it, dict) for it in a):
+                    r = {**r, "usage": cand_usage}
+                    return {
+                        "pass": idx,
+                        "actions": a,
+                        "_resp": r,
+                    }
+            return {"_err_usage": cand_usage}
 
         own_dpool = delib_pool is None
         pool_d = ThreadPoolExecutor(max_workers=deliberate_k - 1) if own_dpool else delib_pool

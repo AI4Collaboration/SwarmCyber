@@ -119,6 +119,53 @@ class TestLLMClientHelpers(unittest.TestCase):
         message.update(reasoning=text, reasoning_content=text)
         self.assertEqual(provider_reasoning(message)[0], text)
         self.assertEqual(fallback_reasoning_tokens(message), (len(text) + 3) // 4)
+        # Mirrored fields differing only in trailing whitespace or block joins must not double-store CoT,
+        # while distinct passages (including substrings) stay intact.
+        mirrored = {
+            "reasoning": "Step 1\nStep 2\n",
+            "reasoning_details": [
+                {"type": "reasoning.text", "text": "Step 1"},
+                {"type": "reasoning.text", "text": "Step 2"},
+            ],
+        }
+        self.assertEqual(provider_reasoning(mirrored)[0], "Step 1\nStep 2\n")
+        distinct = {"reasoning": "Step 1 then Step 2", "reasoning_content": "Step 1"}
+        self.assertEqual(provider_reasoning(distinct)[0], "Step 1\n\nStep 1 then Step 2")
+
+    def test_parseable_length_truncation_triggers_single_length_repair_retry(self):
+        seen: list[dict] = []
+        replies = iter([
+            (200, {}, json.dumps({
+                "choices": [{"message": {"content": '{"actions": []} trailing...'}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 40},
+            })),
+            (200, {}, json.dumps({
+                "choices": [{"message": {"content": '{"actions": []}'}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 55, "completion_tokens": 12},
+            })),
+        ])
+
+        def _post(body, *args, **kwargs):
+            seen.append(json.loads(body.decode("utf-8")))
+            return next(replies)
+
+        with LLMClient(api_key="mock", base_url="https://repair.invalid/v1", max_retries=2, sleep_fn=lambda _: None) as client:
+            client._post_raw = _post
+            out = client.chat(
+                model="fixture",
+                messages=[{"role": "user", "content": "act"}],
+                response_format={"type": "json_object"},
+                reasoning_effort="high",
+                require_effort=True,
+                require_json_key="actions",
+            )
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0]["reasoning_effort"], "high")
+        self.assertEqual(seen[1]["reasoning_effort"], "medium")
+        self.assertEqual(out["finish_reason"], "stop")
+        self.assertTrue(out["length_repair"])
+        self.assertEqual(out["reasoning_effort_sent"], "medium")
+        self.assertEqual(out["usage"]["calls"], 2)
 
     def test_required_effort_stops_before_an_unconfigured_retry(self):
         with LLMClient(api_key="mock", base_url="https://unsupported.invalid/v1", max_retries=1) as client:

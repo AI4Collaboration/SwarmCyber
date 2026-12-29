@@ -21,11 +21,17 @@ def provider_reasoning(message: dict | None) -> tuple[str, str]:
         return "", ""
     chunks: list[str] = []
     summaries: list[str] = []
+    seen_chunks: set[str] = set()
+    seen_summaries: set[str] = set()
 
-    def add(dest: list[str], text: object) -> None:
-        # Some gateways mirror the same text in two fields. Distinct passages
-        # (even if one is a substring of the other) must not be discarded.
-        if isinstance(text, str) and text.strip() and text not in dest:
+    def add(dest: list[str], seen: set[str], text: object) -> None:
+        # Gateways often mirror the same text across fields with slightly different
+        # whitespace or block joins. Distinct passages (even substrings) are kept.
+        if not isinstance(text, str):
+            return
+        norm = " ".join(text.split())
+        if norm and norm not in seen:
+            seen.add(norm)
             dest.append(text)
 
     for key in ("reasoning_summary", "reasoning_content", "reasoning", "thinking", "reasoning_details", "content"):
@@ -40,24 +46,25 @@ def provider_reasoning(message: dict | None) -> tuple[str, str]:
                 if kind in ("reasoning.encrypted", "redacted_thinking"):
                     continue
                 if kind in ("reasoning.summary", "summary", "summary_text"):
-                    add(summaries, block.get("summary") or block.get("text"))
+                    add(summaries, seen_summaries, block.get("summary") or block.get("text"))
                     continue
                 if key == "content" and kind not in ("thinking", "reasoning", "thought", "reasoning.text"):
                     continue
-                add(summaries, block.get("summary"))
+                add(summaries, seen_summaries, block.get("summary"))
                 block = block.get("thinking") or block.get("text")
             elif key == "content":
                 continue
             if isinstance(block, str) and block.strip():
                 parts.append(block)
-        add(summaries if key == "reasoning_summary" else chunks, "\n\n".join(parts))
+        dest, seen = (summaries, seen_summaries) if key == "reasoning_summary" else (chunks, seen_chunks)
+        add(dest, seen, "\n\n".join(parts))
 
     content = message.get("content")
     if isinstance(content, str):
         # Only leading tagged blocks are metadata; tags inside JSON are content.
         rest = content.lstrip()
         while match := _THINK_BLOCK.match(rest):
-            add(chunks, match[1])
+            add(chunks, seen_chunks, match[1])
             rest = rest[match.end():].lstrip()
     return "\n\n".join(chunks), "\n\n".join(summaries)
 

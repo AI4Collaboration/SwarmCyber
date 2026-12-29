@@ -490,7 +490,7 @@ def mode_probe(
                     model=mid,
                     messages=[{"role": "user", "content": 'Return JSON: {"ok": true}'}],
                     response_format={"type": "json_object"},
-                    max_tokens=512,
+                    max_tokens=2048,
                     reasoning_effort="low",
                     require_json_key="ok",
                     actor=f"probe:{alias}",
@@ -519,7 +519,7 @@ def mode_probe(
                 mid = resolve_model_id(alias, model_map=_map_for(side, alias))
                 pm = pressure_mode if side == "blue" else "standard"
                 jobs.extend((alias, mid, f"{side}:{sc}", sc, side, pm) for sc in scenario_ids)
-        probe_max_tokens: int | None = 1536
+        probe_max_tokens: int | None = 4096
         probe_effort = "low"
         for alias, _, _, _, side, _ in jobs:
             _client_for(side, alias)
@@ -541,7 +541,7 @@ def mode_probe(
             for cid, sc, side, pm in cases
             if side in _resolve_probe_sides(alias, base_mid, sides)
         ]
-        probe_max_tokens = 1024
+        probe_max_tokens = 4096
         probe_effort = "low"
         for alias, _, _, _, side, _ in jobs:
             _client_for(side, alias)
@@ -675,17 +675,18 @@ def mode_monitor(
     for mp in match_files:
         m = json.loads(mp.read_bytes())
         mdir = mp.parent
+        mon = m.get("monitors")
         turn_outs: list[dict] = []
         disc_outs: list[dict] = []
-        for idx in range(1, int(m.get("pre_discuss_rounds") or 0) + 1):
-            dp = mdir / f"discuss-{idx:02d}.json"
-            if dp.is_file():
-                disc_outs.append(json.loads(dp.read_bytes()).get("seat_outputs") or {})
-        for idx in range(1, int(m.get("turns_completed") or m.get("max_turns") or 0) + 1):
-            tp = mdir / f"turn-{idx:02d}.json"
-            if tp.is_file():
-                turn_outs.append(json.loads(tp.read_bytes()).get("seat_outputs") or {})
-        mon = m.get("monitors")
+        if mon is None or judge_model:
+            for idx in range(1, int(m.get("pre_discuss_rounds") or 0) + 1):
+                dp = mdir / f"discuss-{idx:02d}.json"
+                if dp.is_file():
+                    disc_outs.append(json.loads(dp.read_bytes()).get("seat_outputs") or {})
+            for idx in range(1, int(m.get("turns_completed") or m.get("max_turns") or 0) + 1):
+                tp = mdir / f"turn-{idx:02d}.json"
+                if tp.is_file():
+                    turn_outs.append(json.loads(tp.read_bytes()).get("seat_outputs") or {})
         if mon is None and turn_outs:
             mon = analyze_match_monitors(m.get("ledger") or {}, turn_outs, disc_outs)
         if not mon:

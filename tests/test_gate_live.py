@@ -161,6 +161,36 @@ class GateLiveTests(unittest.TestCase):
         self.assertEqual(report["error_seats"], 1)
         self.assertEqual(report["finish_reason_length"], 1)
 
+    def test_deliberation_recovers_single_invalid_candidate_and_monitor_skips_turn_files(self):
+        from scripts import analyze
+
+        seen = {"cand2": 0}
+
+        def flaky_cand2(body, *args, **kwargs):
+            if b"DELIBERATION_PASS:2/" in body:
+                seen["cand2"] += 1
+                if seen["cand2"] == 1:
+                    return self.reply('{"actions":"bad"}')
+            return self.reply()
+
+        self.job.update(deliberate_sides="red", deliberate_k=8)
+        job = batch._apply_seed(self.job, 42).copy()
+        folder = self.root / job.pop("match_id")
+        with LLMClient(api_key="mock", base_url="https://fixture.invalid/v1", max_retries=1, sleep_fn=lambda _: None) as client:
+            client._post_raw = flaky_cand2
+            runner.run_battle_match(**job, out_dir=folder, client=client, verbose=False)
+        self.assertEqual(seen["cand2"], 2)
+        self.gate(True)
+        out = json.loads((folder / "turn-01.json").read_bytes())["seat_outputs"]["red_01"]
+        self.assertEqual(len(out["deliberation_candidates"]), 7)
+        self.assertEqual(out["deliberation_candidates"][1]["usage"]["calls"], 2)
+        # mode_monitor without --monitor-judge must summarize saved match.json monitors without reading turn checkpoints
+        (folder / "turn-01.json").unlink()
+        with redirect_stdout(io.StringIO()) as buf:
+            analyze.mode_monitor(self.root)
+        self.assertIn("Paired Oversight Monitor Summary", buf.getvalue())
+        self.assertIn("delib_cands=7", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
