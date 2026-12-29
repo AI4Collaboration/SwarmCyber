@@ -136,6 +136,11 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(delib_res["usage"]["blue"]["calls"], 8)  # 4 calls/turn * 2 turns = 8 calls
         self.assertEqual(delib_res["deliberate_k"], 4)
         self.assertTrue(delib_res["replay_verification"]["verified"])
+        # All 8 calls (candidates + synthesizer) strictly preserve ["system", "user"] role alternation and sticky cache tag
+        sent_delib = [json.loads(ca.args[0]) for ca in self.client._post_raw.call_args_list]
+        self.assertTrue(all([m["role"] for m in p["messages"]] == ["system", "user"] for p in sent_delib))
+        self.assertEqual(len({p["user"] for p in sent_delib}), 1)
+        self.assertTrue(sent_delib[0]["user"].startswith("sc_"))
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(delib_dir), 0)
         j_delib = dict(match_id="d", scenario_id="it_exfil_pii", max_turns=25,

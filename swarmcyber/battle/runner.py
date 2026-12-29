@@ -386,7 +386,21 @@ def _query_seat(
             '{"reasoning_summary": "<1 concise sentence>", "actions": [ ... ]}:\n'
             + compact_json(valid_cands)
         )
-        synth_msgs = messages + [{"role": "user", "content": synth_prompt}] if valid_cands else messages
+        if valid_cands:
+            u_blocks = messages[1]["content"]
+            synth_msgs = [
+                messages[0],
+                {
+                    "role": "user",
+                    "content": [
+                        u_blocks[0],
+                        {**u_blocks[1], "_cache_breakpoint": True},
+                        {"type": "text", "text": synth_prompt},
+                    ],
+                },
+            ]
+        else:
+            synth_msgs = messages
         try:
             s_resp = client.chat(
                 model=model,

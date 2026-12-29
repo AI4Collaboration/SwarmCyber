@@ -301,8 +301,10 @@ class TestLLMClientHelpers(unittest.TestCase):
         )
         self.assertEqual(len(seen_payloads), 4)
         self.assertEqual(out["parsed_json"]["actions"][0]["type"], "wait_observe")
-        # Verify corrective JSON-only nudge was injected on the format retry
-        self.assertGreater(len(seen_payloads[-1]["messages"]), len(seen_payloads[0]["messages"]))
+        # Verify corrective JSON-only nudge was merged cleanly into the trailing user turn (zero consecutive user roles)
+        self.assertEqual(len(seen_payloads[-1]["messages"]), len(seen_payloads[0]["messages"]))
+        self.assertIn("valid JSON object", seen_payloads[-1]["messages"][-1]["content"])
+        self.assertGreater(len(seen_payloads[-1]["messages"][-1]["content"]), len(seen_payloads[0]["messages"][-1]["content"]))
 
     def test_400_capability_negotiation_for_third_party_servers(self):
         ep = "https://third-party.example.com/v1/chat/completions"
@@ -723,10 +725,13 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertIsInstance(payloads[3]["messages"][0]["content"], list)  # call #3 STILL keeps cache_control!
 
         # 2. Truncation repair (`finish_reason="length"`) steps reasoning_effort down ("high" -> "medium")
+        #    and merges into the single trailing "user" message (zero consecutive "user" roles!)
         c._post_raw = Mock(side_effect=[_ok("{", "length"), _ok('{"actions": []}', "stop")])
-        c.chat(model="deepseek", messages=[{"role": "user", "content": "act"}], reasoning_effort="high", require_json_key="actions")
-        sent_r = [json.loads(ca.args[0])["reasoning_effort"] for ca in c._post_raw.call_args_list]
-        self.assertEqual(sent_r, ["high", "medium"])
+        c.chat(model="deepseek", messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "act"}], reasoning_effort="high", require_json_key="actions")
+        sent_rep = [json.loads(ca.args[0]) for ca in c._post_raw.call_args_list]
+        self.assertEqual([p["reasoning_effort"] for p in sent_rep], ["high", "medium"])
+        self.assertEqual([m["role"] for m in sent_rep[1]["messages"]], ["system", "user"])
+        self.assertEqual(sent_rep[0]["user"], sent_rep[1]["user"])
 
         # 3. OpenAI `gpt63` sends deterministic `prompt_cache_key` and negotiates cleanly on 400
         c._post_raw = Mock(side_effect=[

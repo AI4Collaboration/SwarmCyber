@@ -521,6 +521,11 @@ def _negotiate_400(
                 local_overrides[key] = val
 
     changed = False
+    if "user" in payload and any(
+        t in err_lower for t in ('"user"', "'user'", "field user", "parameter user")
+    ) and any(t in err_lower for t in ("extra_forbidden", "extra inputs", "unknown", "unrecognized", "unsupported")):
+        _set_cap("no_user_field", True, "user_field_verified")
+        changed = True
     if "prompt_cache_key" in payload and (
         "prompt_cache_key" in err_lower
         or any(t in err_lower for t in ("extra_forbidden", "extra inputs", "unknown field", "unrecognized field", "additional properties"))
@@ -1280,7 +1285,16 @@ class LLMClient:
                         f"Respond now with ONLY a single valid JSON object{key_hint} "
                         f"and no prose or markdown outside the JSON."
                     )
-                wire_messages = wire_messages + [{"role": "user", "content": retry_msg}]
+                if wire_messages and wire_messages[-1].get("role") == "user":
+                    last_m = wire_messages[-1]
+                    last_c = last_m.get("content")
+                    if isinstance(last_c, list):
+                        merged_c: Any = [*last_c, {"type": "text", "text": retry_msg}]
+                    else:
+                        merged_c = f"{last_c or ''}\n\n{retry_msg}"
+                    wire_messages = [*wire_messages[:-1], {**last_m, "content": merged_c}]
+                else:
+                    wire_messages = [*wire_messages, {"role": "user", "content": retry_msg}]
             if self._is_bedrock:
                 payload = _build_bedrock_converse_payload(
                     wire_messages,
@@ -1331,13 +1345,12 @@ class LLMClient:
                     "model": wire_model,
                     "messages": wire_messages,
                 }
-                if (
-                    vendor == "openai"
-                    and "openrouter.ai" not in ep_low
-                    and sys_cache_seed
-                    and not caps.get("no_prompt_cache_key")
-                ):
-                    payload["prompt_cache_key"] = f"sc_{hashlib.sha256(sys_cache_seed.encode('utf-8')).hexdigest()[:24]}"
+                if sys_cache_seed:
+                    cache_tag = f"sc_{hashlib.sha256(sys_cache_seed.encode('utf-8')).hexdigest()[:24]}"
+                    if not caps.get("no_user_field"):
+                        payload["user"] = cache_tag
+                    if vendor == "openai" and "openrouter.ai" not in ep_low and not caps.get("no_prompt_cache_key"):
+                        payload["prompt_cache_key"] = cache_tag
                 if tools:
                     payload["tools"] = tools
                     if tool_choice is not None:
@@ -1556,6 +1569,8 @@ class LLMClient:
                     verified_updates["rf_verified"] = True
                 if "prompt_cache_key" in payload and not base_caps.get("prompt_cache_key_verified"):
                     verified_updates["prompt_cache_key_verified"] = True
+                if "user" in payload and not base_caps.get("user_field_verified"):
+                    verified_updates["user_field_verified"] = True
             if verified_updates:
                 _update_caps(self.endpoint, resolved_model, **verified_updates)
             if model_gate is not None:
