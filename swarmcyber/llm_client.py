@@ -211,7 +211,7 @@ def chat_completions_url(base_url: str | None = None) -> str:
 
 def _sanitize(text: Any, secret: str | None) -> str:
     cleaned = str(text)
-    if secret:
+    if secret and len(secret) >= 4 and secret != "EMPTY":
         cleaned = cleaned.replace(secret, "[REDACTED]")
     return cleaned
 
@@ -547,7 +547,10 @@ def _negotiate_400(
         _set_cap("no_temperature", True)
         changed = True
     # Temperature+thinking errors mean drop temperature, not thinking.
-    if has_anthropic_thinking and "temperature" not in err_lower and any(
+    if has_reasoning and "xhigh" in err_lower:
+        _set_cap("cap_xhigh_to_high", True)
+        changed = True
+    elif has_anthropic_thinking and "temperature" not in err_lower and any(
         t in err_lower for t in ("thinking", "output_config", "effort")
     ):
         _set_cap("no_anthropic_thinking", True, "thinking_verified")
@@ -559,9 +562,16 @@ def _negotiate_400(
     ):
         _set_cap("no_reasoning_effort", True, "reasoning_verified")
         changed = True
-    if "max_tokens" in payload and (
+    if ("max_tokens" in payload or "max_completion_tokens" in payload) and any(
+        t in err_lower for t in ("8192", "exceeds maximum", "maximum allowed", "must be less than or equal to")
+    ) and any(t in err_lower for t in ("max_tokens", "max_completion_tokens", "output")):
+        cur_max = int(payload.get("max_tokens") or payload.get("max_completion_tokens") or 0)
+        if cur_max > 8192:
+            _set_cap("max_output_cap", 8192)
+            changed = True
+    elif "max_tokens" in payload and (
         "max_completion_tokens" in err_lower
-        or ("max_tokens" in err_lower and any(t in err_lower for t in ("unsupported", "not supported", "unrecognized", "invalid")))
+        or ("max_tokens" in err_lower and any(t in err_lower for t in ("unsupported", "not supported", "unrecognized", "unknown")))
     ):
         _set_cap("use_max_completion_tokens", True)
         changed = True
@@ -1243,6 +1253,8 @@ class LLMClient:
                 if (format_retry and format_retry_length and reasoning_effort)
                 else reasoning_effort
             )
+            if eff_effort == "xhigh" and caps.get("cap_xhigh_to_high"):
+                eff_effort = "high"
             wire_model = str(caps.get("wire_model") or resolved_model)
             if "wire_model" not in caps and not self._is_bedrock:
                 with _MODELS_CACHE_LOCK:
@@ -1353,6 +1365,8 @@ class LLMClient:
                         payload.pop("temperature", None)
                 if max_tokens is not None:
                     eff_max = int(max_tokens)
+                    if caps.get("max_output_cap"):
+                        eff_max = min(eff_max, int(caps["max_output_cap"]))
                     key = "max_completion_tokens" if caps.get("use_max_completion_tokens") else "max_tokens"
                     payload[key] = eff_max
                 post_url = None

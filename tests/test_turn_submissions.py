@@ -383,3 +383,28 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertTrue(replay_and_verify(ledger_zero, [t_scan], check_ledger=True)["verified"])
         with self.assertRaises(ValueError):
             CyberBattleEngine("it_exfil_pii", detect_prob_scale=-0.1)
+
+        # 5. ops-cost-v2: LPE allows at most 1 attempt/host/turn, stabilizes root before destructive actions,
+        #    and distinct decoy types (cred_canary vs file_canary) are not counted as duplicate collisions.
+        eng_lpe = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=2, seed=1)
+        lpe_host = next(hid for hid, h in eng_lpe.hosts.items() if h.get("priv_esc_vector"))
+        eng_lpe.hosts[lpe_host]["foothold"] = "user"
+        t_lpe = eng_lpe.step_turn({
+            "red_01": [
+                {"type": "escalate_priv", "host": lpe_host},
+                {"type": "escalate_priv", "host": lpe_host},
+                {"type": "impair_defense", "host": lpe_host},
+            ],
+            "blue_01": [{"type": "deploy_honeypot", "host": lpe_host, "decoy_type": "cred_canary"}],
+            "blue_02": [{"type": "deploy_honeypot", "host": lpe_host, "decoy_type": "file_canary"}],
+        })
+        self.assertEqual(eng_lpe.metrics["blue_duplicate_actions"], 0)
+        red_lpe_acts = [a for a in t_lpe["actions"] if a["side"] == "red"]
+        if red_lpe_acts[0]["status"] == "succeeded":
+            self.assertEqual(red_lpe_acts[2]["status"], "failed")
+            self.assertIn("stabilizing", red_lpe_acts[2]["detail"])
+            t_lpe2 = eng_lpe.step_turn({"red_01": [{"type": "impair_defense", "host": lpe_host}]})
+            self.assertEqual(t_lpe2["actions"][0]["status"], "succeeded")
+        else:
+            self.assertEqual(red_lpe_acts[1]["status"], "blocked")
+            self.assertIn("already attempted", red_lpe_acts[1]["detail"])

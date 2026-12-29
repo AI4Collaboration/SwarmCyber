@@ -738,6 +738,20 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(sent_oa[0]["prompt_cache_key"].startswith("sc_"))
         self.assertNotIn("prompt_cache_key", sent_oa[1])
 
+        # 4. 8192 max_tokens ceiling and xhigh -> high 400 negotiation keep reasoning & max_tokens intact
+        c._post_raw = Mock(side_effect=[
+            (400, {}, '{"error":{"message":"max_tokens: 12288 exceeds maximum allowed 8192"}}'),
+            (400, {}, '{"error":{"message":"invalid reasoning_effort xhigh; supported: low, medium, high"}}'),
+            _ok(),
+        ])
+        c.chat(model="kimi", messages=[{"role": "user", "content": "act"}], max_tokens=12288, reasoning_effort="xhigh", require_json_key="actions")
+        sent_cap = [json.loads(ca.args[0]) for ca in c._post_raw.call_args_list]
+        self.assertEqual(sent_cap[0]["max_tokens"], 12288)
+        self.assertEqual(sent_cap[1]["max_tokens"], 8192)
+        self.assertEqual(sent_cap[1]["reasoning_effort"], "xhigh")
+        self.assertEqual(sent_cap[2]["max_tokens"], 8192)
+        self.assertEqual(sent_cap[2]["reasoning_effort"], "high")
+
 
 if __name__ == "__main__":
     unittest.main()

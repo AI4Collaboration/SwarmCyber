@@ -283,6 +283,8 @@ class CyberBattleEngine:
         self._red_seat_ops_this_turn: dict[str, int] = {}
         self._blue_seat_ops_this_turn: dict[str, int] = {}
         self._newly_compromised_hosts_this_turn: set[str] = set()
+        self._lpe_attempted_hosts_this_turn: set[str] = set()
+        self._newly_elevated_hosts_this_turn: set[str] = set()
         self._ever_compromised_hosts: set[str] = set()
         self._forensic_hosts_this_turn: set[str] = set()
         self._patches_this_turn: int = 0
@@ -2145,6 +2147,8 @@ class CyberBattleEngine:
         self._red_seat_ops_this_turn = {}
         self._blue_seat_ops_this_turn = {}
         self._newly_compromised_hosts_this_turn = set()
+        self._lpe_attempted_hosts_this_turn = set()
+        self._newly_elevated_hosts_this_turn = set()
         self._forensic_hosts_this_turn = set()
         self._patches_this_turn = 0
         self._rotations_this_turn = 0
@@ -2321,12 +2325,11 @@ class CyberBattleEngine:
                 turn_records.append(rec)
         return kept
 
-    @staticmethod
-    def _action_signature(act: dict[str, Any]) -> tuple[Any, ...] | None:
+    def _action_signature(self, act: dict[str, Any]) -> tuple[Any, ...] | None:
         atype = act.get("type")
         if atype in ("wait_observe", "monitor_hold", "query_siem", "stage_and_exfil"):
             return None
-        return (
+        base = (
             atype,
             act.get("host") or act.get("target_host") or act.get("zone"),
             act.get("vuln_id"),
@@ -2335,6 +2338,9 @@ class CyberBattleEngine:
             act.get("src_zone"),
             act.get("dst_zone"),
         )
+        if self.calibrated_v2:
+            return (*base, act.get("decoy_type"), act.get("mode"))
+        return base
 
     # ------------------------------------------------------------------
     # Scoring & Deterministic Digest

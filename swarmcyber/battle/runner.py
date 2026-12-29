@@ -312,10 +312,23 @@ def _query_seat(
         total_usage["calls"] = 0
 
         def _cand(idx: int) -> dict[str, Any] | None:
+            # Append a tiny trailing pass marker after SEAT_STATE so request-coalescing proxies
+            # never collapse concurrent rollouts while preserving 99.9% prompt-prefix caching.
+            u_blocks = messages[1]["content"]
+            cand_msgs = [
+                messages[0],
+                {
+                    "role": "user",
+                    "content": [
+                        u_blocks[0],
+                        {"type": "text", "text": f"{u_blocks[1]['text']}\nDELIBERATION_PASS:{idx}/{deliberate_k - 1}"},
+                    ],
+                },
+            ]
             try:
                 r = client.chat(
                     model=model,
-                    messages=messages,
+                    messages=cand_msgs,
                     response_format={"type": "json_object"},
                     temperature=temperature,
                     max_tokens=effective_max_tokens,
@@ -338,9 +351,15 @@ def _query_seat(
 
         own_dpool = delib_pool is None
         pool_d = ThreadPoolExecutor(max_workers=deliberate_k - 1) if own_dpool else delib_pool
+        cand_futs = []
         try:
             cand_futs = [pool_d.submit(_cand, idx) for idx in range(1, deliberate_k)]
             cand_raw = [f.result() for f in cand_futs]
+        except BaseException:
+            for f in cand_futs:
+                f.cancel()
+            wait([f for f in cand_futs if not f.done()])
+            raise
         finally:
             if own_dpool:
                 pool_d.shutdown(wait=True)

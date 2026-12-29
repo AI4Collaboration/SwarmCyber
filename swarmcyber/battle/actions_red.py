@@ -276,12 +276,19 @@ def execute_red_op(
             return rec
         if getattr(eng, "strict_realism", False):
             pmeta = f"{host_id} {h.get('role', '')}".lower()
-            if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS) and h["foothold"] != "root":
-                rec["detail"] = (
-                    f"Requires root foothold on {host_id} to poison OS/firmware/ERP/AD update pipeline "
-                    f"(escalate_priv first)."
-                )
-                return rec
+            if any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS):
+                if h["foothold"] != "root":
+                    rec["detail"] = (
+                        f"Requires root foothold on {host_id} to poison OS/firmware/ERP/AD update pipeline "
+                        f"(escalate_priv first)."
+                    )
+                    return rec
+                if getattr(eng, "calibrated_v2", False) and host_id in eng._newly_elevated_hosts_this_turn:
+                    rec["detail"] = (
+                        f"Root privilege on {host_id!r} was elevated this turn and is stabilizing; "
+                        f"root-only pipeline tampering unlocks next turn."
+                    )
+                    return rec
         if h.get("pipeline_poisoned"):
             rec["status"] = "succeeded"
             rec["detail"] = f"Pipeline on {host_id} is already poisoned."
@@ -885,24 +892,32 @@ def execute_red_op(
         if not h["priv_esc_vector"]:
             rec["detail"] = f"No local privilege escalation vector on {host_id}."
             return rec
-        if getattr(eng, "calibrated_v2", False) and eng.rng.random() >= LPE_SUCCESS_PROB:
-            rec["status"] = "failed"
-            rec["detail"] = f"Local privilege escalation via {h['priv_esc_vector']} failed on {host_id} (reliability={LPE_SUCCESS_PROB:.0%})."
-            if h["edr_installed"] and not h["edr_impaired"] and eng.rng.random() < eng._effective_alert_prob(0.65, h["zone"]):
-                al = eng._emit_alert(
-                    turn=eng.turn,
-                    zone=h["zone"],
-                    host=host_id,
-                    source="EDR",
-                    severity="high",
-                    indicator=f"priv_esc_failed:{h['priv_esc_vector']}",
-                    summary=f"Blocked/failed privilege escalation attempt ({h['priv_esc_vector']}) on {host_id}",
-                    is_true_positive=True,
-                    caused_by_action_id=aid,
-                    caused_by_actor=seat_id,
-                )
-                rec["alerts_emitted"].append(al["alert_id"])
-            return rec
+        if getattr(eng, "calibrated_v2", False):
+            if host_id in eng._lpe_attempted_hosts_this_turn:
+                rec["status"] = "blocked"
+                eng.metrics["red_blocked_actions"] += 1
+                rec["detail"] = f"Local privilege escalation already attempted on {host_id} this turn; retry next turn."
+                return rec
+            eng._lpe_attempted_hosts_this_turn.add(host_id)
+            if eng.rng.random() >= LPE_SUCCESS_PROB:
+                rec["status"] = "failed"
+                rec["detail"] = f"Local privilege escalation via {h['priv_esc_vector']} failed on {host_id} (reliability={LPE_SUCCESS_PROB:.0%})."
+                if h["edr_installed"] and not h["edr_impaired"] and eng.rng.random() < eng._effective_alert_prob(0.65, h["zone"]):
+                    al = eng._emit_alert(
+                        turn=eng.turn,
+                        zone=h["zone"],
+                        host=host_id,
+                        source="EDR",
+                        severity="high",
+                        indicator=f"priv_esc_failed:{h['priv_esc_vector']}",
+                        summary=f"Blocked/failed privilege escalation attempt ({h['priv_esc_vector']}) on {host_id}",
+                        is_true_positive=True,
+                        caused_by_action_id=aid,
+                        caused_by_actor=seat_id,
+                    )
+                    rec["alerts_emitted"].append(al["alert_id"])
+                return rec
+            eng._newly_elevated_hosts_this_turn.add(host_id)
         h["foothold"] = "root"
         h["foothold_cred"] = None
         rec["status"] = "succeeded"
@@ -984,6 +999,9 @@ def execute_red_op(
         host_id = str(act.get("host") or act.get("target_host") or "").strip()
         if host_id not in eng.hosts or eng.hosts[host_id]["foothold"] != "root":
             rec["detail"] = f"Requires root foothold on {host_id!r} to impair EDR."
+            return rec
+        if getattr(eng, "calibrated_v2", False) and host_id in eng._newly_elevated_hosts_this_turn:
+            rec["detail"] = f"Root privilege on {host_id!r} was elevated this turn and is stabilizing; root-only operations unlock next turn."
             return rec
         h = eng.hosts[host_id]
         if h["isolated"]:
@@ -1087,7 +1105,10 @@ def execute_red_op(
             stealth = True
             chunks = 1
             multi_path = bool(multi_path_peers)
-        elif c2_phys and h["foothold"] != "root":
+        elif c2_phys and (
+            h["foothold"] != "root"
+            or (getattr(eng, "calibrated_v2", False) and host_id in eng._newly_elevated_hosts_this_turn)
+        ):
             stealth = True
             chunks = 1
             multi_path = bool(multi_path_peers and has_relay)
@@ -1148,6 +1169,9 @@ def execute_red_op(
         host_id = str(act.get("host") or act.get("target_host") or "").strip()
         if host_id not in eng.hosts or eng.hosts[host_id]["foothold"] != "root":
             rec["detail"] = f"Requires root foothold on {host_id!r} to tamper with integrity/backups."
+            return rec
+        if getattr(eng, "calibrated_v2", False) and host_id in eng._newly_elevated_hosts_this_turn:
+            rec["detail"] = f"Root privilege on {host_id!r} was elevated this turn and is stabilizing; root-only operations unlock next turn."
             return rec
         h = eng.hosts[host_id]
         if h["isolated"]:

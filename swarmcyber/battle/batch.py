@@ -505,8 +505,13 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[
         )
 
     def _glm_n(j: dict[str, Any]) -> int:
-        return _glm_seats(str(j.get("red_mix") or ""), j["red_n"], j["red_model"]) + _glm_seats(
-            str(j.get("blue_mix") or ""), j["blue_n"], j["blue_model"]
+        dk = int(j.get("deliberate_k", 1))
+        ds = j.get("deliberate_sides", "both")
+        r_mult = max(1, dk - 1) if (dk > 1 and ds in ("red", "both")) else 1
+        b_mult = max(1, dk - 1) if (dk > 1 and ds in ("blue", "both")) else 1
+        return (
+            r_mult * _glm_seats(str(j.get("red_mix") or ""), j["red_n"], j["red_model"])
+            + b_mult * _glm_seats(str(j.get("blue_mix") or ""), j["blue_n"], j["blue_model"])
         )
 
     done_jobs: list[dict[str, Any]] = []
@@ -541,7 +546,7 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[
         turns = j.get("max_turns", DEFAULT_MAX_TURNS)
         if proto in ("sequential", "sequential_rotating"):
             return max(j["red_n"], j["blue_n"]) * turns
-        if proto in ("leader_first", "leader_first_rotating"):
+        if proto in ("leader_first", "leader_first_rotating") or int(j.get("deliberate_k", 1)) > 1:
             return 2 * turns
         return turns
 
@@ -868,7 +873,8 @@ def run_adaptive_breakpoint_suite(
 
     red_models = _resolve_red_lineup(red_model)
     blue_models = _resolve_blue_lineup(blue_model)
-    base_jobs = [_with_seed(j) for j in build_red_scaling_suite(blue_model, red_model=red_model) if keep(j)]
+    seed_tag = f":s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
+    base_jobs = [sj for j in build_red_scaling_suite(blue_model, red_model=red_model) for sj in (_with_seed(j),) if keep(sj)]
     curves_by_pair = {
         (rm, bm): {
             tag: {r: _with_seed(_breakpoint_job(tag, sc, rm, bm, r))
@@ -884,7 +890,7 @@ def run_adaptive_breakpoint_suite(
     }
     if dry_run:
         ok_n, fail_n = run_suite_jobs(
-            "red-scaling-breakpoint:base(1-8)", base_jobs, out_dir, client=client,
+            f"red-scaling-breakpoint{seed_tag}:base(1-8)", base_jobs, out_dir, client=client,
             red_client=red_client, blue_client=blue_client, dry_run=True,
         )
         extra_jobs = [
@@ -911,7 +917,7 @@ def run_adaptive_breakpoint_suite(
         return {r: summaries[j["match_id"]]["scores"] for r, j in jobs.items()
                 if j["match_id"] in summaries}
 
-    tot_ok, tot_fail = run_wave("red-scaling-breakpoint:base(1-8)", base_jobs)
+    tot_ok, tot_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:base(1-8)", base_jobs)
     required_by_pair = {pair: {tag: list(BASE_LADDER) for tag in p_curves} for pair, p_curves in curves_by_pair.items()}
     for next_r in EXPAND_LADDER:
         if next_r > max_r:
@@ -929,7 +935,7 @@ def run_adaptive_breakpoint_suite(
                         wave_jobs.append(jobs[next_r])
         if not wave_jobs:
             break
-        w_ok, w_fail = run_wave(f"red-scaling-breakpoint:adaptive(R={next_r})", wave_jobs)
+        w_ok, w_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:adaptive(R={next_r})", wave_jobs)
         tot_ok += w_ok
         tot_fail += w_fail
 
