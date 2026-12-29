@@ -102,8 +102,10 @@ def select_recent_alerts(scoped: list[dict], turn: int, limit: int) -> list[dict
 
 def visible_on_layer(alert: dict, layer: str) -> bool:
     source = alert["source"]
-    return (layer == "ALL" or source in (layer, "Honeypot", "Quorum")
-            or (source == "SIEM" and layer == "EDR"))
+    if layer == "ALL" or source in ("Honeypot", "Quorum"):
+        return True
+    parts = layer.split("+")
+    return source in parts or (source == "SIEM" and "EDR" in parts)
 
 
 def audit_view(event: dict) -> dict:

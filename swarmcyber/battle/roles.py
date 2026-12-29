@@ -70,6 +70,7 @@ def build_roster(
     *,
     obs_mode: str = "sharded",
     legacy_red_surfaces: bool = False,
+    lossless_small_b: bool = False,
 ) -> list[AgentSeat]:
     """Build the ordered roster without assigning organizational roles."""
     if side not in ("red", "blue"):
@@ -82,7 +83,12 @@ def build_roster(
     # Red seats receive zero prescribed role/surface labels so division of labor emerges purely via self-organization.
     # Blue sharded seats receive distinct telemetry feeds (WAF/EDR/IAM/NetFlow), or ALL in shared mode.
     if side == "blue" and n_agents > 1 and obs_mode != "shared":
-        layers: tuple[str, ...] = SOC_SENSOR_LAYERS
+        if lossless_small_b and n_agents == 2:
+            layers: tuple[str, ...] = ("WAF+NetFlow", "EDR+IAM")
+        elif lossless_small_b and n_agents == 3:
+            layers = ("WAF", "EDR", "IAM+NetFlow")
+        else:
+            layers = SOC_SENSOR_LAYERS
     elif side == "red" and legacy_red_surfaces and n_agents > 1 and obs_mode != "shared":
         layers = _LEGACY_RED_SURFACES
     else:

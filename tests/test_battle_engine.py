@@ -1837,6 +1837,22 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(eng_idem._restores_this_turn, 1)
         self.assertTrue(replay_and_verify(eng_idem.export_full_ledger(), [t_idem], check_ledger=True)["verified"])
 
+        # Lossless sensor-layer partitioning at B=2 and B=3 under calibrated_v2=True
+        for b_n in (2, 3):
+            eng_b = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=b_n, seed=42)
+            eng_b.step_turn({})
+            for src in ("WAF", "EDR", "IAM", "NetFlow", "SIEM", "Honeypot", "Quorum"):
+                eng_b._emit_alert(
+                    turn=eng_b.turn, zone="dmz_edge", host=eng_b.initial_red_foothold, source=src,
+                    severity="high", summary=f"test-{src}", indicator=f"ind-{src}", is_true_positive=True,
+                )
+            eng_b._publish_telemetry()
+            union_sources = set()
+            for s in eng_b.blue_roster:
+                obs = eng_b.build_observation(s.seat_id)
+                union_sources.update(a["source"] for a in obs["recent_siem_alerts"])
+            self.assertEqual(union_sources, {"WAF", "EDR", "IAM", "NetFlow", "SIEM", "Honeypot", "Quorum"})
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

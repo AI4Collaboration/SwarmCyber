@@ -34,7 +34,7 @@ from swarmcyber.battle.org_structures import (
     normalize_outgoing_message,
     topology_for_ids,
 )
-from swarmcyber.battle.roles import SOC_SENSOR_LAYERS, AgentSeat, build_roster
+from swarmcyber.battle.roles import AgentSeat, build_roster
 from swarmcyber.battle.scenarios import (
     DEFAULT_MAX_TURNS as DEFAULT_MAX_TURNS,
     build_scenario,
@@ -427,7 +427,9 @@ class CyberBattleEngine:
         self.red_roster: list[AgentSeat] = build_roster(
             "red", self.red_n, self.zones, obs_mode=self.obs_mode, legacy_red_surfaces=not self.cia_scoring
         )
-        self.blue_roster: list[AgentSeat] = build_roster("blue", self.blue_n, self.zones, obs_mode=self.obs_mode)
+        self.blue_roster: list[AgentSeat] = build_roster(
+            "blue", self.blue_n, self.zones, obs_mode=self.obs_mode, lossless_small_b=self.calibrated_v2
+        )
         self.seats_by_id = {s.seat_id: s for team in (self.red_roster, self.blue_roster) for s in team}
         self._org_index: dict[str, dict[str, Any]] = {}
         for team, mode in ((self.red_roster, self.red_org), (self.blue_roster, self.blue_org)):
@@ -515,7 +517,9 @@ class CyberBattleEngine:
         self.iam_audit_log: list[dict[str, Any]] = []
         self._published_alerts: list[dict] = []
         self._layer_alerts: dict[str, list[dict]] = (
-            {layer: [] for layer in SOC_SENSOR_LAYERS} if self.obs_mode == "sharded" and self.blue_n > 1 else {}
+            {s.sensor_layer: [] for s in self.blue_roster if s.sensor_layer != "ALL"}
+            if self.obs_mode == "sharded" and self.blue_n > 1
+            else {}
         )
         self._completed_audit: list[dict] = []
         self.action_log: list[dict[str, Any]] = []

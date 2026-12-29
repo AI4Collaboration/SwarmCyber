@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from .observations import visible_on_layer
+
 
 def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
     actions: list[dict[str, Any]] = ledger.get("action_log", [])
@@ -202,7 +204,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                         prior_h_alerts = [al for al in true_alerts_by_host.get(h, []) if al["turn"] < turn]
                         if (
                             prior_h_alerts
-                            and all(al["source"] not in (actor_layer, "Honeypot", "Quorum") for al in prior_h_alerts)
+                            and all(not visible_on_layer(al, actor_layer) for al in prior_h_alerts)
                             and _was_communicated("blue", h, actor, turn)
                         ):
                             cross_layer_fusions.append(
