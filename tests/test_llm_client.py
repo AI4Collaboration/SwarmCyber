@@ -220,17 +220,17 @@ class TestLLMClientHelpers(unittest.TestCase):
         gate = _AdaptiveModelGate(16, min_limit=3)
         self.assertEqual(gate.cur_limit, 16)
         gate.on_rate_limit()
-        self.assertEqual(gate.cur_limit, 11)
+        self.assertEqual(gate.cur_limit, 12)
         # Immediate second 429 in the same 15s burst is debounced (prevents collapse to 1)
         gate.on_rate_limit()
-        self.assertEqual(gate.cur_limit, 11)
+        self.assertEqual(gate.cur_limit, 12)
         # After 15s epoch passes, another 429 decreases again
         gate._last_decrease_ts -= 20.0
         gate.on_rate_limit()
-        self.assertEqual(gate.cur_limit, 7)
-        for _ in range(6):
-            gate.on_success()
         self.assertEqual(gate.cur_limit, 9)
+        for _ in range(4):
+            gate.on_success()
+        self.assertEqual(gate.cur_limit, 11)
 
     def test_hedged_straggler_racing(self):
         client = LLMClient(api_key="sk-test-fake", hedge_after_s=0.05)

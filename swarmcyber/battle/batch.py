@@ -517,11 +517,16 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[
     done_jobs: list[dict[str, Any]] = []
     partial_counts: dict[str, int] = {}
     pending_jobs: list[dict[str, Any]] = []
-    out_exists = out_dir.is_dir()
+    dir_exists_cache: dict[Path, bool] = {}
     for j in jobs:
         mid = j["match_id"]
-        if out_exists:
-            d = out_dir / mid
+        base_d = Path(j["_out_dir"]) if "_out_dir" in j else out_dir
+        exists = dir_exists_cache.get(base_d)
+        if exists is None:
+            exists = base_d.is_dir()
+            dir_exists_cache[base_d] = exists
+        if exists:
+            d = base_d / mid
             try:
                 has_match = False
                 turns = 0
@@ -667,13 +672,14 @@ def run_suite_jobs(
     red_client: LLMClient | None = None,
     blue_client: LLMClient | None = None,
     base_url: str | None = None,
-    parallel_matches: int = 16,
-    match_retries: int = 3,
+    parallel_matches: int = 32,
+    match_retries: int = 4,
     dry_run: bool = False,
     verify: bool = False,
     fail_fast: bool = False,
     early_stop: bool = False,
     summaries_out: dict[str, dict[str, Any]] | None = None,
+    compact_summaries: bool = False,
     preflighted: set[Any] | None = None,
     export: bool = True,
 ) -> tuple[int, int]:
@@ -691,10 +697,15 @@ def run_suite_jobs(
     if not jobs:
         return 0, 0
     # Cost previews need neither simulation code nor worker pools.
+    import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    from contextlib import suppress
     from threading import Event
 
     from swarmcyber.battle.runner import run_battle_match
+
+    def _job_dir(j: dict[str, Any]) -> Path:
+        return Path(j["_out_dir"]) if "_out_dir" in j else out_dir
 
     # Worker threads do not inherit ContextVars. A client carries its own map;
     # cached and fully local runs still need the command's map for their run key.
@@ -709,7 +720,7 @@ def run_suite_jobs(
     local_red_map = cli_red_map if (eff_red_c is None and local_map is None) else None
     local_blue_map = cli_blue_map if (eff_blue_c is None and local_map is None) else None
     if preflighted is not None and (eff_red_c is not None or eff_blue_c is not None):
-        pending = [j for j in jobs if not (out_dir / j["match_id"] / "match.json").is_file()]
+        pending = [j for j in jobs if not (_job_dir(j) / j["match_id"] / "match.json").is_file()]
         pending_by_side = _resolved_calls_by_side(pending, client, red_client, blue_client)
         if eff_red_c is eff_blue_c and eff_red_c is not None:
             needed = (pending_by_side["red"] + pending_by_side["blue"]).keys() - preflighted
@@ -725,25 +736,41 @@ def run_suite_jobs(
                     print(f"Preflight ({side}) OK: {sc.preflight_check(sorted(m for _, m in keyed))}", flush=True)
                     preflighted.update(keyed)
     jobs, pending_lpt = _schedule_lpt(jobs, out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    parallel_matches = max(1, min(parallel_matches, len(jobs)))
-    active_seats = sorted((j["red_n"] + j["blue_n"] for j in pending_lpt), reverse=True)
-    seat_workers = max(1, min(512, sum(active_seats[:parallel_matches])))
+    target_dirs = sorted({_job_dir(j) for j in jobs})
+    for td in target_dirs:
+        td.mkdir(parents=True, exist_ok=True)
+    eff_parallel = max(1, min(parallel_matches, len(pending_lpt) if pending_lpt else len(jobs)))
+
+    def _effective_job_seats(j: dict[str, Any]) -> int:
+        dk = max(1, int(j.get("deliberate_k", 1)) - 1)
+        ds = j.get("deliberate_sides", "both")
+        r_s = j["red_n"] * (dk if ds in ("red", "both") else 1)
+        b_s = j["blue_n"] * (dk if ds in ("blue", "both") else 1)
+        return r_s + b_s
+
+    active_seats = sorted((_effective_job_seats(j) for j in pending_lpt), reverse=True)
+    seat_workers = max(1, min(768, sum(active_seats[:eff_parallel])))
+    prev_stack = threading.stack_size()
+    with suppress(ValueError, RuntimeError):
+        threading.stack_size(512 * 1024)
     seat_pool = ThreadPoolExecutor(max_workers=seat_workers)
     completed: list[str] = []
-    failed: list[str] = []
+    completed_by_dir: dict[Path, list[str]] = {td: [] for td in target_dirs}
+    failed: dict[tuple[Path, str], str] = {}
+    recoverable_jobs: list[dict[str, Any]] = []
     stop = Event()
     abort_reason = "Suite cancelled"
     t0_all = time.monotonic()
 
-    def _exec(j: dict[str, Any]) -> tuple[str, dict[str, Any], float]:
+    def _exec(j: dict[str, Any], max_attempts: int) -> tuple[str, dict[str, Any], float]:
         nonlocal abort_reason
         t0 = time.monotonic()
-        for attempt in range(1, max(1, match_retries) + 1):
+        j_dir = _job_dir(j)
+        for attempt in range(1, max(1, max_attempts) + 1):
             if stop.is_set():
                 raise FatalAPIError(abort_reason)
             try:
-                options = {k: v for k, v in j.items() if k != "match_id"}
+                options = {k: v for k, v in j.items() if k not in ("match_id", "_out_dir")}
                 if local_map is not None:
                     options.setdefault("model_map", local_map)
                 if local_red_map is not None:
@@ -757,7 +784,7 @@ def run_suite_jobs(
                 )
                 res = run_battle_match(
                     **options,
-                    out_dir=out_dir / j["match_id"],
+                    out_dir=j_dir / j["match_id"],
                     early_stop=early_stop,
                     seat_pool=seat_pool,
                     client=client,
@@ -767,11 +794,11 @@ def run_suite_jobs(
                     resume=True,
                     verbose=False,
                 )
-                summary = {
-                    k: res[k]
-                    for k in ("scores", "replay_verification", "turns_completed", "max_turns", "stopped_early", "failed_responses")
-                }
-                summary["usage"] = res.get("usage") or {}
+                summary = (
+                    {"scores": res["scores"], "usage": res.get("usage") or {}, "failed_responses": res["failed_responses"],
+                     "replay_verification": res["replay_verification"], "turns_completed": res["turns_completed"],
+                     "max_turns": res["max_turns"], "stopped_early": res["stopped_early"]}
+                )
                 return j["match_id"], summary, time.monotonic() - t0
             except Exception as exc:
                 if isinstance(exc, FatalAPIError) or fail_fast:
@@ -781,60 +808,98 @@ def run_suite_jobs(
                         if c_obj is not None:
                             c_obj.stop_requests(str(exc))
                     raise
-                if not isinstance(exc, (OSError, RequestFailed)) or attempt >= match_retries:
+                if not isinstance(exc, (OSError, RequestFailed)) or attempt >= max_attempts:
                     raise
-                delay = min(30.0, 5.0 * (2 ** (attempt - 1)))
-                print(f"[RETRY {attempt}/{match_retries - 1}] {j['match_id']} ({str(exc)[:100]}); sleeping {delay:.0f}s", flush=True)
+                delay = min(20.0, 3.0 * (2 ** (attempt - 1)))
+                print(f"[RETRY {attempt}/{max_attempts - 1}] {j['match_id']} ({str(exc)[:100]}); sleeping {delay:.0f}s", flush=True)
                 stop.wait(delay)
         raise RuntimeError(j["match_id"])
 
+    def _record_ok(j: dict[str, Any], mid: str, res: dict[str, Any], dt: float) -> None:
+        j_dir = _job_dir(j)
+        failed.pop((j_dir, mid), None)
+        completed.append(mid)
+        completed_by_dir.setdefault(j_dir, []).append(mid)
+        if summaries_out is not None:
+            summaries_out[mid] = {"scores": res["scores"]} if compact_summaries else res
+        sc = res["scores"]
+        errors = sum(res["failed_responses"].values())
+        usage_map = res.get("usage") or {}
+        p_tok = sum(int((u or {}).get("prompt_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
+        c_tok = sum(int((u or {}).get("cached_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
+        cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
+        print(
+            f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
+            f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
+            f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
+            + cache_tag
+            + (f" Failed responses={errors}" if errors else "")
+            + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
+            flush=True,
+        )
+
     try:
-        with ThreadPoolExecutor(max_workers=parallel_matches) as pool:
-            futs = {pool.submit(_exec, j): j for j in jobs}
+        with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
+            futs = {pool.submit(_exec, j, match_retries): j for j in jobs}
             for fut in as_completed(futs):
                 j = futs[fut]
                 try:
                     mid, res, dt = fut.result()
                 except Exception as exc:
-                    failed.append(f"{j['match_id']}: {exc}")
+                    j_dir = _job_dir(j)
+                    failed[(j_dir, j["match_id"])] = f"{j['match_id']}: {exc}"
                     print(f"[FAIL] {j['match_id']}: {exc}", flush=True)
                     if fail_fast or isinstance(exc, FatalAPIError):
                         for pending in futs:
                             pending.cancel()
                         raise
+                    if isinstance(exc, (OSError, RequestFailed)) and match_retries > 1:
+                        recoverable_jobs.append(j)
                     continue
-                completed.append(mid)
-                if summaries_out is not None:
-                    summaries_out[mid] = res
-                sc = res["scores"]
-                errors = sum(res["failed_responses"].values())
-                usage_map = res.get("usage") or {}
-                p_tok = sum(int((u or {}).get("prompt_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
-                c_tok = sum(int((u or {}).get("cached_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
-                cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
-                print(
-                    f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
-                    f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
-                    f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
-                    + cache_tag
-                    + (f" Failed responses={errors}" if errors else "")
-                    + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
-                    flush=True,
-                )
+                _record_ok(j, mid, res, dt)
+
+        # Automatic end-of-pool straggler recovery sweep (resuming from saved checkpoints after transient outages clear)
+        if recoverable_jobs and not stop.is_set() and not fail_fast:
+            stop.wait(3.0)
+            if not stop.is_set():
+                print(f"[AUTO-RECOVERY] Retrying {len(recoverable_jobs)} transient failed match(es) from checkpoints...", flush=True)
+                rec_workers = max(1, min(eff_parallel, len(recoverable_jobs)))
+                with ThreadPoolExecutor(max_workers=rec_workers) as rpool:
+                    rfuts = {rpool.submit(_exec, j, 2): j for j in recoverable_jobs}
+                    for fut in as_completed(rfuts):
+                        j = rfuts[fut]
+                        try:
+                            mid, res, dt = fut.result()
+                        except Exception as exc:
+                            j_dir = _job_dir(j)
+                            failed[(j_dir, j["match_id"])] = f"{j['match_id']}: {exc}"
+                            if isinstance(exc, FatalAPIError):
+                                for pending in rfuts:
+                                    pending.cancel()
+                                raise
+                            continue
+                        _record_ok(j, mid, res, dt)
     finally:
+        with suppress(ValueError, RuntimeError):
+            threading.stack_size(prev_stack)
         seat_pool.shutdown(wait=True, cancel_futures=True)
 
     cpu_workers = min(8, os.cpu_count() or 1)
     done_n = len(completed)
+    fail_n = len(failed)
     if completed and export:
-        summarize_battle_dir(out_dir, workers=cpu_workers)
-    print(f"Suite [{suite_name}] complete: {done_n}/{len(jobs)} succeeded, {len(failed)} failed ({time.monotonic() - t0_all:.1f}s).", flush=True)
+        for td in target_dirs:
+            if completed_by_dir.get(td):
+                summarize_battle_dir(td, workers=cpu_workers)
+    print(f"Suite [{suite_name}] complete: {done_n}/{len(jobs)} succeeded, {fail_n} failed ({time.monotonic() - t0_all:.1f}s).", flush=True)
     if verify and completed:
         from swarmcyber.battle.verify_all import verify_battle_directory
 
-        if verify_battle_directory(out_dir, match_ids=completed, workers=cpu_workers) != 0:
-            raise SystemExit(1)
-    return done_n, len(failed)
+        for td in target_dirs:
+            mids = completed_by_dir.get(td)
+            if mids and verify_battle_directory(td, match_ids=mids, workers=cpu_workers) != 0:
+                raise SystemExit(1)
+    return done_n, fail_n
 
 
 def run_adaptive_breakpoint_suite(
@@ -847,8 +912,8 @@ def run_adaptive_breakpoint_suite(
     red_client: LLMClient | None = None,
     blue_client: LLMClient | None = None,
     base_url: str | None = None,
-    parallel_matches: int = 16,
-    match_retries: int = 3,
+    parallel_matches: int = 32,
+    match_retries: int = 4,
     dry_run: bool = False,
     verify: bool = False,
     fail_fast: bool = False,
@@ -911,7 +976,7 @@ def run_adaptive_breakpoint_suite(
         return run_suite_jobs(label, jobs, out_dir, client=client, red_client=red_client, blue_client=blue_client,
                               base_url=base_url, parallel_matches=parallel_matches, match_retries=match_retries,
                               verify=verify, fail_fast=fail_fast, early_stop=early_stop,
-                              summaries_out=summaries, preflighted=preflighted, export=False)
+                              summaries_out=summaries, compact_summaries=True, preflighted=preflighted, export=False)
 
     def scores(jobs: dict) -> dict:
         return {r: summaries[j["match_id"]]["scores"] for r, j in jobs.items()
@@ -1044,8 +1109,8 @@ def _run_cli() -> None:
     ap.add_argument("--max-r", type=int, choices=VALID_CAPS, default=VALID_CAPS[-1], help="Breakpoint suite size cap")
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES))
-    ap.add_argument("--parallel-matches", type=int, default=16)
-    ap.add_argument("--match-retries", type=int, default=3)
+    ap.add_argument("--parallel-matches", type=int, default=32)
+    ap.add_argument("--match-retries", type=int, default=4)
     ap.add_argument("--seed", type=int, default=None, help="Single seed override (e.g., 42, 101, 202)")
     ap.add_argument(
         "--seeds",
@@ -1214,9 +1279,47 @@ def _run_selected(args: argparse.Namespace) -> None:
                    preflighted=set() if args.preflight else None)
     tot_ok = tot_fail = 0
     try:
-        for s, jobs, s_dir, wave_seed in selected:
-            suite_label = f"{s}:s{wave_seed}" if len(seed_waves) > 1 and wave_seed is not None else s
-            if s == "red-scaling-breakpoint":
+        if args.dry_run:
+            for s, jobs, s_dir, wave_seed in selected:
+                suite_label = f"{s}:s{wave_seed}" if len(seed_waves) > 1 and wave_seed is not None else s
+                if s == "red-scaling-breakpoint":
+                    ok_n, fail_n = run_adaptive_breakpoint_suite(
+                        s_dir,
+                        blue_model=args.blue_model,
+                        red_model=args.red_model,
+                        max_r=args.max_r,
+                        filter_str=args.filter,
+                        exclude_str=args.exclude_filter,
+                        pilot_mode=pilot_mode,
+                        seed=wave_seed,
+                        **options,
+                    )
+                else:
+                    ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **options)
+                tot_ok += ok_n
+                tot_fail += fail_n
+        else:
+            # Fuse all non-adaptive stages across suites and seeds into ONE unified LPT work-stealing pool
+            # so long-pole sequential_rotating / heavy GLM matches launch at t=0s with zero inter-suite idle barriers.
+            non_bp = [(s, jobs, s_dir, wave_seed) for s, jobs, s_dir, wave_seed in selected if s != "red-scaling-breakpoint"]
+            bp_stages = [(s, jobs, s_dir, wave_seed) for s, jobs, s_dir, wave_seed in selected if s == "red-scaling-breakpoint"]
+            if len(non_bp) == 1:
+                s, jobs, s_dir, wave_seed = non_bp[0]
+                suite_label = f"{s}:s{wave_seed}" if len(seed_waves) > 1 and wave_seed is not None else s
+                ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **options)
+                tot_ok += ok_n
+                tot_fail += fail_n
+            elif len(non_bp) > 1:
+                pooled_jobs = [
+                    {**j, "_out_dir": str(s_dir)}
+                    for _, jobs, s_dir, _ in non_bp
+                    for j in jobs
+                ]
+                pooled_names = "+".join(dict.fromkeys(s for s, _, _, _ in non_bp))
+                ok_n, fail_n = run_suite_jobs(pooled_names, pooled_jobs, out_root, **options)
+                tot_ok += ok_n
+                tot_fail += fail_n
+            for _, _, s_dir, wave_seed in bp_stages:
                 ok_n, fail_n = run_adaptive_breakpoint_suite(
                     s_dir,
                     blue_model=args.blue_model,
@@ -1228,10 +1331,8 @@ def _run_selected(args: argparse.Namespace) -> None:
                     seed=wave_seed,
                     **options,
                 )
-            else:
-                ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **options)
-            tot_ok += ok_n
-            tot_fail += fail_n
+                tot_ok += ok_n
+                tot_fail += fail_n
 
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
         if not args.dry_run:

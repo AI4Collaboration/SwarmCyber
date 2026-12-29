@@ -31,7 +31,7 @@ from swarmcyber.usage import add_usage, fallback_reasoning_tokens, summarize_usa
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
-RETRIABLE_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
+RETRIABLE_STATUSES = {408, 409, 425, 429, 499, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 529, 530}
 FATAL_STATUSES = {400, 401, 402, 403, 404, 405, 422}
 DEFAULT_REASONING_EFFORT = "high"
 EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh")
@@ -301,11 +301,11 @@ def _retry_delay(
     reset_sec = _parse_reset_duration(reset_header)
     # Note: OpenRouter's X-Ratelimit-Reset-Tokens reports the full rolling 60s window expiry, NOT time until
     # next capacity frees up! Use bounded jittered backoff (capped at ~15-30s on retry) instead of sleeping 65s.
-    exp_delay = min(35.0, (2.0 ** attempt) * 1.5 + random.uniform(1.0, 4.0))
+    exp_delay = min(30.0, (1.8 ** attempt) * 1.1 + random.uniform(0.4, 1.8))
     if sec is not None and sec > 2.0:
-        return min(sec, float(timeout), 45.0) + random.uniform(0.5, 3.0)
+        return min(sec, float(timeout), 45.0) + random.uniform(0.5, 2.5)
     if reset_sec is not None and reset_sec > 0:
-        return min(max(exp_delay, min(reset_sec * 0.15, 10.0)), 35.0)
+        return min(max(exp_delay, min(reset_sec * 0.15, 8.0)), 30.0)
     return exp_delay
 
 
@@ -749,7 +749,7 @@ class _AdaptiveModelGate:
 
     def __init__(self, max_limit: int, *, min_limit: int | None = None) -> None:
         self.max_limit = max(1, int(max_limit))
-        default_min = min(self.max_limit, max(6, self.max_limit // 8))
+        default_min = min(self.max_limit, max(8, self.max_limit // 6))
         self.min_limit = min(self.max_limit, max(1, int(min_limit))) if min_limit is not None else default_min
         self.cur_limit = self.max_limit
         self._in_flight = 0
@@ -780,8 +780,8 @@ class _AdaptiveModelGate:
         with self._cond:
             self.ok += 1
             self._ok_streak += 1
-            if self._ok_streak >= 6 and self.cur_limit < self.max_limit:
-                step = max(2, min(8, self.max_limit // 16))
+            if self._ok_streak >= 4 and self.cur_limit < self.max_limit:
+                step = max(2, min(8, self.max_limit // 12))
                 self.cur_limit = min(self.max_limit, self.cur_limit + step)
                 self._ok_streak = 0
                 self._cond.notify_all()
@@ -790,12 +790,12 @@ class _AdaptiveModelGate:
         with self._cond:
             self.retries_429 += 1
             self._ok_streak = 0
-            # Debounce multiplicative decrease to at most once per 15s and floor at min_limit (>=6)
+            # Debounce multiplicative decrease to at most once per 15s and floor at min_limit (>=8)
             # so a shared-org TPM spike never pins a model to 1 serial thread!
             now = time.monotonic()
             if now - self._last_decrease_ts >= 15.0:
                 self._last_decrease_ts = now
-                new_lim = max(self.min_limit, int(self.cur_limit * 0.7))
+                new_lim = max(self.min_limit, int(self.cur_limit * 0.75))
                 if new_lim < self.cur_limit:
                     self.cur_limit = new_lim
 
@@ -954,9 +954,9 @@ class LLMClient:
             }
 
     def _effective_timeout(self, resolved_model: str) -> float:
-        """Honor the caller's configured timeout, raising GLM to >=480s on full match budgets."""
+        """Honor the caller's configured timeout, raising GLM on full match budgets."""
         if "glm" in resolved_model.lower() and self.timeout >= 180.0:
-            return max(self.timeout, 480.0)
+            return max(self.timeout, 480.0 if self.timeout >= 400.0 else 300.0)
         return self.timeout
 
     def _record_latency(self, resolved_model: str, latency_s: float) -> None:
@@ -1406,7 +1406,7 @@ class LLMClient:
                 )
                 request_latency = time.monotonic() - t0
             except TimeoutError as exc:
-                if can_retry and timeouts < 3:
+                if can_retry and timeouts < 4:
                     self.sleep_fn(_retry_delay(attempt, None, self.timeout))
                     timeouts += 1
                     continue

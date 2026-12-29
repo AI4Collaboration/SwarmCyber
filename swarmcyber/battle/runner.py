@@ -1195,8 +1195,7 @@ def run_battle_match(
                     write_json(pending, {**record, "seat_outputs": partial})
                 raise
             blob = write_json(path, {**record, "seat_outputs": outputs})
-            if loaded_partial:
-                pending.unlink(missing_ok=True)
+            pending.unlink(missing_ok=True)
 
         previous = hashlib.sha256(blob).hexdigest()
         for out in outputs.values():

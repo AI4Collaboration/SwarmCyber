@@ -483,6 +483,32 @@ class TestRunCosts(unittest.TestCase):
         self.assertTrue((self.root / "transient" / "m0" / "match.json").is_file())
         self.assertTrue((self.root / "transient" / "m1" / "match.json").is_file())
 
+        # End-of-pool automatic straggler recovery sweep recovers a match that failed all immediate retries
+        # once the transient outage clears later in the batch, writing each job to its own `_out_dir`.
+        d_a = self.root / "pooled" / "s_a"
+        d_b = self.root / "pooled" / "s_b"
+        client._post_raw = Mock(side_effect=[
+            response(),           # m0 Turn 1 OK (checkpoint saved!)
+            (503, {}, "down"),    # m0 Turn 2 attempt 1 fails
+            (503, {}, "down"),    # m0 Turn 2 attempt 2 fails -> queued for end-of-pool auto-recovery
+            response(),           # m1 Turn 1 OK
+            response(),           # m1 Turn 2 OK
+            response(),           # m0 auto-recovery resumes Turn 2 from Turn-1 checkpoint -> OK!
+        ])
+        pooled_jobs = [
+            dict(match_id="m0", _out_dir=str(d_a), scenario_id="it_exfil_pii", max_turns=2,
+                 red_n=1, red_model="scripted", blue_n=1, blue_model="mock"),
+            dict(match_id="m1", _out_dir=str(d_b), scenario_id="it_exfil_pii", max_turns=2,
+                 red_n=1, red_model="scripted", blue_n=1, blue_model="mock"),
+        ]
+        with patch("threading.Event.wait", return_value=False), redirect_stdout(io.StringIO()):
+            ok2, fail2 = batch.run_suite_jobs("a+b", pooled_jobs, self.root / "pooled", client=client, parallel_matches=1, match_retries=2, verify=True)
+        self.assertEqual((ok2, fail2), (2, 0))
+        self.assertTrue((d_a / "m0" / "match.json").is_file())
+        self.assertTrue((d_b / "m1" / "match.json").is_file())
+        self.assertTrue((d_a / "battle_summary.csv").is_file())
+        self.assertTrue((d_b / "battle_summary.csv").is_file())
+
     def test_pilot_to_multiseed_all_reuses_seed42_and_isolates_other_seeds(self):
         out = self.root / "multiseed"
         rep_job = dict(match_id="m_rep", scenario_id="live_2026_it_exfil", max_turns=1,
