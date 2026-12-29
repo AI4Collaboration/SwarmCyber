@@ -121,6 +121,8 @@ def _effective_model_map() -> dict[str, str]:
 def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> str:
     raw = name.strip()
     key = raw.lower()
+    if key.endswith(":online"):
+        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {raw!r}")
     if key == "scripted":
         return "scripted"
     if not model_map and not _RUNTIME_MODEL_MAP and not os.environ.get("SWARMCYBER_MODEL_MAP"):
@@ -136,6 +138,8 @@ def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> s
     else:
         default = MODEL_ALIASES.get(key, raw)
         target = overrides.get(default.lower(), overrides.get("*", default))
+    if target.lower().endswith(":online"):
+        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {target!r}")
     if target.lower() == "scripted":
         return "scripted"
     if overrides.get(target.lower(), target) != target:

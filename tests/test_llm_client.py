@@ -80,6 +80,10 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("opus"), "anthropic/claude-opus-5.6")
         self.assertEqual(resolve_model_id("claude-opus-5.6"), "anthropic/claude-opus-5.6")
         self.assertEqual(resolve_model_id("custom/model"), "custom/model")
+        with self.assertRaisesRegex(ValueError, "online"):
+            resolve_model_id("moonshotai/kimi-k3.1-pro:online")
+        with self.assertRaisesRegex(ValueError, "online"):
+            resolve_model_id("kimi", model_map={"kimi": "moonshotai/kimi-k3.1-pro:online"})
         self.assertEqual(DEFAULT_REASONING_EFFORT, "high")
         self.assertNotIn("max", EFFORT_LEVELS)
 

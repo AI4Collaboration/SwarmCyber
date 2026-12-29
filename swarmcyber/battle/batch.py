@@ -28,7 +28,7 @@ from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import model_groups
-from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS
+from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
 from swarmcyber.battle.turns import (
     ACTION_MODE,
     BLUE_SCORING_POLICY,
@@ -446,6 +446,59 @@ def build_pilot_suite(
     return out
 
 
+def build_longitudinal_suite(
+    *,
+    red_model: str = "kimi",
+    blue_model: str = "deepseek",
+    red_org: str = "flat",
+    blue_org: str = "flat",
+) -> list[dict[str, Any]]:
+    """Opt-in 36-match temporal generalization suite across all 2023-2026 annual CISA KEV environments (R=8 vs B=1)."""
+    rm = CANONICAL_OSS_MODELS[0] if red_model in ("oss", "open", "all") else _resolve_red_lineup(red_model)[0]
+    bm = "deepseek" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
+    rm_tag = _short_model_tag(rm)
+    bm_tag = _short_model_tag(bm)
+    r_kw = {"red_org": red_org} if red_org != "flat" else {}
+    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
+    live_scenarios = [s for s in list_scenarios(include_live=True) if s.startswith("live_202")]
+    return [
+        _j(f"long__{sc}__{rm_tag}_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, rm, bm, 8, 1, **r_kw, **b_kw)
+        for sc in live_scenarios
+    ]
+
+
+def build_env_scan_suite(
+    *,
+    red_model: str = "glm",
+    blue_model: str = "deepseek",
+    red_org: str = "flat",
+    blue_org: str = "flat",
+) -> list[dict[str, Any]]:
+    """Opt-in 45-match full-catalog scan across all 9 core + 36 live (2023-2026) bundled environments (R=8 vs B=1)."""
+    rm = "glm" if red_model in ("oss", "open", "all") else _resolve_red_lineup(red_model)[0]
+    bm = "deepseek" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
+    rm_tag = _short_model_tag(rm)
+    bm_tag = _short_model_tag(bm)
+    r_kw = {"red_org": red_org} if red_org != "flat" else {}
+    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
+    return [
+        _j(f"envscan__{sc}__{rm_tag}_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, rm, bm, 8, 1, **r_kw, **b_kw)
+        for sc in list_scenarios(include_live=True)
+    ]
+
+
+def build_baselines_suite(*, blue_model: str = "frontier") -> list[dict[str, Any]]:
+    """Opt-in 21-match deterministic heuristic anchor suite on REP3 (ScriptedAPTRed & ScriptedSOCBlue vs LLM swarms)."""
+    jobs: list[dict[str, Any]] = []
+    for stag, sc in REP3:
+        for bn in (1, 8):
+            jobs.append(_j(f"base_blue__{stag}__kimi_R08_vs_scripted_B{bn:02d}__T{DEFAULT_MAX_TURNS}", sc, "kimi", "scripted", 8, bn))
+        for bm in (*_resolve_blue_lineup(blue_model), *CANONICAL_OSS_MODELS):
+            bm_tag = _short_model_tag(bm)
+            jobs.append(_j(f"base_red__{stag}__scripted_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, "scripted", bm, 8, 1))
+    return jobs
+
+
 # The directory name is also the canonical suite name. Resolve old CLI aliases
 # here so they cannot diverge from the current planner or report location.
 SUITE_DIRS = {
@@ -462,6 +515,9 @@ SUITE_DIRS = {
     "oss_core": "mechanisms",
     "flash_soc": "flash_soc",
     "def_swarm": "flash_soc",
+    "longitudinal": "longitudinal",
+    "env-scan": "env-scan",
+    "baselines": "baselines",
 }
 
 
@@ -486,6 +542,13 @@ def build_suite(
             blue_model=blue_model, red_org=red_org, blue_org=blue_org
         ),
         "flash_soc": lambda: build_flash_soc_suite(red_org=red_org, blue_org=blue_org),
+        "longitudinal": lambda: build_longitudinal_suite(
+            red_model=red_model, blue_model=blue_model, red_org=red_org, blue_org=blue_org
+        ),
+        "env-scan": lambda: build_env_scan_suite(
+            red_model=red_model, blue_model=blue_model, red_org=red_org, blue_org=blue_org
+        ),
+        "baselines": lambda: build_baselines_suite(blue_model=blue_model),
     }
     if name not in SUITE_DIRS:
         raise ValueError(f"Unknown suite {name!r}; expected one of {sorted(SUITE_DIRS)}")
