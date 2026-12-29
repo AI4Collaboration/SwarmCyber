@@ -757,6 +757,18 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(sent_cap[2]["max_tokens"], 8192)
         self.assertEqual(sent_cap[2]["reasoning_effort"], "high")
 
+        # 5. Anthropic proxies omit top-level `user` (avoiding /v1/messages 'user: Extra inputs are not permitted'),
+        #    and custom gateways rejecting `user: Extra inputs are not permitted` negotiate `no_user_field` cleanly
+        self.assertNotIn("user", payloads[0])  # opus56 on non-OpenRouter proxy omitted `user`
+        c._post_raw = Mock(side_effect=[
+            (400, {}, '{"error":{"message":"user: Extra inputs are not permitted"}}'),
+            _ok(),
+        ])
+        c.chat(model="deepseek", messages=[{"role": "system", "content": "SYS"}, {"role": "user", "content": "act"}], require_json_key="actions")
+        sent_u = [json.loads(ca.args[0]) for ca in c._post_raw.call_args_list]
+        self.assertTrue(sent_u[0]["user"].startswith("sc_"))
+        self.assertNotIn("user", sent_u[1])
+
 
 if __name__ == "__main__":
     unittest.main()

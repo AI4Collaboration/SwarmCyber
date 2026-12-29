@@ -522,8 +522,8 @@ def _negotiate_400(
 
     changed = False
     if "user" in payload and any(
-        t in err_lower for t in ('"user"', "'user'", "field user", "parameter user")
-    ) and any(t in err_lower for t in ("extra_forbidden", "extra inputs", "unknown", "unrecognized", "unsupported")):
+        t in err_lower for t in ('"user"', "'user'", "user:", "field user", "parameter user")
+    ) and any(t in err_lower for t in ("extra_forbidden", "extra inputs", "not permitted", "unknown", "unrecognized", "unsupported")):
         _set_cap("no_user_field", True, "user_field_verified")
         changed = True
     if "prompt_cache_key" in payload and (
@@ -1347,7 +1347,7 @@ class LLMClient:
                 }
                 if sys_cache_seed:
                     cache_tag = f"sc_{hashlib.sha256(sys_cache_seed.encode('utf-8')).hexdigest()[:24]}"
-                    if not caps.get("no_user_field"):
+                    if ("openrouter.ai" in ep_low or vendor != "anthropic") and not caps.get("no_user_field"):
                         payload["user"] = cache_tag
                     if vendor == "openai" and "openrouter.ai" not in ep_low and not caps.get("no_prompt_cache_key"):
                         payload["prompt_cache_key"] = cache_tag

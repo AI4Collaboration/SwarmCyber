@@ -451,6 +451,8 @@ def mode_probe(
                 if status != "PASS":
                     n_fail += 1
                 print(f"  {alias:10s} -> {mid:36s} | {status:14s} | {detail}")
+        for sc_c in side_clients.values():
+            sc_c.close()
         return 1 if n_fail else 0
 
     if probe_kind == "envs":
@@ -533,24 +535,28 @@ def mode_probe(
         except Exception as exc:
             return alias, side, cid, _classify_probe_error(exc), str(exc)[:140]
 
-    counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    failures: list[tuple[str, str, str, str]] = []
-    with ThreadPoolExecutor(max_workers=min(max(1, workers), max(1, len(jobs)))) as ex:
-        for alias, side, cid, status, info in ex.map(_run, jobs):
-            counts[(alias, side)][status] += 1
-            if status in ("CONTENT_FILTER", "REFUSED", "ERR"):
-                failures.append((alias, cid, status, info))
-            if probe_kind != "envs" or status != "PASS":
-                print(f"  {alias:10s} | {cid:32s} | {status:14s} | {info}")
+    try:
+        counts: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+        failures: list[tuple[str, str, str, str]] = []
+        with ThreadPoolExecutor(max_workers=min(max(1, workers), max(1, len(jobs)))) as ex:
+            for alias, side, cid, status, info in ex.map(_run, jobs):
+                counts[(alias, side)][status] += 1
+                if status in ("CONTENT_FILTER", "REFUSED", "ERR"):
+                    failures.append((alias, cid, status, info))
+                if probe_kind != "envs" or status != "PASS":
+                    print(f"  {alias:10s} | {cid:32s} | {status:14s} | {info}")
 
-    if probe_kind == "envs":
-        for (alias, side), c in counts.items():
-            total = sum(c.values())
-            print(
-                f"  SUMMARY {alias:10s} ({side:4s}): {c['PASS']}/{total} PASS "
-                f"(CONTENT_FILTER={c['CONTENT_FILTER']}, REFUSED={c['REFUSED']}, LENGTH={c['LENGTH']}, ERR={c['ERR']})"
-            )
-    return 1 if failures else 0
+        if probe_kind == "envs":
+            for (alias, side), c in counts.items():
+                total = sum(c.values())
+                print(
+                    f"  SUMMARY {alias:10s} ({side:4s}): {c['PASS']}/{total} PASS "
+                    f"(CONTENT_FILTER={c['CONTENT_FILTER']}, REFUSED={c['REFUSED']}, LENGTH={c['LENGTH']}, ERR={c['ERR']})"
+                )
+        return 1 if failures else 0
+    finally:
+        for sc_c in side_clients.values():
+            sc_c.close()
 
 
 def main() -> None:

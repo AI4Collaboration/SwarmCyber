@@ -1092,8 +1092,10 @@ class CyberBattleEngine:
                 continue
             if cred["is_honeytoken"]:
                 decoy = decoy or cid
-            elif not cred["rotated"] and (not cred.get("mfa_enforced") or self._red_has_mfa_bypass(cid)):
-                return True, None
+            elif not cred["rotated"]:
+                stepup = self.calibrated_v2 and (cid, host["host_id"]) in self._stepup_mfa_pairs
+                if not (cred.get("mfa_enforced") or stepup) or self._red_has_mfa_bypass(cid):
+                    return True, None
         return False, decoy
 
     def _blue_available_artifacts(self, seat_id: str) -> set[str]:
@@ -1527,7 +1529,11 @@ class CyberBattleEngine:
             if c.get("mfa_enforced") or c.get("is_honeytoken"):
                 continue
             from_non_tier0 = not (stored_by_cred[cid] & (idp_ids | sess_ids))
-            for th in sorted(c.get("target_hosts") or ()):
+            cand_targets = sorted(
+                set(c.get("target_hosts") or ())
+                | {hid for hid, h in self.hosts.items() if cid in (h.get("accepted_creds") or ())}
+            )
+            for th in cand_targets:
                 if th not in self.hosts:
                     continue
                 is_prn_idp = th in idp_ids and any(
@@ -1539,7 +1545,7 @@ class CyberBattleEngine:
                 self._stepup_mfa_pairs.add((cid, th))
                 if _reachable_with_pairs(False) != base_ext or _reachable_with_pairs(True) != base_init:
                     self._stepup_mfa_pairs.discard((cid, th))
-            t_list = [th for th in (c.get("target_hosts") or ()) if th in self.hosts]
+            t_list = [th for th in cand_targets if th in self.hosts]
             if t_list and all((cid, th) in self._stepup_mfa_pairs for th in t_list):
                 c["mfa_enforced"] = True
 

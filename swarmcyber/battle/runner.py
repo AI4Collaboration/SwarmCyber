@@ -321,7 +321,8 @@ def _query_seat(
                     "role": "user",
                     "content": [
                         u_blocks[0],
-                        {"type": "text", "text": f"{u_blocks[1]['text']}\nDELIBERATION_PASS:{idx}/{deliberate_k - 1}"},
+                        {**u_blocks[1], "_cache_breakpoint": True},
+                        {"type": "text", "text": f"DELIBERATION_PASS:{idx}/{deliberate_k - 1}"},
                     ],
                 },
             ]
