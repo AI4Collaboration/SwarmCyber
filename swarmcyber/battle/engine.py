@@ -122,6 +122,7 @@ PATCH_COLLISION_HOST_SLA_FRAC = 0.50
 PATCH_COLLISION_SLA_FRAC = 0.04
 CRED_ROTATE_ROLLING_CONCURRENCY = 2
 CRED_ROTATE_COLLISION_SLA_FRAC = 0.04
+BLUE_SEAT_MULTITASK_SLA_FRAC = 0.03
 DEFAULT_INTERNET_ROUTE_SLA_PENALTY = 25.0
 DEFAULT_INTERZONE_ROUTE_SLA_PENALTY = 12.0
 
@@ -1554,14 +1555,14 @@ class CyberBattleEngine:
                 c["mfa_enforced"] = True
 
     def effective_patch_concurrency(self) -> int:
-        return 3 if self.calibrated_v2 else self.PATCH_ROLLING_CONCURRENCY
+        return min(4, 1 + self.blue_n // 2) if self.calibrated_v2 else self.PATCH_ROLLING_CONCURRENCY
 
     def effective_rotate_concurrency(self) -> int:
-        return 3 if self.calibrated_v2 else self.CRED_ROTATE_ROLLING_CONCURRENCY
+        return min(4, 1 + self.blue_n // 2) if self.calibrated_v2 else self.CRED_ROTATE_ROLLING_CONCURRENCY
 
     def effective_forensic_concurrency(self) -> int:
         if self.calibrated_v2:
-            return 4
+            return min(6, 1 + self.blue_n)
         if self.red_c2_physics:
             return max(self.FORENSIC_ROLLING_CONCURRENCY, min(4, self.blue_n))
         return self.FORENSIC_ROLLING_CONCURRENCY
@@ -1635,15 +1636,20 @@ class CyberBattleEngine:
             restore_excess = max(0, self._restores_this_turn - patch_conc) if self.red_c2_physics else 0
             if self.calibrated_v2:
                 hp_sla_frac = min(0.04, 0.0025 * active_honeypots)
+                seat_multitask_excess = sum(
+                    max(0, n_ops - BLUE_SEAT_OP_BANDWIDTH) for n_ops in self._blue_seat_ops_this_turn.values()
+                )
             else:
                 hp_sprawl = max(0, active_honeypots - 4) if self.red_c2_physics else 0
                 hp_sla_frac = HONEYPOT_UPKEEP_SLA_FRAC * active_honeypots + 0.025 * hp_sprawl
+                seat_multitask_excess = 0
             lost += total_weight * (
                 hp_sla_frac
                 + FORENSIC_CONGESTION_SLA_FRAC * forensic_excess
                 + PATCH_COLLISION_SLA_FRAC * patch_excess
                 + CRED_ROTATE_COLLISION_SLA_FRAC * rotate_excess
                 + 0.06 * restore_excess
+                + BLUE_SEAT_MULTITASK_SLA_FRAC * seat_multitask_excess
             )
         if self.red_c2_physics and self.blue_pressure_mode != "standard" and self.turn <= self.red_disrupted_until_turn:
             lost += total_weight * EXTERNAL_RELAY_TRANSIT_SLA_FRAC
@@ -1773,6 +1779,13 @@ class CyberBattleEngine:
             "team_ops_board": board,
             **self._obs_static_policies,
         }
+        if side == "blue" and self.calibrated_v2 and self.operational_costs:
+            obs["operational_capacity"] = {
+                "concurrent_forensics": self.effective_forensic_concurrency(),
+                "immediate_patches": self.effective_patch_concurrency(),
+                "immediate_rotations": self.effective_rotate_concurrency(),
+                "per_analyst_focus_ops": BLUE_SEAT_OP_BANDWIDTH,
+            }
         if claims:
             obs["active_team_claims"] = claims
         if structured:

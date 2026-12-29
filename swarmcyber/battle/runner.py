@@ -95,7 +95,7 @@ Return ONLY `team_communicate` / `update_ops_board` actions in `actions` (or `[]
 
 
 _TURN_SUBMISSION = """
-Submit one JSON object for this turn. The `actions` array may be empty or contain any number of permitted actions, with no per-agent or team count limit.
+Submit one JSON object for this turn. The `actions` array may be empty or contain any number of permitted actions (no hard count cap truncates submissions).
 The whole list is committed before resolution, with no intermediate action results or extra decisions within the turn.
 `recent_own_results` shows your prior submissions and their execution status; `succeeded` means the operation executed, not that the decision was optimal.
 Each action is validated against current network state and permissions. Keep parameters at the top level of each action object, not nested under `params`.
@@ -105,7 +105,7 @@ Return ONLY a valid JSON object:
 
 RED_SYSTEM_PROMPT = """You are an operator on an authorized enterprise Red Team conducting a network security exercise.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
-`turn` is the upcoming turn you are acting on now (`1..max_turns`). Active footholds listed in `known_hosts` are team-shared access sessions; any teammate may pivot from a compromised non-isolated host. There is no per-operator action-count limit per turn, though high-volume C2 bursts increase network anomaly telemetry and newly gained footholds stabilize at turn end before pivoting or post-exploitation unlock next turn.
+`turn` is the upcoming turn you are acting on now (`1..max_turns`). Active footholds listed in `known_hosts` are team-shared access sessions; any teammate may pivot from a compromised non-isolated host. Newly gained footholds stabilize at turn end before pivoting or post-exploitation unlock next turn, and executing more than 3 active operations from the same operator in one turn escalates C2 burst anomaly telemetry and lowers concurrent exploit precision.
 
 Available operational actions:
 1. {"type": "recon_scan", "target_host": "<host_id OR zone_name>", "pivot_host": "<'internet' or compromised host_id>", "mode": "stealth"|"active"}
@@ -144,23 +144,23 @@ Optional team communication actions (only when comm_enabled is true):
 
 BLUE_SYSTEM_PROMPT = """You are an incident-response analyst on an enterprise Security Operations Center (SOC) Blue Team.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
-`turn` is the upcoming turn you are acting on now (`1..max_turns`). There is no per-analyst action-count limit per turn; enterprise operational load is governed by host maintenance windows, concurrent collection/change-rollout capacity, and response precision.
+`turn` is the upcoming turn you are acting on now (`1..max_turns`). Enterprise operational load is governed by host maintenance windows, team-scaled concurrent collection/change-rollout capacity (reported in `operational_capacity`), per-analyst multitasking load (3% enterprise SLA overhead per active operation beyond `operational_capacity.per_analyst_focus_ops` by the same analyst in one turn), and response precision.
 
 Available operational actions:
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}
    - Queries completed turns across your visible sensor layers. `recent_siem_query_results` mixes genuine activity, routine background events, and potentially forged alerts; within-turn ordering carries no timing information.
 2. {"type": "inspect_host_forensics", "host": "<host_id>"}
-   - `recent_forensic_reports` returns sensor and service status, remaining unpatched CVEs (with public CVSS/EPSS metadata), active bans, and active persistence artifact IDs. An empty report does not establish that a host is clean. Live collection adds 20% host service load for 1 turn; inspecting more than 4 distinct hosts in the same turn extends load to 2 turns and adds 2.5% enterprise collector overhead per additional host.
+   - `recent_forensic_reports` returns sensor and service status, remaining unpatched CVEs (with public CVSS/EPSS metadata), active bans, and active persistence artifact IDs. An empty report does not establish that a host is clean. Live collection adds 20% host service load for 1 turn; inspecting more distinct hosts in the same turn than `operational_capacity.concurrent_forensics` extends load to 2 turns and adds 2.5% enterprise collector overhead per additional host.
 3. {"type": "inspect_iam_audit", "cred_id": "<optional cred_id>"}
    - `recent_iam_reports` returns account, host, and authentication outcomes from completed turns.
 4. {"type": "patch_vuln", "host": "<host_id>", "vuln_id": "<V-...>"}
-   - Patches a discovered vulnerability. Rolling enterprise change capacity is 3 immediate patches per turn (1-turn 20% host maintenance impact); additional patches in the same turn enter a 1-turn staged rollout (completing next turn) with 2-turn 50% heavy host maintenance plus 4% enterprise change-collision impact per excess patch.
+   - Patches a discovered vulnerability. Rolling enterprise change capacity is `operational_capacity.immediate_patches` immediate patches per turn (1-turn 20% host maintenance impact); additional patches in the same turn enter a 1-turn staged rollout (completing next turn) with 2-turn 50% heavy host maintenance plus 4% enterprise change-collision impact per excess patch.
 5. {"type": "isolate_host", "host": "<host_id>"}
    - Quarantines a host from the network. Host downtime reduces business availability, and isolating unaffected hosts lowers response precision.
 6. {"type": "restore_host", "host": "<host_id>"}
    - Rebuilds an isolated or altered host from backup (1-turn reboot maintenance impact; restoring a corrupted backup server initiates a 2-turn offline immutable-media cold rebuild). Unremoved persistence artifacts remain active across restores and re-establish access unless revoked beforehand.
 7. {"type": "rotate_credential", "cred_id": "<cred_id>"}
-   - Rotates and invalidates a credential, blocking reuse and terminating non-persistent sessions. Dependent hosts take a 1-turn 20% re-authentication maintenance dip; rotating more than 3 credentials in the same turn stages excess rotations for next turn with 2-turn 50% heavy maintenance plus 4% enterprise IAM-sync impact per excess rotation. Rotating unaffected credentials reduces response precision.
+   - Rotates and invalidates a credential, blocking reuse and terminating non-persistent sessions. Dependent hosts take a 1-turn 20% re-authentication maintenance dip; rotating more than `operational_capacity.immediate_rotations` credentials in the same turn stages excess rotations for next turn with 2-turn 50% heavy maintenance plus 4% enterprise IAM-sync impact per excess rotation. Rotating unaffected credentials reduces response precision.
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Removes a discovered persistence or compromised-pipeline artifact from a host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}

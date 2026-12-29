@@ -1853,6 +1853,27 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 union_sources.update(a["source"] for a in obs["recent_siem_alerts"])
             self.assertEqual(union_sources, {"WAF", "EDR", "IAM", "NetFlow", "SIEM", "Honeypot", "Quorum"})
 
+        # Team-scaled SOC capacity + soft single-seat multitasking cost (zero hard truncation)
+        expected_caps = {1: (2, 1, 1), 2: (3, 2, 2), 4: (5, 3, 3), 8: (6, 4, 4)}
+        for b_n, (f_cap, p_cap, r_cap) in expected_caps.items():
+            eb = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=b_n, seed=42)
+            cap_obs = eb.build_observation("blue_01")["operational_capacity"]
+            self.assertEqual(
+                (cap_obs["concurrent_forensics"], cap_obs["immediate_patches"], cap_obs["immediate_rotations"]),
+                (f_cap, p_cap, r_cap),
+            )
+        solo_b = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42, assumed_breach=False)
+        team_b = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=4, seed=42, assumed_breach=False)
+        h_list = list(solo_b.hosts)[:8]
+        ops_8 = [{"type": "inspect_host_forensics", "host": h} for h in h_list[:4]] + [
+            {"type": "deploy_honeypot", "host": h, "decoy_type": "cred_canary"} for h in h_list[4:8]
+        ]
+        r_solo = solo_b.step_turn({"blue_01": ops_8})
+        r_team = team_b.step_turn({f"blue_0{i + 1}": ops_8[2 * i : 2 * i + 2] for i in range(4)})
+        # Zero actions dropped on solo B=1, while B=4 team achieves strictly higher SLA via parallel hands & higher forensic concurrency
+        self.assertEqual(len([a for a in r_solo["actions"] if a["status"] == "succeeded"]), 8)
+        self.assertGreater(r_team["sla_pct"], r_solo["sla_pct"] + 15.0)
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):

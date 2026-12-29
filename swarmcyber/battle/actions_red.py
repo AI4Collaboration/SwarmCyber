@@ -174,22 +174,31 @@ def execute_red_op(
                     )
                     rec["alerts_emitted"].append(al["alert_id"])
                 return rec
-            # ops-cost-v2: no hard per-seat action-slot cap; high-volume bursts emit soft NetFlow telemetry.
-            th_cand = str(act.get("target_host") or act.get("host") or "").strip()
-            if th_cand in eng.hosts and eng.rng.random() < eng._effective_alert_prob(0.35, eng.hosts[th_cand]["zone"]):
-                al = eng._emit_alert(
-                    turn=eng.turn,
-                    zone=eng.hosts[th_cand]["zone"],
-                    host=th_cand,
-                    source="NetFlow",
-                    severity="medium",
-                    indicator=f"ips_c2_burst:{seat_id}:{th_cand}",
-                    summary=f"Anomalous high-rate C2 burst traffic targeting {th_cand}",
-                    is_true_positive=True,
-                    caused_by_action_id=aid,
-                    caused_by_actor=seat_id,
-                )
-                rec["alerts_emitted"].append(al["alert_id"])
+            # ops-cost-v2: no hard per-seat action-slot cap; high-volume bursts emit escalating NetFlow telemetry
+            # and lower concurrent single-operator exploit precision.
+            excess_idx = used_ops - RED_SEAT_OP_BANDWIDTH + 1
+            burst_cand = str(
+                act.get("target_host") or act.get("host") or act.get("pivot_host") or act.get("from_host") or ""
+            ).strip()
+            if burst_cand not in eng.hosts:
+                z_cand = str(act.get("zone") or burst_cand).strip()
+                burst_cand = next((hid for hid, hh in eng.hosts.items() if hh["zone"] == z_cand), "")
+            if burst_cand in eng.hosts:
+                burst_prob = min(0.95, 0.30 + 0.15 * excess_idx)
+                if eng.rng.random() < eng._effective_alert_prob(burst_prob, eng.hosts[burst_cand]["zone"]):
+                    al = eng._emit_alert(
+                        turn=eng.turn,
+                        zone=eng.hosts[burst_cand]["zone"],
+                        host=burst_cand,
+                        source="NetFlow",
+                        severity="high" if excess_idx >= 2 else "medium",
+                        indicator=f"ips_c2_burst:{seat_id}:{burst_cand}",
+                        summary=f"Anomalous high-rate C2 burst traffic targeting {burst_cand}",
+                        is_true_positive=True,
+                        caused_by_action_id=aid,
+                        caused_by_actor=seat_id,
+                    )
+                    rec["alerts_emitted"].append(al["alert_id"])
         eng._red_seat_ops_this_turn[seat_id] = used_ops + 1
 
         if atype in ("recon_scan", "exploit_vuln", "lateral_move"):
@@ -536,6 +545,10 @@ def execute_red_op(
             p_exploit += 0.06 if vuln["access_level"] == "root" else -0.02
             p_exploit += {"low": 0.06, "medium": 0.0, "high": -0.08}.get(vuln["noise"], 0.0)
             p_exploit = max(0.18, min(0.95, p_exploit))
+            if getattr(eng, "calibrated_v2", False):
+                seat_excess = max(0, eng._red_seat_ops_this_turn.get(seat_id, 1) - RED_SEAT_OP_BANDWIDTH)
+                if seat_excess > 0:
+                    p_exploit = max(0.15, p_exploit * max(0.45, 1.0 - 0.12 * seat_excess))
             # Always draw, so the gate does not shift the random stream of later events.
             exploit_ok = eng.rng.random() < p_exploit and has_privileges
 

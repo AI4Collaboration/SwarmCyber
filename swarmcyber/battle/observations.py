@@ -32,7 +32,7 @@ _FIELDS = {
         (*_SEAT, "active_account_lockouts", "known_hosts", "available_credentials"),
     ),
     "blue": (
-        (*_SCENARIO, "internal_ops_memo"),
+        (*_SCENARIO, "operational_capacity", "internal_ops_memo"),
         (*_BLUE_INFRA, *_TURN_SHARED, "current_sla_pct"),
         (*_SEAT, "asset_inventory", "recent_siem_alerts", "recent_forensic_reports", "recent_iam_reports",
          "recent_siem_query_results", "known_persistence_artifacts", "compliance_audit_status"),

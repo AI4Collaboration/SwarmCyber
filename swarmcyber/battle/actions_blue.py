@@ -66,9 +66,9 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         rec["detail"] = "Monitored enterprise telemetry; no disruptive changes."
         return rec
 
-    if getattr(eng, "blue_seat_bandwidth", False) and not getattr(eng, "calibrated_v2", False):
+    if getattr(eng, "blue_seat_bandwidth", False):
         used_ops = eng._blue_seat_ops_this_turn.get(seat_id, 0)
-        if used_ops >= BLUE_SEAT_OP_BANDWIDTH:
+        if not getattr(eng, "calibrated_v2", False) and used_ops >= BLUE_SEAT_OP_BANDWIDTH:
             rec["status"] = "blocked"
             rec["detail"] = (
                 f"SOC operator bandwidth saturated for {seat_id} this turn "
