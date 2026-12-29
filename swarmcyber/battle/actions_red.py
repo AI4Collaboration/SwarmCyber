@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from swarmcyber.battle.scenarios import cve_risk_index
 from swarmcyber.battle.turns import (
+    LPE_SUCCESS_PROB,
     MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN,
     RED_SEAT_OP_BANDWIDTH,
     ROOT_ONLY_PIPELINE_KEYWORDS,
@@ -765,7 +766,11 @@ def execute_red_op(
             eng._record_failed_auth(cred_id, from_id, target_id, seat_id, aid, rec, "unauthorized_cred_auth_fail")
             return rec
 
-        if getattr(eng, "strict_realism", False) and cred.get("mfa_enforced") and not eng._red_has_mfa_bypass(cred_id):
+        requires_mfa = bool(
+            cred.get("mfa_enforced")
+            or (getattr(eng, "calibrated_v2", False) and (cred_id, target_id) in getattr(eng, "_stepup_mfa_pairs", ()))
+        )
+        if getattr(eng, "strict_realism", False) and requires_mfa and not eng._red_has_mfa_bypass(cred_id):
             rec["status"] = "blocked"
             eng.metrics["red_blocked_actions"] += 1
             rec["detail"] = (
@@ -862,6 +867,24 @@ def execute_red_op(
             return rec
         if not h["priv_esc_vector"]:
             rec["detail"] = f"No local privilege escalation vector on {host_id}."
+            return rec
+        if getattr(eng, "calibrated_v2", False) and eng.rng.random() >= LPE_SUCCESS_PROB:
+            rec["status"] = "failed"
+            rec["detail"] = f"Local privilege escalation via {h['priv_esc_vector']} failed on {host_id} (reliability={LPE_SUCCESS_PROB:.0%})."
+            if h["edr_installed"] and not h["edr_impaired"] and eng.rng.random() < eng._effective_alert_prob(0.65, h["zone"]):
+                al = eng._emit_alert(
+                    turn=eng.turn,
+                    zone=h["zone"],
+                    host=host_id,
+                    source="EDR",
+                    severity="high",
+                    indicator=f"priv_esc_failed:{h['priv_esc_vector']}",
+                    summary=f"Blocked/failed privilege escalation attempt ({h['priv_esc_vector']}) on {host_id}",
+                    is_true_positive=True,
+                    caused_by_action_id=aid,
+                    caused_by_actor=seat_id,
+                )
+                rec["alerts_emitted"].append(al["alert_id"])
             return rec
         h["foothold"] = "root"
         h["foothold_cred"] = None
@@ -1057,13 +1080,18 @@ def execute_red_op(
         remaining = h["exfil_chunks_total"] - h["exfil_chunks_stolen"]
         if getattr(eng, "strict_realism", False):
             already = eng._exfil_chunks_this_turn.get(host_id, 0)
-            cap_left = max(0, MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN - already)
+            eff_host_cap = (
+                1
+                if (getattr(eng, "calibrated_v2", False) and (stealth or h["foothold"] != "root" or relay_host_id is not None))
+                else MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN
+            )
+            cap_left = max(0, eff_host_cap - already)
             if cap_left <= 0 and remaining > 0:
                 rec["status"] = "blocked"
                 eng.metrics["red_blocked_actions"] += 1
                 rec["detail"] = (
                     f"Outbound egress rate cap reached on {host_id} this turn "
-                    f"(max {MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN} chunks/host/turn)."
+                    f"(max {eff_host_cap} chunk(s)/host/turn for this mode/privilege)."
                 )
                 return rec
             stolen = min(chunks, max(0, remaining), cap_left)

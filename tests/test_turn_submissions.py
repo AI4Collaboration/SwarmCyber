@@ -230,34 +230,34 @@ class TestTurnSubmissions(unittest.TestCase):
         r_blitz = blitz.step_turn(t1_blitz)
         r_targeted = targeted.step_turn(t1_targeted)
         self.assertEqual(r_blitz["blue_ops"], len(hosts) * 3)
-        self.assertLess(r_blitz["sla_pct"], 25.0)
+        self.assertLess(r_blitz["sla_pct"], 60.0)
         self.assertGreater(r_targeted["sla_pct"], 90.0)
 
-        # Rolling patches (<=2/turn) apply immediately; excess concurrent patches
+        # Rolling patches (<=min(4, max(2, B//2))/turn = 4 at B=16) apply immediately; excess concurrent patches
         # enter a 1-turn staged rollout and complete on the next turn unless isolated.
         vulns = [(hid, v["vuln_id"]) for hid in hosts for v in blitz.hosts[hid]["vulns"]]
-        self.assertGreaterEqual(len(vulns), 4)
+        self.assertGreaterEqual(len(vulns), 6)
         t2_blitz: dict[str, list[dict]] = {}
-        for h, v in vulns[:4]:
+        for h, v in vulns[:6]:
             t2_blitz.setdefault(f"blue_{hosts.index(h) + 1:02d}", []).append(
                 {"type": "patch_vuln", "host": h, "vuln_id": v}
             )
         blitz.step_turn(t2_blitz)
-        for h, vid in vulns[:2]:
+        for h, vid in vulns[:4]:
             vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
             self.assertTrue(vobj["patched"])
-        for h, vid in vulns[2:4]:
+        for h, vid in vulns[4:6]:
             vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
             self.assertFalse(vobj["patched"])
             self.assertEqual(vobj["pending_patch_turns"], 1)
-        inv = {x["host_id"]: x for x in blitz.build_observation(f"blue_{hosts.index(vulns[2][0]) + 1:02d}")["asset_inventory"]}
-        self.assertIn(vulns[2][1], inv[vulns[2][0]].get("pending_patches", []))
+        inv = {x["host_id"]: x for x in blitz.build_observation(f"blue_{hosts.index(vulns[4][0]) + 1:02d}")["asset_inventory"]}
+        self.assertIn(vulns[4][1], inv[vulns[4][0]].get("pending_patches", []))
 
         # Isolating a host mid-rollout cancels its staged patch; healthy hosts complete next turn.
-        h_cancel, v_cancel = vulns[2]
-        h_done, v_done = vulns[3]
+        h_cancel, v_cancel = vulns[4]
+        h_done, v_done = vulns[5]
         if h_cancel == h_done:
-            h_done, v_done = next((h, v) for h, v in vulns[4:] if h != h_cancel)
+            h_done, v_done = next((h, v) for h, v in vulns[6:] if h != h_cancel)
             blitz.step_turn({f"blue_{hosts.index(h_done) + 1:02d}": [{"type": "patch_vuln", "host": h_done, "vuln_id": v_done}]})
         blitz.hosts[h_cancel]["isolated"] = True
         blitz.step_turn({})
@@ -283,9 +283,11 @@ class TestTurnSubmissions(unittest.TestCase):
         for i, cid in enumerate(cids):
             t1.setdefault(f"blue_{(i // 2) + 1:02d}", []).append({"type": "rotate_credential", "cred_id": cid})
         res1 = eng.step_turn(t1)
-        self.assertLess(res1["sla_pct"], 50.0)
-        self.assertEqual(sum(c["rotated"] for c in eng.credentials.values()), 2)
-        self.assertEqual(sum(c.get("pending_rotate_turns", 0) > 0 for c in eng.credentials.values()), len(cids) - 2)
+        rot_cap = eng.effective_rotate_concurrency()
+        self.assertEqual(rot_cap, 4)
+        self.assertLess(res1["sla_pct"], 55.0)
+        self.assertEqual(sum(c["rotated"] for c in eng.credentials.values()), rot_cap)
+        self.assertEqual(sum(c.get("pending_rotate_turns", 0) > 0 for c in eng.credentials.values()), len(cids) - rot_cap)
         eng.step_turn({})
         self.assertTrue(all(c["rotated"] for c in eng.credentials.values()))
         self.assertTrue(replay_and_verify(eng.export_full_ledger(), [t1, {}], check_ledger=True)["verified"])
@@ -302,6 +304,30 @@ class TestTurnSubmissions(unittest.TestCase):
         eng_f = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42)
         internal_h = next(h["host_id"] for h in eng_f.hosts.values() if h["zone"] != eng_f.zones[0])
         eng_f.hosts[internal_h]["foothold"] = "root"
+
+        # 4. ops-cost-v2: 24 passive canaries cap fleet SLA overhead at <=4%, and stealth/user exfil caps at 1 chunk/turn
+        eng_hp = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=8, seed=42)
+        hp_hosts = list(eng_hp.hosts)[:12]
+        eng_hp.step_turn({
+            f"blue_{(i % 8) + 1:02d}": [
+                {"type": "deploy_honeypot", "host": hid, "decoy_type": "cred_canary"},
+                {"type": "deploy_honeypot", "host": hid, "decoy_type": "file_canary"},
+            ]
+            for i, hid in enumerate(hp_hosts)
+        })
+        r_after_hp = eng_hp.step_turn({})
+        self.assertGreaterEqual(r_after_hp["sla_pct"], 96.0)
+
+        vault_hid = next(hid for hid, h in eng_hp.hosts.items() if h["crown_jewel_type"] == "exfil")
+        eng_hp.hosts[vault_hid]["foothold"] = "root"
+        ex_turn = eng_hp.step_turn({
+            "red_01": [
+                {"type": "stage_and_exfil", "host": vault_hid, "stealth": True},
+                {"type": "stage_and_exfil", "host": vault_hid, "stealth": True},
+            ]
+        })
+        self.assertEqual(eng_hp.hosts[vault_hid]["exfil_chunks_stolen"], 1)
+        self.assertEqual([a["status"] for a in ex_turn["actions"] if a["type"] == "stage_and_exfil"], ["succeeded", "blocked"])
         target_h = sorted(eng_f.hosts)[-1]
         eng_f._emit_alert(
             turn=1, zone=eng_f.hosts[internal_h]["zone"], host=internal_h,

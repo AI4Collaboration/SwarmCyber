@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from swarmcyber.battle.turns import ACTION_MODE
+from swarmcyber.battle.turns import ACTION_MODE, OPERATIONAL_COST_POLICY
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.serialization import compact_json
 from swarmcyber.storage import atomic_output, write_json
@@ -13,7 +13,7 @@ _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
 _SUMMARY_KEYS = frozenset(
-    (*_DUPLICATED, "observation_policy", "operational_costs", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id")
+    (*_DUPLICATED, "observation_policy", "operational_costs", "calibrated_v2", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id")
 )
 
 
@@ -90,6 +90,8 @@ def check_summary(match: dict) -> None:
         raise ValueError("observation_policy disagrees with the ledger")
     if match.get("operational_costs") != ledger.get("operational_costs"):
         raise ValueError("operational_costs disagrees with the ledger")
+    if bool(match.get("calibrated_v2")) != bool(ledger.get("calibrated_v2")):
+        raise ValueError("calibrated_v2 disagrees with the ledger")
     if match.get("blue_scoring_policy") != ledger.get("blue_scoring_policy"):
         raise ValueError("blue_scoring_policy disagrees with the ledger")
     if match.get("exploit_policy") != ledger.get("exploit_policy"):
@@ -144,6 +146,7 @@ def _summary_row(m: dict) -> dict:
         "budget_mode": m["budget_mode"],
         "observation_policy": lg.get("observation_policy", "legacy"),
         "operational_costs": bool(lg.get("operational_costs", False)),
+        "physics_policy": OPERATIONAL_COST_POLICY if lg.get("calibrated_v2") else ("ops-cost-v1" if lg.get("operational_costs") else "legacy"),
         "blue_scoring_policy": lg.get("blue_scoring_policy", "legacy"),
         "exploit_policy": lg.get("exploit_policy", "legacy"),
         "team_action_cap": lg.get("team_action_cap", m.get("team_action_cap")),
@@ -264,7 +267,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v8", refresh=refresh)
+    report = MatchReport(root, "export-v9", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"

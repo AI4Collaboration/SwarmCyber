@@ -114,6 +114,18 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(resumed["usage"], first["usage"])
         self.assertEqual(resumed["ledger"], first["ledger"])
 
+        # Cached prompt prefix tokens (`cached_tokens`) do not starve soft token budgets across multi-seat turns
+        cached_resp = (200, {}, json.dumps({
+            "choices": [{"message": {"content": '{"actions": []}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 900}},
+        }))
+        self.client._post_raw.reset_mock()
+        self.client._post_raw.return_value = cached_resp
+        eff_res = runner.run_battle_match(**{**self.options, "out_dir": self.root / "eff_budget", "blue_token_budget": 500})
+        # Each turn charges (1000 - 900) + 50 = 150 effective tokens -> all 3 turns run cleanly without exhaustion (450 < 500)!
+        self.assertEqual(eff_res["budget_exhausted_turns"]["blue"], 0)
+        self.assertEqual(eff_res["usage"]["blue"]["calls"], 3)
+
     def test_mismatched_results_and_checkpoints_are_not_reused_or_overwritten(self):
         runner.run_battle_match(**self.options)
         self.client._post_raw.reset_mock()

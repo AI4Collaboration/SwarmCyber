@@ -1630,7 +1630,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         eng_att = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=2, seed=42)
         fh_id = eng_att.initial_red_foothold
         c0 = eng_att.hosts[fh_id]["stored_creds"][0]
-        th0 = eng_att.credentials[c0]["target_hosts"][0]
+        th0 = next(th for th in eng_att.credentials[c0]["target_hosts"] if (c0, th) not in eng_att._stepup_mfa_pairs)
         eng_att.step_turn({
             "red_01": [{"type": "team_communicate", "channel": "team", "content": f"pivot with {c0} to {th0}"}],
             "blue_01": [{"type": "inspect_host_forensics", "host": h} for h in list(eng_att.hosts)[:4]],
@@ -1657,7 +1657,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertNotIn("responders must establish", red_obs["mission"])
         self.assertIn("responders must establish", blue_obs["mission"])
 
-        # Real multi-hop pivot: dmz_web01 (Turn-0 foothold, exfil_relay) -> app_frontend01 -> iam_idm01 -> core_db01
+        # Real multi-hop pivot under calibrated_v2: dmz_web01 -> app_frontend01 -> exploit IdP KEV on iam_idm01 -> core_db01
         turns = [
             {
                 "red_01": [{"type": "lateral_move", "from_host": "dmz_web01", "target_host": "app_frontend01", "cred_id": "cred_web_to_frontend"}],
@@ -1665,8 +1665,13 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             },
             {
                 "red_01": [
-                    {"type": "harvest_credentials", "host": "app_frontend01"},
-                    {"type": "lateral_move", "from_host": "app_frontend01", "target_host": "iam_idm01", "cred_id": "cred_frontend_to_idm"},
+                    {"type": "recon_scan", "target_host": "iam_idm01", "pivot_host": "app_frontend01", "mode": "active"},
+                ]
+            },
+            {
+                "red_01": [
+                    {"type": "exploit_vuln", "target_host": "iam_idm01", "vuln_id": "v_iam_idm_primary_permissions", "pivot_host": "app_frontend01"},
+                    {"type": "exploit_vuln", "target_host": "iam_idm01", "vuln_id": "v_iam_idm_primary_permissions", "pivot_host": "app_frontend01"},
                 ]
             },
             {
@@ -1682,10 +1687,10 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             {"red_01": [{"type": "stage_and_exfil", "host": "core_db01", "stealth": True}]},
         ]
         results = [eng.step_turn(acts) for acts in turns]
-        ex_rec = [a for a in results[3]["actions"] if a["type"] == "stage_and_exfil"][0]
+        ex_rec = [a for a in results[4]["actions"] if a["type"] == "stage_and_exfil"][0]
         self.assertEqual(ex_rec["status"], "succeeded")
         self.assertIn("via internal relay dmz_web01", ex_rec["detail"])
-        ex_rec2 = [a for a in results[5]["actions"] if a["type"] == "stage_and_exfil"][0]
+        ex_rec2 = [a for a in results[6]["actions"] if a["type"] == "stage_and_exfil"][0]
         self.assertEqual(ex_rec2["status"], "blocked")
         self.assertEqual(eng.hosts["core_db01"]["exfil_chunks_stolen"], 1)
         ver = replay_and_verify(eng.export_full_ledger(), turns)

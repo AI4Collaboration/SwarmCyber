@@ -147,11 +147,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
 
         if eng.operational_costs:
             eng._forensic_hosts_this_turn.add(host_id)
-            eff_conc = (
-                max(eng.FORENSIC_ROLLING_CONCURRENCY, min(4, eng.blue_n))
-                if getattr(eng, "red_c2_physics", False)
-                else eng.FORENSIC_ROLLING_CONCURRENCY
-            )
+            eff_conc = eng.effective_forensic_concurrency()
             load_turns = 2 if len(eng._forensic_hosts_this_turn) > eff_conc else 1
             h["forensic_load_turns"] = max(h.get("forensic_load_turns", 0), load_turns)
 
@@ -236,7 +232,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             return rec
         if eng.operational_costs:
             eng._patches_this_turn += 1
-            if eng._patches_this_turn > eng.PATCH_ROLLING_CONCURRENCY:
+            if eng._patches_this_turn > eng.effective_patch_concurrency():
                 vuln["pending_patch_turns"] = 1
                 h["maintenance_turns"] = max(h["maintenance_turns"], 2)
                 h["change_collision_turns"] = max(h.get("change_collision_turns", 0), 2)
@@ -351,7 +347,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             h["maintenance_turns"] = max(h["maintenance_turns"], 1)
         if getattr(eng, "red_c2_physics", False) and eng.operational_costs:
             eng._restores_this_turn += 1
-            reimage_turns = 2 if eng._restores_this_turn > eng.PATCH_ROLLING_CONCURRENCY else 1
+            reimage_turns = 2 if eng._restores_this_turn > eng.effective_patch_concurrency() else 1
             h["change_collision_turns"] = max(h.get("change_collision_turns", 0), reimage_turns)
             if not needed_restore:
                 eng.metrics["friendly_fire_isolations"] += 1
@@ -437,7 +433,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             dep_hosts = {th for th in (cred.get("target_hosts") or []) if th in eng.hosts}
             if cred.get("owner_service") in eng.hosts:
                 dep_hosts.add(cred["owner_service"])
-            if eng._rotations_this_turn > eng.CRED_ROTATE_ROLLING_CONCURRENCY:
+            if eng._rotations_this_turn > eng.effective_rotate_concurrency():
                 cred["pending_rotate_turns"] = 1
                 if justified_rotation:
                     if eng.metrics["first_blue_true_containment_turn"] is None:
@@ -623,7 +619,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 "triggered": False,
             }
         )
-        if eng.operational_costs:
+        if eng.operational_costs and not getattr(eng, "calibrated_v2", False):
             h["maintenance_turns"] = max(h["maintenance_turns"], 1)
         rec["status"] = "succeeded"
         rec["detail"] = f"Deployed {decoy_type} ({hp_id}) on {host_id}" + (f" (lure cred: {decoy_cred_id})." if decoy_cred_id else ".")

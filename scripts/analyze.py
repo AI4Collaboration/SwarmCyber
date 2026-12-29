@@ -108,7 +108,7 @@ def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int
     return (observed - mean) / sd if sd > 1e-9 else 0.0
 
 
-SCORES_VIEW = "scores-v7"
+SCORES_VIEW = "scores-v8"
 
 
 def _scores(match: dict) -> list:
@@ -121,7 +121,7 @@ def _scores(match: dict) -> list:
     if "observation_policy" in ledger:
         policy = f"{policy}, {ledger['observation_policy']}"
     if ledger.get("operational_costs"):
-        policy = f"{policy}, {OPERATIONAL_COST_POLICY}"
+        policy = f"{policy}, {OPERATIONAL_COST_POLICY if ledger.get('calibrated_v2') else 'ops-cost-v1'}"
     if "blue_scoring_policy" in ledger:
         policy = f"{policy}, {ledger['blue_scoring_policy']}"
     if "exploit_policy" in ledger:

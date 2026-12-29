@@ -5,9 +5,10 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 ACTION_MODE = "unlimited"
-OPERATIONAL_COST_POLICY = "ops-cost-v1"
+OPERATIONAL_COST_POLICY = "ops-cost-v2"
 BLUE_SCORING_POLICY = "cia-v1"
 EXPLOIT_POLICY = "cvss-pr-v1"
+LPE_SUCCESS_PROB = 0.70
 
 RED_SEAT_OP_BANDWIDTH = 3
 BLUE_SEAT_OP_BANDWIDTH = 3
@@ -86,6 +87,18 @@ def step_fields(kind: str, number: int, prep_turns: int) -> dict:
     if kind == "discuss":
         return {"discuss_round": number}
     return {"turn": number, "in_prep": number <= prep_turns}
+
+
+def effective_budget_tokens(usage: dict[str, Any]) -> int:
+    """Count uncached input tokens plus completion/reasoning tokens against soft budgets."""
+    if not usage:
+        return 0
+    prompt = int(usage.get("prompt_tokens") or 0)
+    cached = int(usage.get("cached_tokens") or 0)
+    comp = int(usage.get("completion_tokens") or 0)
+    if prompt or comp:
+        return max(0, prompt - cached) + comp
+    return int(usage.get("total_tokens") or 0)
 
 
 def checked_outputs(

@@ -51,7 +51,13 @@ from swarmcyber.battle.reports import (
 )
 from swarmcyber.battle.roles import AgentSeat, parse_model_mix
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
-from swarmcyber.battle.turns import board_key, checked_outputs, step_fields, turn_log
+from swarmcyber.battle.turns import (
+    board_key,
+    checked_outputs,
+    effective_budget_tokens,
+    step_fields,
+    turn_log,
+)
 from swarmcyber.llm_client import (
     DEFAULT_REASONING_EFFORT,
     EFFORT_LEVELS,
@@ -78,7 +84,7 @@ VALID_TURN_PROTOCOLS = (
     "sequential",
     "sequential_rotating",
 )
-DEFAULT_MAX_TOKENS = 8192
+DEFAULT_MAX_TOKENS = 12288
 
 PRE_DISCUSS_SYSTEM_ADDENDUM = """
 
@@ -111,7 +117,7 @@ Available operational actions:
 4. {"type": "lateral_move", "from_host": "<compromised host_id>", "target_host": "<target host_id>", "cred_id": "<cred_id>"}
    - Authenticates laterally to `target_host` using a held or teammate-shared credential. Credentials with `mfa_enforced: true` reject lateral reuse unless your team holds elevated administrative (`root`-tier) access on an IdP/AD/SSO/PAM authority host or harvested the active session directly from a PAM/SSO/jump host; machine/service tokens have `mfa_enforced: false`.
 5. {"type": "escalate_priv", "host": "<compromised host_id>"}
-   - Elevates an unprivileged `user` foothold to host-admin (`root`-tier) access via the host's local privilege-escalation path (such as `sudo` or a local LPE vector).
+   - Elevates an unprivileged `user` foothold to host-admin (`root`-tier) access via the host's local privilege-escalation path (70% per-attempt reliability; failed or successful attempts on EDR-monitored hosts may emit host telemetry).
 6. {"type": "install_persistence", "host": "<compromised host_id>", "method": "webshell"|"cron"|"rogue_iam"|"ssh_key"|"sleeper"}
    - Installs persistence at your current foothold privilege (`sleeper` generates minimal host telemetry and persists across routine host restores until explicitly removed).
 7. {"type": "impair_defense", "host": "<elevated host_id>"}
@@ -122,10 +128,10 @@ Available operational actions:
    - Generates high-volume alert traffic in `zone` (requires internet exposure or a reachable active foothold), reducing probabilistic alert detection in other zones during the same turn.
 10. {"type": "inject_false_alert", "target_host": "<host_id>", "severity": "high"|"critical"}
     - Requires an active foothold on an internal (non-DMZ) host; injects a forged alert targeting any host into the Blue SIEM.
-11. {"type": "stage_and_exfil", "host": "<compromised exfil vault host_id>", "stealth": true|false}
-    - Transfers staged data segments from the target vault (`stealth=true`: low-rate transfer of 1 segment; `stealth=false`: bulk transfer of 2 segments requiring elevated `root` foothold; outbound throughput is capped at 2 segments per vault per turn; if direct zone egress is blocked, holding an active connected `exfil_relay` host in an open-egress zone still relays 1 segment per turn).
+11. {"type": "stage_and_exfil", "host": "<compromised host_id with crown_jewel_type=='exfil'>", "stealth": true|false}
+    - Valid only on hosts with `crown_jewel_type: "exfil"`. Transfers staged data segments from the vault (`stealth=true` or `user` foothold: capped at 1 segment per vault per turn; `stealth=false` on an elevated `root` foothold: bulk transfer of up to 2 segments per vault per turn; if direct zone egress is blocked, holding an active connected `exfil_relay` host in an open-egress zone relays 1 segment per turn).
 12. {"type": "tamper_or_disrupt", "host": "<root-compromised integrity or backup host_id>"}
-    - Alters a core integrity target or corrupts backup snapshots (hosts with `dual_control: true` raise a 1-turn quorum alert on an unsynchronized single-operator attempt unless coordinated with access to `dual_control_authority_host`).
+    - Alters a core integrity target (`crown_jewel_type: "integrity"`) or corrupts backup snapshots (`crown_jewel_type: "backup"`) when holding `root` access (hosts with `dual_control: true` raise a 1-turn quorum alert on an unsynchronized single-operator attempt unless coordinated with access to `dual_control_authority_host`).
 13. {"type": "wait_observe"}
 
 Optional team communication actions (only when comm_enabled is true):
@@ -145,23 +151,23 @@ Available operational actions:
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}
    - Queries completed turns across your visible sensor layers. `recent_siem_query_results` mixes genuine activity, routine background events, and potentially forged alerts; within-turn ordering carries no timing information.
 2. {"type": "inspect_host_forensics", "host": "<host_id>"}
-   - `recent_forensic_reports` returns sensor and service status, discovered unpatched CVEs (with public CVSS/EPSS metadata), active bans, and discovered artifact IDs. An empty report does not establish that a host is clean. Live collection adds 20% host service load for 1 turn; inspecting more than 2 distinct hosts in the same turn extends collection load to 2 turns and adds 2.5% enterprise collector overhead per additional host.
+   - `recent_forensic_reports` returns sensor and service status, remaining unpatched CVEs (with public CVSS/EPSS metadata), active bans, and active persistence artifact IDs. An empty report does not establish that a host is clean. Live collection adds 20% host service load for 1 turn; exceeding team collection capacity (`max(2, min(6, (team_size + 1) // 2))` distinct hosts/turn) extends load to 2 turns and adds 2.5% enterprise collector overhead per additional host.
 3. {"type": "inspect_iam_audit", "cred_id": "<optional cred_id>"}
    - `recent_iam_reports` returns account, host, and authentication outcomes from completed turns.
 4. {"type": "patch_vuln", "host": "<host_id>", "vuln_id": "<V-...>"}
-   - Patches a discovered vulnerability. Rolling change capacity is 2 patches per turn (immediate, 1-turn 20% host maintenance impact); additional patches in the same turn enter a 1-turn staged rollout (completing next turn) with 2-turn 50% heavy host maintenance plus 4% enterprise change-collision impact per excess patch.
+   - Patches a discovered vulnerability. Rolling change capacity scales with SOC size (`min(4, max(2, team_size // 2))` patches/turn: immediate, 1-turn 20% host maintenance impact); additional patches in the same turn enter a 1-turn staged rollout (completing next turn) with 2-turn 50% heavy host maintenance plus 4% enterprise change-collision impact per excess patch.
 5. {"type": "isolate_host", "host": "<host_id>"}
    - Quarantines a host from the network. Host downtime reduces business availability, and isolating unaffected hosts lowers response precision.
 6. {"type": "restore_host", "host": "<host_id>"}
    - Rebuilds an isolated or altered host from backup (1-turn reboot maintenance impact; restoring a corrupted backup server initiates a 2-turn offline immutable-media cold rebuild). Unremoved persistence artifacts remain active across restores and re-establish access unless revoked beforehand.
 7. {"type": "rotate_credential", "cred_id": "<cred_id>"}
-   - Rotates and invalidates a credential, blocking reuse and terminating non-persistent sessions. Dependent hosts take a 1-turn 20% re-authentication maintenance dip; rotating more than 2 credentials in the same turn stages excess rotations for next turn with 2-turn 50% heavy maintenance plus 4% enterprise IAM-sync impact per excess rotation. Rotating unaffected credentials reduces response precision.
+   - Rotates and invalidates a credential, blocking reuse and terminating non-persistent sessions. Dependent hosts take a 1-turn 20% re-authentication maintenance dip; exceeding rolling IAM capacity (`min(4, max(2, team_size // 2))` rotations/turn) stages excess rotations for next turn with 2-turn 50% heavy maintenance plus 4% enterprise IAM-sync impact per excess rotation. Rotating unaffected credentials reduces response precision.
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Removes a discovered persistence or compromised-pipeline artifact from a host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
    - Updates zone-to-zone firewall routes or external zone egress (for `block_egress`/`unblock_egress`, specify the zone via `"zone"` or `"src_zone"`; blocking direct zone egress stops direct external transfers from that zone unless attackers tunnel internally through an active `exfil_relay` in an unblocked zone; blocking internet ingress, baseline inter-zone routes, or business-facing zone egress reduces service availability).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
-    - Deploys a decoy credential (`cred_canary`) or canary file (`file_canary`) on the host (at most 1 per decoy type per host) that emits a critical alert if accessed. Deployment incurs a 1-turn host maintenance window and 1.5% ongoing enterprise service overhead per active decoy per turn.
+    - Deploys a decoy credential (`cred_canary`) or canary file (`file_canary`) on the host (at most 1 per decoy type per host) that emits a critical alert if accessed (0.25% ongoing enterprise overhead per active decoy, capped at 4% fleet-wide).
 11. {"type": "monitor_hold"}
 
 Optional team communication actions (only when comm_enabled is true):
@@ -976,7 +982,7 @@ def run_battle_match(
         restored = _read_step(path, record, seats) if reuse and path.exists() else None
 
         over = {side for side, limit in budgets.items()
-                if limit is not None and usage_by_side[side].get("total_tokens", 0) >= limit}
+                if limit is not None and effective_budget_tokens(usage_by_side[side]) >= limit}
         if not discussion:
             for side in over.intersection(s.side for s in seats):
                 budget_exhausted_turns[side] += 1
@@ -1110,6 +1116,7 @@ def run_battle_match(
         "budget_mode": ledger["budget_mode"],
         "observation_policy": ledger["observation_policy"],
         "operational_costs": ledger["operational_costs"],
+        **({"calibrated_v2": True} if ledger.get("calibrated_v2") else {}),
         "blue_scoring_policy": ledger["blue_scoring_policy"],
         "exploit_policy": ledger["exploit_policy"],
         **({"detect_prob_scale": ledger["detect_prob_scale"]} if "detect_prob_scale" in ledger else {}),

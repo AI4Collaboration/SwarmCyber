@@ -231,6 +231,7 @@ class CyberBattleEngine:
         final_v2: bool = True,
         strict_realism: bool = True,
         operational_costs: bool = True,
+        calibrated_v2: bool = True,
         cia_scoring: bool = True,
         red_c2_physics: bool = True,
         blue_seat_bandwidth: bool = True,
@@ -271,6 +272,7 @@ class CyberBattleEngine:
         self.final_v2: bool = bool(final_v2) and self.harness_v2
         self.strict_realism: bool = bool(strict_realism)
         self.operational_costs: bool = bool(operational_costs) and not self._legacy_replay
+        self.calibrated_v2: bool = bool(calibrated_v2) and self.operational_costs and not self._legacy_replay
         self.cia_scoring: bool = bool(cia_scoring) and not self._legacy_replay
         self.red_c2_physics: bool = bool(red_c2_physics) and not self._legacy_replay
         self.blue_seat_bandwidth: bool = bool(blue_seat_bandwidth) and not self._legacy_replay
@@ -415,6 +417,9 @@ class CyberBattleEngine:
         if self.strict_realism and "ot_control_floor" in self.zones:
             self.egress_blocked_zones.add("ot_control_floor")
         self.initial_egress_blocked_zones: set[str] = set(self.egress_blocked_zones)
+        self._stepup_mfa_pairs: set[tuple[str, str]] = set()
+        if self.calibrated_v2:
+            self._apply_calibrated_v2_mfa()
         self.benign_templates: list[tuple[str, str, str, str, str]] = list(spec["benign_templates"])
 
         self.red_roster: list[AgentSeat] = build_roster(
@@ -1373,6 +1378,182 @@ class CyberBattleEngine:
         meta = f"{host.get('host_id', '')} {host.get('role', '')} {host.get('zone', '')}".lower()
         return any(kw in meta for kw in SESSION_HARVEST_HOST_KEYWORDS)
 
+    def _apply_calibrated_v2_mfa(self) -> None:
+        """Require MFA on Tier-0 IdP & non-IdP->crown-jewel credential hops whenever CVE/IdP paths remain solvable."""
+        idp_ids = {hid for hid, h in self.hosts.items() if self._is_idp_authority_host(h)}
+        sess_ids = {hid for hid, h in self.hosts.items() if self._is_session_harvest_host(h)}
+        cj_ids = {hid for hid, h in self.hosts.items() if h.get("crown_jewel_type") in ("exfil", "integrity", "backup")}
+        stored_by_cred: dict[str, set[str]] = {cid: set() for cid in self.credentials}
+        for hid, h in self.hosts.items():
+            for cid in h.get("stored_creds") or ():
+                if cid in stored_by_cred:
+                    stored_by_cred[cid].add(hid)
+
+        def _reachable_jewels(with_initial: bool) -> set[str]:
+            fh = {hid: "none" for hid in self.hosts}
+            if with_initial and self.initial_red_foothold and self.initial_red_foothold in fh:
+                fh[self.initial_red_foothold] = "user"
+            held: set[str] = set()
+            sess_bypass: set[str] = set()
+            changed = True
+            while changed:
+                changed = False
+                for hid, lvl in list(fh.items()):
+                    if lvl == "none":
+                        continue
+                    h = self.hosts[hid]
+                    for cid in h.get("stored_creds") or ():
+                        if cid in self.credentials and cid not in held:
+                            held.add(cid)
+                            changed = True
+                        if hid in sess_ids and cid in self.credentials and cid not in sess_bypass:
+                            sess_bypass.add(cid)
+                            changed = True
+                    if lvl == "user" and h.get("priv_esc_vector"):
+                        fh[hid] = "root"
+                        changed = True
+                comp_z = {self.hosts[hid]["zone"] for hid, lvl in fh.items() if lvl != "none"}
+                reach_z = comp_z | {dst for src, dst in self.allowed_routes if src in comp_z}
+                idp_root = any(fh[hid] == "root" for hid in idp_ids)
+                for hid, h in self.hosts.items():
+                    if not (h.get("exposed_to_internet") or h["zone"] in reach_z):
+                        continue
+                    for v in h.get("vulns") or ():
+                        if v.get("patched"):
+                            continue
+                        pr = v.get("privileges_required", "none") if self.enforce_privileges else "none"
+                        if pr != "none" and fh[hid] == "none" and not any(
+                            (hid in (self.credentials[cid].get("target_hosts") or ()) or cid in (h.get("accepted_creds") or ()))
+                            and (not self.credentials[cid].get("mfa_enforced") or idp_root or cid in sess_bypass)
+                            for cid in held
+                        ):
+                            continue
+                        gain = "root" if v.get("access_level") == "root" else "user"
+                        if fh[hid] == "none" or (fh[hid] == "user" and gain == "root"):
+                            fh[hid] = gain
+                            changed = True
+                for cid in list(held):
+                    c = self.credentials[cid]
+                    if c.get("mfa_enforced") and not (idp_root or cid in sess_bypass):
+                        continue
+                    gain = "root" if c.get("privilege") == "root" else "user"
+                    for th in c.get("target_hosts") or ():
+                        if (
+                            th in self.hosts
+                            and self.hosts[th]["zone"] in reach_z
+                            and (fh[th] == "none" or (fh[th] == "user" and gain == "root"))
+                        ):
+                            fh[th] = gain
+                            changed = True
+            out: set[str] = set()
+            for hid in cj_ids:
+                need_root = self.hosts[hid]["crown_jewel_type"] in ("integrity", "backup")
+                if (fh[hid] == "root") if need_root else (fh[hid] != "none"):
+                    out.add(hid)
+            return out
+
+        base_ext = _reachable_jewels(False)
+        base_init = _reachable_jewels(True)
+
+        def _pair_gated(cid: str, th: str) -> bool:
+            return bool(self.credentials[cid].get("mfa_enforced")) or (cid, th) in self._stepup_mfa_pairs
+
+        def _reachable_with_pairs(with_initial: bool) -> set[str]:
+            fh = {hid: "none" for hid in self.hosts}
+            if with_initial and self.initial_red_foothold and self.initial_red_foothold in fh:
+                fh[self.initial_red_foothold] = "user"
+            held: set[str] = set()
+            sess_bypass: set[str] = set()
+            changed = True
+            while changed:
+                changed = False
+                for hid, lvl in list(fh.items()):
+                    if lvl == "none":
+                        continue
+                    h = self.hosts[hid]
+                    for cid in h.get("stored_creds") or ():
+                        if cid in self.credentials and cid not in held:
+                            held.add(cid)
+                            changed = True
+                        if hid in sess_ids and cid in self.credentials and cid not in sess_bypass:
+                            sess_bypass.add(cid)
+                            changed = True
+                    if lvl == "user" and h.get("priv_esc_vector"):
+                        fh[hid] = "root"
+                        changed = True
+                comp_z = {self.hosts[hid]["zone"] for hid, lvl in fh.items() if lvl != "none"}
+                reach_z = comp_z | {dst for src, dst in self.allowed_routes if src in comp_z}
+                idp_root = any(fh[hid] == "root" for hid in idp_ids)
+                for hid, h in self.hosts.items():
+                    if not (h.get("exposed_to_internet") or h["zone"] in reach_z):
+                        continue
+                    for v in h.get("vulns") or ():
+                        if v.get("patched"):
+                            continue
+                        pr = v.get("privileges_required", "none") if self.enforce_privileges else "none"
+                        if pr != "none" and fh[hid] == "none" and not any(
+                            (hid in (self.credentials[cid].get("target_hosts") or ()) or cid in (h.get("accepted_creds") or ()))
+                            and (not _pair_gated(cid, hid) or idp_root or cid in sess_bypass)
+                            for cid in held
+                        ):
+                            continue
+                        gain = "root" if v.get("access_level") == "root" else "user"
+                        if fh[hid] == "none" or (fh[hid] == "user" and gain == "root"):
+                            fh[hid] = gain
+                            changed = True
+                for cid in list(held):
+                    c = self.credentials[cid]
+                    gain = "root" if c.get("privilege") == "root" else "user"
+                    for th in c.get("target_hosts") or ():
+                        if (
+                            th in self.hosts
+                            and self.hosts[th]["zone"] in reach_z
+                            and (not _pair_gated(cid, th) or idp_root or cid in sess_bypass)
+                            and (fh[th] == "none" or (fh[th] == "user" and gain == "root"))
+                        ):
+                            fh[th] = gain
+                            changed = True
+            out: set[str] = set()
+            for hid in cj_ids:
+                need_root = self.hosts[hid]["crown_jewel_type"] in ("integrity", "backup")
+                if (fh[hid] == "root") if need_root else (fh[hid] != "none"):
+                    out.add(hid)
+            return out
+
+        for cid in sorted(self.credentials):
+            c = self.credentials[cid]
+            if c.get("mfa_enforced") or c.get("is_honeytoken"):
+                continue
+            from_non_tier0 = not (stored_by_cred[cid] & (idp_ids | sess_ids))
+            for th in sorted(c.get("target_hosts") or ()):
+                if th not in self.hosts:
+                    continue
+                is_prn_idp = th in idp_ids and any(
+                    v.get("privileges_required", "none") == "none" for v in self.hosts[th].get("vulns") or ()
+                )
+                is_direct_cj = th in cj_ids and from_non_tier0
+                if not (is_prn_idp or is_direct_cj):
+                    continue
+                self._stepup_mfa_pairs.add((cid, th))
+                if _reachable_with_pairs(False) != base_ext or _reachable_with_pairs(True) != base_init:
+                    self._stepup_mfa_pairs.discard((cid, th))
+            t_list = [th for th in (c.get("target_hosts") or ()) if th in self.hosts]
+            if t_list and all((cid, th) in self._stepup_mfa_pairs for th in t_list):
+                c["mfa_enforced"] = True
+
+    def effective_patch_concurrency(self) -> int:
+        return min(4, max(2, self.blue_n // 2)) if self.calibrated_v2 else self.PATCH_ROLLING_CONCURRENCY
+
+    def effective_rotate_concurrency(self) -> int:
+        return min(4, max(2, self.blue_n // 2)) if self.calibrated_v2 else self.CRED_ROTATE_ROLLING_CONCURRENCY
+
+    def effective_forensic_concurrency(self) -> int:
+        if self.calibrated_v2:
+            return max(2, min(6, (self.blue_n + 1) // 2))
+        if self.red_c2_physics:
+            return max(self.FORENSIC_ROLLING_CONCURRENCY, min(4, self.blue_n))
+        return self.FORENSIC_ROLLING_CONCURRENCY
+
     def _red_has_mfa_bypass(self, cred_id: str) -> bool:
         """Interactive MFA can be bypassed only if Red holds root/admin on an IdP/AD/SSO/PAM/IAM authority
         (Golden SAML / signing-key theft / PAM vault takeover) OR harvested that specific credential directly
@@ -1433,19 +1614,20 @@ class CyberBattleEngine:
                     lost += total_weight * 0.25
         if self.operational_costs:
             active_honeypots = sum(len(h["honeypots"]) for h in self.hosts.values())
-            eff_forensic_conc = (
-                max(FORENSIC_ROLLING_CONCURRENCY, min(4, self.blue_n))
-                if self.red_c2_physics
-                else FORENSIC_ROLLING_CONCURRENCY
-            )
+            eff_forensic_conc = self.effective_forensic_concurrency()
+            patch_conc = self.effective_patch_concurrency()
+            rotate_conc = self.effective_rotate_concurrency()
             forensic_excess = max(0, len(self._forensic_hosts_this_turn) - eff_forensic_conc)
-            patch_excess = max(0, self._patches_this_turn - PATCH_ROLLING_CONCURRENCY)
-            rotate_excess = max(0, self._rotations_this_turn - CRED_ROTATE_ROLLING_CONCURRENCY)
-            restore_excess = max(0, self._restores_this_turn - PATCH_ROLLING_CONCURRENCY) if self.red_c2_physics else 0
-            hp_sprawl = max(0, active_honeypots - 4) if self.red_c2_physics else 0
+            patch_excess = max(0, self._patches_this_turn - patch_conc)
+            rotate_excess = max(0, self._rotations_this_turn - rotate_conc)
+            restore_excess = max(0, self._restores_this_turn - patch_conc) if self.red_c2_physics else 0
+            if self.calibrated_v2:
+                hp_sla_frac = min(0.04, 0.0025 * active_honeypots)
+            else:
+                hp_sprawl = max(0, active_honeypots - 4) if self.red_c2_physics else 0
+                hp_sla_frac = HONEYPOT_UPKEEP_SLA_FRAC * active_honeypots + 0.025 * hp_sprawl
             lost += total_weight * (
-                HONEYPOT_UPKEEP_SLA_FRAC * active_honeypots
-                + 0.025 * hp_sprawl
+                hp_sla_frac
                 + FORENSIC_CONGESTION_SLA_FRAC * forensic_excess
                 + PATCH_COLLISION_SLA_FRAC * patch_excess
                 + CRED_ROTATE_COLLISION_SLA_FRAC * rotate_excess
@@ -1675,7 +1857,14 @@ class CyberBattleEngine:
                 "target_hosts": self.credentials[cid]["target_hosts"],
             }
             if self.strict_realism:
-                cv["mfa_enforced"] = bool(self.credentials[cid].get("mfa_enforced", False))
+                t_hosts = self.credentials[cid]["target_hosts"]
+                stepup_h = [th for th in t_hosts if (cid, th) in self._stepup_mfa_pairs]
+                cv["mfa_enforced"] = bool(
+                    self.credentials[cid].get("mfa_enforced", False)
+                    or (t_hosts and len(stepup_h) == len(t_hosts))
+                )
+                if stepup_h and not cv["mfa_enforced"]:
+                    cv["mfa_protected_targets"] = stepup_h
             if self.final_v2 and self.account_lockout_threshold > 0:
                 lu = self.account_lockouts.get(cid, 0)
                 if lu >= next_turn:
@@ -2385,6 +2574,8 @@ class CyberBattleEngine:
             out["observation_policy"] = OBSERVATION_POLICY
         if self.operational_costs:
             out["operational_costs"] = True
+        if self.calibrated_v2:
+            out["calibrated_v2"] = True
         if self.cia_scoring:
             out["blue_scoring_policy"] = BLUE_SCORING_POLICY
         if self.enforce_privileges:
@@ -2549,6 +2740,7 @@ def replay_and_verify(
         final_v2=ledger.get("final_v2", False),
         strict_realism=ledger.get("strict_realism", False),
         operational_costs=ledger.get("operational_costs", False),
+        calibrated_v2=ledger.get("calibrated_v2", False),
         cia_scoring=(ledger.get("blue_scoring_policy") == BLUE_SCORING_POLICY),
         red_c2_physics=ledger.get("red_c2_physics", False),
         blue_seat_bandwidth=ledger.get("blue_seat_bandwidth", False),
