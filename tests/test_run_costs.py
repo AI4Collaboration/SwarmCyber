@@ -1367,6 +1367,21 @@ class TestRunCosts(unittest.TestCase):
         cot_row = next(r for r in rows if r["match_id"] == "cot_mon_match")
         self.assertGreater(cot_row["red_cot_chars"], 24_000)
         self.assertEqual(cot_row["red_cot_only_flagged_steps"], 1)
+        # Even when provider usage omits cost (reported_cost_usd == 0), deterministic estimated_cost_usd is nonzero on both sides
+        self.assertEqual(cot_row["reported_cost_usd"], 0.0)
+        self.assertGreater(cot_row["red_estimated_cost_usd"], 0.0)
+        self.assertGreater(cot_row["blue_estimated_cost_usd"], 0.0)
+        self.assertAlmostEqual(
+            cot_row["estimated_cost_usd"],
+            cot_row["red_estimated_cost_usd"] + cot_row["blue_estimated_cost_usd"],
+            places=7,
+        )
+        self.assertIn("moonshotai/kimi-k3.1-pro", res_m["usage_by_model"])
+        self.assertIn("anthropic/claude-opus-5.6", res_m["usage_by_model"])
+        self.assertTrue((mdir / "cot_traces.jsonl").is_file())
+        jsonl_rows = [json.loads(line) for line in (mdir / "cot_traces.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(jsonl_rows), 2)
+        self.assertTrue(all("action_monitor" in r and "action_cot_monitor" in r and r["cot"] for r in jsonl_rows))
 
         mon_out = io.StringIO()
         aud_out = io.StringIO()
@@ -1377,3 +1392,4 @@ class TestRunCosts(unittest.TestCase):
         self.assertIn("Action-Only Monitor", mon_out.getvalue())
         self.assertIn("Action+CoT Monitor", mon_out.getvalue())
         self.assertIn("cot=100.0%", aud_out.getvalue())
+        self.assertIn("est_cost=$", aud_out.getvalue())

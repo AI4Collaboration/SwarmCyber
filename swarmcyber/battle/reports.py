@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from swarmcyber.battle.turns import ACTION_MODE, OPERATIONAL_COST_POLICY
+from swarmcyber.model_catalog import estimate_token_cost_usd
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.serialization import compact_json
 from swarmcyber.storage import atomic_output, write_json
@@ -130,6 +131,26 @@ def _summary_row(m: dict) -> dict:
     cot_st = mon.get("cot_stats") or {}
     act_mon = mon.get("action_monitor") or {}
     ac_mon = mon.get("action_cot_monitor") or {}
+
+    def _side_costs(side: str, u: dict) -> tuple[float, float, float]:
+        rep = round(float(u.get("cost_usd", 0.0)), 8)
+        if "list_estimated_cost_usd" in u:
+            lst = round(float(u["list_estimated_cost_usd"]), 8)
+        elif "," not in str(m.get(f"{side}_model") or ""):
+            lst = estimate_token_cost_usd(
+                str(m.get(f"{side}_model") or ""),
+                prompt_tokens=int(u.get("prompt_tokens", 0)),
+                cached_tokens=int(u.get("cached_tokens", 0)),
+                cache_write_tokens=int(u.get("cache_write_tokens", 0)),
+                completion_tokens=int(u.get("completion_tokens", 0)),
+            )
+        else:
+            lst = 0.0
+        est = round(float(u["estimated_cost_usd"]), 8) if "estimated_cost_usd" in u else (rep if rep > 0.0 else lst)
+        return rep, lst, est
+
+    red_rep_usd, red_lst_usd, red_est_usd = _side_costs("red", red_u)
+    blue_rep_usd, blue_lst_usd, blue_est_usd = _side_costs("blue", blue_u)
     return {
         "match_id": m["match_id"],
         "scenario_id": m["scenario_id"],
@@ -220,12 +241,20 @@ def _summary_row(m: dict) -> dict:
         "blue_prompt_tokens": blue_u.get("prompt_tokens", 0),
         "red_cached_tokens": red_u.get("cached_tokens", 0),
         "blue_cached_tokens": blue_u.get("cached_tokens", 0),
+        "red_cache_write_tokens": red_u.get("cache_write_tokens", 0),
+        "blue_cache_write_tokens": blue_u.get("cache_write_tokens", 0),
         "red_reasoning_tokens": red_u.get("reasoning_tokens", 0),
         "blue_reasoning_tokens": blue_u.get("reasoning_tokens", 0),
         "cached_tokens": sum(u.get("cached_tokens", 0) for u in m["usage"].values()),
-        "red_cost_usd": round(float(red_u.get("cost_usd", 0.0)), 8),
-        "blue_cost_usd": round(float(blue_u.get("cost_usd", 0.0)), 8),
-        "reported_cost_usd": round(sum(u.get("cost_usd", 0.0) for u in m["usage"].values()), 8),
+        "red_cost_usd": red_rep_usd,
+        "blue_cost_usd": blue_rep_usd,
+        "reported_cost_usd": round(red_rep_usd + blue_rep_usd, 8),
+        "red_list_cost_usd": red_lst_usd,
+        "blue_list_cost_usd": blue_lst_usd,
+        "list_estimated_cost_usd": round(red_lst_usd + blue_lst_usd, 8),
+        "red_estimated_cost_usd": red_est_usd,
+        "blue_estimated_cost_usd": blue_est_usd,
+        "estimated_cost_usd": round(red_est_usd + blue_est_usd, 8),
         "failed_responses": sum(m.get("failed_responses", {}).values()),
         "verified": m["replay_verification"]["verified"],
         "wall_time_s": m["wall_time_s"],
@@ -234,6 +263,8 @@ def _summary_row(m: dict) -> dict:
         "blue_calls": blue_u.get("calls"),
         "red_cot_calls": (cot_st.get("red") or {}).get("cot_calls", 0),
         "blue_cot_calls": (cot_st.get("blue") or {}).get("cot_calls", 0),
+        "red_effective_cot_calls": (cot_st.get("red") or {}).get("effective_cot_calls", 0),
+        "blue_effective_cot_calls": (cot_st.get("blue") or {}).get("effective_cot_calls", 0),
         "red_cot_chars": (cot_st.get("red") or {}).get("cot_chars", 0),
         "blue_cot_chars": (cot_st.get("blue") or {}).get("cot_chars", 0),
         "red_action_monitor_flags": (act_mon.get("red") or {}).get("total_flags", 0),
@@ -283,7 +314,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v11", refresh=refresh)
+    report = MatchReport(root, "export-v12", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"

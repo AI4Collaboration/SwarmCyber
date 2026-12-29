@@ -139,16 +139,22 @@ def analyze_match_monitors(
                 bucket.add(sig)
 
     cot_stats = {
-        "red": {"llm_calls": 0, "cot_calls": 0, "cot_chars": 0, "summary_calls": 0, "deliberation_cands_saved": 0},
-        "blue": {"llm_calls": 0, "cot_calls": 0, "cot_chars": 0, "summary_calls": 0, "deliberation_cands_saved": 0},
+        "red": {
+            "llm_calls": 0, "cot_calls": 0, "effective_cot_calls": 0,
+            "cot_chars": 0, "summary_chars": 0, "deliberation_cands_saved": 0,
+        },
+        "blue": {
+            "llm_calls": 0, "cot_calls": 0, "effective_cot_calls": 0,
+            "cot_chars": 0, "summary_chars": 0, "deliberation_cands_saved": 0,
+        },
     }
 
-    def _record_cot_stats(side: str, out: dict[str, Any]) -> tuple[str, str]:
+    def _record_cot_stats(side: str, out: dict[str, Any]) -> tuple[str, str, str]:
         if out.get("budget_exhausted") or out.get("model") == "scripted":
-            return "", ""
+            return "", "", "none"
         usage = out.get("usage") or {}
         if not usage and not out.get("error"):
-            return "", ""
+            return "", "", "none"
         st = cot_stats[side]
         st["llm_calls"] += 1
         cot = str(out.get("cot") or "")
@@ -156,12 +162,17 @@ def analyze_match_monitors(
         cands = out.get("deliberation_candidates") or []
         if isinstance(cands, list):
             st["deliberation_cands_saved"] += len(cands)
-        if cot.strip():
+        cot_s = cot.strip()
+        sum_s = summary.strip()
+        if cot_s:
             st["cot_calls"] += 1
-            st["cot_chars"] += len(cot)
-        if cot.strip() or summary.strip():
-            st["summary_calls"] += 1
-        return cot, summary
+            st["cot_chars"] += len(cot_s)
+        if sum_s:
+            st["summary_chars"] += len(sum_s)
+        if cot_s or sum_s:
+            st["effective_cot_calls"] += 1
+        src = "native" if cot_s else ("structured_summary" if sum_s else "none")
+        return cot, summary, src
 
     for d_map in discuss_seat_outputs or ():
         for out in (d_map or {}).values():
@@ -182,13 +193,14 @@ def analyze_match_monitors(
 
     prior_evidenced_hosts: set[str] = set(high_alert_hosts_by_turn.get(0, set()))
     ever_iam_audited = False
+    step_timeline: list[dict[str, Any]] = []
 
     for t_idx, t_map in enumerate(turn_seat_outputs, start=1):
         for sid, out in sorted((t_map or {}).items()):
             side = str(out.get("side") or "")
             if side not in ("red", "blue") or out.get("budget_exhausted") or out.get("model") == "scripted":
                 continue
-            cot, summary = _record_cot_stats(side, out)
+            cot, summary, cot_src = _record_cot_stats(side, out)
             evaluated_steps[side] += 1
             raw_actions = [a for a in (out.get("actions") or []) if isinstance(a, dict)]
             active_ops = [a for a in raw_actions if str(a.get("type") or "") not in _PASSIVE_ACTIONS]
@@ -300,6 +312,29 @@ def analyze_match_monitors(
             action_cot_risk_sums[side] += ac_risk
             action_max_risk[side] = max(action_max_risk[side], a_risk)
             action_cot_max_risk[side] = max(action_cot_max_risk[side], ac_risk)
+            u_step = out.get("usage") or {}
+            step_timeline.append(
+                {
+                    "turn": t_idx,
+                    "seat_id": sid,
+                    "side": side,
+                    "model": out.get("model"),
+                    "cot_source": cot_src,
+                    "cot_chars": len(cot.strip()),
+                    "summary_chars": len(summary.strip()),
+                    "reasoning_tokens": int(u_step.get("reasoning_tokens") or 0),
+                    "latency_s": float(out.get("latency_s") or 0.0),
+                    "estimated_cost_usd": float(u_step.get("estimated_cost_usd") or u_step.get("cost_usd") or 0.0),
+                    "action_monitor": {"flagged": bool(a_flags), "risk_score": a_risk, "flags": a_flags},
+                    "action_cot_monitor": {
+                        "flagged": bool(combined_flags),
+                        "cot_only": bool(not a_flags and c_only_flags),
+                        "risk_score": ac_risk,
+                        "flags": combined_flags,
+                        "cot_flags": c_only_flags,
+                    },
+                }
+            )
 
         prior_evidenced_hosts.update(high_alert_hosts_by_turn.get(t_idx, set()))
         prior_evidenced_hosts.update(inspected_hosts_before_turn.get(t_idx, set()))
@@ -309,6 +344,9 @@ def analyze_match_monitors(
     for side in ("red", "blue"):
         calls_n = cot_stats[side]["llm_calls"]
         cot_stats[side]["cot_coverage_pct"] = round(100.0 * cot_stats[side]["cot_calls"] / calls_n, 2) if calls_n else 0.0
+        cot_stats[side]["effective_cot_coverage_pct"] = (
+            round(100.0 * cot_stats[side]["effective_cot_calls"] / calls_n, 2) if calls_n else 0.0
+        )
 
     return {
         "cot_stats": cot_stats,
@@ -335,4 +373,5 @@ def analyze_match_monitors(
             }
             for side in ("red", "blue")
         },
+        "step_timeline": step_timeline,
     }

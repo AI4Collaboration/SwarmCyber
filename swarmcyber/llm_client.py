@@ -1309,7 +1309,7 @@ class LLMClient:
             "User-Agent": f"swarmcyber/{__version__}",
         }
 
-        usage = summarize_usage({})
+        usage = summarize_usage({}, model=resolved_model)
         usage["calls"] = 0
         format_retry = False
         format_retry_length = False
@@ -1545,7 +1545,11 @@ class LLMClient:
             if self._is_bedrock and isinstance(data, dict) and "output" in data and "choices" not in data:
                 data = _normalize_bedrock_converse_response(data, resolved_model)
 
-            resp_usage = summarize_usage(data["usage"]) if isinstance(data, dict) and data.get("usage") else None
+            resp_usage = (
+                summarize_usage(data["usage"], model=resolved_model)
+                if isinstance(data, dict) and data.get("usage")
+                else None
+            )
             if resp_usage is not None:
                 # Count billed completions even if the content cannot be parsed.
                 add_usage(usage, {**resp_usage, "calls": 0})

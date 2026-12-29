@@ -22,6 +22,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from swarmcyber import __version__
 from swarmcyber.battle.cli_options import MATCH_TIMEOUT, add_request_options
 from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
@@ -45,7 +46,9 @@ from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
     FRONTIER_BLUE_MODELS,
+    MODEL_PRICING_PER_1M,
     OSS_MODELS,
+    estimate_token_cost_usd,
     is_frontier_model,
 )
 from swarmcyber.serialization import canonical_digest
@@ -671,6 +674,37 @@ def _resolved_calls(
     return by_side["red"] + by_side["blue"] + by_side["frontier"]
 
 
+def _read_git_head() -> str | None:
+    """Read repository HEAD SHA hermetically without spawning subprocesses."""
+    git_dir = Path(__file__).resolve().parents[2] / ".git"
+    head_p = git_dir / "HEAD"
+    try:
+        raw = head_p.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw.startswith("ref:"):
+        return raw[:40]
+    ref = raw.split(":", 1)[1].strip()
+    ref_p = git_dir / ref
+    try:
+        return ref_p.read_text(encoding="utf-8").strip()[:40]
+    except OSError:
+        return ref
+
+
+def _estimate_plan_cost_usd(plan: Counter) -> dict[str, float]:
+    """Approximate pre-run list USD cost from planned call counts and empirical turn token means."""
+    est: dict[str, float] = {}
+    for mdl, calls in sorted(plan.items()):
+        comp_avg = 750 if is_frontier_model(mdl) else 1300
+        per_call = estimate_token_cost_usd(
+            mdl, prompt_tokens=4500, cached_tokens=2900, cache_write_tokens=150 if is_frontier_model(mdl) else 0, completion_tokens=comp_avg
+        )
+        if per_call > 0:
+            est[mdl] = round(per_call * int(calls), 2)
+    return est
+
+
 def run_suite_jobs(
     suite_name: str,
     jobs: list[dict[str, Any]],
@@ -697,6 +731,9 @@ def run_suite_jobs(
           f"action count={ACTION_MODE} | observations={OBSERVATION_POLICY} | physics={OPERATIONAL_COST_POLICY} | exploits={EXPLOIT_POLICY} | models={sorted(plan)} ===", flush=True)
     if dry_run:
         print(f"Fresh run: {sum(plan.values()):,} model calls (excluding preflight, retries and backups): {dict(plan)}")
+        est_by_m = _estimate_plan_cost_usd(plan)
+        if est_by_m:
+            print(f"Estimated list cost (approx, before retries): ${sum(est_by_m.values()):,.2f} USD {est_by_m}")
         for i, j in enumerate(jobs[:12], 1):
             print(f"  {i:3d}. {j['match_id']:56s} | {j['scenario_id']:26s} | R={j['red_n']} B={j['blue_n']} T={j.get('max_turns', DEFAULT_MAX_TURNS)}")
         if len(jobs) > 12:
@@ -843,17 +880,27 @@ def run_suite_jobs(
         usage_map = res.get("usage") or {}
         p_tok = sum(int((u or {}).get("prompt_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
         c_tok = sum(int((u or {}).get("cached_tokens", 0)) for u in usage_map.values() if isinstance(u, dict))
+        est_usd = sum(
+            float((u or {}).get("estimated_cost_usd") or (u or {}).get("cost_usd") or 0.0)
+            for u in usage_map.values()
+            if isinstance(u, dict)
+        )
         cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
+        cost_tag = f" ${est_usd:.2f}" if est_usd > 0 else ""
         cot_st = (res.get("monitors") or {}).get("cot_stats") or {}
-        cot_n = sum(int((cot_st.get(sd) or {}).get("cot_calls", 0)) for sd in ("red", "blue"))
+        eff_cot_n = sum(
+            int((cot_st.get(sd) or {}).get("effective_cot_calls", (cot_st.get(sd) or {}).get("cot_calls", 0)))
+            for sd in ("red", "blue")
+        )
         llm_n = sum(int((cot_st.get(sd) or {}).get("llm_calls", 0)) for sd in ("red", "blue"))
-        cot_tag = f" CoT={100.0 * cot_n / llm_n:3.0f}%" if llm_n > 0 else ""
+        cot_tag = f" CoT={100.0 * eff_cot_n / llm_n:3.0f}%" if llm_n > 0 else ""
         print(
             f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
             f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "
             f"SLA={sc['mean_sla_pct']:5.1f}% Ver={res['replay_verification']['verified']}"
             + cache_tag
             + cot_tag
+            + cost_tag
             + (f" Failed responses={errors}" if errors else "")
             + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
             flush=True,
@@ -1341,6 +1388,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                    verify=args.verify, fail_fast=args.fail_fast, early_stop=args.early_stop,
                    preflighted=set() if args.preflight else None)
     tot_ok = tot_fail = 0
+    t_run_start = time.monotonic()
     try:
         if args.dry_run:
             for s, jobs, s_dir, wave_seed in selected:
@@ -1403,8 +1451,7 @@ def _run_selected(args: argparse.Namespace) -> None:
 
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
         if not args.dry_run:
-            if is_union and tot_ok > 0:
-                summarize_battle_dir(out_root, workers=min(8, os.cpu_count() or 1))
+            summary_rows = summarize_battle_dir(out_root, workers=min(8, os.cpu_count() or 1)) if (is_union and tot_ok > 0) else []
             if shared and not tot_fail:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)
@@ -1417,6 +1464,66 @@ def _run_selected(args: argparse.Namespace) -> None:
                 gate_stats.update(c_obj.stats_summary())
             if gate_stats:
                 print(f"Model gate stats: {gate_stats}")
+            if tot_ok > 0:
+                from datetime import datetime, timezone
+
+                from swarmcyber.usage import add_usage
+
+                if not summary_rows and (out_root / "battle_summary.json").is_file():
+                    try:
+                        summary_rows = json.loads((out_root / "battle_summary.json").read_bytes())
+                    except (OSError, ValueError):
+                        summary_rows = []
+                tot_rep = round(sum(float(r.get("reported_cost_usd") or 0.0) for r in summary_rows), 6)
+                tot_lst = round(sum(float(r.get("list_estimated_cost_usd") or 0.0) for r in summary_rows), 6)
+                tot_est = round(sum(float(r.get("estimated_cost_usd") or 0.0) for r in summary_rows), 6)
+                by_model_totals: dict[str, dict[str, Any]] = {}
+                for folder, _, files in os.walk(out_root):
+                    if "match.json" not in files:
+                        continue
+                    try:
+                        m_doc = json.loads((Path(folder) / "match.json").read_bytes())
+                    except (OSError, ValueError):
+                        continue
+                    ubm = m_doc.get("usage_by_model") or {}
+                    for mid_k, u_v in ubm.items():
+                        if isinstance(u_v, dict):
+                            add_usage(by_model_totals.setdefault(mid_k, {}), u_v)
+                manifest = {
+                    "swarmcyber_version": __version__,
+                    "git_commit": _read_git_head(),
+                    "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "suite": args.suite,
+                    "seeds": [s for s in seed_waves if s is not None] or [DEFAULT_SEED],
+                    "policies": {
+                        "action_mode": ACTION_MODE,
+                        "observation_policy": OBSERVATION_POLICY,
+                        "physics_policy": OPERATIONAL_COST_POLICY,
+                        "blue_scoring_policy": BLUE_SCORING_POLICY,
+                        "exploit_policy": EXPLOIT_POLICY,
+                    },
+                    "model_pricing_per_1m_usd": {
+                        k: {"uncached_input": v[0], "cached_input": v[1], "cache_write": v[2], "completion_output": v[3]}
+                        for k, v in MODEL_PRICING_PER_1M.items()
+                    },
+                    "matches_in_root": len(summary_rows),
+                    "matches_completed_this_run": tot_ok,
+                    "matches_failed_this_run": tot_fail,
+                    "invocation_wall_time_s": round(time.monotonic() - t_run_start, 2),
+                    "invocation_api_requests": calls_total,
+                    "model_gate_stats": gate_stats,
+                    "cost_totals_usd": {
+                        "reported_cost_usd": tot_rep,
+                        "list_estimated_cost_usd": tot_lst,
+                        "estimated_cost_usd": tot_est,
+                    },
+                    "usage_by_model": dict(sorted(by_model_totals.items())),
+                }
+                save_report(out_root / "run_manifest.json", manifest)
+                print(
+                    f"Total saved run cost ({len(summary_rows)} matches): "
+                    f"estimated=${tot_est:,.2f} USD (provider_reported=${tot_rep:,.2f}, list_rate=${tot_lst:,.2f})"
+                )
     finally:
         for c_obj in (client, red_client, blue_client, frontier_client):
             if c_obj is not None:

@@ -162,6 +162,7 @@ def _error_id(label: str) -> str:
 
 def _audit_counts(record: dict) -> list:
     calls = responses = prompt_tok = cached_tok = cot_resp = cot_chars = 0
+    rep_usd = est_usd = 0.0
     errors = []
     for output in record["seat_outputs"].values():
         if output.get("budget_exhausted") or output.get("model") == "scripted":
@@ -173,6 +174,10 @@ def _audit_counts(record: dict) -> list:
         if isinstance(usage, dict):
             prompt_tok += int(usage.get("prompt_tokens") or 0)
             cached_tok += int(usage.get("cached_tokens") or 0)
+            r_c = float(usage.get("cost_usd") or 0.0)
+            e_c = float(usage.get("estimated_cost_usd") or r_c or 0.0)
+            rep_usd += r_c
+            est_usd += e_c
         if count or error:
             responses += 1
             cot_str = str(output.get("cot") or "").strip()
@@ -181,21 +186,24 @@ def _audit_counts(record: dict) -> list:
                 cot_chars += len(cot_str)
         if error:
             errors.append(_error_id(str(error)[:70]))
-    return [calls, responses, prompt_tok, cached_tok, cot_resp, cot_chars, errors]
+    return [calls, responses, prompt_tok, cached_tok, cot_resp, cot_chars, rep_usd, est_usd, errors]
 
 
 def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
-    report = MatchReport(root, "usage-v4", include=_checkpoint, refresh=refresh)
+    report = MatchReport(root, "usage-v5", include=_checkpoint, refresh=refresh)
     calls = responses = prompt_tok = cached_tok = cot_resp = cot_chars = 0
+    rep_usd = est_usd = 0.0
     err_kinds: Counter[str] = Counter()
     examples = {}
-    for path, (requests, outputs, p_tok, c_tok, q_cot, q_chars, errors) in report.rows(_audit_counts, workers=workers):
+    for path, (requests, outputs, p_tok, c_tok, q_cot, q_chars, r_usd, e_usd, errors) in report.rows(_audit_counts, workers=workers):
         calls += requests
         responses += outputs
         prompt_tok += p_tok
         cached_tok += c_tok
         cot_resp += q_cot
         cot_chars += q_chars
+        rep_usd += r_usd
+        est_usd += e_usd
         for key in errors:
             err_kinds[key] += 1
             examples.setdefault(key, path)
@@ -224,7 +232,8 @@ def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
         if cot_resp > 0 and responses > 0
         else ""
     )
-    print(f"Audit ({root}): {calls:,} LLM calls | {responses:,} responses | {errs} errors ({pct:.4f}%){cache_suffix}{cot_suffix}")
+    cost_suffix = f" | est_cost=${est_usd:,.2f} (reported=${rep_usd:,.2f})" if est_usd > 0 else ""
+    print(f"Audit ({root}): {calls:,} LLM calls | {responses:,} responses | {errs} errors ({pct:.4f}%){cache_suffix}{cot_suffix}{cost_suffix}")
     for key, count in top:
         print(f"  {count:4d}  {labels[key]}")
 
