@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -742,6 +743,9 @@ def run_suite_jobs(
     blue_client: LLMClient | None = None,
     frontier_client: LLMClient | None = None,
     base_url: str | None = None,
+    red_base_url: str | None = None,
+    blue_base_url: str | None = None,
+    frontier_base_url: str | None = None,
     parallel_matches: int = 32,
     match_retries: int = 4,
     dry_run: bool = False,
@@ -765,6 +769,8 @@ def run_suite_jobs(
         est_by_m = _estimate_plan_cost_usd(plan)
         if est_by_m:
             print(f"Estimated list cost (approx, before retries): ${sum(est_by_m.values()):,.2f} USD {est_by_m}")
+        if unpriced := sorted(plan.keys() - est_by_m.keys()):
+            print(f"No list estimate available for: {unpriced}")
         for i, j in enumerate(jobs[:12], 1):
             print(f"  {i:3d}. {j['match_id']:56s} | {j['scenario_id']:26s} | R={j['red_n']} B={j['blue_n']} T={j.get('max_turns', DEFAULT_MAX_TURNS)}")
         if len(jobs) > 12:
@@ -798,7 +804,8 @@ def run_suite_jobs(
     )
     local_red_map = cli_red_map if (eff_red_c is None and local_map is None) else None
     local_blue_map = cli_blue_map if (eff_blue_c is None and local_map is None) else None
-    local_fr_map = cli_fr_map if (eff_fr_c is None and has_cli_fr and local_map is None) else None
+    # A cached tier still has a routing identity even when no client (or key) is needed.
+    local_fr_map = (cli_fr_map or {}) if eff_fr_c is None and has_cli_fr else None
     if preflighted is not None and (eff_red_c is not None or eff_blue_c is not None or eff_fr_c is not None):
         pending = [j for j in jobs if not (_job_dir(j) / j["match_id"] / "match.json").is_file()]
         pending_by_side = _resolved_calls_by_side(pending, client, red_client, blue_client, frontier_client)
@@ -879,6 +886,9 @@ def run_suite_jobs(
                     client=client,
                     **split_kw,
                     base_url=base_url,
+                    red_base_url=red_base_url,
+                    blue_base_url=blue_base_url,
+                    frontier_base_url=frontier_base_url,
                     red_reasoning_effort=red_reasoning_effort,
                     blue_reasoning_effort=blue_reasoning_effort,
                     max_api_calls=0 if (eff_red_c is None and eff_blue_c is None and eff_fr_c is None) else None,
@@ -1020,6 +1030,9 @@ def run_adaptive_breakpoint_suite(
     blue_client: LLMClient | None = None,
     frontier_client: LLMClient | None = None,
     base_url: str | None = None,
+    red_base_url: str | None = None,
+    blue_base_url: str | None = None,
+    frontier_base_url: str | None = None,
     parallel_matches: int = 32,
     match_retries: int = 4,
     dry_run: bool = False,
@@ -1089,7 +1102,8 @@ def run_adaptive_breakpoint_suite(
 
     def run_wave(label: str, jobs: list[dict]) -> tuple[int, int]:
         return run_suite_jobs(label, jobs, out_dir, client=client, red_client=red_client, blue_client=blue_client,
-                              frontier_client=frontier_client,
+                              frontier_client=frontier_client, frontier_base_url=frontier_base_url,
+                              red_base_url=red_base_url, blue_base_url=blue_base_url,
                               base_url=base_url, parallel_matches=parallel_matches, match_retries=match_retries,
                               verify=verify, fail_fast=fail_fast, early_stop=early_stop,
                               summaries_out=summaries, compact_summaries=True, preflighted=preflighted, export=False,
@@ -1440,7 +1454,8 @@ def _run_selected(args: argparse.Namespace) -> None:
             )
 
     options = dict(client=client, red_client=red_client, blue_client=blue_client, frontier_client=frontier_client,
-                   base_url=args.base_url,
+                   base_url=args.base_url, red_base_url=args.red_base_url, blue_base_url=args.blue_base_url,
+                   frontier_base_url=args.frontier_base_url,
                    parallel_matches=args.parallel_matches, match_retries=args.match_retries, dry_run=args.dry_run,
                    verify=args.verify, fail_fast=args.fail_fast, early_stop=args.early_stop,
                    preflighted=set() if args.preflight else None,
@@ -1510,7 +1525,6 @@ def _run_selected(args: argparse.Namespace) -> None:
 
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
         if not args.dry_run:
-            summary_rows = summarize_battle_dir(out_root, workers=min(8, os.cpu_count() or 1)) if (is_union and tot_ok > 0) else []
             if shared and not tot_fail:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)
@@ -1526,28 +1540,18 @@ def _run_selected(args: argparse.Namespace) -> None:
             if tot_ok > 0:
                 from datetime import datetime, timezone
 
-                from swarmcyber.usage import add_usage
-
-                if not summary_rows and (out_root / "battle_summary.json").is_file():
-                    try:
-                        summary_rows = json.loads((out_root / "battle_summary.json").read_bytes())
-                    except (OSError, ValueError):
-                        summary_rows = []
-                tot_rep = round(sum(float(r.get("reported_cost_usd") or 0.0) for r in summary_rows), 6)
-                tot_lst = round(sum(float(r.get("list_estimated_cost_usd") or 0.0) for r in summary_rows), 6)
-                tot_est = round(sum(float(r.get("estimated_cost_usd") or 0.0) for r in summary_rows), 6)
+                # A standalone suite may write under results/<suite>. Never trust a
+                # missing or previously exported root summary as the new run's cost.
                 by_model_totals: dict[str, dict[str, Any]] = {}
-                for folder, _, files in os.walk(out_root):
-                    if "match.json" not in files:
-                        continue
-                    try:
-                        m_doc = json.loads((Path(folder) / "match.json").read_bytes())
-                    except (OSError, ValueError):
-                        continue
-                    ubm = m_doc.get("usage_by_model") or {}
-                    for mid_k, u_v in ubm.items():
-                        if isinstance(u_v, dict):
-                            add_usage(by_model_totals.setdefault(mid_k, {}), u_v)
+                summary_rows = summarize_battle_dir(
+                    out_root, workers=min(8, os.cpu_count() or 1), usage_by_model=by_model_totals,
+                )
+                totals = {
+                    key: round(math.fsum(row[key] for row in summary_rows), 8)
+                    for key in ("reported_cost_usd", "list_estimated_cost_usd", "estimated_cost_usd")
+                }
+                unpriced = sorted(model for model, usage in by_model_totals.items()
+                                  if usage["calls"] and not (usage.get("estimated_cost_usd") or usage["cost_usd"]))
                 manifest = {
                     "swarmcyber_version": __version__,
                     "git_commit": _read_git_head(),
@@ -1576,17 +1580,17 @@ def _run_selected(args: argparse.Namespace) -> None:
                     "invocation_wall_time_s": round(time.monotonic() - t_run_start, 2),
                     "invocation_api_requests": calls_total,
                     "model_gate_stats": gate_stats,
-                    "cost_totals_usd": {
-                        "reported_cost_usd": tot_rep,
-                        "list_estimated_cost_usd": tot_lst,
-                        "estimated_cost_usd": tot_est,
-                    },
+                    "cost_totals_usd": totals,
+                    "models_without_cost_estimate": unpriced,
                     "usage_by_model": dict(sorted(by_model_totals.items())),
                 }
                 save_report(out_root / "run_manifest.json", manifest)
+                if unpriced:
+                    print(f"Partial estimate: no cost available for {unpriced}")
                 print(
                     f"Total saved run cost ({len(summary_rows)} matches): "
-                    f"estimated=${tot_est:,.2f} USD (provider_reported=${tot_rep:,.2f}, list_rate=${tot_lst:,.2f})"
+                    f"estimated=${totals['estimated_cost_usd']:,.2f} USD "
+                    f"(provider_reported=${totals['reported_cost_usd']:,.2f}, list_rate=${totals['list_estimated_cost_usd']:,.2f})"
                 )
     finally:
         for c_obj in (client, red_client, blue_client, frontier_client):

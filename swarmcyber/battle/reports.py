@@ -9,6 +9,7 @@ from swarmcyber.model_catalog import estimate_token_cost_usd
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.serialization import compact_json
 from swarmcyber.storage import atomic_output, write_json
+from swarmcyber.usage import add_usage
 
 _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed",
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
@@ -311,11 +312,26 @@ def _export(path: Path, rows: list[dict]) -> str:
     return sink.digest.hexdigest()
 
 
-def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
-    """Export compact JSON and CSV, skipping unchanged source rows and exports."""
+def _summary_with_usage(match: dict) -> dict:
+    # Project only numeric counters, never full responses, into the local index.
+    models = {model: add_usage({}, usage) for model, usage in (match.get("usage_by_model") or {}).items()}
+    return {**_summary_row(match), "_model_usage": models}
+
+
+def summarize_battle_dir(
+    root_dir: Path, *, refresh: bool = False, workers: int = 1, usage_by_model: dict | None = None,
+) -> list[dict]:
+    """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v12", refresh=refresh)
-    rows = [row for _, row in report.rows(_summary_row, workers=workers)]
+    report = MatchReport(root, "export-v13", refresh=refresh)
+    rows = []
+    for _, cached in report.rows(_summary_with_usage, workers=workers):
+        row = cached.copy()
+        models = row.pop("_model_usage")
+        if usage_by_model is not None:
+            for model, usage in models.items():
+                add_usage(usage_by_model.setdefault(model, {}), usage)
+        rows.append(row)
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"
     # On a changed, nonempty input we will overwrite the outputs anyway.
@@ -326,5 +342,5 @@ def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int 
             report.save()
             return rows
     digests = [_export(csv_path, rows), _export(json_path, rows)]
-    report.save(output_hashes=digests, columns=list(rows[0]) if rows else None)
+    report.save(output_hashes=digests, columns=[*rows[0], "_model_usage"] if rows else None)
     return rows

@@ -458,6 +458,41 @@ class TestRunCosts(unittest.TestCase):
         check.assert_called_once_with(["included"])
         self.client._post_raw.assert_called_once()
 
+    def test_standalone_manifest_and_cached_gateway_identity(self):
+        # The default "results" layout nests this suite one level below its manifest.
+        for route in ("frontier", "blue"):
+            with self.subTest(route=route):
+                root = self.root / route / "results"
+                job = dict(match_id="receipt", scenario_id="it_exfil_pii", red_model="kimi",
+                           blue_model="opus56", red_n=1, blue_n=1, max_turns=1, assumed_breach=False)
+                argv = [
+                    "run", "--suite", "smoke", "--out-root", str(root), "--verify",
+                    "--base-url", "https://shared.invalid/v1", "--api-key", "mock",
+                    f"--{route}-base-url", "https://second.invalid/v1",
+                    f"--{route}-model-map", "opus56=claude-opus-5-6",
+                ]
+                with (patch("sys.argv", argv), patch.object(batch, "build_suite", return_value=[job]),
+                      patch.object(LLMClient, "_post_raw", return_value=response()) as post,
+                      redirect_stdout(io.StringIO())):
+                    batch.main()
+                    self.assertEqual(post.call_count, 2)
+                    first = json.loads((root / "run_manifest.json").read_bytes())
+                    self.assertEqual(first["matches_in_root"], 1)
+                    estimate = sum(u["estimated_cost_usd"] for u in first["usage_by_model"].values())
+                    self.assertGreater(estimate, 0)
+                    self.assertAlmostEqual(first["cost_totals_usd"]["estimated_cost_usd"], estimate, places=8)
+                    (root / "battle_summary.json").write_text("[]")
+                    with patch.object(batch, "LLMClient", side_effect=AssertionError("unneeded client")):
+                        batch.main()
+                        again = json.loads((root / "run_manifest.json").read_bytes())
+                        self.assertEqual(again["invocation_api_requests"], 0)
+                        self.assertEqual(again["cost_totals_usd"], first["cost_totals_usd"])
+                        self.assertEqual(again["matches_in_root"], 1)
+                        argv[argv.index("https://second.invalid/v1")] = "https://changed.invalid/v1"
+                        with self.assertRaises(SystemExit):
+                            batch.main()
+                    self.assertEqual(post.call_count, 2)
+
     def test_fatal_error_stops_queued_jobs(self):
         jobs = [dict(match_id=f"job{i}", scenario_id="it_exfil_pii", max_turns=2,
                      red_n=1, red_model="scripted", blue_n=1, blue_model="mock") for i in range(10)]
@@ -886,6 +921,8 @@ class TestRunCosts(unittest.TestCase):
             patch("sys.argv", argv),
             patch.object(batch, "LLMClient", return_value=self.client) as init,
             patch.object(batch, "run_adaptive_breakpoint_suite", return_value=(18, 0)) as run_bp,
+            # The placeholder files above mark existence only, not real report inputs.
+            patch.object(batch, "summarize_battle_dir", return_value=[]),
             redirect_stdout(io.StringIO()),
         ):
             batch.main()
