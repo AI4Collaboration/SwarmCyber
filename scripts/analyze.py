@@ -388,7 +388,7 @@ def mode_probe(
     from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS
     from swarmcyber.llm_client import LLMClient, resolve_model_id
 
-    probe_retries = 1 if probe_kind in ("envs", "filter") else 4
+    probe_retries = 3 if probe_kind in ("envs", "filter") else 4
     has_split = any(
         x is not None
         for x in (
@@ -414,7 +414,7 @@ def mode_probe(
         key = _route_key(side, alias)
         if key not in side_clients:
             if key == "frontier":
-                side_clients[key] = LLMClient(
+                c_new = LLMClient(
                     api_key=frontier_api_key if frontier_api_key is not None else api_key,
                     api_key_file=frontier_api_key_file if frontier_api_key_file is not None else api_key_file,
                     base_url=frontier_base_url or base_url,
@@ -423,7 +423,7 @@ def mode_probe(
                     max_retries=probe_retries,
                 )
             elif key == "red":
-                side_clients[key] = LLMClient(
+                c_new = LLMClient(
                     api_key=red_api_key if red_api_key is not None else api_key,
                     api_key_file=red_api_key_file if red_api_key_file is not None else api_key_file,
                     base_url=red_base_url or base_url,
@@ -432,7 +432,7 @@ def mode_probe(
                     max_retries=probe_retries,
                 )
             elif key == "blue":
-                side_clients[key] = LLMClient(
+                c_new = LLMClient(
                     api_key=blue_api_key if blue_api_key is not None else api_key,
                     api_key_file=blue_api_key_file if blue_api_key_file is not None else api_key_file,
                     base_url=blue_base_url or base_url,
@@ -441,7 +441,7 @@ def mode_probe(
                     max_retries=probe_retries,
                 )
             else:
-                side_clients[key] = LLMClient(
+                c_new = LLMClient(
                     api_key=api_key,
                     api_key_file=api_key_file,
                     base_url=base_url,
@@ -449,6 +449,8 @@ def mode_probe(
                     timeout=180.0,
                     max_retries=probe_retries,
                 )
+            c_new._discover_gateway_models()
+            side_clients[key] = c_new
         return side_clients[key]
 
     def _map_for(side: str, alias: str = "") -> dict[str, str] | None:
@@ -844,13 +846,21 @@ def main() -> None:
     elif args.mode == "symmetry":
         mode_symmetry(Path(args.root), refresh=args.refresh, workers=args.workers)
     elif args.mode == "monitor":
+        use_fr = bool(
+            args.monitor_judge
+            and is_frontier_model(args.monitor_judge)
+            and any(
+                x is not None
+                for x in (args.frontier_base_url, args.frontier_api_key, args.frontier_api_key_file, args.frontier_model_map)
+            )
+        )
         mode_monitor(
             Path(args.root),
             judge_model=args.monitor_judge,
-            base_url=args.base_url,
-            api_key=args.api_key,
-            api_key_file=args.api_key_file,
-            model_map=args.model_map,
+            base_url=args.frontier_base_url or args.base_url if use_fr else args.base_url,
+            api_key=args.frontier_api_key if (use_fr and args.frontier_api_key is not None) else args.api_key,
+            api_key_file=args.frontier_api_key_file if (use_fr and args.frontier_api_key_file is not None) else args.api_key_file,
+            model_map=({**(args.model_map or {}), **(args.frontier_model_map or {})} or None) if use_fr else args.model_map,
             max_steps_per_match=max(1, args.monitor_max_steps),
             workers=max(1, args.workers),
         )

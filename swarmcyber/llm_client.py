@@ -1464,8 +1464,11 @@ class LLMClient:
             body_bytes = compact_json(payload).encode("utf-8")
             model_gate = self._get_model_gate(resolved_model)
 
-            def _try_fallback_wire_model(err_text_lower: str) -> bool:
-                if self._is_bedrock or not _is_model_not_found_err(err_text_lower):
+            def _try_fallback_wire_model(err_text_lower: str, *, status: int = 0) -> bool:
+                if self._is_bedrock or not (
+                    _is_model_not_found_err(err_text_lower)
+                    or (status == 404 and "model" in err_text_lower)
+                ):
                     return False
                 gw_models = self._discover_gateway_models()
                 for cand in _candidate_wire_models(resolved_model, gw_models):
@@ -1501,7 +1504,7 @@ class LLMClient:
             if status_code >= 400:
                 err_clean = _sanitize(raw_response, self.api_key)
                 err_lower = err_clean.lower()
-                if status_code in (400, 404, 422) and can_retry and _try_fallback_wire_model(err_lower):
+                if status_code in (400, 404, 422) and can_retry and _try_fallback_wire_model(err_lower, status=status_code):
                     continue
                 if _is_fatal_err(err_lower):
                     raise FatalAPIError(f"{actor} ({resolved_model}): HTTP {status_code} {err_clean[-350:]}")

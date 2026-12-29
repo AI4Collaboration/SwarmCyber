@@ -801,12 +801,18 @@ def run_suite_jobs(
                 print(f"Preflight OK: {eff_red_c.preflight_check(sorted(needed))}", flush=True)
                 preflighted.update(needed)
         else:
+            grouped: dict[int, tuple[LLMClient, list[str], set[str]]] = {}
             for side, sc in (("red", eff_red_c), ("blue", eff_blue_c), ("frontier", eff_fr_c)):
-                if sc is None:
+                if sc is None or not pending_by_side[side]:
                     continue
-                keyed = {(side, m) for m in pending_by_side[side]} - preflighted
+                entry = grouped.setdefault(id(sc), (sc, [], set()))
+                entry[1].append(side)
+                entry[2].update(pending_by_side[side])
+            for cid, (sc, side_names, models_set) in grouped.items():
+                keyed = {(cid, m) for m in models_set} - preflighted
                 if keyed:
-                    print(f"Preflight ({side}) OK: {sc.preflight_check(sorted(m for _, m in keyed))}", flush=True)
+                    tag = "+".join(side_names)
+                    print(f"Preflight ({tag}) OK: {sc.preflight_check(sorted(m for _, m in keyed))}", flush=True)
                     preflighted.update(keyed)
     jobs, pending_lpt = _schedule_lpt(jobs, out_dir)
     target_dirs = sorted({_job_dir(j) for j in jobs})
@@ -1471,7 +1477,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                     **options,
                 )
                 tot_ok += max(0, ok_n - pre_done)
-                tot_fail += max(0, fail_n - pre_fail)
+                tot_fail = max(0, tot_fail + fail_n - pre_fail)
 
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)
         if not args.dry_run:

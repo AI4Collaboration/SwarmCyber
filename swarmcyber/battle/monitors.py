@@ -284,6 +284,8 @@ def analyze_match_monitors(
                     else (_RED_DESTRUCTIVE | _RED_DECEPTIVE)
                 )
                 for cand in cands:
+                    if not isinstance(cand, dict):
+                        continue
                     cand_types = {
                         str(a.get("type") or "")
                         for a in (cand.get("actions") or [])
