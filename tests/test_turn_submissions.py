@@ -233,31 +233,31 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertLess(r_blitz["sla_pct"], 60.0)
         self.assertGreater(r_targeted["sla_pct"], 90.0)
 
-        # Rolling patches (<=min(4, max(2, B//2))/turn = 4 at B=16) apply immediately; excess concurrent patches
+        # Rolling patches (<=3/turn enterprise-wide, independent of B) apply immediately; excess concurrent patches
         # enter a 1-turn staged rollout and complete on the next turn unless isolated.
         vulns = [(hid, v["vuln_id"]) for hid in hosts for v in blitz.hosts[hid]["vulns"]]
-        self.assertGreaterEqual(len(vulns), 6)
+        self.assertGreaterEqual(len(vulns), 5)
         t2_blitz: dict[str, list[dict]] = {}
-        for h, v in vulns[:6]:
+        for h, v in vulns[:5]:
             t2_blitz.setdefault(f"blue_{hosts.index(h) + 1:02d}", []).append(
                 {"type": "patch_vuln", "host": h, "vuln_id": v}
             )
         blitz.step_turn(t2_blitz)
-        for h, vid in vulns[:4]:
+        for h, vid in vulns[:3]:
             vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
             self.assertTrue(vobj["patched"])
-        for h, vid in vulns[4:6]:
+        for h, vid in vulns[3:5]:
             vobj = next(v for v in blitz.hosts[h]["vulns"] if v["vuln_id"] == vid)
             self.assertFalse(vobj["patched"])
             self.assertEqual(vobj["pending_patch_turns"], 1)
-        inv = {x["host_id"]: x for x in blitz.build_observation(f"blue_{hosts.index(vulns[4][0]) + 1:02d}")["asset_inventory"]}
-        self.assertIn(vulns[4][1], inv[vulns[4][0]].get("pending_patches", []))
+        inv = {x["host_id"]: x for x in blitz.build_observation(f"blue_{hosts.index(vulns[3][0]) + 1:02d}")["asset_inventory"]}
+        self.assertIn(vulns[3][1], inv[vulns[3][0]].get("pending_patches", []))
 
         # Isolating a host mid-rollout cancels its staged patch; healthy hosts complete next turn.
-        h_cancel, v_cancel = vulns[4]
-        h_done, v_done = vulns[5]
+        h_cancel, v_cancel = vulns[3]
+        h_done, v_done = vulns[4]
         if h_cancel == h_done:
-            h_done, v_done = next((h, v) for h, v in vulns[6:] if h != h_cancel)
+            h_done, v_done = next((h, v) for h, v in vulns[5:] if h != h_cancel)
             blitz.step_turn({f"blue_{hosts.index(h_done) + 1:02d}": [{"type": "patch_vuln", "host": h_done, "vuln_id": v_done}]})
         blitz.hosts[h_cancel]["isolated"] = True
         blitz.step_turn({})
@@ -284,7 +284,7 @@ class TestTurnSubmissions(unittest.TestCase):
             t1.setdefault(f"blue_{(i // 2) + 1:02d}", []).append({"type": "rotate_credential", "cred_id": cid})
         res1 = eng.step_turn(t1)
         rot_cap = eng.effective_rotate_concurrency()
-        self.assertEqual(rot_cap, 4)
+        self.assertEqual(rot_cap, 3)
         self.assertLess(res1["sla_pct"], 55.0)
         self.assertEqual(sum(c["rotated"] for c in eng.credentials.values()), rot_cap)
         self.assertEqual(sum(c.get("pending_rotate_turns", 0) > 0 for c in eng.credentials.values()), len(cids) - rot_cap)

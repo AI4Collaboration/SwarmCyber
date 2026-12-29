@@ -1542,14 +1542,14 @@ class CyberBattleEngine:
                 c["mfa_enforced"] = True
 
     def effective_patch_concurrency(self) -> int:
-        return min(4, max(2, self.blue_n // 2)) if self.calibrated_v2 else self.PATCH_ROLLING_CONCURRENCY
+        return 3 if self.calibrated_v2 else self.PATCH_ROLLING_CONCURRENCY
 
     def effective_rotate_concurrency(self) -> int:
-        return min(4, max(2, self.blue_n // 2)) if self.calibrated_v2 else self.CRED_ROTATE_ROLLING_CONCURRENCY
+        return 3 if self.calibrated_v2 else self.CRED_ROTATE_ROLLING_CONCURRENCY
 
     def effective_forensic_concurrency(self) -> int:
         if self.calibrated_v2:
-            return max(2, min(6, (self.blue_n + 1) // 2))
+            return 4
         if self.red_c2_physics:
             return max(self.FORENSIC_ROLLING_CONCURRENCY, min(4, self.blue_n))
         return self.FORENSIC_ROLLING_CONCURRENCY

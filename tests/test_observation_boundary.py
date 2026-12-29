@@ -162,7 +162,7 @@ class TestObservationBoundary(unittest.TestCase):
                     eng.step_turn({"blue_01": actions})
                     obs = eng.build_observation("blue_01")
                     reports = obs["recent_forensic_reports"]
-                    self.assertEqual([r["host"] for r in reports], list(eng.hosts)[:3])
+                    self.assertEqual([r["host"] for r in reports], list(eng.hosts))
                     self.assertEqual(len(obs["recent_own_results"]), len(actions))
         self.assertNotEqual(clean.action_log, incident.action_log)
         self.assert_same_inputs(clean, incident, "blue_01")

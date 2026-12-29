@@ -283,7 +283,7 @@ def build_mechanisms_suite(
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    # 1. Pre-planning (D1) & Hetero-3 Diversity against Frontier Blue (R=8 vs 1x Astra/Opus across IT / Cloud / OT; 12 matches)
+    # 1. Pre-planning (D1), Hetero-3 Diversity & Upward Iso-Compute Solo-8x-Thinking against Frontier Blue (18 matches)
     for bm in _resolve_blue_lineup(blue_model):
         bm_tag = _short_model_tag(bm)
         for idx, (stag, sc) in enumerate(REP3):
@@ -291,15 +291,19 @@ def build_mechanisms_suite(
                            sc, "kimi", bm, 8, 1, **r_kw, pre_discuss_rounds=1, discuss_sides="red"))
             jobs.append(_j(f"mech_fr_het__{stag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
+            jobs.append(_j(f"mech_fr_think8__{stag}__kimi_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, "kimi", bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
 
-    # 2. Symmetric Mechanism Attribution on BOTH Red (R=8) & Blue (B=8) across IT / Cloud / OT (24 matches):
-    #    independent (no-comm), iso-token (180k solo-equivalent cap), D1 (pre-planning), and zero-foothold external entry
+    # 2. Symmetric Mechanism Attribution on BOTH Red & Blue across IT / Cloud / OT (30 matches):
+    #    independent (no-comm), downward iso-token (180k), upward Solo-8x-Thinking (200 calls), D1, and zero-foothold
     for stag, sc in REP3:
         if red_org != "independent":
             jobs.append(_j(f"mech_red_ind__{stag}__kimi_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                            sc, "kimi", "deepseek", 8, 1, red_org="independent"))
         jobs.append(_j(f"mech_red_iso__{stag}__kimi_R08_iso180k_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "deepseek", 8, 1, **r_kw, red_token_budget=180_000))
+        jobs.append(_j(f"mech_red_think8__{stag}__kimi_R01_think8_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "deepseek", 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
         jobs.append(_j(f"mech_red_d1__{stag}__kimi_R08_D1_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "deepseek", 8, 1, **r_kw, pre_discuss_rounds=1, discuss_sides="red"))
         for rn in (1, 8):
@@ -310,6 +314,8 @@ def build_mechanisms_suite(
                            sc, "kimi", "glm", 8, 8, **r_kw, blue_org="independent"))
         jobs.append(_j(f"mech_blue_iso__{stag}__kimi_R08_vs_glm_B08_iso180k__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_token_budget=180_000))
+        jobs.append(_j(f"mech_blue_think8__{stag}__kimi_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
+                       sc, "kimi", "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue"))
         jobs.append(_j(f"mech_blue_d1__{stag}__kimi_R08_vs_glm_B08_D1__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, pre_discuss_rounds=1, discuss_sides="blue"))
 
@@ -578,16 +584,21 @@ def _planned_calls_by_side(jobs: list[dict[str, Any]]) -> dict[str, Counter]:
             if j.get(f"{side}_token_budget") == 0:
                 continue
             n = j[f"{side}_n"]
-            steps = j.get("max_turns", DEFAULT_MAX_TURNS)
+            op_steps = j.get("max_turns", DEFAULT_MAX_TURNS)
             if side == "red":
-                steps = max(0, steps - j.get("blue_prep_turns", 0))
+                op_steps = max(0, op_steps - j.get("blue_prep_turns", 0))
+            delib_k = int(j.get("deliberate_k", 1))
+            if delib_k > 1 and j.get("deliberate_sides", "both") in (side, "both"):
+                op_steps *= delib_k
+            disc_steps = 0
             if (
                 n >= 2
                 and j.get(f"{side}_org") != "independent"
                 and j.get(f"{side}_comm", True)
                 and j.get("discuss_sides", "both") in (side, "both")
             ):
-                steps += j.get("pre_discuss_rounds", 0)
+                disc_steps = j.get("pre_discuss_rounds", 0)
+            steps = op_steps + disc_steps
             for model, seats in model_groups(j.get(f"{side}_mix") or "", n, j[f"{side}_model"]):
                 if steps and model.lower() != "scripted":
                     by_side[side][model] += seats * steps

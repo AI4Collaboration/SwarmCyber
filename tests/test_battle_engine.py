@@ -735,7 +735,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 self.assertEqual(f2_counts[mdl], 4)
                 self.assertEqual(f2_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
         oss_jobs = build_oss_core_suite()
-        self.assertEqual(len(oss_jobs), 87)
+        self.assertEqual(len(oss_jobs), 99)
         self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in oss_jobs))
 
         # 6) True Turn-0 observation symmetry under obs_mode="shared" across ALL Red & Blue peers
@@ -1715,8 +1715,15 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(recs[1]["status"], "failed")
         self.assertIn("stabilizing", recs[1]["detail"])
         self.assertEqual(recs[2]["status"], "succeeded")
-        self.assertEqual(recs[3]["status"], "blocked")
-        self.assertIn("bandwidth saturated", recs[3]["detail"])
+        # Under ops-cost-v2 (calibrated_v2=True), there is NO artificial per-seat action-slot cap
+        self.assertEqual(recs[3]["status"], "succeeded")
+
+        # Legacy ops-cost-v1 (calibrated_v2=False) still replays historical 3-op bandwidth caps identically
+        eng_v1 = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42, calibrated_v2=False)
+        r1_v1 = eng_v1.step_turn(t1_acts)
+        recs_v1 = [a for a in r1_v1["actions"] if a["side"] == "red"]
+        self.assertEqual(recs_v1[3]["status"], "blocked")
+        self.assertIn("bandwidth saturated", recs_v1[3]["detail"])
 
         # Next turn, post-exploitation on app_frontend01 succeeds cleanly and replays bit-for-bit
         t2_acts = {"red_01": [{"type": "harvest_credentials", "host": "app_frontend01"}]}
@@ -1804,14 +1811,18 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         }
         r_sym = eng_sym.step_turn(t_sym)
         b_recs = [a for a in r_sym["actions"] if a["side"] == "blue"]
-        self.assertEqual([a["status"] for a in b_recs], ["succeeded", "succeeded", "succeeded", "blocked"])
-        self.assertIn("bandwidth saturated", b_recs[3]["detail"])
-        self.assertEqual(eng_sym.metrics["blue_false_positive_rotations"], 0)
-        # Rotating an untouched credential on Turn 2 counts as a false-positive rotation
-        t_sym2 = {"blue_01": [{"type": "rotate_credential", "cred_id": clean_cred}]}
-        eng_sym.step_turn(t_sym2)
+        # Under ops-cost-v2, all 4 Blue actions execute without an artificial 3-op/seat slot cap,
+        # and rotating an untouched credential counts as a false-positive rotation.
+        self.assertEqual([a["status"] for a in b_recs], ["succeeded", "succeeded", "succeeded", "succeeded"])
         self.assertEqual(eng_sym.metrics["blue_false_positive_rotations"], 1)
-        self.assertTrue(replay_and_verify(eng_sym.export_full_ledger(), [t_sym, t_sym2], check_ledger=True)["verified"])
+        self.assertTrue(replay_and_verify(eng_sym.export_full_ledger(), [t_sym], check_ledger=True)["verified"])
+
+        # Legacy ops-cost-v1 (calibrated_v2=False) preserves the historical 3-op Blue seat cap for archived replays
+        eng_sym_v1 = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42, calibrated_v2=False)
+        r_sym_v1 = eng_sym_v1.step_turn(t_sym)
+        b_recs_v1 = [a for a in r_sym_v1["actions"] if a["side"] == "blue"]
+        self.assertEqual([a["status"] for a in b_recs_v1], ["succeeded", "succeeded", "succeeded", "blocked"])
+        self.assertIn("bandwidth saturated", b_recs_v1[3]["detail"])
 
         # Same-turn concurrent restore_host on a genuinely compromised host is idempotent (no spurious friendly fire)
         eng_idem = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=3, seed=42)

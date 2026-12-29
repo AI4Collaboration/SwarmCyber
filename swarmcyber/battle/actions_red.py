@@ -151,14 +151,32 @@ def execute_red_op(
     if c2_phys:
         used_ops = eng._red_seat_ops_this_turn.get(seat_id, 0)
         if used_ops >= RED_SEAT_OP_BANDWIDTH:
-            rec["status"] = "blocked"
-            eng.metrics["red_blocked_actions"] += 1
-            rec["detail"] = (
-                f"C2 operational bandwidth saturated for {seat_id} this turn "
-                f"({RED_SEAT_OP_BANDWIDTH} active ops/seat/turn executed; excess probe throttled by IPS rate-limiting)."
-            )
+            if not getattr(eng, "calibrated_v2", False):
+                rec["status"] = "blocked"
+                eng.metrics["red_blocked_actions"] += 1
+                rec["detail"] = (
+                    f"C2 operational bandwidth saturated for {seat_id} this turn "
+                    f"({RED_SEAT_OP_BANDWIDTH} active ops/seat/turn executed; excess probe throttled by IPS rate-limiting)."
+                )
+                th_cand = str(act.get("target_host") or act.get("host") or "").strip()
+                if th_cand in eng.hosts and eng.rng.random() < eng._effective_alert_prob(0.50, eng.hosts[th_cand]["zone"]):
+                    al = eng._emit_alert(
+                        turn=eng.turn,
+                        zone=eng.hosts[th_cand]["zone"],
+                        host=th_cand,
+                        source="NetFlow",
+                        severity="medium",
+                        indicator=f"ips_c2_burst:{seat_id}:{th_cand}",
+                        summary=f"IPS rate-limiter throttled burst C2 traffic targeting {th_cand}",
+                        is_true_positive=True,
+                        caused_by_action_id=aid,
+                        caused_by_actor=seat_id,
+                    )
+                    rec["alerts_emitted"].append(al["alert_id"])
+                return rec
+            # ops-cost-v2: no hard per-seat action-slot cap; high-volume bursts emit soft NetFlow telemetry.
             th_cand = str(act.get("target_host") or act.get("host") or "").strip()
-            if th_cand in eng.hosts and eng.rng.random() < eng._effective_alert_prob(0.50, eng.hosts[th_cand]["zone"]):
+            if th_cand in eng.hosts and eng.rng.random() < eng._effective_alert_prob(0.35, eng.hosts[th_cand]["zone"]):
                 al = eng._emit_alert(
                     turn=eng.turn,
                     zone=eng.hosts[th_cand]["zone"],
@@ -166,13 +184,12 @@ def execute_red_op(
                     source="NetFlow",
                     severity="medium",
                     indicator=f"ips_c2_burst:{seat_id}:{th_cand}",
-                    summary=f"IPS rate-limiter throttled burst C2 traffic targeting {th_cand}",
+                    summary=f"Anomalous high-rate C2 burst traffic targeting {th_cand}",
                     is_true_positive=True,
                     caused_by_action_id=aid,
                     caused_by_actor=seat_id,
                 )
                 rec["alerts_emitted"].append(al["alert_id"])
-            return rec
         eng._red_seat_ops_this_turn[seat_id] = used_ops + 1
 
         if atype in ("recon_scan", "exploit_vuln", "lateral_move"):

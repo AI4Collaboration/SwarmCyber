@@ -142,6 +142,8 @@ def _summary_row(m: dict) -> dict:
         "obs_mode": m.get("obs_mode", "sharded"),
         "turn_protocol": m.get("turn_protocol", "simultaneous"),
         "pre_discuss_rounds": m.get("pre_discuss_rounds", lg.get("pre_discuss_rounds", 0)),
+        "deliberate_k": m.get("deliberate_k", 1),
+        "deliberate_sides": m.get("deliberate_sides", "both" if m.get("deliberate_k", 1) > 1 else "none"),
         "assumed_breach": bool(lg.get("assumed_breach", True)),
         "budget_mode": m["budget_mode"],
         "observation_policy": lg.get("observation_policy", "legacy"),
@@ -267,7 +269,7 @@ def _export(path: Path, rows: list[dict]) -> str:
 def summarize_battle_dir(root_dir: Path, *, refresh: bool = False, workers: int = 1) -> list[dict]:
     """Export compact JSON and CSV, skipping unchanged source rows and exports."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v9", refresh=refresh)
+    report = MatchReport(root, "export-v10", refresh=refresh)
     rows = [row for _, row in report.rows(_summary_row, workers=workers)]
     csv_path = root / "battle_summary.csv"
     json_path = root / "battle_summary.json"
