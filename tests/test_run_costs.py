@@ -1239,13 +1239,21 @@ class TestRunCosts(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
 
     def test_unified_escalation_dynamic_r_star_and_r8_mechanism_sharing(self):
-        # Verify linked Phase 1 -> Phase 2 chooses per-scenario R* (4, 8, 16) and reuses mech_blue_b8_ref when R*==8!
+        # Verify linked Phase 1 -> Phase 2 chooses per-scenario R* (4, 8, 16), recovers a transient Wave-1
+        # adaptive R=16 failure cleanly into Phase 2, and reuses mech_blue_b8_ref when R*==8!
         seen: list[str] = []
+        r16_attempts = {"n": 0}
 
         def fake_run(name, jobs, out_dir, *, summaries_out=None, **kw):
+            ok_cnt = fail_cnt = 0
             for j in jobs:
                 mid = j["match_id"]
                 seen.append(mid)
+                if mid == "rscale_opus56__ot_disrupt__ds_R16_vs_opus56_B01__T25":
+                    r16_attempts["n"] += 1
+                    if r16_attempts["n"] == 1:
+                        fail_cnt += 1
+                        continue
                 r_sc, b_sc = 20.0, 80.0
                 if mid.startswith("rscale_opus56__") and j["red_model"] == "deepseek":
                     if j["scenario_id"] == "live_2026_cloud_integrity" and j["red_n"] >= 4:
@@ -1259,7 +1267,8 @@ class TestRunCosts(unittest.TestCase):
                         "scores": {"red_score": r_sc, "blue_score": b_sc, "exfil_pct": 0.0},
                         "failed_responses": {},
                     }
-            return len(jobs), 0
+                ok_cnt += 1
+            return ok_cnt, fail_cnt
 
         out_r = self.root / "unified_pilot"
         argv = ["run", "--suite", "pilot", "--out-root", str(out_r), "--base-url", self.client.endpoint]
@@ -1267,9 +1276,11 @@ class TestRunCosts(unittest.TestCase):
               patch.object(batch, "LLMClient", return_value=self.client),
               patch.object(batch, "run_suite_jobs", side_effect=fake_run),
               patch.object(batch, "summarize_battle_dir", return_value=[]),
-              redirect_stdout(io.StringIO())):
+              redirect_stdout(io.StringIO()) as out_buf):
             batch.main()
 
+        self.assertEqual(r16_attempts["n"], 2)
+        self.assertIn(", 0 failed.", out_buf.getvalue())
         bp = json.loads((out_r / "blue-scaling" / "adaptive_blue_breakpoint_report.json").read_bytes())
         self.assertEqual(bp["red_n"], {"cloud_int": 4, "it_exfil": 8, "ot_disrupt": 16})
         self.assertEqual(bp["frontier_anchor_model"], "opus56")
@@ -1285,6 +1296,11 @@ class TestRunCosts(unittest.TestCase):
             shared_map["blue-scaling/bscale_oss__it_exfil__ds_R08_vs_glm_B08__T25"],
             "mechanisms/mech_blue_b8_ref__it_exfil__ds_R08_vs_glm_B08__T25",
         )
+        # Single-frontier `--blue-model gpt63` pilot still builds full {2,4,8} anchor curves on REP3
+        gpt_pilot = batch.build_suite("pilot", blue_model="gpt63")
+        for _, sc in batch.REP3:
+            rs = {j["red_n"] for j in gpt_pilot if j["scenario_id"] == sc and j["red_model"] == "deepseek" and j["blue_model"] == "gpt63" and j["match_id"].startswith("rscale_")}
+            self.assertTrue({2, 4, 8}.issubset(rs))
 
     def test_adaptive_report_separates_filters_models_and_incomplete_curves(self):
         def wave(label, jobs, out_dir, *, summaries_out, **kw):

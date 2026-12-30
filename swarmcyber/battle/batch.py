@@ -392,7 +392,7 @@ _PILOT_NON_REP3_RSCALE = frozenset(
 )
 
 
-def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
+def _is_pilot_job(suite_name: str, job: dict[str, Any], *, blue_anchor: str = ESCALATION_BLUE_ANCHOR) -> bool:
     """Fast zero-waste pilot: 9/9 envs, 5/5 models, full REP3 R*->B* anchor, and all mechanism types."""
     sc = job["scenario_id"]
     if suite_name == "mechanisms":
@@ -401,7 +401,7 @@ def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
         if sc in PILOT_SCENARIOS:
             if sc == _PILOT_MECH_SCENARIO and job["red_model"] == REFERENCE_MODEL and job["red_n"] == 1:
                 return True
-            if job["red_model"] == REFERENCE_MODEL and job["blue_model"] == ESCALATION_BLUE_ANCHOR:
+            if job["red_model"] == REFERENCE_MODEL and job["blue_model"] == blue_anchor:
                 return job["red_n"] >= BASE_LADDER[0]
             return job["red_n"] in (BASE_LADDER[0], BASE_LADDER[-1])
         return (
@@ -507,11 +507,12 @@ def build_suite(
 ) -> list[dict[str, Any]]:
     """Return the physical base plan, excluding optional, outcome-dependent stages."""
     if name in ("pilot", "all"):
+        b_anc = _escalation_blue_anchor(blue_model)
         unique = {}
         for pillar in CANONICAL_ALL_SUITES:
             jobs = build_suite(pillar, blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org)
             for job in jobs:
-                if name == "all" or _is_pilot_job(pillar, job):
+                if name == "all" or _is_pilot_job(pillar, job, blue_anchor=b_anc):
                     unique.setdefault(_configuration_key(job), job)
         return list(unique.values())
 
@@ -1057,8 +1058,10 @@ def run_adaptive_breakpoint_suite(
     if max_r not in VALID_CAPS:
         raise ValueError(f"max_r must be one of {VALID_CAPS}")
 
+    b_anc = _escalation_blue_anchor(blue_model)
+
     def keep(job: dict) -> bool:
-        if pilot_mode and not _is_pilot_job("red-scaling-breakpoint", job):
+        if pilot_mode and not _is_pilot_job("red-scaling-breakpoint", job, blue_anchor=b_anc):
             return False
         return _selected(job, filter_str, exclude_str)
 
@@ -1238,6 +1241,8 @@ def run_adaptive_breakpoint_suite(
     if seed_sfx:
         save_report(out_dir / f"adaptive_breakpoint_report{seed_sfx}.json", final_rep)
     save_report(out_dir / "adaptive_breakpoint_report.json", final_rep)
+    if preloaded_summaries is not None:
+        preloaded_summaries.update(summaries)
     return tot_ok, tot_fail
 
 
@@ -1523,6 +1528,8 @@ def run_adaptive_blue_scaling_suite(
     if seed_sfx:
         save_report(out_dir / f"adaptive_blue_breakpoint_report{seed_sfx}.json", final_rep)
     save_report(out_dir / "adaptive_blue_breakpoint_report.json", final_rep)
+    if preloaded_summaries is not None:
+        preloaded_summaries.update(summaries)
     return tot_ok, tot_fail
 
 
@@ -1631,11 +1638,12 @@ def _run_selected(args: argparse.Namespace) -> None:
     needs_red = False
     needs_blue = False
     needs_frontier = False
+    b_anc_cli = _escalation_blue_anchor(args.blue_model)
     for wave_seed in seed_waves:
         for s in suites:
             jobs = build_suite(s, blue_model=args.blue_model, red_model=args.red_model, red_org=args.red_org, blue_org=args.blue_org)
             if pilot_mode:
-                jobs = [job for job in jobs if _is_pilot_job(s, job)]
+                jobs = [job for job in jobs if _is_pilot_job(s, job, blue_anchor=b_anc_cli)]
             if wave_seed is not None:
                 jobs = [_apply_seed(job, wave_seed) for job in jobs]
             jobs = [job for job in jobs if _selected(job, args.filter, args.exclude_filter)]
@@ -1677,7 +1685,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                                 if rn <= args.max_r:
                                     for stag, sc in LIVE_2026_GRID:
                                         ej_raw = _breakpoint_job(stag, sc, rm, bm, rn)
-                                        if pilot_mode and not _is_pilot_job(s, ej_raw):
+                                        if pilot_mode and not _is_pilot_job(s, ej_raw, blue_anchor=b_anc_cli):
                                             continue
                                         ej = _apply_seed(ej_raw, wave_seed)
                                         if _selected(ej, args.filter, args.exclude_filter):
@@ -1697,7 +1705,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                                             stag, sc, r_anchor, bm, bn,
                                             red_n=rn, red_org=args.red_org, blue_org=args.blue_org,
                                         )
-                                        if pilot_mode and not _is_pilot_job(s, ej_raw):
+                                        if pilot_mode and not _is_pilot_job(s, ej_raw, blue_anchor=b_anc_cli):
                                             continue
                                         ej = _apply_seed(ej_raw, wave_seed)
                                         if _selected(ej, args.filter, args.exclude_filter):
@@ -1942,9 +1950,11 @@ def _run_selected(args: argparse.Namespace) -> None:
             pool_red = bool(red_bp_stages) and (linked_blue or bool(non_bp) or len(red_bp_stages) > 1)
             pool_blue = bool(blue_bp_stages) and (linked_blue or bool(non_bp) or len(blue_bp_stages) > 1)
             pooled_summaries: dict[str, dict[str, Any]] = {}
+            pooled_attempted: set[str] = set()
             pool_summary_kw = {"summaries_out": pooled_summaries, "compact_summaries": True} if (pool_red or pool_blue) else {}
             if len(wave0_stages) == 1:
                 s, jobs, s_dir, wave_seed = wave0_stages[0]
+                pooled_attempted.update(j["match_id"] for j in jobs)
                 suite_label = f"{s}:s{wave_seed}" if len(seed_waves) > 1 and wave_seed is not None else s
                 ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **pool_summary_kw, **options)
                 tot_ok += ok_n
@@ -1955,6 +1965,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                     for _, jobs, s_dir, _ in wave0_stages
                     for j in jobs
                 ]
+                pooled_attempted.update(j["match_id"] for j in pooled_jobs)
                 pooled_names = "+".join(dict.fromkeys(s for s, _, _, _ in wave0_stages))
                 ok_n, fail_n = run_suite_jobs(pooled_names, pooled_jobs, out_root, **pool_summary_kw, **options)
                 tot_ok += ok_n
@@ -1977,7 +1988,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                                         for r in BASE_LADDER + EXPAND_LADDER if r <= args.max_r
                                     }
                                     if not any(
-                                        (not pilot_mode or _is_pilot_job("red-scaling-breakpoint", curve[r]))
+                                        (not pilot_mode or _is_pilot_job("red-scaling-breakpoint", curve[r], blue_anchor=b_anc_cli))
                                         and _selected(curve[r], args.filter, args.exclude_filter)
                                         for r in BASE_LADDER
                                     ):
@@ -1993,12 +2004,13 @@ def _run_selected(args: argparse.Namespace) -> None:
                                         continue
                                     cand = curve[next_r]
                                     if (
-                                        (not pilot_mode or _is_pilot_job("red-scaling-breakpoint", cand))
+                                        (not pilot_mode or _is_pilot_job("red-scaling-breakpoint", cand, blue_anchor=b_anc_cli))
                                         and _selected(cand, args.filter, args.exclude_filter)
                                         and cand["match_id"] not in pooled_summaries
                                     ):
                                         red_wave.append({**cand, "_out_dir": str(s_dir)})
                     if red_wave:
+                        pooled_attempted.update(j["match_id"] for j in red_wave)
                         w_ok, w_fail = run_suite_jobs(
                             f"red-scaling-breakpoint:adaptive(R={next_r})",
                             red_wave,
@@ -2021,7 +2033,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                                     for stag, sc in LIVE_2026_GRID:
                                         stage_all_ids.add(_apply_seed(_breakpoint_job(stag, sc, rm, bm, rn), wave_seed)["match_id"])
                     pre_done = sum(1 for mid in stage_all_ids if mid in pooled_summaries)
-                    pre_fail = sum(1 for j in bp_base_jobs if j["match_id"] not in pooled_summaries)
+                    pre_fail = sum(1 for mid in stage_all_ids if mid in pooled_attempted and mid not in pooled_summaries)
                 else:
                     pre_done = pre_fail = 0
                 ok_n, fail_n = run_adaptive_breakpoint_suite(
@@ -2145,6 +2157,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                         resolved_blue_stages.append((s_dir, wave_seed, orig_base_jobs, None, None, None, shared_scores_cfg))
 
                 if linked_blue and phase2_base_pool:
+                    pooled_attempted.update(j["match_id"] for j in phase2_base_pool)
                     p2_ok, p2_fail = run_suite_jobs(
                         "blue-scaling:phase2-base(2-8)",
                         phase2_base_pool,
@@ -2207,6 +2220,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                                     ):
                                         blue_wave.append({**cand, "_out_dir": str(s_dir)})
                         if blue_wave:
+                            pooled_attempted.update(j["match_id"] for j in blue_wave)
                             w_ok, w_fail = run_suite_jobs(
                                 f"blue-scaling:adaptive(B={next_b})",
                                 blue_wave,
@@ -2239,7 +2253,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                                             )["match_id"]
                                         )
                         pre_done = sum(1 for mid in stage_all_ids if mid in pooled_summaries)
-                        pre_fail = sum(1 for j in stage_jobs if j["match_id"] not in pooled_summaries)
+                        pre_fail = sum(1 for mid in stage_all_ids if mid in pooled_attempted and mid not in pooled_summaries)
                     else:
                         pre_done = pre_fail = 0
                     ok_n, fail_n = run_adaptive_blue_scaling_suite(

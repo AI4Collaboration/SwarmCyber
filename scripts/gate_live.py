@@ -169,6 +169,7 @@ def _expected_adaptive_jobs(
     linked_blue: bool = False,
     pilot_mode: bool = False,
     scores_by_cfg: dict[str, dict] | None = None,
+    found_ids: set[str] | None = None,
 ) -> dict[str, dict]:
     """None enumerates the scope; a score map yields only required, reachable stages."""
     adaptive_expected: dict[str, dict] = {}
@@ -260,7 +261,7 @@ def _expected_adaptive_jobs(
                     }
                     for bn in blue_base_sizes:
                         bj = b_curve[bn]
-                        if _configuration_key(bj) not in by_cfg:
+                        if _configuration_key(bj) not in by_cfg or (found_ids is not None and bj["match_id"] in found_ids):
                             adaptive_expected[bj["match_id"]] = bj
                     if not pilot_mode:
                         _collect_expand(
@@ -377,7 +378,7 @@ def _refresh_reports(root: Path, suite: str, seeds: tuple[int, ...], plan: dict[
     if not all(_summaries_in_scope(directory, plan) for directory in (root, *subdirs)):
         print("[PRUNE] Preserved reports with unrecognized or out-of-scope summary rows.")
         return False
-    if suite in ("all", "pilot"):
+    if suite in ("all", "pilot") and not any(root.glob("shared_matches.*.json")):
         owners: dict[str, tuple[str, str]] = {}
         shared: dict[str, str] = {}
         for seed in seeds:
@@ -577,7 +578,8 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
             def _verify_wave(predicate) -> None:
                 required = _expected_adaptive_jobs(
                     expected, scores_by_mid, seeds,
-                    linked_blue=linked, pilot_mode=(suite == "pilot"), scores_by_cfg=scores_by_cfg,
+                    linked_blue=linked, pilot_mode=(suite == "pilot"),
+                    scores_by_cfg=scores_by_cfg, found_ids=set(found),
                 )
                 for mid, job in sorted(required.items()):
                     if predicate(mid, job):
