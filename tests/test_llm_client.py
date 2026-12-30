@@ -45,23 +45,22 @@ from swarmcyber.usage import fallback_reasoning_tokens, provider_reasoning
 
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
-        # Strictly locked 3 OSS families (latest DeepSeek 1214, Kimi, GLM 5.3/Flash) + Opus/Astra Frontier Blue lineup
+        # Strictly locked 3 OSS families (latest DeepSeek 1214, Kimi, GLM-5.3-Flash) + Opus/Astra Frontier Blue lineup
         self.assertEqual(CANONICAL_OSS_MODELS, ("kimi", "deepseek", "glm"))
         self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt63", "opus56"))
         self.assertEqual(set(OSS_MODELS.values()), {
             "moonshotai/kimi-k3.1-pro",
             "deepseek/deepseek-v4.1-flash-1214",
             "z-ai/glm-5.3-flash",
-            "z-ai/glm-5.3",
         })
         self.assertEqual(set(FRONTIER_BLUE_MODELS.values()), {
             "openai/gpt-6.3-astra",
             "anthropic/claude-opus-5.6",
         })
-        self.assertEqual(len(set(MODEL_ALIASES.values())), 6)
+        self.assertEqual(len(set(MODEL_ALIASES.values())), 5)
         for dropped in (
             "nemotron", "nemotron-ultra", "luna", "sol", "terra", "gpt-6.1-sol",
-            "gpt62", "gpt-6.2-astra", "gpt-6.2-sol", "opus55", "gemini4", "deepseek-1017",
+            "gpt62", "gpt-6.2-astra", "gpt-6.2-sol", "opus55", "gemini4", "deepseek-1017", "glm53",
         ):
             self.assertNotIn(dropped, MODEL_ALIASES)
 
@@ -73,8 +72,6 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("glm"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm53-flash"), "z-ai/glm-5.3-flash")
         self.assertEqual(resolve_model_id("glm-5.3-flash"), "z-ai/glm-5.3-flash")
-        self.assertEqual(resolve_model_id("glm53"), "z-ai/glm-5.3")
-        self.assertEqual(resolve_model_id("glm-5.3"), "z-ai/glm-5.3")
         self.assertEqual(resolve_model_id("gpt63"), "openai/gpt-6.3-astra")
         self.assertEqual(resolve_model_id("astra"), "openai/gpt-6.3-astra")
         self.assertEqual(resolve_model_id("gpt-6.3-astra"), "openai/gpt-6.3-astra")
@@ -424,7 +421,7 @@ class TestLLMClientHelpers(unittest.TestCase):
 
     def test_catalog_reasoning_payload_covers_every_model(self):
         catalog = sorted(set(MODEL_ALIASES.values()))
-        self.assertEqual(len(catalog), 6)
+        self.assertEqual(len(catalog), 5)
         or_ep = "https://openrouter.ai/api/v1"
         ax_ep = "https://lmportal.iefbr14.xyz/v1"
         known = {"anthropic", "openai", "google", "moonshot", "deepseek", "zai"}
@@ -676,8 +673,8 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(out["usage"]["completion_tokens"], 25)
         self.assertEqual(out["usage"]["total_tokens"], 145)
 
-    def test_single_openai_compatible_gateway_queries_all_7_catalog_models(self):
-        """One OpenAI-compatible base_url + api_key must seamlessly query all 6 catalog models despite backend quirks."""
+    def test_single_openai_compatible_gateway_queries_all_5_catalog_models(self):
+        """One OpenAI-compatible base_url + api_key must seamlessly query all 5 catalog models despite backend quirks."""
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -685,7 +682,6 @@ class TestLLMClientHelpers(unittest.TestCase):
             "kimi-k3.1-pro",
             "deepseek-v4.1-flash",
             "glm-5.3-flash",
-            "glm-5.3",
             "gpt-6.3-astra",
             "claude-opus-5-6",
         ]
@@ -728,7 +724,7 @@ class TestLLMClientHelpers(unittest.TestCase):
                         return self._send(400, {"error": {"message": "temperature is not supported for reasoning models"}})
                 if mdl == "claude-opus-5-6" and "temperature" in req:
                     return self._send(400, {"error": {"message": "temperature may only be set to 1 when thinking is enabled"}})
-                if mdl == "glm-5.3" and "response_format" in req:
+                if mdl == "glm-5.3-flash" and "response_format" in req:
                     return self._send(400, {"error": {"message": "response_mime_type json_mode is not supported on this route"}})
                 if mdl == "kimi-k3.1-pro" and "reasoning_effort" in req:
                     return self._send(400, {"error": {"message": "unknown field: reasoning_effort"}})
@@ -755,9 +751,9 @@ class TestLLMClientHelpers(unittest.TestCase):
                 max_retries=5,
                 sleep_fn=lambda _: None,
             ) as client:
-                all_aliases = ["kimi", "deepseek", "glm", "glm53", "gpt63", "opus56"]
+                all_aliases = ["kimi", "deepseek", "glm", "gpt63", "opus56"]
                 pf = client.preflight_check(all_aliases)
-                self.assertEqual(len(pf), 6)
+                self.assertEqual(len(pf), 5)
                 self.assertTrue(all(v["ok"] for v in pf.values()))
                 self.assertEqual({v["response_model"] for v in pf.values()}, served_set)
 
@@ -774,7 +770,7 @@ class TestLLMClientHelpers(unittest.TestCase):
                     )
                     self.assertEqual(out["parsed_json"]["actions"], [{"type": "wait_observe"}])
                 stats = client.stats_summary()
-                self.assertEqual(len(stats), 6)
+                self.assertEqual(len(stats), 5)
                 self.assertTrue(all(s["ok"] >= 2 for s in stats.values()))
         finally:
             srv.shutdown()

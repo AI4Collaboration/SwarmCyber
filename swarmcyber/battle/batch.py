@@ -1,7 +1,7 @@
 """Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules + 1-night pilot).
 
 Canonical modules (`--suite all` runs 1..3 across the 9-env 2026 CISA KEV 3x3 grid;
-`--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 270 matches, 100% resumable into `all`):
+`--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 249 matches, 100% resumable into `all`):
 1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus)
 2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R=2)
 3. `mechanisms`:             Core fixed-N causal attribution: Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3/Flash-2} x {sharded, shared}
@@ -62,7 +62,6 @@ OSS3 = [("ds" if name == "deepseek" else name, name) for name in CANONICAL_OSS_M
 FRONTIER_BLUE_LINEUP = tuple(FRONTIER_BLUE_MODELS[k] for k in CANONICAL_FRONTIER_BLUE_MODELS)
 _CANONICAL_SHORT_TAGS = {
     **{OSS_MODELS[name]: tag for tag, name in OSS3},
-    OSS_MODELS["glm53"]: "glm53",
     **{FRONTIER_BLUE_MODELS[name]: name for name in CANONICAL_FRONTIER_BLUE_MODELS},
 }
 LIVE_2026_GRID = [
@@ -203,19 +202,12 @@ def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: i
 
 
 def _build_flash_soc_scaling_jobs(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """R <= B cheap Flash-SOC scaling jobs across all 9 live_2026 scenarios (81 matches vs flagship Kimi / GLM-5.3 attackers)."""
+    """R <= B cheap Flash-SOC scaling jobs across all 9 live_2026 scenarios (36 matches vs flagship Kimi R=2)."""
     jobs: list[dict[str, Any]] = []
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    # 1. Intra-family tier scaling: R=2 GLM-5.3 vs B in {1, 2, 4, 8} GLM-5.3-Flash + B=1 GLM-5.3 flagship ref (45 matches)
-    for stag, sc in LIVE_2026_GRID:
-        jobs.append(_j(f"fsoc_ref__{stag}__glm53_R02_vs_glm53_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "glm53", "glm53", 2, 1, **r_kw, **b_kw))
-        for bn in BASE_LADDER:
-            jobs.append(_j(f"fsoc_intra__{stag}__glm53_R02_vs_glm_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "glm53", "glm", 2, bn, **r_kw, **b_kw))
-    # 2. Cross-family flagship vs Flash scaling: R=2 Kimi-K3.1-Pro vs B in {1, 2, 4, 8} DeepSeek-V4.1-Flash (36 matches)
+    # Cross-family flagship vs Flash scaling: R=2 Kimi-K3.1-Pro vs B in {1, 2, 4, 8} DeepSeek-V4.1-Flash (36 matches)
     for stag, sc in LIVE_2026_GRID:
         for bn in BASE_LADDER:
             jobs.append(_j(f"fsoc_cross__{stag}__kimi_R02_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
@@ -253,13 +245,13 @@ def build_blue_scaling_suite(
                 jobs.append(_j(f"bscale_oss__{stag}__{rm_tag}_R{red_n:02d}_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
                                sc, r_anchor, mdl, red_n, bn, **r_kw, **b_kw))
 
-    # 3. Cost-effective R <= B cheap Flash-SOC scaling vs flagship R=2 attackers across all 9 live_2026 scenarios (81 matches)
+    # 3. Cost-effective R <= B cheap Flash-SOC scaling vs flagship R=2 Kimi across all 9 live_2026 scenarios (36 matches)
     jobs.extend(_build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org))
     return jobs
 
 
 def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """Standalone view of all 87 R <= B Flash-SOC matches (81 scaling across 3x3 grid + 6 2v8 cross-family diversity anchors)."""
+    """Standalone view of all 42 R <= B Flash-SOC matches (36 scaling across 3x3 grid + 6 2v8 cross-family diversity anchors)."""
     jobs = _build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
@@ -376,9 +368,7 @@ def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
     if suite_name == "blue-scaling":
         mid = job["match_id"]
         return (
-            (mid.startswith("bscale_oss__") and job["blue_model"] == "kimi" and job["blue_n"] == 8)
-            or mid.startswith("fsoc_ref__")
-            or (mid.startswith("fsoc_intra__") and job["blue_n"] == 8)
+            (mid.startswith("bscale_oss__") and job["blue_model"] in ("kimi", "glm") and job["blue_n"] == 8)
             or (mid.startswith("fsoc_cross__") and job["blue_n"] == 8)
         )
     return False

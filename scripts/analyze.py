@@ -463,7 +463,7 @@ def mode_probe(
         return red_eff_map if side == "red" else blue_eff_map
 
     if model.strip().lower() == "all":
-        targets = [*CANONICAL_OSS_MODELS, "glm53", *CANONICAL_FRONTIER_BLUE_MODELS]
+        targets = [*CANONICAL_OSS_MODELS, *CANONICAL_FRONTIER_BLUE_MODELS]
     else:
         targets = [m.strip() for m in model.split(",") if m.strip()]
     if not targets:

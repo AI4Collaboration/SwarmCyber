@@ -7,7 +7,6 @@ _OPEN = {
 }
 _OPEN_EXTRA = {
     "ds": ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
-    "glm53": ("glm-5.3", "z-ai/glm-5.3"),
     "glm53-flash": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
 }
 _FRONTIER = {
@@ -43,7 +42,6 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float, float]] = {
     "moonshotai/kimi-k3.1-pro": (2.00, 0.20, 0.00, 10.00),
     "deepseek/deepseek-v4.1-flash-1214": (0.015, 0.0003, 0.00, 0.06),
     "z-ai/glm-5.3-flash": (0.15, 0.03, 0.00, 0.50),
-    "z-ai/glm-5.3": (1.45, 0.145, 0.00, 4.40),
     "anthropic/claude-opus-5.6": (4.00, 0.20, 5.00, 20.00),
     "openai/gpt-6.3-astra": (8.00, 0.40, 10.00, 40.00),
 }

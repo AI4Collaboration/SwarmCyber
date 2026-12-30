@@ -55,7 +55,7 @@ class GateLiveTests(unittest.TestCase):
         return report
 
     def test_gate_fails_when_planned_matches_are_missing(self):
-        for name, seeds, expected in (("smoke", 1, 3), ("pilot", 1, 270), ("all", 1, 516), ("all", 3, 1548)):
+        for name, seeds, expected in (("smoke", 1, 3), ("pilot", 1, 249), ("all", 1, 471), ("all", 3, 1413)):
             with self.subTest(suite=name, seeds=seeds):
                 proc = subprocess.run(
                     [sys.executable, str(ROOT / "scripts" / "gate_live.py"), "--root", str(self.root),
