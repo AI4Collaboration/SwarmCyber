@@ -11,11 +11,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.batch import (
+    BASE_LADDER,
+    CANONICAL_FRONTIER_BLUE_MODELS,
+    CANONICAL_OSS_MODELS,
     DEFAULT_SEED,
+    EXPAND_LADDER,
+    LIVE_2026_GRID,
     SUITE_DIRS,
     _apply_seed,
+    _breakpoint_job,
     _parse_seeds_arg,
     build_suite,
+    should_escalate_breakpoint,
 )
 from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.traces import TraceMismatch, llm_outputs
@@ -137,6 +144,8 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     sources: dict[str, Counter] = defaultdict(Counter)
     stats = Counter()
     verify_rc = None
+    scores_by_mid: dict[str, dict] = {}
+    extra_headers: dict[str, dict] = {}
     if not fails:
         verify_rc = 0
         for mid, path in sorted(found.items()):
@@ -147,6 +156,12 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                 stats["trace_mismatches"] += isinstance(exc, TraceMismatch)
                 fails.append(f"{mid}: verification failed: {exc}")
                 continue
+            scores_by_mid[mid] = match["scores"]
+            if mid not in expected:
+                extra_headers[mid] = {
+                    **{k: v for k, v in match.items() if k != "ledger"},
+                    "ledger": {"assumed_breach": match["ledger"].get("assumed_breach", True)},
+                }
             try:
                 _check_protocol(match, mid, expected.get(mid))
                 k = match.get("deliberate_k", 1)
@@ -174,6 +189,49 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
             except RECORD_ERRORS as exc:
                 stats["protocol_mismatches"] += 1
                 fails.append(f"{mid}: {exc}")
+
+        if any(m.startswith("rscale_") for m in expected):
+            adaptive_expected: dict[str, dict] = {}
+            for seed in seeds:
+                for bm in CANONICAL_FRONTIER_BLUE_MODELS:
+                    for rm in CANONICAL_OSS_MODELS:
+                        for stag, sc in LIVE_2026_GRID:
+                            curve = {
+                                r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
+                                for r in BASE_LADDER + EXPAND_LADDER
+                            }
+                            if not all(curve[r]["match_id"] in expected for r in BASE_LADDER):
+                                continue
+                            for next_r in EXPAND_LADDER:
+                                prior = {
+                                    r: scores_by_mid[curve[r]["match_id"]]
+                                    for r in curve
+                                    if r < next_r and curve[r]["match_id"] in scores_by_mid
+                                }
+                                if any(r not in prior for r in curve if r < next_r):
+                                    break
+                                go, _ = should_escalate_breakpoint(prior, next_r, max_r=EXPAND_LADDER[-1])
+                                if not go:
+                                    break
+                                aj = curve[next_r]
+                                adaptive_expected[aj["match_id"]] = aj
+            missing_adaptive = sorted(adaptive_expected.keys() - found.keys())
+            if missing_adaptive:
+                fails.append(
+                    f"missing {len(missing_adaptive)} adaptive escalation(s) (e.g. {missing_adaptive[:3]})"
+                )
+            unexpected_extra = sorted(set(extra) - adaptive_expected.keys())
+            if unexpected_extra:
+                fails.append(
+                    f"unexpected or orphaned extra match(es): {unexpected_extra[:4]}"
+                )
+            for mid, aj in sorted(adaptive_expected.items()):
+                if mid in extra_headers:
+                    try:
+                        _check_protocol(extra_headers[mid], mid, aj)
+                    except RECORD_ERRORS as exc:
+                        stats["protocol_mismatches"] += 1
+                        fails.append(f"{mid}: {exc}")
 
     for key in ("error_seats", "finish_reason_length", "invalid_receipts"):
         if stats[key]:

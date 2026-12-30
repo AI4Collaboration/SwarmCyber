@@ -1682,6 +1682,10 @@ def _run_selected(args: argparse.Namespace) -> None:
             if shared and not tot_fail:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)
+                if not args.filter and not args.exclude_filter:
+                    for stale_idx in out_root.glob("shared_matches.*.json"):
+                        if stale_idx != index:
+                            stale_idx.unlink(missing_ok=True)
                 print(f"Shared control paths: {index}")
             _export_manifest(interrupted=False)
             manifest_written = True

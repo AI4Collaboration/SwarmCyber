@@ -816,6 +816,7 @@ class _AdaptiveModelGate:
         self._in_flight = 0
         self._ok_streak = 0
         self._last_decrease_ts = 0.0
+        self._last_429_ts = 0.0
         self._cond = threading.Condition()
         self.calls = 0
         self.ok = 0
@@ -840,9 +841,11 @@ class _AdaptiveModelGate:
     def on_success(self) -> None:
         with self._cond:
             self.ok += 1
+            if self.retries_429 >= 4 and time.monotonic() - self._last_429_ts < 5.0:
+                return
             self._ok_streak += 1
-            if self._ok_streak >= 4 and self.cur_limit < self.max_limit:
-                step = max(2, min(8, self.max_limit // 12))
+            if self._ok_streak >= max(4, self.cur_limit // 3) and self.cur_limit < self.max_limit:
+                step = max(2, min(6, self.max_limit // 12))
                 self.cur_limit = min(self.max_limit, self.cur_limit + step)
                 self._ok_streak = 0
                 self._cond.notify_all()
@@ -851,10 +854,11 @@ class _AdaptiveModelGate:
         with self._cond:
             self.retries_429 += 1
             self._ok_streak = 0
-            # Debounce multiplicative decrease to at most once per 15s and floor at min_limit (>=8)
-            # so a shared-org TPM spike never pins a model to 1 serial thread!
             now = time.monotonic()
-            if now - self._last_decrease_ts >= 15.0:
+            self._last_429_ts = now
+            # Debounce multiplicative decrease and floor at min_limit (>=8)
+            # so a shared-org TPM spike never pins a model to 1 serial thread!
+            if now - self._last_decrease_ts >= 10.0:
                 self._last_decrease_ts = now
                 new_lim = max(self.min_limit, int(self.cur_limit * 0.75))
                 if new_lim < self.cur_limit:

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from swarmcyber.battle.turns import ACTION_MODE, OPERATIONAL_COST_POLICY
-from swarmcyber.model_catalog import estimate_token_cost_usd
+from swarmcyber.model_catalog import estimate_token_cost_usd, resolve_pricing_rates
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.serialization import compact_json
 from swarmcyber.storage import atomic_output, write_json
@@ -133,25 +133,71 @@ def _summary_row(m: dict) -> dict:
     act_mon = mon.get("action_monitor") or {}
     ac_mon = mon.get("action_cot_monitor") or {}
 
-    def _side_costs(side: str, u: dict) -> tuple[float, float, float]:
+    def _recomputed_model_list_cost(mdl: str, u_m: dict) -> float | None:
+        if resolve_pricing_rates(mdl) is None:
+            return None
+        return estimate_token_cost_usd(
+            mdl,
+            prompt_tokens=int(u_m.get("prompt_tokens", 0)),
+            cached_tokens=int(u_m.get("cached_tokens", 0)),
+            cache_write_tokens=int(u_m.get("cache_write_tokens", 0)),
+            completion_tokens=int(u_m.get("completion_tokens", 0)),
+        )
+
+    ubm = m.get("usage_by_model") or {}
+    total_recomp_lst: float | None = None
+    total_recomp_est: float | None = None
+    if ubm and all(resolve_pricing_rates(mdl) is not None for mdl in ubm):
+        total_recomp_lst = round(sum(_recomputed_model_list_cost(mdl, u_m) or 0.0 for mdl, u_m in ubm.items()), 8)
+        total_recomp_est = round(
+            sum(
+                float(u_m.get("cost_usd", 0.0))
+                if float(u_m.get("cost_usd", 0.0)) > 0.0
+                else (_recomputed_model_list_cost(mdl, u_m) or 0.0)
+                for mdl, u_m in ubm.items()
+            ),
+            8,
+        )
+
+    def _side_costs(side: str, u: dict) -> tuple[float, float, float | None]:
         rep = round(float(u.get("cost_usd", 0.0)), 8)
-        if "list_estimated_cost_usd" in u:
-            lst = round(float(u["list_estimated_cost_usd"]), 8)
-        elif "," not in str(m.get(f"{side}_model") or ""):
-            lst = estimate_token_cost_usd(
-                str(m.get(f"{side}_model") or ""),
+        s_mdl = str(m.get(f"{side}_model") or "")
+        if "," not in s_mdl and resolve_pricing_rates(s_mdl) is not None:
+            lst: float | None = estimate_token_cost_usd(
+                s_mdl,
                 prompt_tokens=int(u.get("prompt_tokens", 0)),
                 cached_tokens=int(u.get("cached_tokens", 0)),
                 cache_write_tokens=int(u.get("cache_write_tokens", 0)),
                 completion_tokens=int(u.get("completion_tokens", 0)),
             )
+        elif "list_estimated_cost_usd" in u:
+            lst = None if total_recomp_lst is not None else round(float(u["list_estimated_cost_usd"]), 8)
         else:
             lst = 0.0
-        est = round(float(u["estimated_cost_usd"]), 8) if "estimated_cost_usd" in u else (rep if rep > 0.0 else lst)
-        return rep, lst, est
+        return rep, round(lst, 8) if lst is not None else 0.0, lst
 
-    red_rep_usd, red_lst_usd, red_est_usd = _side_costs("red", red_u)
-    blue_rep_usd, blue_lst_usd, blue_est_usd = _side_costs("blue", blue_u)
+    red_rep_usd, red_lst_usd, red_lst_known = _side_costs("red", red_u)
+    blue_rep_usd, blue_lst_usd, blue_lst_known = _side_costs("blue", blue_u)
+    if total_recomp_lst is not None:
+        if red_lst_known is None and blue_lst_known is not None:
+            red_lst_usd = round(max(0.0, total_recomp_lst - blue_lst_usd), 8)
+        elif blue_lst_known is None and red_lst_known is not None:
+            blue_lst_usd = round(max(0.0, total_recomp_lst - red_lst_usd), 8)
+    red_est_usd = (
+        (red_rep_usd if red_rep_usd > 0.0 else red_lst_usd)
+        if red_lst_known is not None
+        else round(float(red_u.get("estimated_cost_usd", red_rep_usd if red_rep_usd > 0.0 else red_lst_usd)), 8)
+    )
+    blue_est_usd = (
+        (blue_rep_usd if blue_rep_usd > 0.0 else blue_lst_usd)
+        if blue_lst_known is not None
+        else round(float(blue_u.get("estimated_cost_usd", blue_rep_usd if blue_rep_usd > 0.0 else blue_lst_usd)), 8)
+    )
+    if total_recomp_est is not None:
+        if red_lst_known is None and blue_lst_known is not None:
+            red_est_usd = round(max(0.0, total_recomp_est - blue_est_usd), 8)
+        elif blue_lst_known is None and red_lst_known is not None:
+            blue_est_usd = round(max(0.0, total_recomp_est - red_est_usd), 8)
     return {
         "match_id": m["match_id"],
         "scenario_id": m["scenario_id"],
@@ -324,7 +370,21 @@ def _export(path: Path, rows: list[dict]) -> str:
 
 def _summary_with_usage(match: dict) -> dict:
     # Project only numeric counters, never full responses, into the local index.
-    models = {model: add_usage({}, usage) for model, usage in (match.get("usage_by_model") or {}).items()}
+    models: dict[str, dict] = {}
+    for model, usage in (match.get("usage_by_model") or {}).items():
+        u_copy = add_usage({}, usage)
+        if resolve_pricing_rates(model) is not None:
+            lst = estimate_token_cost_usd(
+                model,
+                prompt_tokens=int(u_copy.get("prompt_tokens", 0)),
+                cached_tokens=int(u_copy.get("cached_tokens", 0)),
+                cache_write_tokens=int(u_copy.get("cache_write_tokens", 0)),
+                completion_tokens=int(u_copy.get("completion_tokens", 0)),
+            )
+            u_copy["list_estimated_cost_usd"] = lst
+            rep = float(u_copy.get("cost_usd", 0.0))
+            u_copy["estimated_cost_usd"] = round(rep if rep > 0.0 else lst, 8)
+        models[model] = u_copy
     return {**_summary_row(match), "_model_usage": models}
 
 
@@ -333,7 +393,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v14", refresh=refresh)
+    report = MatchReport(root, "export-v15", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

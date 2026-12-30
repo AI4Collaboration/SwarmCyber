@@ -216,6 +216,47 @@ class GateLiveTests(unittest.TestCase):
         ordered, _ = batch._schedule_lpt([j_1v1, j_8v8, j_th8], self.root / "empty_sched")
         self.assertEqual([j["match_id"] for j in ordered], ["c_think8", "b_8v8", "a_1v1"])
 
+    def test_gate_enforces_adaptive_escalations_and_rejects_orphaned_r16(self):
+        curve = [batch._breakpoint_job("ot_disrupt", "live_2026_edge_ot_disrupt", "deepseek", "opus56", r) for r in (1, 2, 4, 8)]
+        r16_job = batch._breakpoint_job("ot_disrupt", "live_2026_edge_ot_disrupt", "deepseek", "opus56", 16)
+
+        def _make_stub(job_dict, red_sc, blue_sc):
+            d = self.root / job_dict["match_id"]
+            d.mkdir(parents=True, exist_ok=True)
+            m = {
+                "match_id": job_dict["match_id"], "run_key": "rk", "seed": 42,
+                "scenario_id": job_dict["scenario_id"], "red_model": "deepseek", "blue_model": "opus56",
+                "seat_models": {"red_01": "deepseek/deepseek-v4.1-flash-1214", "blue_01": "anthropic/claude-opus-5.6"},
+                "red_n": job_dict["red_n"], "blue_n": 1, "max_turns": 25, "turns_completed": 25,
+                "obs_mode": "sharded", "red_org": "flat", "blue_org": "flat",
+                "red_reasoning_effort": "high", "blue_reasoning_effort": "high",
+                "reasoning_policy": "provider-reasoning-v1", "web_access": "off", "budget_mode": "unlimited",
+                "observation_policy": "evidence-v1", "blue_scoring_policy": "cia-v1", "exploit_policy": "cvss-pr-v1",
+                "calibrated_v2": True, "replay_verification": {"verified": True},
+                "monitors": {"ok": True}, "usage_by_model": {"deepseek": {"calls": 1}},
+                "scores": {"red_score": red_sc, "blue_score": blue_sc, "exfil_pct": 0.0},
+                "ledger": {"assumed_breach": True},
+            }
+            (d / "match.json").write_text(json.dumps(m))
+
+        for j in curve:
+            _make_stub(j, 10.0, 80.0)
+        with (patch.object(gate_live, "build_suite", return_value=curve),
+              patch.object(gate_live, "verify_match", side_effect=lambda p: (json.loads(p.read_bytes()), [], [])),
+              redirect_stdout(io.StringIO())):
+            # 1. R=1..8 all lost -> missing R=16 fails gate
+            self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint"), 1)
+            rep1 = json.loads((self.root / "GATE_RED_SCALING_BREAKPOINT.json").read_bytes())
+            self.assertIn("missing 1 adaptive escalation", rep1["fails"][0])
+            # 2. Add R=16 winning match -> passes gate
+            _make_stub(r16_job, 70.0, 25.0)
+            self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint"), 0)
+            # 3. Re-run R=8 now wins (65.5 > 20.1) while R=16 is left orphaned -> fails gate!
+            _make_stub(curve[-1], 65.5, 20.1)
+            self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint"), 1)
+            rep3 = json.loads((self.root / "GATE_RED_SCALING_BREAKPOINT.json").read_bytes())
+            self.assertIn("unexpected or orphaned extra match", rep3["fails"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
