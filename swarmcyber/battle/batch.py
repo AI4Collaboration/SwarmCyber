@@ -1,7 +1,7 @@
 """Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules).
 
 Canonical modules (`--suite all` runs 1..3 across the 9-env 2026 CISA KEV 3x3 grid;
-optional `--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 213 matches, 100% resumable into `all`):
+`--suite pilot` runs a fast 83-match validation slice covering all 9 envs, all 5 models, and all mechanism types, 100% resumable into `all`):
 1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs solo Astra & Opus)
 2. `blue-scaling`:           Open-weight Blue scaling (B = 1 -> 2 -> 4 -> 8 across Nemotron, DeepSeek-Flash & GLM-Flash vs R=8, benchmarked against solo B=1 Astra & Opus)
 3. `mechanisms`:             Core fixed-N causal attribution: Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3} x {sharded, shared}
@@ -316,15 +316,44 @@ def _parse_seeds_arg(raw: str) -> tuple[int, ...]:
     return vals
 
 
+_PILOT_MECH_SCENARIO = REP3[0][1]
+_PILOT_NON_REP3_SCENARIOS = tuple(sc for _, sc in LIVE_2026_GRID if sc not in PILOT_SCENARIOS)
+_PILOT_NON_REP3_RSCALE = frozenset(
+    (
+        sc,
+        CANONICAL_OSS_MODELS[i % len(CANONICAL_OSS_MODELS)],
+        CANONICAL_FRONTIER_BLUE_MODELS[i % len(CANONICAL_FRONTIER_BLUE_MODELS)],
+    )
+    for i, sc in enumerate(_PILOT_NON_REP3_SCENARIOS)
+)
+_PILOT_NON_REP3_BSCALE = frozenset(
+    (sc, CANONICAL_OSS_MODELS[(i + 1) % len(CANONICAL_OSS_MODELS)])
+    for i, sc in enumerate(_PILOT_NON_REP3_SCENARIOS)
+)
+
+
 def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
-    """Select full REP3 curves/mechanisms + 100% (side, model, env) anchors across all 9 live_2026 envs."""
-    if job["scenario_id"] in PILOT_SCENARIOS:
-        return True
+    """Select a fast, zero-waste validation slice covering all 9 envs, all 5 models, and all mechanism types."""
+    sc = job["scenario_id"]
+    if suite_name == "mechanisms":
+        return sc == _PILOT_MECH_SCENARIO
     if suite_name == "red-scaling-breakpoint":
-        return job["red_n"] == 8
+        if sc in PILOT_SCENARIOS:
+            return job["red_n"] in (BASE_LADDER[0], BASE_LADDER[-1])
+        return (
+            job["red_n"] == BASE_LADDER[-1]
+            and (sc, job["red_model"], job["blue_model"]) in _PILOT_NON_REP3_RSCALE
+        )
     if suite_name == "blue-scaling":
-        return job["match_id"].startswith("bscale_oss__") and job["blue_n"] == 8
-    return False
+        mid = job["match_id"]
+        if sc in PILOT_SCENARIOS:
+            return mid.startswith("bscale_fr__") or job["blue_n"] in (BASE_LADDER[0], BASE_LADDER[-1])
+        return (
+            mid.startswith("bscale_oss__")
+            and job["blue_n"] == BASE_LADDER[-1]
+            and (sc, job["blue_model"]) in _PILOT_NON_REP3_BSCALE
+        )
+    return sc in PILOT_SCENARIOS
 
 
 CANONICAL_ALL_SUITES = (

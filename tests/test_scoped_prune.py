@@ -204,8 +204,10 @@ class ScopedPruneTests(unittest.TestCase):
     def test_pilot_single_anchor_does_not_own_full_suite_followups(self):
         pilot = {job["match_id"]: job for job in batch.build_suite("pilot")}
         full = {job["match_id"]: job for job in batch.build_suite("all")}
-        pilot_candidates = gate_live._expected_adaptive_jobs(pilot, None, (42,))
+        rep3_full = {mid: job for mid, job in full.items() if job["scenario_id"] in batch.PILOT_SCENARIOS}
+        self.assertEqual(gate_live._expected_adaptive_jobs(pilot, None, (42,)), {})
+        rep3_candidates = gate_live._expected_adaptive_jobs(rep3_full, None, (42,))
         full_candidates = gate_live._expected_adaptive_jobs(full, None, (42,))
-        self.assertEqual((len(pilot_candidates), len(full_candidates)), (36, 108))
-        self.assertLess(pilot_candidates.keys(), full_candidates.keys())
-        self.assertEqual({job["scenario_id"] for job in pilot_candidates.values()}, batch.PILOT_SCENARIOS)
+        self.assertEqual((len(rep3_candidates), len(full_candidates)), (36, 108))
+        self.assertLess(rep3_candidates.keys(), full_candidates.keys())
+        self.assertEqual({job["scenario_id"] for job in rep3_candidates.values()}, batch.PILOT_SCENARIOS)

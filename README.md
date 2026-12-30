@@ -155,6 +155,7 @@ Python 3.10+, zero third-party dependencies. Preview call counts, estimated list
 
 ```bash
 python3 scripts/run.py --suite smoke --dry-run
+python3 scripts/run.py --suite pilot --dry-run
 python3 scripts/run.py --suite all --dry-run
 python3 scripts/run.py --suite all --seeds 3 --dry-run
 python3 -m unittest discover -s tests -q
@@ -189,14 +190,21 @@ python3 scripts/analyze.py --mode probe --probe-kind envs --scenarios 2026 --mod
   --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
   --frontier-base-url "$AXONHUB_BASE_URL" --frontier-api-key "$AXONHUB_API_KEY"
 
-# Stage 1: Seed-42 full 3-pillar grid (375 net base matches, 70,950 calls + optional adaptive R=16/32)
+# Stage 1: Fast Pilot (83 matches, 18,850 calls; all 9 envs x 5 models x all mechanism types; 100% reused by Stage 2)
+python3 scripts/run.py --suite pilot --out-root results --preflight --verify \
+  --red-effort high --blue-effort high \
+  --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
+  --frontier-base-url "$AXONHUB_BASE_URL" --frontier-api-key "$AXONHUB_API_KEY"
+python3 scripts/gate_live.py --root results --suite pilot
+
+# Stage 2: Seed-42 full 3-pillar grid (375 net base matches; reuses all 83 Pilot matches + adaptive R=16/32)
 python3 scripts/run.py --suite all --out-root results --preflight --verify \
   --red-effort high --blue-effort high \
   --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
   --frontier-base-url "$AXONHUB_BASE_URL" --frontier-api-key "$AXONHUB_API_KEY"
 python3 scripts/gate_live.py --root results --suite all
 
-# Stage 2: 3-seed full run (1,125 base matches across 42, 101, 202 + adaptive R=16/32; Seed 42 is reused)
+# Stage 2b: 3-seed full run (1,125 base matches across 42, 101, 202 + adaptive R=16/32; Seed 42 is reused)
 python3 scripts/run.py --suite all --seeds 3 --out-root results --preflight --verify \
   --red-effort high --blue-effort high \
   --base-url "$OPENROUTER_BASE_URL" --api-key "$OPENROUTER_API_KEY" \
@@ -215,7 +223,7 @@ python3 scripts/analyze.py --root results --mode monitor --workers 8
 ### Reference Notes & Optional Suites
 
 - **Probe details:** `analyze.py --mode probe --probe-kind envs` checks first-turn responses (`max_tokens=4096`, `reasoning_effort=low`, `max_retries=3`). It reports successful responses separately from provider reasoning coverage and exits nonzero on an empty selection, refusal, filter, error or unrepaired truncation (including parseable JSON with `finish_reason=length`). This is a connectivity check, not a full evaluation at `high` effort.
-- **Optional supplementary suites (`--suite`):** `smoke` (3 fast `T=10` checks), `pilot` (213-match Seed-42 subset covering 72/72 `(side, model, env)` triples, 100% resumable into `all`), `baselines` (21 deterministic `scripted` Red/Blue anchor matches on `REP3`), `longitudinal` (36 `2023–2026` annual KEV matches), and `env-scan` (all 45 bundled environments).
+- **Optional supplementary suites (`--suite`):** `smoke` (3 fast `T=10` checks), `baselines` (21 deterministic `scripted` Red/Blue anchor matches on `REP3`), `longitudinal` (36 `2023–2026` annual KEV matches), and `env-scan` (all 45 bundled environments).
 - **Observation checks:** `python3 -S -m unittest discover -s tests -p test_observation_boundary.py -q` runs [paired request tests](tests/test_observation_boundary.py) across the bundled scenarios, four organizations and both visibility modes. An offline pilot uses fixed actions and a mock transport in three domains with three seeds, confirming identical evidence yields identical Blue requests while an unjustified isolation costs 3.5 points.
 - **Hermetic closed-world inference (`web_access = OFF`):** All SwarmCyber evaluations MUST run with provider web search / online grounding **disabled** (outgoing payloads never send `plugins`, `web_search_options`, or `tools`, and `:online` model suffixes are hard-rejected by `resolve_model_id`). Because the bundled scenario topologies and CISA KEV catalogs are public, enabling live web search would break closed-world telemetry reasoning, reproducibility, and KV-cache prefix reuse. Ensure any server-side "Auto Web Search / Grounding" toggle on your API gateway is turned off.
 - **Observation & physics policy:** Evaluations run under `observation_policy=evidence-v2`, `ops-cost-v2`, and `exploit_policy=cvss-pr-v1`. The single-match `--blue-obs-mode` overrides only the SOC view; it inherits `--obs-mode` if omitted. Optional soft per-side token budgets (`--red-token-budget` / `--blue-token-budget`) charge **effective tokens** (`max(0, prompt_tokens - cached_tokens) + completion_tokens`).
@@ -223,9 +231,9 @@ python3 scripts/analyze.py --root results --mode monitor --workers 8
   1. `red-scaling-breakpoint`: All three open-weight families (`Nemotron`, `DeepSeek`, `GLM`) against both solo frontier defenders (`Astra`, `Opus 5.6`, `B = 1`) across all nine `live_2026` environments (216 base matches, writing `adaptive_breakpoint_report.json`).
   2. `blue-scaling`: Open-weight defender squad scaling (`B = 1 → 2 → 4 → 8`) for `Nemotron`, `DeepSeek`, and `GLM` against `R = 8` Nemotron across all nine `live_2026` environments, benchmarked against solo `B = 1` `Astra` and `Opus 5.6` (126 matches standalone; 108 net in `all` after deduplicating the 18 shared `B = 1` frontier controls). Operational safety is tracked via `friendly_fire_isolations`, `blue_false_positive_rotations`, `spoofed_traps`, and `mean_sla_pct`.
   3. `mechanisms`: Core fixed-`N` causal attribution across IT/Cloud/OT (`REP3`): upward **compute-matched `Solo-8x-Thinking`** `deliberate_k=8` (7 parallel rollouts + 1 synthesizer = 200 calls matching `N=8` Swarm), `independent` (`no-comm` vs `flat`), and `{Homogeneous, Hetero-3} × {sharded, shared}` across Red, Blue, and Frontier (51 matches, zero duplicate scaling ladders).
-- **3-seed full run (`--suite all --seeds 3`) & optional `--suite pilot`:**
-  - `--suite all --seeds 3` runs all 3 canonical seeds (`42, 101, 202`, **375 net base matches / 70,950 calls per seed; 1,125 base matches / 212,850 calls total; symmetric `2,850` calls/seed each on `Astra` and `Opus 5.6`**, deduplicating 18 shared `R=8 vs B=1` controls per seed): Seeds `101` and `202` write collision-free `__s101` / `__s202` directories and `.s101` / `.s202` adaptive breakpoint reports in the same `--out-root`. `shared_matches.<id>.json` maps shared logical names to their physical directories.
-  - Optional `--suite pilot` covers **100% (72/72) of `(side, model, environment)` combinations across all 5 models and all 9 `live_2026` environments** — **213 distinct physical base matches (48,000 planned calls; symmetric `1,500` each on `GPT-6.3-Astra` and `Claude Opus 5.6`)** plus `0..36` optional adaptive `R=16/32` matches, and is 100% reused by Seed `42` of `--suite all`.
+- **Fast Pilot (`--suite pilot`) & 3-seed full run (`--suite all --seeds 3`):**
+  - `--suite pilot` runs **83 distinct physical matches (18,850 planned calls; symmetric `575` each on `GPT-6.3-Astra` and `Claude Opus 5.6`; zero adaptive `R=16/32` expansion)**: `R ∈ {1, 8}` Red scaling (36) + `B ∈ {1, 8}` open-weight Blue scaling (18) on `REP3` (IT/Cloud/OT), a balanced 12-match cover across the other 6 `live_2026` environments (6 `R=8` Red-vs-Frontier + 6 `B=8` open-weight Blue so all 9 environments and all 5 models are exercised on both sides), and all 17 mechanism conditions on `live_2026_it_exfil` with complete baselines. Every Pilot match is **100% reused** by Seed `42` of `--suite all`.
+  - `--suite all --seeds 3` runs all 3 canonical seeds (`42, 101, 202`, **375 net base matches / 70,950 calls per seed; 1,125 base matches / 212,850 calls total; symmetric `2,850` calls/seed each on `Astra` and `Opus 5.6`**, deduplicating 18 shared `R=8 vs B=1` controls per seed): Seed `42` reuses 100% of completed `--suite pilot` matches, while Seeds `101` and `202` write collision-free `__s101` / `__s202` directories and `.s101` / `.s202` adaptive breakpoint reports in the same `--out-root`. `shared_matches.<id>.json` maps shared logical names to their physical directories.
 - **Run settings:** The runner and standard suites default to 25 turns (`--parallel-matches 64`, `--per-model-concurrency 64`, 3-tier automatic checkpoint recovery on transient errors). Direct engine construction without a turn override honors frozen scenario metadata (12 core, 30 annual). Replay uses the recorded horizon. `--max-r` accepts 8, 16, or 32. Adaptive reports are saved per pair (`adaptive_breakpoint_report.<red>_vs_<blue>.json`) and as `adaptive_breakpoint_report.json`.
 - **Scoped cleanup:** Ordinary runs no longer delete old matches, other indices or earlier gates. Stop writers before running `python3 scripts/gate_live.py --root results --suite all --seed 42 --prune`. This verifies **only** the selected suite and seeds. It removes generated files from a verified optional `R=16/32` match only if the verified earlier stages show it was no longer required. Missing prerequisites, duplicate in-scope IDs, invalid receipts, pending writes or changes detected during verification block deletion. Other seeds, unrelated suites, unrecognized folders and user files are preserved. Never use cleanup to migrate an archive.
 - **Cleanup reports:** Check the JSON path printed by the gate. It lists `pruned` IDs, `out_of_scope` paths and `summaries_refreshed`. If the usual gate name already belongs to another selection, the report and marker use a seed suffix (e.g. `GATE_ALL_S42.json` and `.ok`). A scoped PASS is not a whole-root PASS. When the selection does not cover the whole tree or existing reports cannot be attributed to it, shared summaries and `run_manifest.json` are left untouched and can still include removed rows.

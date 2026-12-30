@@ -782,7 +782,7 @@ class TestRunCosts(unittest.TestCase):
         allowed_models = {"nemotron", "deepseek", "glm", "gpt63", "opus56", "scripted"}
         expected_counts = {
             "smoke": 3,
-            "pilot": 117,
+            "pilot": 46,
             "red-scaling-breakpoint": 36,
             "blue-scaling": 117,
             "mechanisms": 45,
@@ -1056,25 +1056,26 @@ class TestRunCosts(unittest.TestCase):
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
 
-        # Optional `--suite pilot` covers 100% of (side, model, env) triples across all 5 models & all 9 live_2026 envs (213 matches, 48,000 calls)
+        # Fast `--suite pilot` covers all 9 live_2026 envs, all 5 models on every evaluated side, and all mechanism types (83 matches, 18,850 calls)
         argv_pilot = ["run", "--suite", "pilot", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_pilot), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_pilot):
             batch.main()
         text_pilot = stdout_pilot.getvalue()
-        self.assertIn("213 matches planned", text_pilot)
+        self.assertIn("83 matches planned", text_pilot)
         self.assertIn("reasoning=high/high", text_pilot)
         self.assertIn("web_access=off", text_pilot)
         self.assertIn("1,350 fewer planned calls", text_pilot)
+        self.assertNotIn("Adaptive reserve", text_pilot)
         counts_pilot = re.findall(r"Fresh run: ([\d,]+) model calls", text_pilot)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 48000)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 18850)
 
-        # Verify 100% (side, model, scenario_id) coverage (72/72 triples) AND exact zero-waste subset of `all`
+        # Verify all 9 envs, all 8 (side, model) pairs, self-contained mechanism baselines, AND exact zero-waste subset of `all`
         from swarmcyber.llm_client import resolve_model_id
 
-        def _triples(jobs_iter):
+        def _side_models(jobs_iter):
             return {
-                (side, resolve_model_id(mdl), j["scenario_id"])
+                (side, resolve_model_id(mdl))
                 for j in jobs_iter
                 for side in ("red", "blue")
                 for mdl, _ in model_groups(j.get(f"{side}_mix") or "", j[f"{side}_n"], j[f"{side}_model"])
@@ -1082,8 +1083,28 @@ class TestRunCosts(unittest.TestCase):
 
         all_jobs_raw = [j for s in batch.CANONICAL_ALL_SUITES for j in batch.build_suite(s)]
         pilot_jobs_raw = batch.build_suite("pilot")
-        self.assertEqual(_triples(pilot_jobs_raw), _triples(all_jobs_raw))
-        self.assertEqual(len(_triples(pilot_jobs_raw)), 72)
+        self.assertEqual({j["scenario_id"] for j in pilot_jobs_raw}, {sc for _, sc in batch.LIVE_2026_GRID})
+        self.assertEqual(_side_models(pilot_jobs_raw), _side_models(all_jobs_raw))
+        self.assertEqual(len(_side_models(pilot_jobs_raw)), 8)
+
+        ablation_keys = {
+            "red_org", "blue_org", "red_token_budget", "blue_token_budget",
+            "pre_discuss_rounds", "discuss_sides", "assumed_breach",
+            "obs_mode", "blue_obs_mode", "turn_protocol", "red_mix", "blue_mix",
+            "deliberate_k", "deliberate_sides",
+        }
+        pilot_base_cfgs = {
+            json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True)
+            for j in pilot_jobs_raw
+            if not (set(j) & ablation_keys)
+        }
+        for j in pilot_jobs_raw:
+            if set(j) & ablation_keys:
+                anchor_cfg = json.dumps(
+                    {k: v for k, v in j.items() if k != "match_id" and k not in ablation_keys},
+                    sort_keys=True,
+                )
+                self.assertIn(anchor_cfg, pilot_base_cfgs, f"missing pilot baseline anchor for {j['match_id']}")
 
         all_union = {
             (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
@@ -1093,7 +1114,7 @@ class TestRunCosts(unittest.TestCase):
             (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
             for j in pilot_jobs_raw
         }
-        self.assertEqual(len(pilot_union), 213)
+        self.assertEqual(len(pilot_union), 83)
         self.assertTrue(pilot_union.issubset(all_union))
 
         # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1,125 collision-free matches with 54 deduplicated controls
