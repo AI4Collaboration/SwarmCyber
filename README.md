@@ -114,7 +114,7 @@ The evaluation uses **three open-weight model families** on Red (and open-weight
 
 | Group | Model (`API ID`) | Family | Evaluated Side(s) | Evaluation Role |
 |---|---|---|---|---|
-| **Open-Weight** | [Nemotron 3 Ultra](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b) (`nvidia/nemotron-3-ultra-550b-a55b`, alias `nemotron`) | NVIDIA | Red & Blue | Reference model and member of `Hetero-3` |
+| **Open-Weight** | [Nemotron 3 Ultra](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b) (`nvidia/nemotron-3-ultra-550b-a55b`, alias `nemotron`) | NVIDIA | Red & Blue | Reference model, Red & Blue scaling (`N ∈ {1..8}`, adaptive `16/32`), & `Hetero-3` |
 | **Open-Weight** | `DeepSeek-V4.1-Flash-1214` (`deepseek/deepseek-v4.1-flash-1214`, alias `ds`) | DeepSeek | Red & Blue | High-throughput open-weight Red & Blue (`N ∈ {1..8}`, adaptive `16/32`) |
 | **Open-Weight** | `GLM-5.3-Flash` (`z-ai/glm-5.3-flash`, alias `glm`/`glm53-flash`) | Z-AI / Zhipu | Red & Blue | High-throughput open-weight Red & Blue (`N ∈ {1..8}`, adaptive `16/32`) |
 | **Mixed Open-Weight** | `Hetero-3` (3-family mix) | Cross-family mix | Red & Blue | Cross-family diversity & breaking herding (`N = 8`) |
