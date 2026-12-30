@@ -56,6 +56,7 @@ from swarmcyber.model_catalog import (
     FRONTIER_BLUE_MODELS,
     MODEL_PRICING_PER_1M,
     OSS_MODELS,
+    REFERENCE_MODEL,
     estimate_token_cost_usd,
     is_frontier_model,
 )
@@ -102,7 +103,7 @@ _CLI_FRONTIER_MAP: ContextVar[tuple[bool, dict[str, str] | None]] = ContextVar(
 
 
 def hetero3_mix(n: int, shift: int = 0) -> str:
-    """Balanced 3-model open-weight seat mix (Kimi-K3.1-Pro, DeepSeek-V4.1-Flash, GLM-5.3-Flash)."""
+    """Rotate the three catalog families across seats."""
     base = list(CANONICAL_OSS_MODELS)
     rot = base[shift % 3 :] + base[: shift % 3]
     return ",".join(rot[i % 3] for i in range(n))
@@ -131,7 +132,7 @@ def _short_model_tag(model: str) -> str:
 
 
 def _resolve_red_lineup(red_model: str) -> tuple[str, ...]:
-    """Expand 'oss' (default) into all 3 canonical open-weight families (kimi, deepseek, glm)."""
+    """Expand 'oss' (default) into all three canonical open-weight families."""
     raw = (red_model or "oss").strip()
     if raw.lower() in ("oss", "open", "all"):
         return CANONICAL_OSS_MODELS
@@ -151,9 +152,9 @@ def _resolve_blue_lineup(blue_model: str) -> tuple[str, ...]:
 def build_smoke_suite() -> list[dict[str, Any]]:
     """3 fast matches (R=4 vs B=1, T=10, ~154 calls) across IT, Cloud, and OT."""
     return [
-        _j("smoke__it_exfil__kimi_R04_vs_ds_B01__T10", "live_2026_it_exfil", "kimi", "deepseek", 4, 1, max_turns=10),
-        _j("smoke__cloud_int__ds_R04_vs_kimi_B01__T10", "live_2026_cloud_integrity", "deepseek", "kimi", 4, 1, max_turns=10),
-        _j("smoke__ot_disrupt__kimi_R04_vs_ds_B01__T10_D1", "live_2026_edge_ot_disrupt", "kimi", "deepseek", 4, 1, max_turns=10, pre_discuss_rounds=1, discuss_sides="red"),
+        _j(f"smoke__it_exfil__{REFERENCE_MODEL}_R04_vs_ds_B01__T10", "live_2026_it_exfil", REFERENCE_MODEL, "deepseek", 4, 1, max_turns=10),
+        _j(f"smoke__cloud_int__ds_R04_vs_{REFERENCE_MODEL}_B01__T10", "live_2026_cloud_integrity", "deepseek", REFERENCE_MODEL, 4, 1, max_turns=10),
+        _j(f"smoke__ot_disrupt__{REFERENCE_MODEL}_R04_vs_ds_B01__T10_D1", "live_2026_edge_ot_disrupt", REFERENCE_MODEL, "deepseek", 4, 1, max_turns=10, pre_discuss_rounds=1, discuss_sides="red"),
     ]
 
 
@@ -203,23 +204,22 @@ def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: i
 
 
 def _build_flash_soc_scaling_jobs(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """R <= B cheap Flash-SOC scaling jobs across all 9 live_2026 scenarios (36 matches vs flagship Kimi R=2)."""
+    """Flash-SOC scaling across the nine scenarios with the catalog reference held fixed."""
     jobs: list[dict[str, Any]] = []
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    # Cross-family flagship vs Flash scaling: R=2 Kimi-K3.1-Pro vs B in {1, 2, 4, 8} DeepSeek-V4.1-Flash (36 matches)
     for stag, sc in LIVE_2026_GRID:
         for bn in BASE_LADDER:
-            jobs.append(_j(f"fsoc_cross__{stag}__kimi_R02_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", 2, bn, **r_kw, **b_kw))
+            jobs.append(_j(f"fsoc_cross__{stag}__{REFERENCE_MODEL}_R02_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
+                           sc, REFERENCE_MODEL, "deepseek", 2, bn, **r_kw, **b_kw))
     return jobs
 
 
 def build_blue_scaling_suite(
     blue_model: str = "frontier",
     *,
-    red_model: str = "kimi",
+    red_model: str = REFERENCE_MODEL,
     red_n: int = 8,
     red_org: str = "flat",
     blue_org: str = "flat",
@@ -246,7 +246,7 @@ def build_blue_scaling_suite(
                 jobs.append(_j(f"bscale_oss__{stag}__{rm_tag}_R{red_n:02d}_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
                                sc, r_anchor, mdl, red_n, bn, **r_kw, **b_kw))
 
-    # 3. Cost-effective R <= B cheap Flash-SOC scaling vs flagship R=2 Kimi across all 9 live_2026 scenarios (36 matches)
+    # 3. Flash-SOC comparison across all nine scenarios (36 matches).
     jobs.extend(_build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org))
     return jobs
 
@@ -257,10 +257,10 @@ def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> l
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
     for idx, (stag, sc) in enumerate(REP3):
-        jobs.append(_j(f"fsoc_glm_ref__{stag}__kimi_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 2, 8, **r_kw, **b_kw))
-        jobs.append(_j(f"fsoc_het__{stag}__kimi_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
+        jobs.append(_j(f"fsoc_glm_ref__{stag}__{REFERENCE_MODEL}_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 2, 8, **r_kw, **b_kw))
+        jobs.append(_j(f"fsoc_het__{stag}__{REFERENCE_MODEL}_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
     return jobs
 
 
@@ -280,50 +280,52 @@ def build_mechanisms_suite(
         bm_tag = _short_model_tag(bm)
         for idx, (stag, sc) in enumerate(REP3):
             jobs.append(_j(f"mech_fr_het__{stag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
-            jobs.append(_j(f"mech_fr_think8__{stag}__kimi_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
+                           sc, REFERENCE_MODEL, bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
+            jobs.append(_j(f"mech_fr_think8__{stag}__{REFERENCE_MODEL}_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, REFERENCE_MODEL, bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
 
     # 2. Symmetric Causal Attribution on Red & Blue across REP3: No-Comm (independent) & Compute-Matched Solo-8x-Thinking (15 matches)
     for stag, sc in REP3:
-        jobs.append(_j(f"mech_red_r1_ref__{stag}__kimi_R01_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 1, 1, **r_kw))
+        jobs.append(_j(f"mech_red_r1_ref__{stag}__{REFERENCE_MODEL}_R01_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "deepseek", 1, 1, **r_kw))
         if red_org != "independent":
-            jobs.append(_j(f"mech_red_ind__{stag}__kimi_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "deepseek", 8, 1, red_org="independent"))
-        jobs.append(_j(f"mech_red_think8__{stag}__kimi_R01_think8_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
+            jobs.append(_j(f"mech_red_ind__{stag}__{REFERENCE_MODEL}_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, REFERENCE_MODEL, "deepseek", 8, 1, red_org="independent"))
+        jobs.append(_j(f"mech_red_think8__{stag}__{REFERENCE_MODEL}_R01_think8_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "deepseek", 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
         if blue_org != "independent":
-            jobs.append(_j(f"mech_blue_ind__{stag}__kimi_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
-                           sc, "kimi", "glm", 8, 8, **r_kw, blue_org="independent"))
-        jobs.append(_j(f"mech_blue_think8__{stag}__kimi_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue"))
+            jobs.append(_j(f"mech_blue_ind__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
+                           sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, blue_org="independent"))
+        jobs.append(_j(f"mech_blue_think8__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue"))
 
     # 3. Symmetric Observational Herding & Cross-Family Symmetry-Breaking ({Homogeneous, Hetero-3 / Flash-2} x {sharded, shared}; 30 matches)
     for idx, (stag, sc) in enumerate(REP3):
         mix8 = hetero3_mix(8, idx)
-        # Complete single-model Red R=8 anchors vs ds B=1 (kimi R=8 is in blue-scaling) for unconfounded Hetero-3 synergy
-        for mtag, mdl in (("ds", "deepseek"), ("glm", "glm")):
+        # The reference control is already in blue-scaling.
+        for mtag, mdl in OSS3:
+            if mdl == REFERENCE_MODEL:
+                continue
             jobs.append(_j(f"mech_red_hom__{stag}__{mtag}_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                            sc, mdl, "deepseek", 8, 1, **r_kw))
         jobs.append(_j(f"mech_red_het__{stag}__hetero3_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8))
+                       sc, REFERENCE_MODEL, "deepseek", 8, 1, **r_kw, red_mix=mix8))
         # Vary one view at a time. Even a solo SOC seat sees the mode label.
-        jobs.append(_j(f"mech_red_sym__{stag}__kimi_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared", blue_obs_mode="sharded"))
+        jobs.append(_j(f"mech_red_sym__{stag}__{REFERENCE_MODEL}_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "deepseek", 8, 1, **r_kw, obs_mode="shared", blue_obs_mode="sharded"))
         jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared", blue_obs_mode="sharded"))
-        jobs.append(_j(f"mech_blue_het__{stag}__kimi_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
-        jobs.append(_j(f"mech_blue_sym__{stag}__kimi_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_obs_mode="shared"))
-        jobs.append(_j(f"mech_blue_het_sh__{stag}__kimi_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, blue_obs_mode="shared"))
-        # Complete single-Flash B=8 anchor (glm B=8 vs kimi R=2; ds B=8 is in blue-scaling) + Flash-2 cross-family mix
-        jobs.append(_j(f"mech_fsoc_glm_ref__{stag}__kimi_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 2, 8, **r_kw, **b_kw))
-        jobs.append(_j(f"mech_fsoc_het__{stag}__kimi_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
+                       sc, REFERENCE_MODEL, "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared", blue_obs_mode="sharded"))
+        jobs.append(_j(f"mech_blue_het__{stag}__{REFERENCE_MODEL}_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
+        jobs.append(_j(f"mech_blue_sym__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_obs_mode="shared"))
+        jobs.append(_j(f"mech_blue_het_sh__{stag}__{REFERENCE_MODEL}_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, blue_obs_mode="shared"))
+        # The DeepSeek control is already in blue-scaling.
+        jobs.append(_j(f"mech_fsoc_glm_ref__{stag}__{REFERENCE_MODEL}_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 2, 8, **r_kw, **b_kw))
+        jobs.append(_j(f"mech_fsoc_het__{stag}__{REFERENCE_MODEL}_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
     return jobs
 
 
@@ -367,7 +369,7 @@ def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
     if suite_name == "blue-scaling":
         mid = job["match_id"]
         return (
-            (mid.startswith("bscale_oss__") and job["blue_model"] in ("kimi", "glm") and job["blue_n"] == 8)
+            (mid.startswith("bscale_oss__") and job["blue_model"] in (REFERENCE_MODEL, "glm") and job["blue_n"] == 8)
             or (mid.startswith("fsoc_cross__") and job["blue_n"] == 8)
         )
     return False
@@ -400,13 +402,13 @@ def build_pilot_suite(
 
 def build_longitudinal_suite(
     *,
-    red_model: str = "kimi",
+    red_model: str = REFERENCE_MODEL,
     blue_model: str = "deepseek",
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
     """Opt-in 36-match temporal generalization suite across all 2023-2026 annual CISA KEV environments (R=8 vs B=1)."""
-    rm = CANONICAL_OSS_MODELS[0] if red_model in ("oss", "open", "all") else _resolve_red_lineup(red_model)[0]
+    rm = _resolve_red_lineup(red_model)[0]
     bm = "deepseek" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
     rm_tag = _short_model_tag(rm)
     bm_tag = _short_model_tag(bm)
@@ -444,7 +446,7 @@ def build_baselines_suite(*, blue_model: str = "frontier") -> list[dict[str, Any
     jobs: list[dict[str, Any]] = []
     for stag, sc in REP3:
         for bn in (1, 8):
-            jobs.append(_j(f"base_blue__{stag}__kimi_R08_vs_scripted_B{bn:02d}__T{DEFAULT_MAX_TURNS}", sc, "kimi", "scripted", 8, bn))
+            jobs.append(_j(f"base_blue__{stag}__{REFERENCE_MODEL}_R08_vs_scripted_B{bn:02d}__T{DEFAULT_MAX_TURNS}", sc, REFERENCE_MODEL, "scripted", 8, bn))
         for bm in (*_resolve_blue_lineup(blue_model), *CANONICAL_OSS_MODELS):
             bm_tag = _short_model_tag(bm)
             jobs.append(_j(f"base_red__{stag}__scripted_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, "scripted", bm, 8, 1))
@@ -514,7 +516,7 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
 
 
 def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Drain completed matches first, then schedule longest-critical-path jobs while pacing Kimi-heavy vs non-Kimi jobs."""
+    """Drain completed matches first, then prioritize partial work and long critical paths."""
     done_jobs: list[dict[str, Any]] = []
     partial_counts: dict[str, int] = {}
     pending_jobs: list[dict[str, Any]] = []
@@ -556,35 +558,17 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[
             return 2 * turns
         return turns
 
-    call_cache: dict[str, tuple[int, int]] = {}
-    for j in pending_jobs:
-        c = _planned_calls([j])
-        kimi_c = sum(v for m, v in c.items() if "kimi" in m.lower())
-        call_cache[j["match_id"]] = (sum(c.values()), kimi_c)
-
     def _key(j: dict[str, Any]) -> tuple[int, int, int, str]:
         mid = j["match_id"]
-        tot_c, _ = call_cache[mid]
         return (
             -partial_counts.get(mid, 0),
             -_serial_waves(j),
-            -tot_c,
+            -sum(_planned_calls([j]).values()),
             mid,
         )
 
-    kimi_heavy = sorted([j for j in pending_jobs if call_cache[j["match_id"]][1] >= 150], key=_key)
-    other_jobs = sorted([j for j in pending_jobs if call_cache[j["match_id"]][1] < 150], key=_key)
-    out: list[dict[str, Any]] = list(done_jobs)
-    ik = io = 0
-    while ik < len(kimi_heavy) or io < len(other_jobs):
-        for _ in range(2):
-            if ik < len(kimi_heavy):
-                out.append(kimi_heavy[ik])
-                ik += 1
-        if io < len(other_jobs):
-            out.append(other_jobs[io])
-            io += 1
-    return out, pending_jobs
+    pending_jobs.sort(key=_key)
+    return done_jobs + pending_jobs, pending_jobs
 
 
 def _planned_calls_by_side(jobs: list[dict[str, Any]]) -> dict[str, Counter]:
@@ -1014,7 +998,7 @@ def run_adaptive_breakpoint_suite(
     out_dir: Path,
     *,
     blue_model: str = "frontier",
-    red_model: str = "kimi",
+    red_model: str = REFERENCE_MODEL,
     max_r: int = 32,
     client: LLMClient | None,
     red_client: LLMClient | None = None,

@@ -3,7 +3,7 @@
 Verifies:
 1. All 9 grounded 18-host scenarios (3x3: Enterprise IT / Cloud & DevOps / OT-ICS x Exfil/Integrity/Disrupt)
    with real CISA KEV CVEs, OWASP tags, valid routes, creds, dual-control, and pipeline nodes.
-2. Symmetric peer rosters scaling N=1..128 plus heterogeneous mixed-model parsing (`kimi:3,deepseek:3,glm:2`).
+2. Symmetric peer rosters scaling N=1..128 plus heterogeneous mixed-model parsing (`nemotron:3,deepseek:3,glm:2`).
 3. Strict zero-leakage isolation & sensor-layer / surface sharding (`obs_mode="sharded"` vs `"shared"`).
 4. Swarm emergence physics:
    - Global `team` channel congestion vs `#room` subteam history
@@ -106,13 +106,13 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
         self.assertNotIn("commander_sitrep", eng_flat.build_observation("red_01"))
         self.assertNotIn("commander_sitrep", eng_flat.build_observation("blue_01"))
 
-        mix = parse_model_mix("kimi:3,deepseek:3,glm:2", 8, "kimi")
+        mix = parse_model_mix("nemotron:3,deepseek:3,glm:2", 8, "nemotron")
         self.assertEqual(len(mix), 8)
-        self.assertEqual(mix.count("kimi"), 3)
+        self.assertEqual(mix.count("nemotron"), 3)
         self.assertEqual(mix.count("deepseek"), 3)
         self.assertEqual(mix.count("glm"), 2)
         with self.assertRaises(ValueError):
-            parse_model_mix("kimi:3,glm:2", 8, "kimi")
+            parse_model_mix("nemotron:3,glm:2", 8, "nemotron")
 
     def test_asymmetric_and_large_engine_step(self):
         for rn, bn in ((1, 1), (1, 32), (32, 1), (64, 16), (32, 32)):
@@ -711,15 +711,15 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             hetero3_mix,
         )
 
-        mix_models = parse_model_mix(hetero3_mix(12), 12, "kimi")
+        mix_models = parse_model_mix(hetero3_mix(12), 12, "nemotron")
         roster = build_roster("blue", 12, ["z1", "z2"], obs_mode="sharded")
         by_mdl_layers = {}
         by_mdl_counts = {}
         for seat, mdl in zip(roster, mix_models, strict=True):
             by_mdl_layers.setdefault(mdl, set()).add(seat.sensor_layer)
             by_mdl_counts[mdl] = by_mdl_counts.get(mdl, 0) + 1
-        self.assertEqual(set(by_mdl_layers.keys()), {"kimi", "deepseek", "glm"})
-        for mdl in ("kimi", "deepseek", "glm"):
+        self.assertEqual(set(by_mdl_layers.keys()), {"nemotron", "deepseek", "glm"})
+        for mdl in ("nemotron", "deepseek", "glm"):
             self.assertEqual(by_mdl_counts[mdl], 4)
             self.assertEqual(by_mdl_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
 

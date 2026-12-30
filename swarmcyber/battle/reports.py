@@ -6,7 +6,11 @@ from pathlib import Path
 
 from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.turns import ACTION_MODE, OPERATIONAL_COST_POLICY
-from swarmcyber.model_catalog import estimate_token_cost_usd, resolve_pricing_rates
+from swarmcyber.model_catalog import (
+    estimate_token_cost_usd,
+    is_retired_model,
+    resolve_pricing_rates,
+)
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.serialization import compact_json
 from swarmcyber.storage import atomic_output, write_json
@@ -16,7 +20,7 @@ _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
 _SUMMARY_KEYS = frozenset(
-    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "operational_costs", "calibrated_v2", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id")
+    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "operational_costs", "calibrated_v2", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id", "seat_models")
 )
 
 
@@ -30,13 +34,18 @@ def require_current_output(root: Path) -> None:
     """Refuse a cross-policy write before preflight, pruning or replacing old reports."""
     manifest = root / "run_manifest.json"
     if manifest.is_file():
-        policy = json.loads(manifest.read_bytes()).get("policies", {}).get("observation_policy")
+        saved = json.loads(manifest.read_bytes())
+        policy = saved.get("policies", {}).get("observation_policy")
         if policy != OBSERVATION_POLICY:
             raise ValueError(f"Incompatible observation policy in {manifest}; use a fresh output root")
+        if any(is_retired_model(model) for model in saved.get("usage_by_model", {})):
+            raise ValueError(f"Retired model in {manifest}; use a fresh output root")
     for path in root.rglob("match.json"):
         record = decode_summary(path.read_text(encoding="utf-8"))
         if not isinstance(record, dict) or record.get("observation_policy") != OBSERVATION_POLICY:
             raise ValueError(f"Incompatible observation policy in {path}; use a fresh output root")
+        if any(is_retired_model(model) for model in record.get("seat_models", {}).values()):
+            raise ValueError(f"Retired model in {path}; use a fresh output root")
 
 
 def _summary_fields(text: str, pos: int, *, root: bool) -> tuple[dict, int]:
@@ -414,7 +423,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v16", refresh=refresh)
+    report = MatchReport(root, "export-v17", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

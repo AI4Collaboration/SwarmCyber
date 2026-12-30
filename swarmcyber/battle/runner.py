@@ -77,6 +77,7 @@ from swarmcyber.llm_client import (
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
+    REFERENCE_MODEL,
     is_frontier_model,
 )
 from swarmcyber.serialization import canonical_digest, compact_json
@@ -1556,10 +1557,10 @@ def main() -> None:
         description="SwarmCyber: one committed list per seat per turn, no action-count limit for either side."
     )
     ap.add_argument("--scenario", dest="scenario_id", default="it_exfil_pii", choices=list_scenarios(include_live=True))
-    ap.add_argument("--red-model", default=CANONICAL_OSS_MODELS[0], help=f"Red model ({oss_help}, scripted, or full model ID)")
+    ap.add_argument("--red-model", default=REFERENCE_MODEL, help=f"Red model ({oss_help}, scripted, or full model ID)")
     ap.add_argument("--blue-model", default=CANONICAL_OSS_MODELS[1], help=f"Blue model ({all_help}, scripted, or full model ID)")
-    ap.add_argument("--red-mix", default=None, help="Optional heterogeneous peer mix, e.g. 'kimi:3,deepseek:3,glm:2'")
-    ap.add_argument("--blue-mix", default=None, help="Optional heterogeneous peer mix, e.g. 'kimi:3,deepseek:3,glm:2'")
+    for side in ("red", "blue"):
+        ap.add_argument(f"--{side}-mix", default=None, help=f"Optional heterogeneous peer mix, e.g. '{REFERENCE_MODEL}:3,deepseek:3,glm:2'")
     ap.add_argument("--red-n", type=int, default=4)
     ap.add_argument("--blue-n", type=int, default=1)
     ap.add_argument("--seed", type=int, default=42)

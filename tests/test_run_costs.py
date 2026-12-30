@@ -232,9 +232,9 @@ class TestRunCosts(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(delib_dir), 0)
         j_delib = dict(match_id="d", scenario_id="it_exfil_pii", max_turns=25,
-                       red_n=1, red_model="kimi", blue_n=1, blue_model="opus56",
+                       red_n=1, red_model="nemotron", blue_n=1, blue_model="opus56",
                        deliberate_k=8, deliberate_sides="red")
-        self.assertEqual(batch._planned_calls([j_delib]), {"kimi": 200, "opus56": 25})
+        self.assertEqual(batch._planned_calls([j_delib]), {"nemotron": 200, "opus56": 25})
 
     def test_mismatched_results_and_checkpoints_are_not_reused_or_overwritten(self):
         runner.run_battle_match(**self.options)
@@ -549,7 +549,7 @@ class TestRunCosts(unittest.TestCase):
         for route in ("frontier", "blue"):
             with self.subTest(route=route):
                 root = self.root / route / "results"
-                job = dict(match_id="receipt", scenario_id="it_exfil_pii", red_model="kimi",
+                job = dict(match_id="receipt", scenario_id="it_exfil_pii", red_model="nemotron",
                            blue_model="opus56", red_n=1, blue_n=1, max_turns=1, assumed_breach=False)
                 argv = [
                     "run", "--suite", "smoke", "--out-root", str(root), "--verify",
@@ -779,7 +779,7 @@ class TestRunCosts(unittest.TestCase):
         from swarmcyber.battle.scenarios import list_scenarios
 
         valid_scenarios = set(list_scenarios(include_live=True))
-        allowed_models = {"kimi", "deepseek", "glm", "gpt63", "opus56", "scripted"}
+        allowed_models = {"nemotron", "deepseek", "glm", "gpt63", "opus56", "scripted"}
         expected_counts = {
             "smoke": 3,
             "pilot": 144,
@@ -789,7 +789,7 @@ class TestRunCosts(unittest.TestCase):
             "flash_soc": 42,
         }
         for name, expected in expected_counts.items():
-            jobs = batch.build_suite(name, blue_model="opus56", red_model="kimi")
+            jobs = batch.build_suite(name, blue_model="opus56", red_model="nemotron")
             self.assertEqual(len(jobs), expected, name)
             self.assertEqual(len({j["match_id"] for j in jobs}), expected, f"duplicate match_id in {name}")
             cfg_keys = {json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True) for j in jobs}
@@ -832,7 +832,7 @@ class TestRunCosts(unittest.TestCase):
             for sc in grid_scenarios:
                 blue_ladder = {
                     j["blue_n"] for j in bscale_jobs
-                    if j["scenario_id"] == sc and j["red_model"] == "kimi" and j["red_n"] == 8 and j["blue_model"] == fam
+                    if j["scenario_id"] == sc and j["red_model"] == "nemotron" and j["red_n"] == 8 and j["blue_model"] == fam
                 }
                 self.assertEqual(blue_ladder, {1, 2, 4, 8}, f"incomplete Blue scaling for {fam} on {sc}")
 
@@ -842,7 +842,7 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 12)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 9)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
-        self.assertEqual(sum(1 for j in mech_jobs if j.get("blue_mix") and "kimi" in j["blue_mix"]), 6)
+        self.assertEqual(sum(1 for j in mech_jobs if j.get("blue_mix") and "nemotron" in j["blue_mix"]), 6)
 
         # Every mechanism ablation has its exact unablated (flat/sharded/1x) baseline in the 3-pillar union
         ablation_keys = {
@@ -867,8 +867,8 @@ class TestRunCosts(unittest.TestCase):
         fsoc_jobs = batch.build_suite("flash_soc")
         self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 24)
         self.assertTrue(all(j["red_n"] == 2 and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
-        self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"kimi"})
-        mid = "rscale_opus56__it_exfil__kimi_R08_vs_opus56_B01__T25"
+        self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"nemotron"})
+        mid = "rscale_opus56__it_exfil__nemotron_R08_vs_opus56_B01__T25"
         self.assertFalse(batch._selected({"match_id": mid}, "", "__it_exfil__|__cloud_int__"))
         self.assertTrue(batch._selected({"match_id": mid}, "", "__cloud_int__|__ot_disrupt__"))
         self.assertFalse(batch._selected({"match_id": mid}, "", "__it_exfil__|__cloud_int__|__ot_disrupt__"))
@@ -967,7 +967,7 @@ class TestRunCosts(unittest.TestCase):
         out_dir = self.root / "bp"
         with patch.object(batch, "run_suite_jobs", side_effect=fake_run_suite):
             ok_n, fail_n = batch.run_adaptive_breakpoint_suite(
-                out_dir, blue_model="opus56", red_model="kimi", max_r=32, client=self.client
+                out_dir, blue_model="opus56", red_model="nemotron", max_r=32, client=self.client
             )
 
         # 36 base + 8 at R=16 (all except cloud_int) + 1 at R=32 (ot_disrupt only) = 45 matches
@@ -990,12 +990,12 @@ class TestRunCosts(unittest.TestCase):
 
     def test_breakpoint_cli_creates_client_when_base_done_but_adaptive_wave_pending(self):
         bp_dir = self.root / "bp_resume"
-        for j in batch.build_red_scaling_suite("opus56", red_model="kimi"):
+        for j in batch.build_red_scaling_suite("opus56", red_model="nemotron"):
             d = bp_dir / j["match_id"]
             d.mkdir(parents=True, exist_ok=True)
             (d / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY}))
         argv = [
-            "run", "--suite", "red-scaling-breakpoint", "--red-model", "kimi", "--blue-model", "opus56", "--max-r", "32",
+            "run", "--suite", "red-scaling-breakpoint", "--red-model", "nemotron", "--blue-model", "opus56", "--max-r", "32",
             "--out-root", str(bp_dir), "--api-key", "mock", "--base-url", "https://offline.invalid/v1",
         ]
         with (
@@ -1140,7 +1140,7 @@ class TestRunCosts(unittest.TestCase):
                 ("opus56", "", "incomplete", None),
                 ("opus56", "R16", "filtered", None),
             ):
-                batch.run_adaptive_breakpoint_suite(self.root, client=self.client, red_model="kimi",
+                batch.run_adaptive_breakpoint_suite(self.root, client=self.client, red_model="nemotron",
                                                     blue_model=model, exclude_str=exclude)
                 row = json.loads(latest.read_bytes())["scenarios"]["it_exfil"]
                 self.assertEqual(row["stop_reason"], reason)
@@ -1148,8 +1148,8 @@ class TestRunCosts(unittest.TestCase):
                 self.assertEqual(row["missing_r"], [] if bp else [16])
         self.assertEqual(export.call_count, 3)
         self.assertEqual(sorted(p.name for p in self.root.glob("adaptive_breakpoint_report.*.json")), [
-            "adaptive_breakpoint_report.kimi_vs_gpt63.json",
-            "adaptive_breakpoint_report.kimi_vs_opus56.json",
+            "adaptive_breakpoint_report.nemotron_vs_gpt63.json",
+            "adaptive_breakpoint_report.nemotron_vs_opus56.json",
         ])
 
     def test_cached_base_with_no_optional_work_does_not_send_preflight(self):
@@ -1185,7 +1185,7 @@ class TestRunCosts(unittest.TestCase):
         )
         # 2. Alias and full model ID map to identical deterministic short tags & match IDs
         for alias, full_id in [
-            ("kimi", OSS_MODELS["kimi"]),
+            ("nemotron", OSS_MODELS["nemotron"]),
             ("deepseek", OSS_MODELS["deepseek"]),
             ("glm", OSS_MODELS["glm"]),
             ("gpt63", FRONTIER_BLUE_MODELS["gpt63"]),
@@ -1208,7 +1208,7 @@ class TestRunCosts(unittest.TestCase):
         eng = battle_engine.CyberBattleEngine("it_exfil_pii", assumed_breach=False)
         obs = eng.build_observation("blue_01")
         caps_seen = {}
-        for alias in ("kimi", "deepseek", "glm", "gpt63", "opus56"):
+        for alias in ("nemotron", "deepseek", "glm", "gpt63", "opus56"):
             self.client._post_raw.reset_mock()
             runner._query_seat(self.client, "blue_01", "blue", alias, obs)
             sent_payload = json.loads(self.client._post_raw.call_args.args[0])
@@ -1286,11 +1286,11 @@ class TestRunCosts(unittest.TestCase):
         self.assertIn("Fresh run: 30 model calls", dry_out.getvalue())
         self.assertIn("custom/blue-def", dry_out.getvalue())
 
-        one_job = [dict(match_id="blue_only", scenario_id="it_exfil_pii", red_model="kimi", blue_model="opus56",
+        one_job = [dict(match_id="blue_only", scenario_id="it_exfil_pii", red_model="nemotron", blue_model="opus56",
                         red_n=1, blue_n=1, max_turns=1)]
         argv_exec = [
             "run", "--suite", "smoke", "--out-root", str(self.root / "split_one_side"),
-            "--red-model-map", "kimi=scripted",
+            "--red-model-map", "nemotron=scripted",
             "--blue-api-key", "blue-only-key",
             "--blue-base-url", "https://blue.invalid/v1",
         ]
@@ -1321,7 +1321,7 @@ class TestRunCosts(unittest.TestCase):
         c_delib._post_raw = Mock(side_effect=_flaky_post)
         res_d = runner.run_battle_match(
             scenario_id="live_2026_it_exfil",
-            red_model="kimi",
+            red_model="nemotron",
             blue_model="scripted",
             red_n=1,
             blue_n=1,
@@ -1353,13 +1353,13 @@ class TestRunCosts(unittest.TestCase):
         fr_c._post_raw = Mock(side_effect=lambda body, *a, **k: (fr_seen.append(json.loads(body)["model"]), response('{"actions": []}'))[1])
 
         oss_single = runner.run_battle_match(
-            scenario_id="live_2026_it_exfil", red_model="kimi", blue_model="glm",
+            scenario_id="live_2026_it_exfil", red_model="nemotron", blue_model="glm",
             red_n=1, blue_n=2, max_turns=1, out_dir=self.root / "oss_match", client=or_c, verbose=False,
         )
         # Re-opening the same OSS match WITH frontier_client attached must match run_key and skip cleanly with 0 extra calls!
         calls_before = len(or_seen)
         oss_resumed = runner.run_battle_match(
-            scenario_id="live_2026_it_exfil", red_model="kimi", blue_model="glm",
+            scenario_id="live_2026_it_exfil", red_model="nemotron", blue_model="glm",
             red_n=1, blue_n=2, max_turns=1, out_dir=self.root / "oss_match",
             client=or_c, frontier_client=fr_c, verbose=False,
         )
@@ -1368,12 +1368,13 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(len(fr_seen), 0)
 
         fr_match = runner.run_battle_match(
-            scenario_id="live_2026_it_exfil", red_model="kimi", blue_model="opus56",
+            scenario_id="live_2026_it_exfil", red_model="nemotron", blue_model="opus56",
             red_n=2, blue_n=1, max_turns=1, out_dir=self.root / "fr_match",
             client=or_c, frontier_client=fr_c, verbose=False,
         )
         self.assertTrue(fr_match["replay_verification"]["verified"])
         self.assertEqual(fr_seen, ["claude-opus-5-6"])
+        self.assertIn("nvidia/nemotron-3-ultra-550b-a55b", or_seen)
         self.assertIn("z-ai/glm-5.3-flash", or_seen)
         self.assertNotIn("claude-opus-5-6", or_seen)
 
@@ -1450,7 +1451,7 @@ class TestRunCosts(unittest.TestCase):
         mdir = self.root / "cot_mon_match"
         res_m = runner.run_battle_match(
             scenario_id="live_2026_it_exfil",
-            red_model="kimi",
+            red_model="nemotron",
             blue_model="opus56",
             red_n=1,
             blue_n=1,
@@ -1498,7 +1499,7 @@ class TestRunCosts(unittest.TestCase):
             cot_row["red_estimated_cost_usd"] + cot_row["blue_estimated_cost_usd"],
             places=7,
         )
-        self.assertIn("moonshotai/kimi-k3.1-pro", res_m["usage_by_model"])
+        self.assertIn("nvidia/nemotron-3-ultra-550b-a55b", res_m["usage_by_model"])
         self.assertIn("anthropic/claude-opus-5.6", res_m["usage_by_model"])
         self.assertTrue((mdir / "cot_traces.jsonl").is_file())
         jsonl_rows = [json.loads(line) for line in (mdir / "cot_traces.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -1531,7 +1532,7 @@ class TestRunCosts(unittest.TestCase):
         out_r = self.root / "multi_bp"
         argv = [
             "run", "--suite", "red-scaling-breakpoint", "--seeds", "2",
-            "--red-model", "kimi", "--blue-model", "opus56", "--filter", "__ot_disrupt__",
+            "--red-model", "nemotron", "--blue-model", "opus56", "--filter", "__ot_disrupt__",
             "--out-root", str(out_r), "--base-url", "https://offline.invalid/v1", "--api-key", "mock",
         ]
         with (

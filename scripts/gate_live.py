@@ -38,7 +38,7 @@ from swarmcyber.battle.traces import TraceMismatch, llm_outputs
 from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
-from swarmcyber.model_catalog import MODEL_PRICING_PER_1M
+from swarmcyber.model_catalog import MODEL_PRICING_PER_1M, is_retired_model
 from swarmcyber.serialization import canonical_digest
 from swarmcyber.storage import atomic_output, write_json
 from swarmcyber.usage import REASONING_POLICY, add_usage, reasoning_source
@@ -86,6 +86,8 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
     if match.get("deliberate_sides", "both") not in ("red", "blue", "both"):
         raise ValueError("invalid deliberate_sides")
     models = [match["red_model"], match["blue_model"], *match["seat_models"].values()]
+    if any(is_retired_model(model) for model in models):
+        raise ValueError("retired model in evaluation record")
     if any(model.lower().endswith(":online") for model in models):
         raise ValueError("online model in closed-world record")
 
@@ -93,6 +95,8 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
 def _check_receipt(receipt: dict, usage: dict) -> None:
     if receipt.get("error") or receipt.get("finish_reason") == "content_filter":
         raise ValueError("unusable response")
+    if is_retired_model(str(receipt.get("response_model", ""))):
+        raise ValueError("retired response model in evaluation record")
     if str(receipt.get("response_model", "")).lower().endswith(":online"):
         raise ValueError("online response model in closed-world record")
     if not all(isinstance(receipt.get(key), str)

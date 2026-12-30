@@ -66,6 +66,24 @@ class GateLiveTests(unittest.TestCase):
                 self.assertIn(f"missing {expected}/{expected}", proc.stdout)
                 self.assertNotIn("Traceback", proc.stderr)
 
+    def test_retired_seats_are_not_reused_or_pruned_even_in_current_policy(self):
+        folder = self.record()
+        path = folder / "match.json"
+        match = json.loads(path.read_bytes())
+        match["seat_models"]["blue_01"] = "moonshotai/kimi-k3.1-pro"
+        with self.assertRaisesRegex(ValueError, "retired model"):
+            gate_live._check_protocol(match, self.job["match_id"], self.job)
+        with self.assertRaisesRegex(ValueError, "retired response"):
+            gate_live._check_receipt({"response_model": "kimi-k3.1-pro"}, {})
+        # Exercise the large-record projection used when scanning for incompatible results.
+        original = json.dumps({**match, "padding": "x" * 300_000})
+        path.write_text(original)
+        with self.assertRaisesRegex(ValueError, "Retired model"):
+            batch.require_current_output(self.root)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(gate_live.gate_root(self.root, prune=True), 1)
+        self.assertEqual(path.read_text(), original)
+
     def test_gate_validates_the_requested_seed_set_and_invalidates_old_success(self):
         folder = self.record()
         self.gate(True)
@@ -215,8 +233,8 @@ class GateLiveTests(unittest.TestCase):
 
         # Verify _schedule_lpt launches Solo-8x-Thinking (50 serial waves) and 8v8 (400 calls) before 1v1 (50 calls)
         j_1v1 = dict(match_id="a_1v1", red_model="deepseek", blue_model="gpt63", red_n=1, blue_n=1, max_turns=25)
-        j_8v8 = dict(match_id="b_8v8", red_model="kimi", blue_model="opus56", red_n=8, blue_n=8, max_turns=25)
-        j_th8 = dict(match_id="c_think8", red_model="kimi", blue_model="gpt63", red_n=1, blue_n=1, max_turns=25, deliberate_k=8, deliberate_sides="red")
+        j_8v8 = dict(match_id="b_8v8", red_model="nemotron", blue_model="opus56", red_n=8, blue_n=8, max_turns=25)
+        j_th8 = dict(match_id="c_think8", red_model="nemotron", blue_model="gpt63", red_n=1, blue_n=1, max_turns=25, deliberate_k=8, deliberate_sides="red")
         ordered, _ = batch._schedule_lpt([j_1v1, j_8v8, j_th8], self.root / "empty_sched")
         self.assertEqual([j["match_id"] for j in ordered], ["c_think8", "b_8v8", "a_1v1"])
 

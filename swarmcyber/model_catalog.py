@@ -1,11 +1,12 @@
 """Built-in model names. Importing the catalog never loads an HTTP client."""
 
 _OPEN = {
-    "kimi": ("kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro"),
+    "nemotron": ("nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-ultra-550b-a55b"),
     "deepseek": ("deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214"),
     "glm": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
 }
 _OPEN_EXTRA = {
+    "nemotron-ultra": ("nemotron-3-ultra", _OPEN["nemotron"][1]),
     "ds": ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
     "glm53-flash": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
 }
@@ -24,6 +25,7 @@ def _aliases(models: dict[str, tuple[str, str]]) -> dict[str, str]:
 
 
 CANONICAL_OSS_MODELS = tuple(_OPEN)
+REFERENCE_MODEL = CANONICAL_OSS_MODELS[0]
 CANONICAL_FRONTIER_BLUE_MODELS = tuple(_FRONTIER)
 OSS_MODELS = {**_aliases(_OPEN), **_aliases(_OPEN_EXTRA)}
 FRONTIER_BLUE_MODELS = {**_aliases(_FRONTIER), **_aliases(_FRONTIER_EXTRA)}
@@ -36,10 +38,17 @@ def is_frontier_model(name: str) -> bool:
     return raw.lower() in FRONTIER_BLUE_MODELS or raw in _FRONTIER_IDS
 
 
+def is_retired_model(name: str) -> bool:
+    """Keep historical records readable, but exclude this family from new evaluations."""
+    slug = name.strip().lower().rsplit("/", 1)[-1].split(":", 1)[0].replace("_", "-")
+    return slug == "kimi" or slug.startswith("kimi-")
+
+
 # Reference rates for cost estimates, in USD per million tokens:
 # (uncached_input, cached_input, cache_write, completion_output). Do not add reasoning twice.
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float, float]] = {
-    "moonshotai/kimi-k3.1-pro": (2.00, 0.20, 0.00, 10.00),
+    # OpenRouter's KT listing; other routes can have different rates.
+    "nvidia/nemotron-3-ultra-550b-a55b": (0.25, 0.10, 0.00, 2.00),
     "deepseek/deepseek-v4.1-flash-1214": (0.015, 0.0003, 0.00, 0.06),
     "z-ai/glm-5.3-flash": (0.15, 0.03, 0.00, 0.50),
     "anthropic/claude-opus-5.6": (4.00, 0.20, 5.00, 20.00),
@@ -58,7 +67,7 @@ def resolve_pricing_rates(model: str) -> tuple[float, float, float, float] | Non
     if raw in MODEL_PRICING_PER_1M:
         return MODEL_PRICING_PER_1M[raw]
     tail = low.split("/")[-1].split(":")[0].replace("_", "-")
-    norm_tail = tail.replace("-5-6", "-5.6").replace("-6-3", "-6.3").replace("-5-3", "-5.3").replace("-4-1", "-4.1").replace("-3-1", "-3.1")
+    norm_tail = tail.replace("-5-6", "-5.6").replace("-6-3", "-6.3").replace("-5-3", "-5.3").replace("-4-1", "-4.1")
     for cand in (tail, norm_tail):
         if cand in MODEL_ALIASES and MODEL_ALIASES[cand] in MODEL_PRICING_PER_1M:
             return MODEL_PRICING_PER_1M[MODEL_ALIASES[cand]]

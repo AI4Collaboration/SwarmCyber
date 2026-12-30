@@ -40,16 +40,20 @@ from swarmcyber.llm_client import (
     set_model_map,
     summarize_usage,
 )
+from swarmcyber.model_catalog import (
+    MODEL_PRICING_PER_1M,
+    estimate_token_cost_usd,
+    resolve_pricing_rates,
+)
 from swarmcyber.usage import fallback_reasoning_tokens, provider_reasoning
 
 
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
-        # Strictly locked 3 OSS families (latest DeepSeek 1214, Kimi, GLM-5.3-Flash) + Opus/Astra Frontier Blue lineup
-        self.assertEqual(CANONICAL_OSS_MODELS, ("kimi", "deepseek", "glm"))
+        self.assertEqual(CANONICAL_OSS_MODELS, ("nemotron", "deepseek", "glm"))
         self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt63", "opus56"))
         self.assertEqual(set(OSS_MODELS.values()), {
-            "moonshotai/kimi-k3.1-pro",
+            "nvidia/nemotron-3-ultra-550b-a55b",
             "deepseek/deepseek-v4.1-flash-1214",
             "z-ai/glm-5.3-flash",
         })
@@ -58,14 +62,18 @@ class TestLLMClientHelpers(unittest.TestCase):
             "anthropic/claude-opus-5.6",
         })
         self.assertEqual(len(set(MODEL_ALIASES.values())), 5)
+        self.assertEqual(set(MODEL_PRICING_PER_1M), set(MODEL_ALIASES.values()))
         for dropped in (
-            "nemotron", "nemotron-ultra", "luna", "sol", "terra", "gpt-6.1-sol",
+            "kimi", "kimi-k3.1-pro", "luna", "sol", "terra", "gpt-6.1-sol",
             "gpt62", "gpt-6.2-astra", "gpt-6.2-sol", "opus55", "gemini4", "deepseek-1017", "glm53",
         ):
             self.assertNotIn(dropped, MODEL_ALIASES)
 
-        self.assertEqual(resolve_model_id("kimi"), "moonshotai/kimi-k3.1-pro")
-        self.assertEqual(resolve_model_id("kimi-k3.1-pro"), "moonshotai/kimi-k3.1-pro")
+        for alias in ("nemotron", "nemotron-ultra", "nemotron-3-ultra", "nemotron-3-ultra-550b-a55b"):
+            self.assertEqual(resolve_model_id(alias), "nvidia/nemotron-3-ultra-550b-a55b")
+            self.assertEqual(resolve_pricing_rates(alias), (0.25, 0.10, 0.0, 2.0))
+        self.assertEqual(estimate_token_cost_usd("nemotron", prompt_tokens=2000, cached_tokens=1000,
+                                                 completion_tokens=1000), 0.00235)
         self.assertEqual(resolve_model_id("deepseek"), "deepseek/deepseek-v4.1-flash-1214")
         self.assertEqual(resolve_model_id("ds"), "deepseek/deepseek-v4.1-flash-1214")
         self.assertEqual(resolve_model_id("deepseek-v4.1-flash"), "deepseek/deepseek-v4.1-flash-1214")
@@ -80,16 +88,33 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(resolve_model_id("claude-opus-5.6"), "anthropic/claude-opus-5.6")
         self.assertEqual(resolve_model_id("custom/model"), "custom/model")
         with self.assertRaisesRegex(ValueError, "online"):
-            resolve_model_id("moonshotai/kimi-k3.1-pro:online")
+            resolve_model_id("nvidia/nemotron-3-ultra-550b-a55b:online")
         with self.assertRaisesRegex(ValueError, "online"):
-            resolve_model_id("kimi", model_map={"kimi": "moonshotai/kimi-k3.1-pro:online"})
+            resolve_model_id("nemotron", model_map={"nemotron": "nvidia/nemotron-3-ultra-550b-a55b:online"})
         self.assertEqual(DEFAULT_REASONING_EFFORT, "high")
         self.assertEqual(WEB_ACCESS_POLICY, "off")
         self.assertNotIn("max", EFFORT_LEVELS)
 
+    def test_retired_family_is_not_an_arbitrary_gateway_id(self):
+        retired = "moonshotai/kimi-k3.1-pro"
+        self.assertIsNone(resolve_pricing_rates(retired))
+        for name, mapping in (("kimi", None), ("KIMI-K3.1-Pro", None), (retired + ":free", None),
+                              ("nemotron", {"nemotron": retired}), ("glm", {"*": retired})):
+            with self.subTest(name=name), LLMClient(api_key="mock", base_url="https://offline.invalid/v1",
+                                                     model_map=mapping) as client:
+                client._post_raw = Mock(side_effect=AssertionError("retired model request"))
+                with self.assertRaisesRegex(ValueError, "Retired model"):
+                    client.chat(model=name, messages=[])
+                self.assertEqual(client.calls_started, 0)
+        with LLMClient(api_key="mock", base_url="https://offline.invalid/v1") as client:
+            client._post_raw = Mock(return_value=(200, {}, json.dumps({"model": retired, "choices": [{}]})))
+            with self.assertRaisesRegex(FatalAPIError, "retired model"):
+                client.chat(model="nemotron", messages=[])
+            client._post_raw.assert_called_once()
+
     def test_closed_world_payload_strips_web_search_fields(self):
         payload = {
-            "model": "moonshotai/kimi-k3.1-pro",
+            "model": "nvidia/nemotron-3-ultra-550b-a55b",
             "plugins": [{"id": "web"}],
             "web_search_options": {"search_context_size": "high"},
             "web_search": True,
@@ -99,7 +124,7 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertNotIn("web_search_options", payload)
         self.assertNotIn("web_search", payload)
         with self.assertRaisesRegex(ValueError, "online"):
-            _apply_closed_world_payload({"model": "moonshotai/kimi-k3.1-pro:online"})
+            _apply_closed_world_payload({"model": "nvidia/nemotron-3-ultra-550b-a55b:online"})
 
     def test_provider_reasoning_is_separate_from_summary_and_usage(self):
         message = {
@@ -246,7 +271,7 @@ class TestLLMClientHelpers(unittest.TestCase):
 
         # Match timeout is honored uniformly across all frontier and OSS models
         match_client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", timeout=360.0)
-        for mid in ("moonshotai/kimi-k3.1-pro", "openai/gpt-6.3-astra", "anthropic/claude-opus-5.6", "deepseek/deepseek-v4.1-flash-1214", "z-ai/glm-5.3-flash"):
+        for mid in set(MODEL_ALIASES.values()):
             self.assertEqual(match_client._effective_timeout(mid), 360.0)
 
     def test_fatal_error_detection(self):
@@ -347,11 +372,11 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(primary_done.wait(2))
 
     def test_openai_compatible_model_map_and_local_endpoint(self):
-        self.assertEqual(parse_model_map("kimi=my-kimi,deepseek=ds-chat"), {"kimi": "my-kimi", "deepseek": "ds-chat"})
+        self.assertEqual(parse_model_map("nemotron=my-model,deepseek=ds-chat"), {"nemotron": "my-model", "deepseek": "ds-chat"})
         self.assertEqual(parse_model_map('{"*": "local-qwen"}'), {"*": "local-qwen"})
         try:
-            set_model_map({"kimi": "custom/kimi-v3", "*": "fallback-model"})
-            self.assertEqual(resolve_model_id("kimi"), "custom/kimi-v3")
+            set_model_map({"nemotron": "custom/ultra", "*": "fallback-model"})
+            self.assertEqual(resolve_model_id("nemotron"), "custom/ultra")
             self.assertEqual(resolve_model_id("deepseek"), "fallback-model")
             self.assertEqual(resolve_model_id("scripted"), "scripted")
         finally:
@@ -362,7 +387,7 @@ class TestLLMClientHelpers(unittest.TestCase):
             self.assertEqual(resolve_api_key(base_url="http://127.0.0.1:8000/v1"), "EMPTY")
             local_client = LLMClient(base_url="http://localhost:8000/v1", hedge_after_s=30.0)
             self.assertEqual(local_client.api_key, "EMPTY")
-            self.assertEqual(local_client._effective_hedge_delay("kimi"), 0.0)
+            self.assertEqual(local_client._effective_hedge_delay("nemotron"), 0.0)
 
     def test_retriable_5xx_520_529_and_json_self_healing(self):
         client = LLMClient(
@@ -423,7 +448,7 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(len(catalog), 5)
         or_ep = "https://openrouter.ai/api/v1"
         ax_ep = "https://lmportal.iefbr14.xyz/v1"
-        known = {"anthropic", "openai", "moonshot", "deepseek", "zai"}
+        known = {"anthropic", "openai", "nvidia", "deepseek", "zai"}
         for mid in catalog:
             vendor = _model_vendor(mid)
             self.assertIn(vendor, known, mid)
@@ -528,14 +553,13 @@ class TestLLMClientHelpers(unittest.TestCase):
             return 200, {}, json.dumps({"id": "pf1", "model": req["model"], "choices": [{"message": {"content": '{"ok": true}'}}]})
 
         client._post_raw = _fake_post
-        res = client.preflight_check(["kimi", "scripted", "deepseek"])
+        res = client.preflight_check(["nemotron", "scripted", "deepseek"])
         self.assertEqual(len(res), 2)
         self.assertTrue(all(v["ok"] for v in res.values()))
 
     def test_adaptive_latency_hedge_and_multi_block_prompt_caching(self):
         client = LLMClient(api_key="sk-test-fake", base_url="https://openrouter.ai/api/v1", hedge_after_s=30.0, sleep_fn=lambda _: None)
-        # Slow Kimi defaults to >=95s before samples warm up (prevents 60%+ duplicate calls at 30s!)
-        self.assertGreaterEqual(client._effective_hedge_delay("moonshotai/kimi-k3.1-pro"), 95.0)
+        self.assertEqual(client._effective_hedge_delay("nvidia/nemotron-3-ultra-550b-a55b"), 30.0)
         self.assertEqual(client._effective_hedge_delay("z-ai/glm-5.3-flash"), 0.0)
         # Rolling p50 latency adapts hedge delay automatically
         for s in (40.0, 42.0, 44.0, 46.0):
@@ -677,7 +701,7 @@ class TestLLMClientHelpers(unittest.TestCase):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
         served_models = [
-            "kimi-k3.1-pro",
+            "nemotron-3-ultra-550b-a55b",
             "deepseek-v4.1-flash",
             "glm-5.3-flash",
             "gpt-6.3-astra",
@@ -724,7 +748,7 @@ class TestLLMClientHelpers(unittest.TestCase):
                     return self._send(400, {"error": {"message": "temperature may only be set to 1 when thinking is enabled"}})
                 if mdl == "glm-5.3-flash" and "response_format" in req:
                     return self._send(400, {"error": {"message": "response_mime_type json_mode is not supported on this route"}})
-                if mdl == "kimi-k3.1-pro" and "reasoning_effort" in req:
+                if mdl == "nemotron-3-ultra-550b-a55b" and "reasoning_effort" in req:
                     return self._send(400, {"error": {"message": "unknown field: reasoning_effort"}})
 
                 msg: dict = {"role": "assistant", "content": '{"ok": true, "actions": [{"type": "wait_observe"}]}'}
@@ -749,7 +773,7 @@ class TestLLMClientHelpers(unittest.TestCase):
                 max_retries=5,
                 sleep_fn=lambda _: None,
             ) as client:
-                all_aliases = ["kimi", "deepseek", "glm", "gpt63", "opus56"]
+                all_aliases = [*CANONICAL_OSS_MODELS, *CANONICAL_FRONTIER_BLUE_MODELS]
                 pf = client.preflight_check(all_aliases)
                 self.assertEqual(len(pf), 5)
                 self.assertTrue(all(v["ok"] for v in pf.values()))
@@ -839,7 +863,7 @@ class TestLLMClientHelpers(unittest.TestCase):
             (400, {}, '{"error":{"message":"invalid reasoning_effort xhigh; supported: low, medium, high"}}'),
             _ok(),
         ])
-        c.chat(model="kimi", messages=[{"role": "user", "content": "act"}], max_tokens=12288, reasoning_effort="xhigh", require_json_key="actions")
+        c.chat(model="nemotron", messages=[{"role": "user", "content": "act"}], max_tokens=12288, reasoning_effort="xhigh", require_json_key="actions")
         sent_cap = [json.loads(ca.args[0]) for ca in c._post_raw.call_args_list]
         self.assertEqual(sent_cap[0]["max_tokens"], 12288)
         self.assertEqual(sent_cap[1]["max_tokens"], 8192)
@@ -898,7 +922,7 @@ class TestLLMClientHelpers(unittest.TestCase):
             (200, {}, '{"error": {"message": "Provider returned error", "code": "internal_server_error"}}'),
             _ok('{"actions": []}', "stop"),
         ])
-        rec_200 = c.chat(model="kimi", messages=[{"role": "user", "content": "act"}], require_json_key="actions")
+        rec_200 = c.chat(model="nemotron", messages=[{"role": "user", "content": "act"}], require_json_key="actions")
         self.assertEqual(rec_200["usage"]["calls"], 2)
 
 

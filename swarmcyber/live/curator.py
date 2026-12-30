@@ -12,8 +12,8 @@ Usage:
   python3 -m swarmcyber.live.curator fetch-kev
   python3 -m swarmcyber.live.curator fetch-intel
   python3 -m swarmcyber.live.curator audit-intel
-  python3 -m swarmcyber.live.curator curate-year --year 2026 --model kimi --parallel 6
-  python3 -m swarmcyber.live.curator curate-quarter --quarter 2026-Q4 --model kimi --parallel 3
+  python3 -m swarmcyber.live.curator curate-year --year 2026 --parallel 6
+  python3 -m swarmcyber.live.curator curate-quarter --quarter 2026-Q4 --parallel 3
   python3 -m swarmcyber.live.curator build-manifest --release 2026
   python3 -m swarmcyber.live.curator validate --release 2026
 """
@@ -53,6 +53,7 @@ from swarmcyber.live.validator import (
     validate_live_scenario,
 )
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, LLMClient, parse_model_map
+from swarmcyber.model_catalog import REFERENCE_MODEL
 from swarmcyber.storage import write_json
 
 CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -752,7 +753,7 @@ def curate_year_release(
     *,
     year: int,
     kev_data: dict[str, Any],
-    model: str = "kimi",
+    model: str = REFERENCE_MODEL,
     parallel: int = 3,
     api_key: str | None = None,
     api_key_file: str | None = None,
@@ -842,7 +843,7 @@ def curate_quarter_release(
     year: int,
     quarter: int,
     kev_data: dict[str, Any],
-    model: str = "kimi",
+    model: str = REFERENCE_MODEL,
     parallel: int = 3,
     api_key: str | None = None,
     api_key_file: str | None = None,
@@ -1212,7 +1213,7 @@ def main() -> None:
 
     p_cur = sub.add_parser("curate-year", help="Automatically curate & 3-gate verify 9 balanced scenarios for a year")
     p_cur.add_argument("--year", type=int, required=True)
-    p_cur.add_argument("--model", default="kimi")
+    p_cur.add_argument("--model", default=REFERENCE_MODEL)
     p_cur.add_argument("--parallel", type=int, default=3)
     p_cur.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
     p_cur.add_argument("--api-key", default=None)
@@ -1222,7 +1223,7 @@ def main() -> None:
 
     p_qtr = sub.add_parser("curate-quarter", help="Automatically curate & 3-gate verify 3 Latin Square scenarios for YYYY-Q[1-4]")
     p_qtr.add_argument("--quarter", required=True, help="Quarter tag such as 2026-Q4")
-    p_qtr.add_argument("--model", default="kimi")
+    p_qtr.add_argument("--model", default=REFERENCE_MODEL)
     p_qtr.add_argument("--parallel", type=int, default=3)
     p_qtr.add_argument("--cache", default=str(DEFAULT_KEV_CACHE))
     p_qtr.add_argument("--api-key", default=None)

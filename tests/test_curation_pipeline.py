@@ -228,7 +228,7 @@ class TestCurationPipelineRealism(unittest.TestCase):
                 kev_catalog_version="2026.12.18",
                 release_dir=Path(td),
                 client=client,
-                model="kimi",
+                model="nemotron",
                 local_lpe_kevs=lpes,
                 min_cve_year=2025,
                 release_date="2026-12-18",

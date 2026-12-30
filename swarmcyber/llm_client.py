@@ -25,6 +25,7 @@ from swarmcyber.model_catalog import (
     FRONTIER_BLUE_MODELS as FRONTIER_BLUE_MODELS,
     MODEL_ALIASES,
     OSS_MODELS as OSS_MODELS,
+    is_retired_model,
 )
 from swarmcyber.serialization import canonical_digest as canonical_digest, compact_json
 from swarmcyber.usage import (
@@ -129,11 +130,17 @@ def _effective_model_map() -> dict[str, str]:
         return {**_ENV_MODEL_MAP_CACHE[1], **_RUNTIME_MODEL_MAP}
 
 
+def _check_model(raw: str) -> None:
+    if raw.lower().endswith(":online"):
+        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {raw!r}")
+    if is_retired_model(raw):
+        raise ValueError(f"Retired model {raw!r} is excluded from SwarmCyber evaluations")
+
+
 def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> str:
     raw = name.strip()
+    _check_model(raw)
     key = raw.lower()
-    if key.endswith(":online"):
-        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {raw!r}")
     if key == "scripted":
         return "scripted"
     if not model_map and not _RUNTIME_MODEL_MAP and not os.environ.get("SWARMCYBER_MODEL_MAP"):
@@ -149,8 +156,7 @@ def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> s
     else:
         default = MODEL_ALIASES.get(key, raw)
         target = overrides.get(default.lower(), overrides.get("*", default))
-    if target.lower().endswith(":online"):
-        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {target!r}")
+    _check_model(target)
     if target.lower() == "scripted":
         return "scripted"
     if overrides.get(target.lower(), target) != target:
@@ -233,9 +239,7 @@ def _apply_closed_world_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(extra, dict):
         for key in _WEB_PAYLOAD_KEYS:
             extra.pop(key, None)
-    mid = str(payload.get("model") or "")
-    if mid.lower().endswith(":online"):
-        raise ValueError(f"Web-search ':online' model suffix is disabled for hermetic SwarmCyber evaluations: {mid!r}")
+    _check_model(str(payload.get("model") or ""))
     return payload
 
 
@@ -449,8 +453,8 @@ def _model_vendor(model: str) -> str:
         return "anthropic"
     if slug.startswith("openai/") or "gpt-" in slug or "astra" in slug:
         return "openai"
-    if slug.startswith("moonshotai/") or "kimi" in slug:
-        return "moonshot"
+    if slug.startswith("nvidia/") or "nemotron" in slug:
+        return "nvidia"
     if slug.startswith("deepseek/") or "deepseek" in slug:
         return "deepseek"
     if slug.startswith("z-ai/") or "glm" in slug:
@@ -1046,8 +1050,6 @@ class LLMClient:
             samples.sort()
             p50 = samples[len(samples) // 2]
             return max(self.hedge_after_s, round(p50 * 2.2, 1))
-        if "kimi" in ml:
-            return max(self.hedge_after_s, 95.0)
         return self.hedge_after_s
 
     def _discover_gateway_models(self) -> tuple[str, ...]:
@@ -1580,6 +1582,8 @@ class LLMClient:
                     model_gate.on_error()
                 raise RequestFailed(f"{actor} ({resolved_model}): provider error {err_str[-350:]}", usage)
 
+            if isinstance(data, dict) and is_retired_model(str(data.get("model") or "")):
+                raise FatalAPIError(f"{actor} ({resolved_model}): gateway returned a retired model")
             choices = data.get("choices") if isinstance(data, dict) else None
             choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
             if choice.get("finish_reason") == "content_filter":
