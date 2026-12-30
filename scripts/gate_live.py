@@ -23,13 +23,16 @@ from swarmcyber.battle.batch import (
     DEFAULT_SEED,
     EXPAND_LADDER,
     LIVE_2026_GRID,
+    REFERENCE_MODEL,
     SUITE_DIRS,
     _apply_seed,
+    _blue_breakpoint_job,
     _breakpoint_job,
     _configuration_key,
     _is_pilot_job,
     _parse_seeds_arg,
     build_suite,
+    should_escalate_blue_breakpoint,
     should_escalate_breakpoint,
 )
 from swarmcyber.battle.input_audit import INPUT_FILE
@@ -161,34 +164,52 @@ def _expected_adaptive_jobs(
 ) -> dict[str, dict]:
     """None enumerates the scope; a score map yields only required, reachable stages."""
     adaptive_expected: dict[str, dict] = {}
-    if not any(m.startswith("rscale_") for m in expected):
+    has_red = any(m.startswith("rscale_") for m in expected)
+    has_blue = any(m.startswith("bscale_oss__") for m in expected)
+    if not (has_red or has_blue):
         return adaptive_expected
+
+    def _collect(curve: dict[int, dict], decide) -> None:
+        if not all(curve[n]["match_id"] in expected for n in BASE_LADDER):
+            return
+        for next_n in EXPAND_LADDER:
+            if scores_by_mid is not None:
+                if any(curve[n]["match_id"] not in scores_by_mid for n in curve if n < next_n):
+                    break
+                prior = {n: scores_by_mid[curve[n]["match_id"]] for n in curve if n < next_n}
+                go, _ = decide(prior, next_n)
+                if not go:
+                    break
+            aj = curve[next_n]
+            adaptive_expected[aj["match_id"]] = aj
+
     for seed in seeds:
-        for bm in CANONICAL_FRONTIER_BLUE_MODELS:
-            for rm in CANONICAL_OSS_MODELS:
+        if has_red:
+            for bm in CANONICAL_FRONTIER_BLUE_MODELS:
+                for rm in CANONICAL_OSS_MODELS:
+                    for stag, sc in LIVE_2026_GRID:
+                        curve = {
+                            r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
+                            for r in BASE_LADDER + EXPAND_LADDER
+                        }
+                        _collect(curve, lambda prior, n: should_escalate_breakpoint(prior, n, max_r=EXPAND_LADDER[-1]))
+        if has_blue:
+            for bm in CANONICAL_OSS_MODELS:
                 for stag, sc in LIVE_2026_GRID:
                     curve = {
-                        r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
-                        for r in BASE_LADDER + EXPAND_LADDER
+                        bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn), seed)
+                        for bn in BASE_LADDER + EXPAND_LADDER
                     }
-                    if not all(curve[r]["match_id"] in expected for r in BASE_LADDER):
-                        continue
-                    for next_r in EXPAND_LADDER:
-                        if scores_by_mid is not None:
-                            if any(curve[r]["match_id"] not in scores_by_mid for r in curve if r < next_r):
-                                break
-                            prior = {r: scores_by_mid[curve[r]["match_id"]] for r in curve if r < next_r}
-                            go, _ = should_escalate_breakpoint(prior, next_r, max_r=EXPAND_LADDER[-1])
-                            if not go:
-                                break
-                        aj = curve[next_r]
-                        adaptive_expected[aj["match_id"]] = aj
+                    _collect(curve, lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=EXPAND_LADDER[-1]))
     return adaptive_expected
 
 
 def _scope_owners(suite: str, seeds: tuple[int, ...], expected: dict, optional: dict) -> dict[str, str]:
     """Only runner-owned paths qualify, including the flat standalone layout."""
-    owners = {mid: "red-scaling-breakpoint" for mid in optional}
+    owners = {
+        mid: ("blue-scaling" if mid.startswith("bscale_") else "red-scaling-breakpoint")
+        for mid in optional
+    }
     if suite not in ("all", "pilot"):
         owners.update(dict.fromkeys(expected, suite))
         return owners
@@ -431,7 +452,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
             try:
                 _check_protocol(match, mid, job)
                 # An opaque deployment alias is not evidence of ownership.
-                if prune and extra and mid.startswith("rscale_") and any(
+                if prune and extra and mid.startswith(("rscale_", "bscale_oss__")) and any(
                     catalog_identity(model) is None for model in match["seat_models"].values()
                 ):
                     raise ValueError("unrecognized model identity")
@@ -468,12 +489,12 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
         # summary files. A missing required step is not proof of obsolescence.
         for mid in sorted(expected):
             check_record(mid, expected[mid])
-        if any(mid.startswith("rscale_") for mid in expected):
+        if any(mid.startswith(("rscale_", "bscale_oss__")) for mid in expected):
             adaptive_expected: dict[str, dict] = {}
             for size in EXPAND_LADDER:
                 required = _expected_adaptive_jobs(expected, scores_by_mid, seeds)
                 for mid, job in sorted(required.items()):
-                    if job["red_n"] == size:
+                    if (job["blue_n"] if mid.startswith("bscale_") else job["red_n"]) == size:
                         adaptive_expected[mid] = job
                         if mid in found:
                             check_record(mid, job)

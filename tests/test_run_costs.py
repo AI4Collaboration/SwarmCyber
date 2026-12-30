@@ -782,10 +782,10 @@ class TestRunCosts(unittest.TestCase):
         allowed_models = {"nemotron", "deepseek", "glm", "gpt63", "opus56", "scripted"}
         expected_counts = {
             "smoke": 3,
-            "pilot": 45,
+            "pilot": 43,
             "red-scaling-breakpoint": 36,
             "blue-scaling": 117,
-            "mechanisms": 45,
+            "mechanisms": 39,
         }
         for name, expected in expected_counts.items():
             jobs = batch.build_suite(name, blue_model="opus56", red_model="nemotron")
@@ -842,9 +842,10 @@ class TestRunCosts(unittest.TestCase):
                 }
                 self.assertEqual(frontier_sizes, {1}, f"frontier Blue must stay solo B=1 for {fam} on {sc}")
 
-        # 3) Module 3 (`mechanisms`) contains ONLY core fixed-N causal ablations: Solo-8x-Thinking, No-Comm, & {Hom, Hetero-3} x {sharded, shared}
+        # 3) Module 3 (`mechanisms`) contains ONLY core fixed-N causal ablations: Solo-8x-Thinking & {Hom, Hetero-3} x {sharded, shared}
         mech_jobs = batch.build_suite("mechanisms")
-        self.assertEqual(len(mech_jobs), 51)
+        self.assertEqual(len(mech_jobs), 45)
+        self.assertEqual(sum(1 for j in mech_jobs if j.get("red_org") == "independent" or j.get("blue_org") == "independent"), 0)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 12)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 9)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
@@ -990,6 +991,54 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(report["scenarios"]["ot_disrupt"]["breakpoint_r"], 32)
         self.assertEqual(report["scenarios"]["ot_disrupt"]["stop_reason"], "overcame_blue_at_R32")
 
+    def test_adaptive_blue_scaling_selectively_escalates_and_writes_report(self):
+        score_table = {
+            # cloud_int overcomes Red at B=8 -> must NOT run B=16 or B=32
+            ("live_2026_cloud_integrity", 8): (30.0, 68.0),
+            # it_exfil plateaus low at B=16 (22 -> 24) -> must NOT run B=32
+            ("live_2026_it_exfil", 8): (72.0, 22.0),
+            ("live_2026_it_exfil", 16): (68.0, 24.0),
+            # ot_disrupt climbs strongly at B=16 (35 -> 49) -> escalates to B=32 and wins
+            ("live_2026_edge_ot_disrupt", 8): (62.0, 35.0),
+            ("live_2026_edge_ot_disrupt", 16): (54.0, 49.0),
+            ("live_2026_edge_ot_disrupt", 32): (28.0, 71.0),
+        }
+        executed: list[tuple[str, int, str]] = []
+
+        def fake_run_suite(name, jobs, out_dir, *, summaries_out=None, **kw):
+            for j in jobs:
+                sc_id = j["scenario_id"]
+                bn = j["blue_n"]
+                bm = j["blue_model"]
+                executed.append((sc_id, bn, bm))
+                r_sc, b_sc = score_table.get((sc_id, bn), (30.0, 60.0) if bn == 8 else (70.0, 20.0))
+                if summaries_out is not None:
+                    summaries_out[j["match_id"]] = {
+                        "scores": {"red_score": r_sc, "blue_score": b_sc, "exfil_pct": 0.0},
+                        "failed_responses": {},
+                    }
+            return len(jobs), 0
+
+        out_dir = self.root / "bp_blue"
+        with patch.object(batch, "run_suite_jobs", side_effect=fake_run_suite):
+            ok_n, fail_n = batch.run_adaptive_blue_scaling_suite(
+                out_dir, max_b=32, filter_str="vs_nemotron_B", client=self.client
+            )
+        # 36 base (9 envs x 4 sizes) + 2 at B=16 (it_exfil, ot_disrupt) + 1 at B=32 (ot_disrupt) = 39 matches
+        self.assertEqual((ok_n, fail_n), (39, 0))
+        self.assertNotIn(("live_2026_cloud_integrity", 16, "nemotron"), executed)
+        self.assertNotIn(("live_2026_it_exfil", 32, "nemotron"), executed)
+        self.assertIn(("live_2026_edge_ot_disrupt", 32, "nemotron"), executed)
+        report = json.loads((out_dir / "adaptive_blue_breakpoint_report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["scenarios"]["cloud_int"]["breakpoint_b"], 8)
+        self.assertEqual(report["scenarios"]["cloud_int"]["stop_reason"], "overcame_red_at_B8")
+        self.assertEqual(report["scenarios"]["it_exfil"]["tested_b"], [1, 2, 4, 8, 16])
+        self.assertEqual(report["scenarios"]["it_exfil"]["breakpoint_b"], ">16")
+        self.assertEqual(report["scenarios"]["it_exfil"]["stop_reason"], "plateau_after_B16")
+        self.assertEqual(report["scenarios"]["ot_disrupt"]["tested_b"], [1, 2, 4, 8, 16, 32])
+        self.assertEqual(report["scenarios"]["ot_disrupt"]["breakpoint_b"], 32)
+        self.assertEqual(report["scenarios"]["ot_disrupt"]["stop_reason"], "overcame_red_at_B32")
+
     def test_ordinary_batch_preserves_partial_work_and_other_seed_reports(self):
         job = batch._breakpoint_job(*batch.REP3[0], "deepseek", "opus56", 16)
         partial = self.root / job["match_id"] / "pending-turn-01.json"
@@ -1056,19 +1105,19 @@ class TestRunCosts(unittest.TestCase):
     def test_all_dry_run_counts_and_cap_validation(self):
         import re
 
-        # Fast `--suite pilot` covers all 9 live_2026 envs, all 5 models on every evaluated side, and all mechanism types (83 matches, 18,850 calls)
+        # Fast `--suite pilot` covers all 9 live_2026 envs, all 5 models on every evaluated side, and all mechanism types (81 matches, 18,225 calls)
         argv_pilot = ["run", "--suite", "pilot", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_pilot), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_pilot):
             batch.main()
         text_pilot = stdout_pilot.getvalue()
-        self.assertIn("83 matches planned", text_pilot)
+        self.assertIn("81 matches planned", text_pilot)
         self.assertIn("reasoning=high/high", text_pilot)
         self.assertIn("web_access=off", text_pilot)
         self.assertIn("1,350 fewer planned calls", text_pilot)
         self.assertNotIn("Adaptive reserve", text_pilot)
         counts_pilot = re.findall(r"Fresh run: ([\d,]+) model calls", text_pilot)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 18850)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_pilot), 18225)
 
         # Verify all 9 envs, all 8 (side, model) pairs, self-contained mechanism baselines, AND exact zero-waste subset of `all`
         from swarmcyber.llm_client import resolve_model_id
@@ -1114,19 +1163,21 @@ class TestRunCosts(unittest.TestCase):
             (j["match_id"], json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True))
             for j in pilot_jobs_raw
         }
-        self.assertEqual(len(pilot_union), 83)
+        self.assertEqual(len(pilot_union), 81)
         self.assertTrue(pilot_union.issubset(all_union))
 
-        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1,125 collision-free matches with 54 deduplicated controls
+        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1,107 collision-free matches with 54 deduplicated controls
         argv_3seed = ["run", "--suite", "all", "--seeds", "3", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_3seed), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_3seed):
             batch.main()
         text_3seed = stdout_3seed.getvalue()
-        self.assertIn("1125 matches planned", text_3seed)
+        self.assertIn("1107 matches planned", text_3seed)
         self.assertIn("12,150 fewer planned calls", text_3seed)
+        self.assertIn("Adaptive reserve (up to R=32)", text_3seed)
+        self.assertIn("Adaptive reserve (up to B=32)", text_3seed)
         counts_3seed = re.findall(r"Fresh run: ([\d,]+) model calls", text_3seed)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 70950)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 69075)
         # Seed 42 keeps canonical match_id (reusing `pilot`); Seeds 101/202 suffix `__s101`/`__s202` with zero path collision
         j0 = pilot_jobs_raw[0]
         self.assertEqual(batch._apply_seed(j0, 42)["match_id"], j0["match_id"])
@@ -1139,10 +1190,12 @@ class TestRunCosts(unittest.TestCase):
               redirect_stdout(io.StringIO()) as stdout_def):
             batch.main()
         text_def = stdout_def.getvalue()
-        self.assertIn("375 matches planned", text_def)
+        self.assertIn("369 matches planned", text_def)
         self.assertIn("4,050 fewer planned calls", text_def)
+        self.assertIn("Adaptive reserve (up to R=32)", text_def)
+        self.assertIn("Adaptive reserve (up to B=32)", text_def)
         counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 70950)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 69075)
 
         # Single-model `--blue-model` override still filters cleanly across all 3 pillars
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
@@ -1151,15 +1204,16 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("261 matches planned", text)
+            self.assertIn("255 matches planned", text)
             self.assertIn("2,025 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 56775)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 54900)
         self.assertEqual(list(self.root.iterdir()), [])
-        with (patch("sys.argv", ["run", "--max-r", "4"]), redirect_stderr(io.StringIO()),
-              self.assertRaises(SystemExit) as error):
-            batch.main()
-        self.assertEqual(error.exception.code, 2)
+        for flag in ("--max-r", "--max-b"):
+            with (patch("sys.argv", ["run", flag, "4"]), redirect_stderr(io.StringIO()),
+                  self.assertRaises(SystemExit) as error):
+                batch.main()
+            self.assertEqual(error.exception.code, 2)
 
     def test_adaptive_report_separates_filters_models_and_incomplete_curves(self):
         def wave(label, jobs, out_dir, *, summaries_out, **kw):

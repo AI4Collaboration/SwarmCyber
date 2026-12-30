@@ -55,7 +55,7 @@ class GateLiveTests(unittest.TestCase):
         return report
 
     def test_gate_fails_when_planned_matches_are_missing(self):
-        for name, seeds, expected in (("smoke", 1, 3), ("pilot", 1, 83), ("all", 1, 375), ("all", 3, 1125)):
+        for name, seeds, expected in (("smoke", 1, 3), ("pilot", 1, 81), ("all", 1, 369), ("all", 3, 1107)):
             with self.subTest(suite=name, seeds=seeds):
                 proc = subprocess.run(
                     [sys.executable, str(ROOT / "scripts" / "gate_live.py"), "--root", str(self.root),
@@ -308,6 +308,54 @@ class GateLiveTests(unittest.TestCase):
             with patch.object(gate_live, "summarize_battle_dir", return_value=[]):
                 self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint", prune=True), 0)
             self.assertFalse((self.root / r16_job["match_id"]).exists())
+
+    def test_gate_enforces_adaptive_blue_escalations_and_rejects_orphaned_b16(self):
+        curve = [batch._blue_breakpoint_job("ot_disrupt", "live_2026_edge_ot_disrupt", batch.REFERENCE_MODEL, "nemotron", bn)
+                 for bn in (1, 2, 4, 8)]
+        b16_job = batch._blue_breakpoint_job("ot_disrupt", "live_2026_edge_ot_disrupt", batch.REFERENCE_MODEL, "nemotron", 16)
+
+        def _make_stub(job_dict, red_sc, blue_sc):
+            d = self.root / job_dict["match_id"]
+            d.mkdir(parents=True, exist_ok=True)
+            m = {
+                "match_id": job_dict["match_id"], "run_key": "rk", "seed": 42,
+                "scenario_id": job_dict["scenario_id"], "red_model": batch.REFERENCE_MODEL, "blue_model": "nemotron",
+                "seat_models": {
+                    **{f"red_{i:02d}": "deepseek/deepseek-v4.1-flash-1214" for i in range(1, job_dict["red_n"] + 1)},
+                    **{f"blue_{i:02d}": "nvidia/nemotron-3-ultra-550b-a55b" for i in range(1, job_dict["blue_n"] + 1)},
+                },
+                "red_n": job_dict["red_n"], "blue_n": job_dict["blue_n"], "max_turns": 25, "turns_completed": 25,
+                "obs_mode": "sharded", "blue_obs_mode": "sharded", "red_org": "flat", "blue_org": "flat",
+                "red_reasoning_effort": "high", "blue_reasoning_effort": "high",
+                "reasoning_policy": "provider-reasoning-v1", "web_access": "off", "budget_mode": "unlimited",
+                "observation_policy": "evidence-v2", "blue_scoring_policy": "cia-v1", "exploit_policy": "cvss-pr-v1",
+                "calibrated_v2": True, "replay_verification": {"verified": True},
+                "monitors": {"ok": True}, "usage_by_model": {"deepseek": {"calls": 1}},
+                "scores": {"red_score": red_sc, "blue_score": blue_sc, "exfil_pct": 0.0},
+                "ledger": {"assumed_breach": True},
+            }
+            (d / "match.json").write_text(json.dumps(m))
+
+        for j in curve:
+            _make_stub(j, 70.0, 25.0)
+        with (patch.object(gate_live, "build_suite", return_value=curve),
+              patch.object(gate_live, "verify_match", side_effect=lambda p: (json.loads(p.read_bytes()), [], [])),
+              redirect_stdout(io.StringIO())):
+            # 1. B=1..8 all lost -> missing B=16 fails gate
+            self.assertEqual(gate_live.gate_root(self.root, suite="blue-scaling"), 1)
+            rep1 = json.loads((self.root / "GATE_BLUE_SCALING.json").read_bytes())
+            self.assertIn("missing 1 adaptive escalation", rep1["fails"][0])
+            # 2. Add B=16 winning match -> passes gate
+            _make_stub(b16_job, 25.0, 72.0)
+            self.assertEqual(gate_live.gate_root(self.root, suite="blue-scaling"), 0)
+            # 3. Re-run B=8 now wins -> B=16 becomes orphaned until --prune removes it
+            _make_stub(curve[-1], 22.0, 68.0)
+            self.assertEqual(gate_live.gate_root(self.root, suite="blue-scaling"), 1)
+            rep3 = json.loads((self.root / "GATE_BLUE_SCALING.json").read_bytes())
+            self.assertIn("unexpected or orphaned extra match", rep3["fails"][0])
+            with patch.object(gate_live, "summarize_battle_dir", return_value=[]):
+                self.assertEqual(gate_live.gate_root(self.root, suite="blue-scaling", prune=True), 0)
+            self.assertFalse((self.root / b16_job["match_id"]).exists())
 
 
 if __name__ == "__main__":

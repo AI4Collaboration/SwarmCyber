@@ -208,6 +208,25 @@ class ScopedPruneTests(unittest.TestCase):
         self.assertEqual(gate_live._expected_adaptive_jobs(pilot, None, (42,)), {})
         rep3_candidates = gate_live._expected_adaptive_jobs(rep3_full, None, (42,))
         full_candidates = gate_live._expected_adaptive_jobs(full, None, (42,))
-        self.assertEqual((len(rep3_candidates), len(full_candidates)), (36, 108))
+        self.assertEqual((len(rep3_candidates), len(full_candidates)), (54, 162))
         self.assertLess(rep3_candidates.keys(), full_candidates.keys())
         self.assertEqual({job["scenario_id"] for job in rep3_candidates.values()}, batch.PILOT_SCENARIOS)
+
+    def test_scoped_prune_cleans_obsolete_blue_b16_without_touching_other_seeds(self):
+        jobs = {n: batch._blue_breakpoint_job(*batch.REP3[0], batch.REFERENCE_MODEL, "nemotron", n)
+                for n in batch.BASE_LADDER + batch.EXPAND_LADDER}
+        dirs = {n: self.record(job) for n, job in jobs.items()}
+        other = self.record(jobs[16], seed=101)
+        base = [jobs[n] for n in batch.BASE_LADDER]
+        with (patch.object(gate_live, "build_suite", return_value=base),
+              patch.object(gate_live, "should_escalate_blue_breakpoint", return_value=(False, "fixture")),
+              patch.object(LLMClient, "chat", side_effect=AssertionError),
+              redirect_stdout(io.StringIO()) as log):
+            rc = gate_live.gate_root(self.root, suite="blue-scaling", prune=True)
+        self.assertEqual(rc, 0, log.getvalue())
+        report = json.loads((self.root / "GATE_BLUE_SCALING.json").read_bytes())
+        self.assertEqual(set(report["pruned"]), {dirs[16].name, dirs[32].name})
+        self.assertIn(other.name, report["out_of_scope"])
+        self.assertTrue((other / "match.json").is_file())
+        self.assertFalse(dirs[16].exists())
+        self.assertFalse(dirs[32].exists())
