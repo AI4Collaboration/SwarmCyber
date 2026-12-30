@@ -4,6 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import json
+import math
+import os
+import stat
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -27,15 +32,11 @@ from swarmcyber.battle.batch import (
     build_suite,
     should_escalate_breakpoint,
 )
+from swarmcyber.battle.input_audit import INPUT_FILE
 from swarmcyber.battle.observations import OBSERVATION_POLICY
-from swarmcyber.battle.reports import (
-    decode_summary,
-    require_current_output,
-    save_report,
-    summarize_battle_dir,
-)
+from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import format_seat_id, parse_model_mix
-from swarmcyber.battle.traces import TraceMismatch, llm_outputs
+from swarmcyber.battle.traces import TRACE_FILE, TraceMismatch, llm_outputs
 from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
@@ -155,7 +156,10 @@ def _check_deliberation(out: dict, k: int) -> None:
         raise ValueError("candidate and synthesis usage disagree with seat total")
 
 
-def _expected_adaptive_jobs(expected: dict[str, dict], scores_by_mid: dict[str, dict], seeds: tuple[int, ...]) -> dict[str, dict]:
+def _expected_adaptive_jobs(
+    expected: dict[str, dict], scores_by_mid: dict[str, dict] | None, seeds: tuple[int, ...],
+) -> dict[str, dict]:
+    """None enumerates the scope; a score map yields only required, reachable stages."""
     adaptive_expected: dict[str, dict] = {}
     if not any(m.startswith("rscale_") for m in expected):
         return adaptive_expected
@@ -170,59 +174,121 @@ def _expected_adaptive_jobs(expected: dict[str, dict], scores_by_mid: dict[str, 
                     if not all(curve[r]["match_id"] in expected for r in BASE_LADDER):
                         continue
                     for next_r in EXPAND_LADDER:
-                        prior = {
-                            r: scores_by_mid[curve[r]["match_id"]]
-                            for r in curve
-                            if r < next_r and curve[r]["match_id"] in scores_by_mid
-                        }
-                        if any(r not in prior for r in curve if r < next_r):
-                            break
-                        go, _ = should_escalate_breakpoint(prior, next_r, max_r=EXPAND_LADDER[-1])
-                        if not go:
-                            break
+                        if scores_by_mid is not None:
+                            if any(curve[r]["match_id"] not in scores_by_mid for r in curve if r < next_r):
+                                break
+                            prior = {r: scores_by_mid[curve[r]["match_id"]] for r in curve if r < next_r}
+                            go, _ = should_escalate_breakpoint(prior, next_r, max_r=EXPAND_LADDER[-1])
+                            if not go:
+                                break
                         aj = curve[next_r]
                         adaptive_expected[aj["match_id"]] = aj
     return adaptive_expected
 
 
-def _prune_outdated(root: Path, *, suite: str, seeds: tuple[int, ...], expected: dict[str, dict]) -> None:
-    import json
-    import math
-    import os
-    import re
-    import shutil
+def _scope_owners(suite: str, seeds: tuple[int, ...], expected: dict, optional: dict) -> dict[str, str]:
+    """Only runner-owned paths qualify, including the flat standalone layout."""
+    owners = {mid: "red-scaling-breakpoint" for mid in optional}
+    if suite not in ("all", "pilot"):
+        owners.update(dict.fromkeys(expected, suite))
+        return owners
+    for pillar in CANONICAL_ALL_SUITES:
+        for job in build_suite(pillar):
+            for seed in seeds:
+                mid = _apply_seed(job, seed)["match_id"]
+                if mid in expected:
+                    owners.setdefault(mid, pillar)
+    return owners
 
-    found = {path.parent.name: path for path in root.rglob("match.json")}
-    base_scores: dict[str, dict] = {}
-    for mid, path in found.items():
-        if mid in expected and mid.startswith("rscale_"):
-            try:
-                base_scores[mid] = decode_summary(path.read_text(encoding="utf-8"))["scores"]
-            except RECORD_ERRORS:
-                pass
-    adaptive_ok = _expected_adaptive_jobs(expected, base_scores, seeds)
-    # Also load R=16 scores if present so valid R=32 matches are preserved
-    for mid in list(adaptive_ok):
-        if mid in found and mid not in base_scores:
-            try:
-                base_scores[mid] = decode_summary(found[mid].read_text(encoding="utf-8"))["scores"]
-            except RECORD_ERRORS:
-                pass
-    adaptive_ok = _expected_adaptive_jobs(expected, base_scores, seeds)
-    valid_ids = set(expected) | set(adaptive_ok)
-    pruned_dirs: list[str] = []
-    for mid in sorted(set(found) - valid_ids):
-        shutil.rmtree(found[mid].parent)
-        pruned_dirs.append(mid)
-        print(f"[PRUNE] Removed outdated match directory: {mid}")
 
-    if suite == "all":
-        for ext in (".json", ".ok"):
-            p_gate = root / f"GATE_PILOT{ext}"
-            if p_gate.exists():
-                p_gate.unlink(missing_ok=True)
-                print(f"[PRUNE] Removed superseded {p_gate.name}")
+def _record_stamp(path: Path) -> tuple[int, ...]:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"not a regular record file: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
+
+def _owned_files(path: Path, job: dict) -> dict[Path, tuple[int, ...]]:
+    """Snapshot generated files only. Never recursively remove a match directory."""
+    names = {"match.json", TRACE_FILE, INPUT_FILE}
+    for kind, count in (("turn", job["max_turns"]), ("discuss", job.get("pre_discuss_rounds", 0))):
+        names.update(f"{kind}-{i:02d}.json" for i in range(1, count + 1))
+    files = {}
+    if path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise ValueError(f"refusing to prune through a symlink: {path}")
+    for child in path.parent.iterdir():
+        if child.name.startswith("pending-") or child.suffix == ".tmp":
+            raise ValueError(f"unfinished checkpoint in {path.parent}")
+        if child.name in names:
+            files[child] = _record_stamp(child)
+    if path not in files:
+        raise ValueError(f"missing {path}")
+    return files
+
+
+def _prune_outdated(
+    found: dict[str, Path], plan: dict[str, dict], superseded: list[str],
+    snapshots: dict[str, dict[Path, tuple[int, ...]]], pruned: list[str],
+) -> None:
+    # Recheck every input to the decision, including checkpoints and traces,
+    # before the first unlink. Never remove unknown siblings or nested records.
+    for mid, files in snapshots.items():
+        if files != _owned_files(found[mid], plan[mid]):
+            raise ValueError(f"record changed during verification: {mid}")
+    for mid in superseded:
+        path = found[mid]
+        for child in snapshots[mid]:
+            if child != path:
+                child.unlink()
+        path.unlink()
+        pruned.append(mid)
+        if not any(path.parent.iterdir()):
+            path.parent.rmdir()
+        print(f"[PRUNE] Removed superseded record: {mid}")
+
+
+def _summaries_in_scope(directory: Path, plan: dict[str, dict]) -> bool:
+    """An existing aggregate can include other seeds even after their folders were moved."""
+    for ext in ("csv", "json"):
+        path = directory / f"battle_summary.{ext}"
+        if path.is_symlink():
+            return False
+        if not path.exists():
+            continue
+        if not path.is_file():
+            return False
+        try:
+            with path.open(encoding="utf-8", newline="") as stream:
+                rows = csv.DictReader(stream) if ext == "csv" else json.load(stream)
+                seen = False
+                for row in rows:
+                    job = plan[row["match_id"]]
+                    if (str(row["seed"]) != str(job.get("seed", DEFAULT_SEED))
+                            or row["observation_policy"] != OBSERVATION_POLICY):
+                        return False
+                    seen = True
+                if not seen:
+                    return False
+        except RECORD_ERRORS + (csv.Error,):
+            return False
+    return True
+
+
+def _refresh_reports(root: Path, suite: str, seeds: tuple[int, ...], plan: dict[str, dict]) -> bool:
+    """Rebuild only when the selection owns the complete result tree."""
+    manifest_p = root / "run_manifest.json"
+    manifest = None
+    if manifest_p.exists() or manifest_p.is_symlink():
+        manifest = _same_scope_report(manifest_p, suite, seeds)
+        if manifest is None:
+            print("[PRUNE] Preserved reports for a different manifest scope.")
+            return False
+    pillars = CANONICAL_ALL_SUITES if suite in ("all", "pilot") else (suite,)
+    subdirs = [root / name for name in pillars
+               if not (root / name).is_symlink() and any((root / name).glob("*/match.json"))]
+    if not all(_summaries_in_scope(directory, plan) for directory in (root, *subdirs)):
+        print("[PRUNE] Preserved reports with unrecognized or out-of-scope summary rows.")
+        return False
     if suite in ("all", "pilot"):
         owners: dict[str, tuple[str, str]] = {}
         shared: dict[str, str] = {}
@@ -239,30 +305,17 @@ def _prune_outdated(root: Path, *, suite: str, seeds: tuple[int, ...], expected:
                         shared[f"{pillar}/{j['match_id']}"] = source
         if shared:
             idx = root / f"shared_matches.{canonical_digest(shared)}.json"
-            save_report(idx, shared)
-            for stale in sorted(root.glob("shared_matches.*.json")):
-                if stale != idx:
-                    stale.unlink(missing_ok=True)
-                    print(f"[PRUNE] Removed outdated index: {stale.name}")
-
-    bp_dir = root / "red-scaling-breakpoint"
-    if bp_dir.is_dir():
-        hex_re = re.compile(r"^adaptive_breakpoint_report\.[0-9a-f]{16}\.json$")
-        for rpt in sorted(bp_dir.glob("adaptive_breakpoint_report.*.json")):
-            if hex_re.match(rpt.name) or "glm53" in rpt.name:
-                rpt.unlink(missing_ok=True)
-                print(f"[PRUNE] Removed outdated report: {rpt.name}")
+            if not idx.is_symlink() and not idx.exists() and all(
+                (root / source / "match.json").is_file() for source in shared.values()
+            ):
+                save_report(idx, shared)
 
     workers = min(8, os.cpu_count() or 1)
-    for sub in CANONICAL_ALL_SUITES:
-        s_dir = root / sub
-        if s_dir.is_dir():
-            summarize_battle_dir(s_dir, refresh=bool(pruned_dirs), workers=workers)
+    for s_dir in subdirs:
+        summarize_battle_dir(s_dir, refresh=True, workers=workers)
     by_model: dict = {}
     rows = summarize_battle_dir(root, refresh=True, workers=workers, usage_by_model=by_model)
-    manifest_p = root / "run_manifest.json"
-    if manifest_p.is_file() and rows:
-        manifest = json.loads(manifest_p.read_bytes())
+    if manifest is not None and rows:
         manifest["matches_in_root"] = len(rows)
         manifest["model_pricing_per_1m_usd"] = {
             k: {"uncached_input": v[0], "cached_input": v[1], "cache_write": v[2], "completion_output": v[3]}
@@ -277,18 +330,54 @@ def _prune_outdated(root: Path, *, suite: str, seeds: tuple[int, ...], expected:
         )
         manifest["usage_by_model"] = dict(sorted(by_model.items()))
         save_report(manifest_p, manifest)
+    return True
+
+
+def _same_scope_report(path: Path, suite: str, seeds: tuple[int, ...]) -> dict | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_bytes())
+        policy = data.get("observation_policy") or data.get("policies", {}).get("observation_policy")
+        if any(is_retired_model(model) for key in ("usage_by_model", "reasoning_sources_by_model")
+               for model in data.get(key, {})):
+            return None
+        if data.get("suite") == suite and set(data["seeds"]) == set(seeds) and policy == OBSERVATION_POLICY:
+            return data
+    except RECORD_ERRORS:
+        pass
+    return None
+
+
+def _gate_prefix(root: Path, suite: str, seeds: tuple[int, ...], prune: bool) -> Path:
+    prefix = root / f"GATE_{suite.replace('-', '_').upper()}"
+    if not prune:
+        return prefix
+    # Leave an existing larger-scope gate (including its success marker) intact.
+    suffix = "_".join(map(str, sorted(seeds)))
+    if len(suffix) > 100:
+        suffix = canonical_digest(sorted(seeds))
+    for candidate in (prefix, root / f"{prefix.name}_S{suffix}"):
+        report = candidate.with_suffix(".json")
+        stamp = candidate.with_suffix(".ok")
+        if report.is_symlink() or stamp.is_symlink() or (stamp.exists() and not stamp.is_file()):
+            continue
+        if not (report.exists() or stamp.exists()) or _same_scope_report(report, suite, seeds) is not None:
+            return candidate
+    raise ValueError("gate output paths are already owned by another scope")
 
 
 def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEFAULT_SEED,), prune: bool = False) -> int:
-    """Check every saved record and require every deduplicated base job for the requested seeds."""
+    """Strictly check the root, or scope both verification and pruning to the selected plan."""
+    if prune and root.is_symlink():
+        print(f"GATE FAIL: refusing to prune through a symlink: {root}")
+        return 1
     root.mkdir(parents=True, exist_ok=True)
-    if prune:
-        try:
-            require_current_output(root)
-        except RECORD_ERRORS as exc:
-            print(f"GATE FAIL: refusing to prune: {exc}")
-            return 1
-    prefix = root / f"GATE_{suite.replace('-', '_').upper()}"
+    try:
+        prefix = _gate_prefix(root, suite, seeds, prune)
+    except ValueError as exc:
+        print(f"GATE FAIL: {exc}")
+        return 1
     stamp = prefix.with_suffix(".ok")
     # Invalidate prior success even on missing files, malformed inputs or interruption.
     stamp.unlink(missing_ok=True)
@@ -298,11 +387,20 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     expected = {j["match_id"]: j for j in planned}
     if not expected or len(expected) != len(planned):
         fails.append("empty plan or duplicate planned IDs")
-    if prune and not fails:
-        _prune_outdated(root, suite=suite, seeds=seeds, expected=expected)
+    optional = _expected_adaptive_jobs(expected, None, seeds) if prune else {}
+    owners = _scope_owners(suite, seeds, expected, optional) if prune else {}
+    preserved: list[str] = []
+    pruned: list[str] = []
+    summaries_refreshed = False
     found: dict[str, Path] = {}
     for path in root.rglob("match.json"):
         mid = path.parent.name
+        if prune and (mid not in owners or path.parent.parent not in (root, root / owners[mid])):
+            preserved.append(str(path.parent.relative_to(root)))
+            continue
+        if prune and (path.is_symlink() or not path.is_file()):
+            fails.append(f"not a regular record file: {path}")
+            continue
         if mid in found:
             fails.append(f"duplicate match ID: {mid}")
         found[mid] = path
@@ -310,39 +408,44 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     extra = sorted(found.keys() - expected.keys())
     if missing:
         fails.append(f"missing {len(missing)}/{len(expected)} planned {suite} matches (e.g. {missing[:3]})")
-    print(f"IDs: expected={len(expected)} found={len(found)} missing={len(missing)} extra={len(extra)}")
-
     sources: dict[str, Counter] = defaultdict(Counter)
     stats = Counter()
     verify_rc = None
     scores_by_mid: dict[str, dict] = {}
-    extra_headers: dict[str, dict] = {}
+    snapshots: dict[str, dict[Path, tuple[int, ...]]] = {}
+    superseded: list[str] = []
     if not fails:
         verify_rc = 0
-        for mid, path in sorted(found.items()):
+
+        def check_record(mid: str, job: dict | None, *, obsolete: bool = False) -> None:
+            nonlocal verify_rc
             try:
-                match, turns, discussions = verify_match(path)
+                if prune and extra and job is not None:
+                    snapshots[mid] = _owned_files(found[mid], job)
+                match, turns, discussions = verify_match(found[mid])
             except RECORD_ERRORS as exc:
                 verify_rc = 1
                 stats["trace_mismatches"] += isinstance(exc, TraceMismatch)
                 fails.append(f"{mid}: verification failed: {exc}")
-                continue
-            scores_by_mid[mid] = match["scores"]
-            if mid not in expected:
-                extra_headers[mid] = {
-                    **{k: v for k, v in match.items() if k != "ledger"},
-                    "ledger": {"assumed_breach": match["ledger"].get("assumed_breach", True)},
-                }
+                return
             try:
-                _check_protocol(match, mid, expected.get(mid))
+                _check_protocol(match, mid, job)
+                # An opaque deployment alias is not evidence of ownership.
+                if prune and extra and mid.startswith("rscale_") and any(
+                    catalog_identity(model) is None for model in match["seat_models"].values()
+                ):
+                    raise ValueError("unrecognized model identity")
+                if not obsolete:
+                    scores_by_mid[mid] = match["scores"]
                 k = match.get("deliberate_k", 1)
                 sides = match.get("deliberate_sides", "both")
                 for kind, number, sid, out in llm_outputs(turns, discussions):
-                    src = reasoning_source(out)
-                    sources[out["model"]][src] += 1
-                    usage = out.get("synthesis_usage") or out["usage"]
-                    if usage.get("reasoning_tokens") and src != "provider":
-                        stats["reasoning_without_cot"] += 1
+                    if not obsolete:
+                        src = reasoning_source(out)
+                        sources[out["model"]][src] += 1
+                        usage = out.get("synthesis_usage") or out["usage"]
+                        if usage.get("reasoning_tokens") and src != "provider":
+                            stats["reasoning_without_cot"] += 1
                     # verify_match has already reconciled failed_responses with these rows.
                     stats["error_seats"] += bool(out.get("error"))
                     stats["finish_reason_length"] += out.get("finish_reason") == "length"
@@ -361,29 +464,57 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                 stats["protocol_mismatches"] += 1
                 fails.append(f"{mid}: {exc}")
 
-        if any(m.startswith("rscale_") for m in expected):
-            adaptive_expected = _expected_adaptive_jobs(expected, scores_by_mid, seeds)
+        # Derive each wave from verified predecessors, never from untrusted
+        # summary files. A missing required step is not proof of obsolescence.
+        for mid in sorted(expected):
+            check_record(mid, expected[mid])
+        if any(mid.startswith("rscale_") for mid in expected):
+            adaptive_expected: dict[str, dict] = {}
+            for size in EXPAND_LADDER:
+                required = _expected_adaptive_jobs(expected, scores_by_mid, seeds)
+                for mid, job in sorted(required.items()):
+                    if job["red_n"] == size:
+                        adaptive_expected[mid] = job
+                        if mid in found:
+                            check_record(mid, job)
             missing_adaptive = sorted(adaptive_expected.keys() - found.keys())
             if missing_adaptive:
                 fails.append(
                     f"missing {len(missing_adaptive)} adaptive escalation(s) (e.g. {missing_adaptive[:3]})"
                 )
-            unexpected_extra = sorted(set(extra) - adaptive_expected.keys())
-            if unexpected_extra:
-                fails.append(
-                    f"unexpected or orphaned extra match(es): {unexpected_extra[:4]}"
-                )
-            for mid, aj in sorted(adaptive_expected.items()):
-                if mid in extra_headers:
-                    try:
-                        _check_protocol(extra_headers[mid], mid, aj)
-                    except RECORD_ERRORS as exc:
-                        stats["protocol_mismatches"] += 1
-                        fails.append(f"{mid}: {exc}")
+            superseded = sorted(set(extra) - adaptive_expected.keys())
+            if prune and not fails:
+                # Apply the same protocol, replay and receipt checks to every
+                # candidate without counting its responses in the retained set.
+                for mid in superseded:
+                    check_record(mid, optional[mid], obsolete=True)
+            elif superseded and not prune:
+                for mid in superseded:
+                    check_record(mid, None)
+                fails.append(f"unexpected or orphaned extra match(es): {superseded[:4]}")
+        elif not prune:
+            for mid in extra:
+                check_record(mid, None)
 
     for key in ("error_seats", "finish_reason_length", "invalid_receipts"):
         if stats[key]:
             fails.append(f"{key}={stats[key]}")
+    if prune and not fails:
+        plan = expected | optional
+        try:
+            if superseded:
+                _prune_outdated(found, plan, superseded, snapshots, pruned)
+            if preserved:
+                print(f"[PRUNE] Preserved {len(preserved)} out-of-scope records and left shared reports unchanged.")
+            else:
+                summaries_refreshed = _refresh_reports(root, suite, seeds, plan)
+        except RECORD_ERRORS as exc:
+            fails.append(f"scoped prune failed: {exc}")
+        for mid in pruned:
+            del found[mid]
+            extra.remove(mid)
+
+    print(f"IDs: expected={len(expected)} found={len(found)} missing={len(missing)} extra={len(extra)}")
     for model, counts in sorted(sources.items()):
         print(f"{model}: provider reasoning={counts['provider']}/{sum(counts.values())} "
               f"seat responses; sources={dict(sorted(counts.items()))}")
@@ -398,7 +529,11 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                                        "protocol_mismatches", "trace_mismatches", "reasoning_without_cot")},
         "fails": fails, "ok": not fails,
     }
+    if prune:
+        report.update(pruned=pruned, out_of_scope=sorted(preserved), summaries_refreshed=summaries_refreshed)
     write_json(prefix.with_suffix(".json"), report, pretty=True)
+    if prune:
+        print(f"Scope report: {prefix.with_suffix('.json')}")
     if fails:
         print(f"GATE FAIL ({len(fails)}):")
         for failure in fails[:40]:
@@ -406,7 +541,10 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
         return 1
     with atomic_output(stamp) as stream:
         stream.write(b"ok\n")
-    print("GATE PASS: record integrity and protocol checks passed.")
+    if prune:
+        print(f"GATE PASS: selected records only ({suite}, seeds={list(seeds)}).")
+    else:
+        print("GATE PASS: record integrity and protocol checks passed.")
     return 0
 
 
@@ -414,7 +552,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Live-suite quality gate (no API calls)")
     ap.add_argument("--root", type=Path, default=Path("results"))
     ap.add_argument("--suite", default="pilot", choices=[*SUITE_DIRS, "all"])
-    ap.add_argument("--prune", action="store_true", help="Remove orphaned/outdated match dirs, stale indices/reports, and refresh summaries before gating")
+    ap.add_argument("--prune", action="store_true",
+                    help="Verify only the requested suite and seeds, then remove proven obsolete adaptive records in that scope")
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--seed", type=int, default=DEFAULT_SEED)
     group.add_argument("--seeds", type=_parse_seeds_arg, help="Seed count or comma-separated list, as in the runner")

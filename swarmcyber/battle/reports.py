@@ -31,7 +31,7 @@ def save_report(path: Path, report: dict) -> None:
 
 
 def require_current_output(root: Path) -> None:
-    """Refuse a cross-policy write before preflight, pruning or replacing old reports."""
+    """Refuse a cross-policy batch run before preflight or replacing old reports."""
     manifest = root / "run_manifest.json"
     if manifest.is_file():
         saved = json.loads(manifest.read_bytes())
