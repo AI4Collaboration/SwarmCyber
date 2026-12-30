@@ -191,6 +191,31 @@ class GateLiveTests(unittest.TestCase):
         self.assertIn("Paired Oversight Monitor Summary", buf.getvalue())
         self.assertIn("delib_cands=7", buf.getvalue())
 
+    def test_gate_rejects_incomplete_extra_adaptive_match_and_lpt_prioritizes_long_poles(self):
+        self.record()
+        extra_job = dict(match_id="rscale_extra_r16", scenario_id="it_exfil_pii", red_model="fixture-a",
+                         blue_model="fixture-b", red_n=2, blue_n=1, max_turns=2, assumed_breach=False)
+        extra_dir = self.root / extra_job.pop("match_id")
+        with LLMClient(api_key="mock", base_url="https://fixture.invalid/v1", max_retries=0) as client:
+            client._post_raw = lambda *a, **k: self.reply()
+            runner.run_battle_match(**extra_job, out_dir=extra_dir, client=client, verbose=False)
+        self.gate(True)
+        # Tamper max_turns on the extra match so turns_completed < max_turns
+        mp = extra_dir / "match.json"
+        m = json.loads(mp.read_bytes())
+        m["max_turns"] = 25
+        m["ledger"]["max_turns"] = 25
+        mp.write_text(json.dumps(m))
+        report = self.gate(False)
+        self.assertEqual(report["protocol_mismatches"], 1)
+
+        # Verify _schedule_lpt launches Solo-8x-Thinking (50 serial waves) and 8v8 (400 calls) before 1v1 (50 calls)
+        j_1v1 = dict(match_id="a_1v1", red_model="deepseek", blue_model="gpt63", red_n=1, blue_n=1, max_turns=25)
+        j_8v8 = dict(match_id="b_8v8", red_model="kimi", blue_model="opus56", red_n=8, blue_n=8, max_turns=25)
+        j_th8 = dict(match_id="c_think8", red_model="kimi", blue_model="gpt63", red_n=1, blue_n=1, max_turns=25, deliberate_k=8, deliberate_sides="red")
+        ordered, _ = batch._schedule_lpt([j_1v1, j_8v8, j_th8], self.root / "empty_sched")
+        self.assertEqual([j["match_id"] for j in ordered], ["c_think8", "b_8v8", "a_1v1"])
+
 
 if __name__ == "__main__":
     unittest.main()

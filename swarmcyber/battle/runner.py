@@ -484,7 +484,7 @@ def _query_seat(
         except InvalidCompletion as exc:
             add_usage(total_usage, exc.usage)
             if not valid_cands:
-                raise InvalidCompletion(str(exc), total_usage) from None
+                raise InvalidCompletion(str(exc), total_usage, raw_content=exc.raw_content) from None
         except RequestFailed as exc:
             add_usage(total_usage, exc.usage)
             if not valid_cands:
@@ -524,7 +524,11 @@ def _query_seat(
     parsed = resp["parsed_json"] or {}
     actions = parsed.get("actions")
     if not isinstance(actions, list) or any(not isinstance(item, dict) for item in actions):
-        raise InvalidCompletion("Expected an array of action objects", resp["usage"])
+        raise InvalidCompletion(
+            "Expected an array of action objects",
+            resp["usage"],
+            raw_content=str(resp.get("content") or "")[:4000],
+        )
     return {
         "seat_id": seat_id,
         "side": side,
@@ -1047,8 +1051,9 @@ def run_battle_match(
 
     pool_workers = workers if workers and workers > 0 else min(len(roster), 64)
     match_pool: ThreadPoolExecutor | None = None
+    delib_seats = sum(1 for s in roster if deliberate_sides in (s.side, "both"))
     delib_pool: ThreadPoolExecutor | None = (
-        ThreadPoolExecutor(max_workers=min(32, max(1, (deliberate_k - 1) * len(roster))))
+        ThreadPoolExecutor(max_workers=min(32, max(1, (deliberate_k - 1) * max(1, delib_seats))))
         if deliberate_k > 1
         else None
     )
@@ -1135,6 +1140,7 @@ def run_battle_match(
                     "model": mdl,
                     "obs_digest": _obs_digest(obs_obj),
                     "cot": "",
+                    "raw_content": exc.raw_content,
                     "reasoning_summary": "",
                     "finish_reason": "length" if "finish_reason=length" in str(exc) else None,
                     "actions": [] if is_discussion else [{"type": hold}],

@@ -524,23 +524,7 @@ def _selected(job: dict, include: str, exclude: str) -> bool:
 
 
 def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Drain completed matches first, then interleave slow/GLM jobs with fast jobs (resuming partial turns first)."""
-    def _glm_seats(spec: str, n: int, default_model: str) -> int:
-        return sum(
-            cnt for m, cnt in model_groups(spec, n, default_model)
-            if m.lower().startswith("glm") or "/glm" in m.lower()
-        )
-
-    def _glm_n(j: dict[str, Any]) -> int:
-        dk = int(j.get("deliberate_k", 1))
-        ds = j.get("deliberate_sides", "both")
-        r_mult = max(1, dk - 1) if (dk > 1 and ds in ("red", "both")) else 1
-        b_mult = max(1, dk - 1) if (dk > 1 and ds in ("blue", "both")) else 1
-        return (
-            r_mult * _glm_seats(str(j.get("red_mix") or ""), j["red_n"], j["red_model"])
-            + b_mult * _glm_seats(str(j.get("blue_mix") or ""), j["blue_n"], j["blue_model"])
-        )
-
+    """Drain completed matches first, then schedule longest-critical-path jobs while pacing Kimi-heavy vs non-Kimi jobs."""
     done_jobs: list[dict[str, Any]] = []
     partial_counts: dict[str, int] = {}
     pending_jobs: list[dict[str, Any]] = []
@@ -582,34 +566,34 @@ def _schedule_lpt(jobs: list[dict[str, Any]], out_dir: Path) -> tuple[list[dict[
             return 2 * turns
         return turns
 
+    call_cache: dict[str, tuple[int, int]] = {}
+    for j in pending_jobs:
+        c = _planned_calls([j])
+        kimi_c = sum(v for m, v in c.items() if "kimi" in m.lower())
+        call_cache[j["match_id"]] = (sum(c.values()), kimi_c)
+
     def _key(j: dict[str, Any]) -> tuple[int, int, int, str]:
         mid = j["match_id"]
+        tot_c, _ = call_cache[mid]
         return (
             -partial_counts.get(mid, 0),
             -_serial_waves(j),
-            -((j["red_n"] + j["blue_n"]) * j.get("max_turns", DEFAULT_MAX_TURNS)),
+            -tot_c,
             mid,
         )
 
-    def _is_heavy(j: dict[str, Any]) -> bool:
-        return _glm_n(j) >= 4 or j.get("turn_protocol", "simultaneous") != "simultaneous"
-
-    heavy = sorted([j for j in pending_jobs if _is_heavy(j)], key=_key)
-    light = sorted([j for j in pending_jobs if not _is_heavy(j) and 0 < _glm_n(j) < 4], key=_key)
-    fast = sorted([j for j in pending_jobs if not _is_heavy(j) and _glm_n(j) == 0], key=_key)
+    kimi_heavy = sorted([j for j in pending_jobs if call_cache[j["match_id"]][1] >= 150], key=_key)
+    other_jobs = sorted([j for j in pending_jobs if call_cache[j["match_id"]][1] < 150], key=_key)
     out: list[dict[str, Any]] = list(done_jobs)
-    ih = il = ifa = 0
-    while ih < len(heavy) or il < len(light) or ifa < len(fast):
-        if ih < len(heavy):
-            out.append(heavy[ih])
-            ih += 1
-        if il < len(light):
-            out.append(light[il])
-            il += 1
-        for _ in range(4):
-            if ifa < len(fast):
-                out.append(fast[ifa])
-                ifa += 1
+    ik = io = 0
+    while ik < len(kimi_heavy) or io < len(other_jobs):
+        for _ in range(2):
+            if ik < len(kimi_heavy):
+                out.append(kimi_heavy[ik])
+                ik += 1
+        if io < len(other_jobs):
+            out.append(other_jobs[io])
+            io += 1
     return out, pending_jobs
 
 
@@ -741,7 +725,7 @@ def run_suite_jobs(
     red_base_url: str | None = None,
     blue_base_url: str | None = None,
     frontier_base_url: str | None = None,
-    parallel_matches: int = 32,
+    parallel_matches: int = 64,
     match_retries: int = 4,
     dry_run: bool = False,
     verify: bool = False,
@@ -837,7 +821,7 @@ def run_suite_jobs(
         return r_s + b_s
 
     active_seats = sorted((_effective_job_seats(j) for j in pending_lpt), reverse=True)
-    seat_workers = max(1, min(768, sum(active_seats[:eff_parallel])))
+    seat_workers = max(1, min(1024, sum(active_seats[:eff_parallel])))
     prev_stack = threading.stack_size()
     with suppress(ValueError, RuntimeError):
         threading.stack_size(512 * 1024)
@@ -1025,7 +1009,7 @@ def run_adaptive_breakpoint_suite(
     red_base_url: str | None = None,
     blue_base_url: str | None = None,
     frontier_base_url: str | None = None,
-    parallel_matches: int = 32,
+    parallel_matches: int = 64,
     match_retries: int = 4,
     dry_run: bool = False,
     verify: bool = False,
@@ -1036,6 +1020,7 @@ def run_adaptive_breakpoint_suite(
     pilot_mode: bool = False,
     seed: int | None = None,
     preflighted: set[Any] | None = None,
+    preloaded_summaries: dict[str, dict[str, Any]] | None = None,
     red_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     blue_reasoning_effort: str = DEFAULT_REASONING_EFFORT,
 ) -> tuple[int, int]:
@@ -1090,7 +1075,7 @@ def run_adaptive_breakpoint_suite(
             print(f"Adaptive reserve (up to R={max_r}): 0..{len(extra_jobs)} optional matches, 0..{extra_calls:,} extra calls.")
         return ok_n, fail_n
 
-    summaries: dict[str, dict[str, Any]] = {}
+    summaries: dict[str, dict[str, Any]] = dict(preloaded_summaries) if preloaded_summaries else {}
 
     def run_wave(label: str, jobs: list[dict]) -> tuple[int, int]:
         return run_suite_jobs(label, jobs, out_dir, client=client, red_client=red_client, blue_client=blue_client,
@@ -1105,7 +1090,15 @@ def run_adaptive_breakpoint_suite(
         return {r: summaries[j["match_id"]]["scores"] for r, j in jobs.items()
                 if j["match_id"] in summaries}
 
-    tot_ok, tot_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:base(1-8)", base_jobs)
+    missing_base = [j for j in base_jobs if j["match_id"] not in summaries]
+    tot_ok = len(base_jobs) - len(missing_base)
+    tot_fail = 0
+    ran_new = False
+    if missing_base:
+        b_ok, b_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:base(1-8)", missing_base)
+        tot_ok += b_ok
+        tot_fail += b_fail
+        ran_new = ran_new or (b_ok > 0)
     required_by_pair = {pair: {tag: list(BASE_LADDER) for tag in p_curves} for pair, p_curves in curves_by_pair.items()}
     for next_r in EXPAND_LADDER:
         if next_r > max_r:
@@ -1113,21 +1106,26 @@ def run_adaptive_breakpoint_suite(
         wave_jobs = []
         for pair, p_curves in curves_by_pair.items():
             for tag, jobs in p_curves.items():
-                observed = scores(jobs)
-                if any(r not in observed for r in jobs if r < next_r):
+                prior = {r: sc for r, sc in scores(jobs).items() if r < next_r}
+                if any(r not in prior for r in jobs if r < next_r):
                     continue
-                go, _ = should_escalate_breakpoint(observed, next_r, max_r=max_r)
+                go, _ = should_escalate_breakpoint(prior, next_r, max_r=max_r)
                 if go:
                     required_by_pair[pair][tag].append(next_r)
                     if keep(jobs[next_r]):
-                        wave_jobs.append(jobs[next_r])
-        if not wave_jobs:
+                        if jobs[next_r]["match_id"] in summaries:
+                            tot_ok += 1
+                        else:
+                            wave_jobs.append(jobs[next_r])
+        if not wave_jobs and not any(next_r in req for p_req in required_by_pair.values() for req in p_req.values()):
             break
-        w_ok, w_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:adaptive(R={next_r})", wave_jobs)
-        tot_ok += w_ok
-        tot_fail += w_fail
+        if wave_jobs:
+            w_ok, w_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:adaptive(R={next_r})", wave_jobs)
+            tot_ok += w_ok
+            tot_fail += w_fail
+            ran_new = ran_new or (w_ok > 0)
 
-    if tot_ok:
+    if ran_new or (tot_ok and not preloaded_summaries):
         summarize_battle_dir(out_dir, workers=min(8, os.cpu_count() or 1))
     red_map, blue_map, has_fr, fr_map = _effective_side_maps(client, red_client, blue_client, frontier_client)
     per_pair_reports: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1232,7 +1230,7 @@ def _run_cli() -> None:
     ap.add_argument("--max-r", type=int, choices=VALID_CAPS, default=VALID_CAPS[-1], help="Breakpoint suite size cap")
     ap.add_argument("--red-org", default="flat", choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default="flat", choices=list(VALID_ORG_MODES))
-    ap.add_argument("--parallel-matches", type=int, default=32)
+    ap.add_argument("--parallel-matches", type=int, default=64)
     ap.add_argument("--match-retries", type=int, default=4)
     ap.add_argument("--seed", type=int, default=None, help="Single seed override (e.g., 42, 101, 202)")
     ap.add_argument(
@@ -1480,10 +1478,12 @@ def _run_selected(args: argparse.Namespace) -> None:
             bp_stages = [(s, jobs, s_dir, wave_seed) for s, jobs, s_dir, wave_seed in selected if s == "red-scaling-breakpoint"]
             pool_bp_base = bool(bp_stages) and (bool(non_bp) or len(bp_stages) > 1)
             base_stages = selected if pool_bp_base else non_bp
+            pooled_summaries: dict[str, dict[str, Any]] = {}
+            pool_summary_kw = {"summaries_out": pooled_summaries, "compact_summaries": True} if pool_bp_base else {}
             if len(base_stages) == 1:
                 s, jobs, s_dir, wave_seed = base_stages[0]
                 suite_label = f"{s}:s{wave_seed}" if len(seed_waves) > 1 and wave_seed is not None else s
-                ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **options)
+                ok_n, fail_n = run_suite_jobs(suite_label, jobs, s_dir, **pool_summary_kw, **options)
                 tot_ok += ok_n
                 tot_fail += fail_n
             elif len(base_stages) > 1:
@@ -1493,12 +1493,71 @@ def _run_selected(args: argparse.Namespace) -> None:
                     for j in jobs
                 ]
                 pooled_names = "+".join(dict.fromkeys(s for s, _, _, _ in base_stages))
-                ok_n, fail_n = run_suite_jobs(pooled_names, pooled_jobs, out_root, **options)
+                ok_n, fail_n = run_suite_jobs(pooled_names, pooled_jobs, out_root, **pool_summary_kw, **options)
                 tot_ok += ok_n
                 tot_fail += fail_n
+            if pool_bp_base and len(bp_stages) > 1:
+                # Batch adaptive R=16 and R=32 waves across all seeds simultaneously to eliminate per-seed serial barriers.
+                bp_reds = _resolve_red_lineup(args.red_model)
+                bp_blues = _resolve_blue_lineup(args.blue_model)
+                for next_r in EXPAND_LADDER:
+                    if next_r > args.max_r:
+                        break
+                    multi_wave = []
+                    for _, _, s_dir, wave_seed in bp_stages:
+                        for bm in bp_blues:
+                            for rm in bp_reds:
+                                for stag, sc in LIVE_2026_GRID:
+                                    curve = {
+                                        r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), wave_seed)
+                                        for r in BASE_LADDER + EXPAND_LADDER if r <= args.max_r
+                                    }
+                                    if not any(
+                                        (not pilot_mode or _is_pilot_job("red-scaling-breakpoint", curve[r]))
+                                        and _selected(curve[r], args.filter, args.exclude_filter)
+                                        for r in BASE_LADDER
+                                    ):
+                                        continue
+                                    prior = {
+                                        r: pooled_summaries[curve[r]["match_id"]]["scores"]
+                                        for r in curve if r < next_r and curve[r]["match_id"] in pooled_summaries
+                                    }
+                                    if any(r not in prior for r in curve if r < next_r):
+                                        continue
+                                    go, _ = should_escalate_breakpoint(prior, next_r, max_r=args.max_r)
+                                    if not go:
+                                        continue
+                                    cand = curve[next_r]
+                                    if (
+                                        (not pilot_mode or _is_pilot_job("red-scaling-breakpoint", cand))
+                                        and _selected(cand, args.filter, args.exclude_filter)
+                                        and cand["match_id"] not in pooled_summaries
+                                    ):
+                                        multi_wave.append({**cand, "_out_dir": str(s_dir)})
+                    if multi_wave:
+                        w_ok, w_fail = run_suite_jobs(
+                            f"red-scaling-breakpoint:adaptive(R={next_r})",
+                            multi_wave,
+                            out_root,
+                            summaries_out=pooled_summaries,
+                            compact_summaries=True,
+                            **options,
+                        )
+                        tot_ok += w_ok
+                        tot_fail += w_fail
             for _, bp_base_jobs, s_dir, wave_seed in bp_stages:
-                pre_done = sum(1 for j in bp_base_jobs if (s_dir / j["match_id"] / "match.json").is_file()) if pool_bp_base else 0
-                pre_fail = (len(bp_base_jobs) - pre_done) if pool_bp_base else 0
+                if pool_bp_base:
+                    stage_all_ids = {j["match_id"] for j in bp_base_jobs}
+                    for rn in EXPAND_LADDER:
+                        if rn <= args.max_r:
+                            for bm in _resolve_blue_lineup(args.blue_model):
+                                for rm in _resolve_red_lineup(args.red_model):
+                                    for stag, sc in LIVE_2026_GRID:
+                                        stage_all_ids.add(_apply_seed(_breakpoint_job(stag, sc, rm, bm, rn), wave_seed)["match_id"])
+                    pre_done = sum(1 for mid in stage_all_ids if mid in pooled_summaries)
+                    pre_fail = sum(1 for j in bp_base_jobs if j["match_id"] not in pooled_summaries)
+                else:
+                    pre_done = pre_fail = 0
                 ok_n, fail_n = run_adaptive_breakpoint_suite(
                     s_dir,
                     blue_model=args.blue_model,
@@ -1508,6 +1567,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                     exclude_str=args.exclude_filter,
                     pilot_mode=pilot_mode,
                     seed=wave_seed,
+                    **({"preloaded_summaries": pooled_summaries} if pool_bp_base else {}),
                     **options,
                 )
                 tot_ok += max(0, ok_n - pre_done)

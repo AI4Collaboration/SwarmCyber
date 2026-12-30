@@ -5,7 +5,7 @@ from argparse import ArgumentParser, ArgumentTypeError
 
 from swarmcyber.llm_client import parse_model_map
 
-MATCH_TIMEOUT = 240.0
+MATCH_TIMEOUT = 360.0
 PER_MODEL_CONCURRENCY = 64
 MAX_RETRIES = 8
 

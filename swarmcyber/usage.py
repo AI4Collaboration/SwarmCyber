@@ -34,7 +34,8 @@ def provider_reasoning(message: dict | None) -> tuple[str, str]:
             seen.add(norm)
             dest.append(text)
 
-    for key in ("reasoning_summary", "reasoning_content", "reasoning", "thinking", "reasoning_details", "content"):
+    for key in ("reasoning_summary", "reasoning_content", "reasoning", "thinking", "thinking_blocks", "thought",
+                "reasoning_details", "content"):
         value = message.get(key)
         if key == "content" and not isinstance(value, list):
             continue
@@ -108,7 +109,15 @@ def summarize_usage(usage: dict | None, *, model: str = "") -> dict:
     prompt_details = usage.get("prompt_tokens_details") or {}
     cached = prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None
     cached_tokens = int(cached or usage.get("cache_read_input_tokens") or usage.get("cacheReadInputTokens") or 0)
-    cw_detail = prompt_details.get("cache_write_tokens") if isinstance(prompt_details, dict) else None
+    cw_detail = (
+        (
+            prompt_details.get("cache_write_tokens")
+            or prompt_details.get("cache_creation_tokens")
+            or prompt_details.get("cache_creation_input_tokens")
+        )
+        if isinstance(prompt_details, dict)
+        else None
+    )
     cache_write_tokens = int(
         cw_detail or usage.get("cache_creation_input_tokens") or usage.get("cacheWriteInputTokens") or 0
     )

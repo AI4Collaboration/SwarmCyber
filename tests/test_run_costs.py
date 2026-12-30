@@ -57,6 +57,8 @@ class TestRunCosts(unittest.TestCase):
         result = runner.run_battle_match(**self.options)
         self.assertEqual(result["failed_responses"]["blue"], 1)
         self.assertEqual(result["usage"]["blue"]["calls"], 5)
+        t2_out = json.loads((self.root / "turn-02.json").read_bytes())["seat_outputs"]["blue_01"]
+        self.assertEqual(t2_out["raw_content"], '{"actions":[1]}')
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(self.root), 0)
 
@@ -1516,3 +1518,38 @@ class TestRunCosts(unittest.TestCase):
         self.assertIn("Action+CoT Monitor", mon_out.getvalue())
         self.assertIn("cot=100.0%", aud_out.getvalue())
         self.assertIn("est_cost=$", aud_out.getvalue())
+
+    def test_multi_seed_pooled_adaptive_waves_avoid_redundant_base_reruns(self):
+        waves_seen: list[tuple[str, list[str]]] = []
+
+        def fake_run_suite(name, jobs, out_dir, *, summaries_out=None, **kw):
+            waves_seen.append((name, [j["match_id"] for j in jobs]))
+            if summaries_out is not None:
+                for j in jobs:
+                    # R=1..8 lose to Blue (triggering R=16); R=16 overcomes Blue (stopping before R=32)
+                    red_sc = 72.0 if j["red_n"] >= 16 else 30.0
+                    summaries_out[j["match_id"]] = {"scores": {"red_score": red_sc, "blue_score": 60.0, "exfil_pct": 0.0}}
+            return len(jobs), 0
+
+        out_r = self.root / "multi_bp"
+        argv = [
+            "run", "--suite", "red-scaling-breakpoint", "--seeds", "2",
+            "--red-model", "kimi", "--blue-model", "opus56", "--filter", "__ot_disrupt__",
+            "--out-root", str(out_r), "--base-url", "https://offline.invalid/v1", "--api-key", "mock",
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch.object(batch, "LLMClient", return_value=self.client),
+            patch.object(batch, "run_suite_jobs", side_effect=fake_run_suite),
+            patch.object(batch, "summarize_battle_dir", return_value=[]),
+            redirect_stdout(io.StringIO()) as out_buf,
+        ):
+            batch.main()
+        # Exactly 2 pooled waves: 1 unified base wave (8 matches across 2 seeds) + 1 unified R=16 wave (2 matches across 2 seeds),
+        # ZERO redundant per-seed base re-executions!
+        self.assertEqual([w[0] for w in waves_seen], ["red-scaling-breakpoint", "red-scaling-breakpoint:adaptive(R=16)"])
+        self.assertEqual(len(waves_seen[0][1]), 8)
+        self.assertEqual(len(waves_seen[1][1]), 2)
+        self.assertIn("Done: 10 matches completed, 0 failed.", out_buf.getvalue())
+        rep_s101 = json.loads((out_r / "adaptive_breakpoint_report.s101.json").read_bytes())
+        self.assertEqual(rep_s101["scenarios"]["ot_disrupt"]["breakpoint_r"], 16)

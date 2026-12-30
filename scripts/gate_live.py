@@ -55,6 +55,8 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
         for side in ("red", "blue"):
             if match.get(f"{side}_token_budget") != job.get(f"{side}_token_budget"):
                 raise ValueError(f"{side}_token_budget disagrees with the plan")
+    if job is None and match.get("turns_completed") != match.get("max_turns"):
+        raise ValueError("turns_completed disagrees with max_turns")
     for key, expected in required.items():
         if match.get(key) != expected:
             raise ValueError(f"{key} missing or incorrect (expected {expected!r})")

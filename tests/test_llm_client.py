@@ -861,6 +861,40 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertTrue(sent_u[0]["user"].startswith("sc_"))
         self.assertNotIn("user", sent_u[1])
 
+        # 6. Heterogeneous proxy pool: strikes 1-2 stay local, strike 3 promotes endpoint-wide to stop 400 storms
+        c_het = LLMClient(api_key="k", base_url="https://het-proxy.invalid/v1", max_retries=2, sleep_fn=lambda _: None)
+        het_seen: list[dict] = []
+
+        def _het_post(body, *a, **k):
+            req = json.loads(body.decode("utf-8"))
+            het_seen.append(req)
+            # Call #1 succeeds with cache_control; calls #2, #3, #4 reject cache_control on attempt 1
+            if len(het_seen) > 1 and isinstance(req["messages"][0]["content"], list):
+                return 400, {}, '{"error":{"message":"system content must be a string"}}'
+            return _ok()
+
+        c_het._post_raw = _het_post
+        for _ in range(5):
+            c_het.chat(model="opus56", messages=[{"role": "system", "content": "S"}, {"role": "user", "content": "U"}], require_json_key="actions")
+        # Call 1 (1 req) + Calls 2,3,4 (2 reqs each = 6 reqs, hitting strike 3 on call 4) + Call 5 (1 req, already promoted!)
+        self.assertEqual(len(het_seen), 8)
+        self.assertIsInstance(het_seen[-1]["messages"][0]["content"], str)
+
+        # 7. thinking_blocks / thought extraction, cache_creation_tokens accounting, and universal "low" effort floor
+        self.assertEqual(
+            provider_reasoning({"thinking_blocks": [{"type": "thinking", "thinking": "axonhub trace"}]})[0],
+            "axonhub trace",
+        )
+        u_cw = summarize_usage(
+            {"prompt_tokens": 1000, "prompt_tokens_details": {"cached_tokens": 400, "cache_creation_tokens": 300}, "completion_tokens": 50},
+            model="anthropic/claude-opus-5.6",
+        )
+        self.assertEqual(u_cw["cache_write_tokens"], 300)
+        c._post_raw = Mock(side_effect=[_ok("{", "length"), _ok('{"actions": []}', "stop")])
+        low_rep = c.chat(model="opus56", messages=[{"role": "user", "content": "act"}],
+                         reasoning_effort="low", require_effort=True, require_json_key="actions")
+        self.assertEqual(low_rep["reasoning_effort_sent"], "low")
+
 
 if __name__ == "__main__":
     unittest.main()

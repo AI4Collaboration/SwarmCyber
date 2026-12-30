@@ -62,6 +62,10 @@ class RequestFailed(RuntimeError):
 class InvalidCompletion(RequestFailed):
     """A completion arrived but was still unusable after the allowed repair."""
 
+    def __init__(self, message: str, usage: dict[str, Any], *, raw_content: str = "") -> None:
+        super().__init__(message, usage)
+        self.raw_content = raw_content
+
 
 _CAP_LOCK = threading.Lock()
 _CAPABILITIES: dict[tuple[str, str], dict[str, Any]] = {}
@@ -520,7 +524,7 @@ def _has_cache_control(payload: dict[str, Any]) -> bool:
     return False
 
 
-_STEP_DOWN_EFFORT = {"xhigh": "high", "high": "medium", "medium": "low", "low": "minimal"}
+_STEP_DOWN_EFFORT = {"xhigh": "high", "high": "medium", "medium": "low", "low": "low"}
 
 
 def _negotiate_400(
@@ -537,9 +541,18 @@ def _negotiate_400(
     vc = verified_caps or {}
 
     def _set_cap(key: str, val: Any, verified_flag: str = "") -> None:
-        # Once a feature has succeeded on this endpoint+model, a transient 400 from one
-        # flaky backend channel in a proxy pool applies only to this call's retry.
+        # Once a feature has succeeded on this endpoint+model, tolerate up to 2 transient
+        # 400s from a single flaky proxy node locally; on >=3 strikes, disable endpoint-wide
+        # so heterogeneous proxy pools do not pay a recurring HTTP-400 retry tax.
         if verified_flag and vc.get(verified_flag) and local_overrides is not None:
+            strike_key = f"_strikes_{key}"
+            with _CAP_LOCK:
+                entry = _CAPABILITIES.setdefault((endpoint, model), {})
+                strikes = int(entry.get(strike_key, 0)) + 1
+                entry[strike_key] = strikes
+                if strikes >= 3 and key != "no_reasoning_effort":
+                    entry[key] = val
+                    entry[verified_flag] = False
             local_overrides[key] = val
         else:
             _update_caps(endpoint, model, **{key: val})
@@ -1611,7 +1624,11 @@ class LLMClient:
                         format_retry = True
                         format_retry_length = finish == "length"
                         continue
-                    raise InvalidCompletion(f"{actor} ({resolved_model}): {exc} (finish_reason={finish})", usage) from None
+                    raise InvalidCompletion(
+                        f"{actor} ({resolved_model}): {exc} (finish_reason={finish})",
+                        usage,
+                        raw_content=_sanitize(text, self.api_key)[:4000],
+                    ) from None
                 if choice.get("finish_reason") == "length" and can_retry and not format_retry:
                     format_retry = True
                     format_retry_length = True
