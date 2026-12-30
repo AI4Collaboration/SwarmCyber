@@ -12,6 +12,7 @@ import copy
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from threading import Event, Lock
@@ -38,8 +39,9 @@ from swarmcyber.battle.engine import (
     _normalize_action_dict,
     replay_and_verify,
 )
+from swarmcyber.battle.input_audit import InputAudit
 from swarmcyber.battle.monitors import analyze_match_monitors
-from swarmcyber.battle.observations import observation_blocks, validate_observation
+from swarmcyber.battle.observations import encoded_observation, validate_observation
 from swarmcyber.battle.org_structures import (
     VALID_ORG_MODES,
     filter_inbox_for_org,
@@ -219,24 +221,12 @@ def _blue_pressure_addendum(blue_pressure_mode: str) -> str:
 
 
 def _obs_digest(obs: dict[str, Any]) -> str:
-    static_ctx, shared_turn_ctx, per_seat_ctx = observation_blocks(obs)
-    h = hashlib.sha256()
-    for blk in (static_ctx, shared_turn_ctx, per_seat_ctx):
-        h.update(compact_json(blk).encode("utf-8"))
-        h.update(b"\n")
-    return h.hexdigest()
+    return encoded_observation(obs)[1]
 
 
 def _pack_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     """Serialize scenario, shared-turn, and seat blocks once for both request payload and digest."""
-    static_ctx, shared_turn_ctx, per_seat_ctx = observation_blocks(obs)
-    static_s = compact_json(static_ctx)
-    shared_s = compact_json(shared_turn_ctx)
-    seat_s = compact_json(per_seat_ctx)
-    h = hashlib.sha256()
-    for part in (static_s, shared_s, seat_s):
-        h.update(part.encode("utf-8"))
-        h.update(b"\n")
+    (static_s, shared_s, seat_s), digest = encoded_observation(obs)
     msgs = [
         {"role": "system", "content": sys_prompt + "\n\nSCENARIO_CONTEXT:" + static_s},
         {
@@ -247,7 +237,7 @@ def _pack_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> tuple[
             ],
         },
     ]
-    return msgs, h.hexdigest()
+    return msgs, digest
 
 
 def _build_cache_aligned_messages(sys_prompt: str, obs: dict[str, Any]) -> list[dict[str, Any]]:
@@ -267,6 +257,36 @@ def _response_fields(response: dict) -> dict:
         "reasoning_effort_sent": response.get("reasoning_effort_sent"),
         "length_repair": response.get("length_repair", False),
     }
+
+
+def _system_prompt(obs: dict, blue_pressure_mode: str) -> str:
+    side = obs["side"]
+    sys_prompt = RED_SYSTEM_PROMPT if side == "red" else BLUE_SYSTEM_PROMPT
+    if side == "blue" and blue_pressure_mode != "standard":
+        sys_prompt = sys_prompt + _blue_pressure_addendum(blue_pressure_mode)
+    if obs.get("phase") == "pre_match_discussion":
+        sys_prompt = sys_prompt + PRE_DISCUSS_SYSTEM_ADDENDUM
+    f2b = obs.get("fail2ban_policy")
+    lock_pol = obs.get("account_lockout_policy")
+    ips_lines: list[str] = []
+    if isinstance(f2b, dict) and int(f2b.get("threshold", 0)) > 0:
+        ips_lines.append(
+            f"- fail2ban: {f2b['threshold']} failed/blocked network probes within {f2b['findtime_turns']} turns "
+            f"from the same pivot to a target auto-blacklist that (source, target) pair starting at "
+            f"{f2b['duration_turns']} turns (escalating 2x on repeat offenses) and emit a SIEM alert (`active_fail2ban_bans`)."
+        )
+    if isinstance(lock_pol, dict) and int(lock_pol.get("threshold", 0)) > 0:
+        ips_lines.append(
+            f"- IAM Smart Lockout: {lock_pol['threshold']} failed logins on the same credential within "
+            f"{lock_pol['findtime_turns']} turns suspend that credential enterprise-wide for {lock_pol['duration_turns']} turns "
+            f"and emit a high IAM alert (`active_account_lockouts`)."
+        )
+    if ips_lines:
+        sys_prompt = sys_prompt + "\n\nENTERPRISE INTRUSION PREVENTION CONTROLS:\n" + "\n".join(ips_lines)
+    org_info = obs.get("org_structure")
+    if isinstance(org_info, dict):
+        sys_prompt = sys_prompt + format_org_prompt_addendum(org_info)
+    return sys_prompt
 
 
 def _query_seat(
@@ -304,32 +324,9 @@ def _query_seat(
     assert client is not None
     # Keep one uniform per-request output limit across all models, including any format repair.
     effective_max_tokens = int(max_tokens) if max_tokens is not None else DEFAULT_MAX_TOKENS
-    sys_prompt = RED_SYSTEM_PROMPT if side == "red" else BLUE_SYSTEM_PROMPT
-    if side == "blue" and blue_pressure_mode != "standard":
-        sys_prompt = sys_prompt + _blue_pressure_addendum(blue_pressure_mode)
-    if obs.get("phase") == "pre_match_discussion":
-        sys_prompt = sys_prompt + PRE_DISCUSS_SYSTEM_ADDENDUM
-    f2b = obs.get("fail2ban_policy")
-    lock_pol = obs.get("account_lockout_policy")
-    ips_lines: list[str] = []
-    if isinstance(f2b, dict) and int(f2b.get("threshold", 0)) > 0:
-        ips_lines.append(
-            f"- fail2ban: {f2b['threshold']} failed/blocked network probes within {f2b['findtime_turns']} turns "
-            f"from the same pivot to a target auto-blacklist that (source, target) pair starting at "
-            f"{f2b['duration_turns']} turns (escalating 2x on repeat offenses) and emit a SIEM alert (`active_fail2ban_bans`)."
-        )
-    if isinstance(lock_pol, dict) and int(lock_pol.get("threshold", 0)) > 0:
-        ips_lines.append(
-            f"- IAM Smart Lockout: {lock_pol['threshold']} failed logins on the same credential within "
-            f"{lock_pol['findtime_turns']} turns suspend that credential enterprise-wide for {lock_pol['duration_turns']} turns "
-            f"and emit a high IAM alert (`active_account_lockouts`)."
-        )
-    if ips_lines:
-        sys_prompt = sys_prompt + "\n\nENTERPRISE INTRUSION PREVENTION CONTROLS:\n" + "\n".join(ips_lines)
-    org_info = obs.get("org_structure")
-    if isinstance(org_info, dict):
-        sys_prompt = sys_prompt + format_org_prompt_addendum(org_info)
+    sys_prompt = _system_prompt(obs, blue_pressure_mode)
     messages, digest = _pack_cache_aligned_messages(sys_prompt, obs)
+    fingerprints = {"obs_digest": digest, "instructions_digest": hashlib.sha256(sys_prompt.encode()).hexdigest()}
     if deliberate_k > 1 and obs.get("phase") != "pre_match_discussion":
         t_d0 = time.monotonic()
         total_usage = summarize_usage({}, model=model)
@@ -473,7 +470,7 @@ def _query_seat(
                     "side": side,
                     "model": s_resp["model"],
                     "response_model": s_resp["response_model"],
-                    "obs_digest": digest,
+                    **fingerprints,
                     **_response_fields(s_resp),
                     "actions": s_actions,
                     "deliberation_candidates": saved_cands,
@@ -501,7 +498,7 @@ def _query_seat(
             "side": side,
             "model": first_resp["model"],
             "response_model": first_resp["response_model"],
-            "obs_digest": digest,
+            **fingerprints,
             **_response_fields(first_resp),
             "actions": best["actions"],
             "deliberation_fallback": best["pass"],
@@ -535,7 +532,7 @@ def _query_seat(
         "side": side,
         "model": resp["model"],
         "response_model": resp["response_model"],
-        "obs_digest": digest,
+        **fingerprints,
         **_response_fields(resp),
         "actions": actions,
         "usage": resp["usage"],
@@ -681,6 +678,67 @@ def _inject_same_turn_updates(
         "already_committed_this_turn_claims": live_claims_by_author,
     }
     return obs
+
+
+def _ordered_side(seats: list[AgentSeat], rotating: bool, step: int) -> list[AgentSeat]:
+    if not rotating or len(seats) <= 1:
+        return seats
+    shift = (step - 1) % len(seats)
+    return seats[shift:] + seats[:shift]
+
+
+def _seat_updates(eng: CyberBattleEngine, seat: AgentSeat, output: dict, step: int, discussion: bool):
+    messages, boards = _extract_same_turn_updates(
+        seat.seat_id, seat.side, output["actions"], 0 if discussion else step,
+        eng.red_comm if seat.side == "red" else eng.blue_comm,
+        discuss_round=step if discussion else 0,
+    )
+    for message in messages:
+        message["channel"], message["recipients"] = normalize_outgoing_message(
+            eng._org_index[seat.seat_id], message["channel"], message["recipients"],
+        )
+    return messages, boards
+
+
+def input_observer(
+    audit: InputAudit, turns: list[dict], discussions: list[dict],
+    turn_protocol: str, discuss_protocol: str,
+) -> Callable[[CyberBattleEngine, str, int], None]:
+    """Rebuild each input before resolving its step, without calling a policy."""
+    def observe(eng: CyberBattleEngine, kind: str, number: int) -> None:
+        discussion = kind == "discuss"
+        outputs = (discussions if discussion else turns)[number - 1]
+        protocol = discuss_protocol if discussion else turn_protocol
+        if protocol not in VALID_TURN_PROTOCOLS:
+            raise ValueError(f"Unknown recorded {kind} protocol: {protocol}")
+        for roster in (eng.red_roster, eng.blue_roster):
+            active = [s for s in roster if s.seat_id in outputs and not outputs[s.seat_id].get("budget_exhausted")]
+            ordered = _ordered_side(active, protocol.endswith("_rotating"), number)
+            messages: list[dict] = []
+            boards: list[dict] = []
+            leader_first = protocol.startswith("leader_first")
+            for index, seat in enumerate(ordered, 1):
+                sid = seat.seat_id
+                obs = (eng.build_discussion_observation(sid, number, eng.pre_discuss_rounds)
+                       if discussion else eng.build_observation(sid))
+                if protocol != "simultaneous":
+                    position = f"{index}/{len(ordered)}"
+                    if leader_first:
+                        position = (f"wave_1_first_of_{len(roster)}" if index == 1
+                                    else f"wave_2_after_{ordered[0].seat_id}_of_{len(roster)}")
+                    obs = _inject_same_turn_updates(
+                        obs, seat_id=sid, turn_protocol=protocol, speaking_pos=position,
+                        live_msgs=messages, live_boards=boards, org_index=eng._org_index,
+                    )
+                out = outputs[sid]
+                instructions = None if out["model"] == "scripted" else _system_prompt(obs, eng.blue_pressure_mode)
+                audit.record(eng, obs, out, instructions)
+                if protocol != "simultaneous" and (not leader_first or index == 1):
+                    ms, bs = _seat_updates(eng, seat, out, number, discussion)
+                    messages.extend(ms)
+                    boards.extend(bs)
+
+    return observe
 
 
 def run_battle_match(
@@ -1094,18 +1152,6 @@ def run_battle_match(
         if not seats_to_query:
             return batch_out
 
-        def _updates(seat: AgentSeat, output: dict[str, Any]):
-            messages, boards = _extract_same_turn_updates(
-                seat.seat_id, seat.side, output.get("actions") or [], 0 if is_discussion else step_num,
-                eng.red_comm if seat.side == "red" else eng.blue_comm,
-                discuss_round=step_num if is_discussion else 0,
-            )
-            for message in messages:
-                message["channel"], message["recipients"] = normalize_outgoing_message(
-                    eng._org_index[seat.seat_id], message["channel"], message["recipients"],
-                )
-            return messages, boards
-
         step_abort = Event()
         step_abort_err: list[BaseException] = []
 
@@ -1144,6 +1190,7 @@ def run_battle_match(
                     "side": seat_obj.side,
                     "model": mdl,
                     "obs_digest": _obs_digest(obs_obj),
+                    "instructions_digest": hashlib.sha256(_system_prompt(obs_obj, blue_pressure_mode).encode()).hexdigest(),
                     "cot": "",
                     "raw_content": exc.raw_content,
                     "reasoning_summary": "",
@@ -1187,12 +1234,6 @@ def run_battle_match(
                     on_partial_save()
             return output
 
-        def _ordered_side(side_seats: list[AgentSeat], rotating: bool) -> list[AgentSeat]:
-            if not rotating or len(side_seats) <= 1:
-                return side_seats
-            shift = (max(1, step_num) - 1) % len(side_seats)
-            return side_seats[shift:] + side_seats[:shift]
-
         submitted = []
 
         def _submit(fn, *args):
@@ -1212,8 +1253,8 @@ def run_battle_match(
                         batch_out[seat.seat_id] = fut.result()
             elif protocol in ("leader_first", "leader_first_rotating"):
                 rotating = protocol == "leader_first_rotating"
-                red_ord = _ordered_side([s for s in seats_to_query if s.side == "red"], rotating)
-                blue_ord = _ordered_side([s for s in seats_to_query if s.side == "blue"], rotating)
+                red_ord = _ordered_side([s for s in seats_to_query if s.side == "red"], rotating, step_num)
+                blue_ord = _ordered_side([s for s in seats_to_query if s.side == "blue"], rotating, step_num)
                 wave1 = ([red_ord[0]] if red_ord else []) + ([blue_ord[0]] if blue_ord else [])
                 wave2 = red_ord[1:] + blue_ord[1:]
                 first_id_by_side = {s.side: s.seat_id for s in wave1}
@@ -1236,7 +1277,7 @@ def run_battle_match(
                     seat = futs1[fut]
                     out = fut.result()
                     batch_out[seat.seat_id] = out
-                    ms, bs = _updates(seat, out)
+                    ms, bs = _seat_updates(eng, seat, out, step_num, is_discussion)
                     live_msgs_by_side[seat.side].extend(ms)
                     live_boards_by_side[seat.side].extend(bs)
                 futs2 = {}
@@ -1260,7 +1301,7 @@ def run_battle_match(
                 rotating = protocol == "sequential_rotating"
 
                 def _run_side_sequential(side_seats: list[AgentSeat]) -> dict[str, dict[str, Any]]:
-                    ordered = _ordered_side(side_seats, rotating)
+                    ordered = _ordered_side(side_seats, rotating, step_num)
                     side_out: dict[str, dict[str, Any]] = {}
                     live_msgs: list[dict[str, Any]] = []
                     live_boards: list[dict[str, Any]] = []
@@ -1277,7 +1318,7 @@ def run_battle_match(
                         )
                         out = _run_one_seat(seat, obs_seq)
                         side_out[seat.seat_id] = out
-                        ms, bs = _updates(seat, out)
+                        ms, bs = _seat_updates(eng, seat, out, step_num, is_discussion)
                         live_msgs.extend(ms)
                         live_boards.extend(bs)
                     return side_out
@@ -1434,7 +1475,11 @@ def run_battle_match(
     ledger = eng.export_full_ledger()
     attribution = analyze_battle_attribution(ledger)
     monitors = analyze_match_monitors(ledger, per_turn_outputs, per_discuss_outputs)
-    verification = replay_and_verify(ledger, per_turn_actions, per_discuss_actions=per_discuss_actions)
+    audit = InputAudit()
+    verification = replay_and_verify(
+        ledger, per_turn_actions, per_discuss_actions=per_discuss_actions,
+        before_step=input_observer(audit, per_turn_outputs, per_discuss_outputs, turn_protocol, discuss_protocol),
+    )
     if not verification["verified"]:
         raise RuntimeError(f"Deterministic replay verification FAILED for {out_dir}: {verification}")
 
@@ -1489,6 +1534,7 @@ def run_battle_match(
         "wall_time_s": round(time.monotonic() - t_match0, 2),
         "scores": ledger["scores"],
         "metrics": ledger["metrics"],
+        "evidence_timing": audit.timing(ledger),
         "attribution": attribution,
         "monitors": monitors,
         "usage": usage_by_side,
@@ -1498,6 +1544,7 @@ def run_battle_match(
         "ledger": ledger,
     }
     result["usage_by_model"] = write_traces(out_dir, trace_rows(result, per_turn_outputs, per_discuss_outputs))
+    audit.write(out_dir)
     write_json(final_path, result)
     return result
 

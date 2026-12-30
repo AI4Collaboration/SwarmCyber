@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from swarmcyber.battle.observations import (
+    OBSERVATION_POLICY,
     alert_view,
     audit_view,
     edr_status,
@@ -213,7 +214,15 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         })
         rec["status"] = "succeeded"
         rec["detail"] = f"IAM audit retrieved {len(entries)} authentication events."
-        rec["state_changes"].append({"kind": "iam_audit", "events_count": len(entries), "malicious_observed": mal_seen})
+        # These labels belong to the evaluator only. A match outside the
+        # displayed page is not evidence delivered to the next decision.
+        change = {"kind": "iam_audit", "events_count": len(entries)}
+        if eng.observation_policy == OBSERVATION_POLICY:
+            change["malicious_matched"] = mal_seen
+            change["malicious_returned"] = any(e.get("_is_malicious") for e in displayed)
+        else:
+            change["malicious_observed"] = mal_seen
+        rec["state_changes"].append(change)
         return rec
 
     if atype == "patch_vuln":

@@ -698,10 +698,11 @@ class TestRunCosts(unittest.TestCase):
                     entry[keys[-1]] = None
                     path.write_text(json.dumps(record))
                     self.assertEqual(verify_battle_directory(self.root), 1)
-            legacy = json.loads(original)
-            del legacy["run_key"], legacy["last_checkpoint"]
-            path.write_text(json.dumps(legacy))
-            self.assertEqual(verify_battle_directory(self.root), 0)
+            # Removing checkpoint binding cannot downgrade v2 to unverified inputs.
+            unbound = json.loads(original)
+            del unbound["run_key"], unbound["last_checkpoint"]
+            path.write_text(json.dumps(unbound))
+            self.assertEqual(verify_battle_directory(self.root), 1)
 
     def test_resume_and_reporting_reject_a_score_inconsistent_with_the_ledger(self):
         from scripts.analyze import mode_summary

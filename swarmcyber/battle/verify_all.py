@@ -12,10 +12,18 @@ from pathlib import Path
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import replay_and_verify
+from swarmcyber.battle.input_audit import InputAudit
 from swarmcyber.battle.monitors import analyze_match_monitors
+from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.reports import check_summary
+from swarmcyber.battle.runner import input_observer
 from swarmcyber.battle.traces import trace_rows, verify_traces
-from swarmcyber.battle.turns import ACTION_MODE, checked_outputs, step_fields
+from swarmcyber.battle.turns import (
+    ACTION_MODE,
+    checked_outputs,
+    effective_budget_tokens,
+    step_fields,
+)
 from swarmcyber.usage import REASONING_POLICY, record_response
 
 RECORD_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError)
@@ -47,6 +55,9 @@ def verify_match(mp: Path) -> tuple[dict, list[dict], list[dict]]:
 
     verify_discuss_outputs: list[dict] = []
     verify_turn_outputs: list[dict] = []
+    audit = InputAudit() if ledger.get("observation_policy") == OBSERVATION_POLICY else None
+    if audit is not None and (not previous or "monitors" not in m or m.get("reasoning_policy") != REASONING_POLICY):
+        raise ValueError("Missing input verification metadata")
 
     def steps(kind: str, count: int) -> Iterator[dict]:
         # Hash, count and replay the same bytes; retain outputs only for monitored matches.
@@ -69,6 +80,14 @@ def verify_match(mp: Path) -> tuple[dict, list[dict], list[dict]]:
                         expected = prep
                 outputs = checked_outputs(record, path.name, expected, m["seat_models"], partial=not check_logs)
                 previous = hashlib.sha256(blob).hexdigest()
+                if audit is not None:
+                    # Only seats actually over budget at step start may omit an input receipt.
+                    held = {side for side, totals in usage.items()
+                            if m[f"{side}_token_budget"] is not None
+                            and effective_budget_tokens(totals) >= m[f"{side}_token_budget"]}
+                    for out in outputs.values():
+                        if bool(out.get("budget_exhausted")) != (out["side"] in held):
+                            raise ValueError(f"Incorrect budget hold in {path.name}")
                 for out in outputs.values():
                     record_response(usage, failed, out)
                 if "monitors" in m:
@@ -83,6 +102,10 @@ def verify_match(mp: Path) -> tuple[dict, list[dict], list[dict]]:
         check_ledger=bound,
         expected_turn_logs=m["turn_logs"] if check_logs else None,
         expected_discuss_logs=m.get("discuss_logs", []) if check_logs else None,
+        before_step=input_observer(
+            audit, verify_turn_outputs, verify_discuss_outputs,
+            m.get("turn_protocol", "simultaneous"), m.get("discuss_protocol", "sequential"),
+        ) if audit is not None else None,
     )
     if previous != m.get("last_checkpoint"):
         raise ValueError("final checkpoint digest mismatch")
@@ -90,6 +113,8 @@ def verify_match(mp: Path) -> tuple[dict, list[dict], list[dict]]:
         raise ValueError("replay verification mismatch")
     if bound and (usage != m["usage"] or failed != m["failed_responses"]):
         raise ValueError("checkpoint usage or failure totals mismatch")
+    if audit is not None:
+        audit.verify(mp.parent, m)
     attribution = analyze_battle_attribution(ledger)
     if bound:
         if attribution != m["attribution"]:

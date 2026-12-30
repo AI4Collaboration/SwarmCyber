@@ -154,6 +154,7 @@ class TestTurnSubmissions(unittest.TestCase):
             live = obs.get("turn_protocol_state", {}).get("already_committed_this_turn_msgs", [])
             seen.append((obs["turn"], side, len(live), len(obs["recent_own_results"])))
             return {"seat_id": seat_id, "side": side, "model": model, "usage": {},
+                    "obs_digest": runner._obs_digest(obs),
                     "actions": messages(8) + notes(5) + holds(side, 17)}
 
         for protocol in runner.VALID_TURN_PROTOCOLS:

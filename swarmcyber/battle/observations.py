@@ -1,10 +1,13 @@
 """Agent-facing projections. Never forward a ledger row or its diagnostic text."""
 
+import hashlib
 from operator import itemgetter
+
+from swarmcyber.serialization import compact_json
 
 OBSERVATION_POLICY = "evidence-v2"
 _ALERT_FIELDS = ("turn", "host", "zone", "source", "severity")
-_ALERT_ORDER = itemgetter(*_ALERT_FIELDS)
+alert_key = itemgetter(*_ALERT_FIELDS)
 
 # The same ordered fields define what is allowed and how it is serialized.
 # Place static fields in _SCENARIO (cached in `system`), slow-changing shared
@@ -55,6 +58,16 @@ def observation_blocks(obs: dict) -> tuple[dict, dict, dict]:
     return tuple({k: obs[k] for k in fields if k in obs} for fields in _FIELDS[obs["side"]])
 
 
+def encoded_observation(obs: dict) -> tuple[tuple[str, ...], str]:
+    """Fingerprint the same ordered UTF-8 blocks used to build a decision input."""
+    blocks = tuple(map(compact_json, observation_blocks(obs)))
+    digest = hashlib.sha256()
+    for block in blocks:
+        digest.update(block.encode("utf-8"))
+        digest.update(b"\n")
+    return blocks, digest.hexdigest()
+
+
 def window_counts(count: int, displayed: int) -> dict:
     """Counts are for already scoped rows, not the private event stream."""
     return {"count": count, "displayed": displayed, "omitted": count - displayed, "truncated": displayed < count}
@@ -78,13 +91,13 @@ def alert_view(alert: dict) -> dict:
 def alert_window(alerts: list[dict], turn: int, *, deduplicate: bool = False) -> list[dict]:
     """One ordered snapshot for the inbox, queries and two-turn commander rollup."""
     rows = _whole_turns(alerts, 64, turn - 1)
-    ordered = sorted(map(alert_view, rows), key=_ALERT_ORDER)
+    ordered = sorted(map(alert_view, rows), key=alert_key)
     if not deduplicate:
         return ordered
     counts: dict[tuple, int] = {}
     views: dict[tuple, dict] = {}
     for row in ordered:
-        key = _ALERT_ORDER(row)
+        key = alert_key(row)
         counts[key] = counts.get(key, 0) + 1
         views.setdefault(key, row)
     return [
@@ -102,7 +115,7 @@ def select_recent_alerts(scoped: list[dict], turn: int, limit: int) -> list[dict
         return pinned[-limit:]
     others = [a for a in scoped if not (a["turn"] == turn and a["source"] in ("Honeypot", "Quorum"))]
     kept = others[-(limit - len(pinned)) :] + pinned
-    return sorted(kept, key=_ALERT_ORDER)
+    return sorted(kept, key=alert_key)
 
 
 def visible_on_layer(alert: dict, layer: str) -> bool:

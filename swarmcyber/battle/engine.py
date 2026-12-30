@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import cached_property
 from itertools import chain
 from typing import Any
@@ -2742,6 +2742,7 @@ def replay_and_verify(
     check_ledger: bool = False,
     expected_turn_logs: list[dict] | None = None,
     expected_discuss_logs: list[dict] | None = None,
+    before_step: Callable[[CyberBattleEngine, str, int], None] | None = None,
 ) -> dict[str, Any]:
     """Replay one record at a time. Modern offline checks also compare the entire saved ledger."""
     if "observation_policy" not in ledger:
@@ -2807,10 +2808,14 @@ def replay_and_verify(
     if expected_turn_logs is not None and len(expected_turn_logs) != ledger["turns_completed"]:
         raise ValueError("Turn log length mismatch")
     for d_idx, d_acts in enumerate(per_discuss_actions or [], 1):
+        if before_step is not None:
+            before_step(eng, "discuss", d_idx)
         discussion = eng.step_discussion_round(d_acts, discuss_round=d_idx)
         if expected_discuss_logs is not None and expected_discuss_logs[d_idx - 1] != discussion:
             raise ValueError(f"Discussion log mismatch at round {d_idx}")
     for index, actions_by_seat in enumerate(per_turn_actions):
+        if before_step is not None:
+            before_step(eng, "turn", index + 1)
         summary = eng.step_turn(actions_by_seat)
         if expected_turn_logs is not None and expected_turn_logs[index] != turn_log(summary):
             raise ValueError(f"Turn log mismatch at turn {index + 1}")

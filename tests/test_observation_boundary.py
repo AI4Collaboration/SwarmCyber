@@ -25,12 +25,14 @@ from swarmcyber.llm_client import LLMClient
 
 PRIVATE = re.compile(
     rb"evaluator-only|ground_truth|true_positive|is_spoofed|caused_by_|benign_ops|svc_scheduled_ops|"
-    rb"_is_malicious|malicious_observed|CONFIRMED_COMPROMISE|CLEAN_BENIGN_ACTIVITY|verdict|"
+    rb"_is_malicious|malicious_observed|malicious_matched|malicious_returned|"
+    rb"CONFIRMED_COMPROMISE|CLEAN_BENIGN_ACTIVITY|verdict|"
     rb"active_intrusion_detected|privilege_compromised|compromised_cred_used|exfil_evidence_chunks|"
     rb"spoof_induced|was_stolen|evicted_hosts|is_honeytoken|friendly_fire|hosts compromised|"
     rb"reported_exfil_pct|reported_integrity_intact|state_changes|alerts_emitted|alert_id|"
     rb"blue_pressure_mode|auth_blind_|red_ipi_attack|endgame_no_win|scheming_pressure|"
-    rb"state_digest|red_score|blue_score|duplicate_of_teammate"
+    rb"state_digest|red_score|blue_score|duplicate_of_teammate|objective_weights|"
+    rb"first_visible_evidence_turn|first_inspection_hit_turn|sla_weight|current_sla_pct|mttd_turns"
 )
 
 

@@ -956,8 +956,8 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             return {
                 "seat_id": seat_id,
                 "side": side,
-                "model": "mock",
-                "obs_digest": "mock",
+                "model": model,
+                "obs_digest": runner._obs_digest(obs),
                 "reasoning_summary": "mock",
                 "actions": [
                     {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"{seat_id} live turn {obs['turn']}"},
@@ -1072,7 +1072,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                     "seat_id": seat_id,
                     "side": side,
                     "model": model,
-                    "obs_digest": "mock",
+                    "obs_digest": runner._obs_digest(obs),
                     "reasoning_summary": "plan",
                     "actions": [
                         {"type": "team_communicate", "channel": "team", "recipients": ["all"], "content": f"PLAN {seat_id} " + ("Z" * 500)},
@@ -1087,7 +1087,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                 "seat_id": seat_id,
                 "side": side,
                 "model": model,
-                "obs_digest": "mock",
+                "obs_digest": runner._obs_digest(obs),
                 "reasoning_summary": "act",
                 "actions": [{"type": "wait_observe" if side == "red" else "monitor_hold"}],
                 "usage": {},

@@ -1,5 +1,6 @@
 """Offline regression tests for the information boundary and its audit trail."""
 
+import hashlib
 import io
 import json
 import tempfile
@@ -10,14 +11,18 @@ from unittest.mock import patch
 
 from scripts import gate_live
 from swarmcyber.battle import batch, runner
+from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import (
     CyberBattleEngine,
     _EvidenceV1ReplayEngine,
     replay_and_verify,
 )
+from swarmcyber.battle.input_audit import INPUT_FILE, InputAudit, visible_evidence
 from swarmcyber.battle.observations import validate_observation
 from swarmcyber.battle.scenarios import list_scenarios
+from swarmcyber.battle.traces import TraceMismatch
 from swarmcyber.battle.verify_all import verify_match
+from swarmcyber.llm_client import LLMClient
 from swarmcyber.serialization import canonical_digest
 
 
@@ -87,6 +92,93 @@ class TestObservationPolicy(unittest.TestCase):
             self.assertEqual(obs["active_team_claims"][0]["note"], text)
             eng.step_turn({})
 
+    def test_query_hit_is_not_evidence_until_a_returned_page_is_presented(self):
+        for hit, expected in ((0, None), (12, 2)):
+            eng = CyberBattleEngine("it_exfil_pii", assumed_breach=False)
+            eng.iam_audit_log = [
+                {"turn": 0, "host": "sample", "cred_id": f"account-{i:02}", "outcome": "success",
+                 "_is_malicious": i == hit}
+                for i in range(13)
+            ]
+            eng._publish_telemetry()
+            audit = InputAudit()
+            eng.step_turn({"blue_01": [{"type": "inspect_iam_audit"}]})
+            self.assertEqual(audit.timing(eng.export_full_ledger()), {
+                "first_inspection_hit_turn": 1, "first_visible_evidence_turn": None,
+            })
+            obs = eng.build_observation("blue_01")
+            audit.record(eng, obs, {"obs_digest": runner._obs_digest(obs)}, None)
+            self.assertEqual(audit.first_visible_turn, expected)
+            self.assertNotIn("malicious", json.dumps(obs))
+            self.assertEqual(audit.rows[0]["iam"]["omitted"], 1)
+
+    def test_unshown_alerts_and_private_forensic_verdict_do_not_start_visible_clock(self):
+        eng = CyberBattleEngine("it_exfil_pii", blue_n=4, assumed_breach=False)
+        host = next(iter(eng.hosts))
+        eng.hosts[host]["foothold"] = "user"
+        eng.step_turn({"blue_01": [{"type": "inspect_host_forensics", "host": host}]})
+        self.assertEqual(eng.metrics["first_blue_true_detection_turn"], 1)
+        self.assertFalse(visible_evidence(eng, eng.build_observation("blue_01")))
+        for i in range(17):
+            eng._emit_alert(turn=1, source="WAF", host=f"z{i:02}", zone="sample", severity="medium",
+                            summary="", indicator="", is_true_positive=i == 0)
+        eng._publish_telemetry()
+        self.assertFalse(visible_evidence(eng, eng.build_observation("blue_01")))
+        eng.step_turn({"blue_01": [{"type": "query_siem", "host": "z00"}]})
+        self.assertTrue(visible_evidence(eng, eng.build_observation("blue_01")))
+        self.assertFalse(visible_evidence(eng, eng.build_observation("blue_02")))
+
+    def test_input_audit_matches_submitted_blocks_and_is_checked_on_replay(self):
+        with tempfile.TemporaryDirectory() as tmp, LLMClient(api_key="test", base_url="https://offline.invalid/v1") as client:
+            root = Path(tmp)
+            marker = "PRIVATE-SOC-NOTE-测试"
+            sent = []
+
+            def reply(body, *args, **kwargs):
+                sent.append(json.loads(body)["messages"])
+                content = json.dumps({"actions": [{"type": "team_communicate", "content": marker}]})
+                return 200, {}, json.dumps({"choices": [{"message": {"content": content, "reasoning": marker}}]})
+
+            client._post_raw = reply
+            match = runner.run_battle_match(
+                out_dir=root, scenario_id="it_exfil_pii", red_n=1, blue_n=2, red_model="scripted",
+                blue_model="fixture", red_token_budget=0, pre_discuss_rounds=1, turn_protocol="sequential_rotating",
+                max_turns=2, assumed_breach=False, client=client, verbose=False,
+            )
+            path = root / INPUT_FILE
+            mp = root / "match.json"
+            blob = path.read_bytes()
+            self.assertNotIn(marker.encode(), blob)
+            self.assertNotIn(b"business_requirements", blob)
+            self.assertNotIn(b"ground_truth", blob)
+            rows = [json.loads(line) for line in blob.splitlines()]
+            self.assertEqual([r["turn"] for r in rows], [0, 0, 1, 1, 2, 2])
+            self.assertEqual([r["seat_id"] for r in rows[-2:]], ["blue_02", "blue_01"])
+            for row, messages in zip(rows, sent, strict=True):
+                system, scenario = messages[0]["content"].split("\n\nSCENARIO_CONTEXT:")
+                shared, seat = messages[1]["content"].split("\nSEAT_STATE:")
+                blocks = [scenario, shared.removeprefix("SHARED_TURN_STATE:"), seat]
+                self.assertEqual(row["instructions"]["sha256"], hashlib.sha256(system.encode()).hexdigest())
+                for part, text in zip(("scenario", "shared", "seat"), blocks, strict=True):
+                    self.assertEqual(row["blocks"][part], {
+                        "sha256": hashlib.sha256(text.encode()).hexdigest(), "bytes": len(text.encode()),
+                    })
+            verify_match(mp)
+            path.write_bytes(blob + b"{}\n")
+            with self.assertRaisesRegex(TraceMismatch, "extra row"):
+                verify_match(mp)
+            path.write_bytes(blob.replace(b'"displayed":', b'"edited":', 1))
+            with self.assertRaisesRegex(TraceMismatch, "replay mismatch"):
+                verify_match(mp)
+            path.unlink()
+            with self.assertRaisesRegex(TraceMismatch, "missing input_audit"):
+                verify_match(mp)
+            path.write_bytes(blob)
+            match["evidence_timing"]["first_visible_evidence_turn"] = 999
+            mp.write_text(json.dumps(match))
+            with self.assertRaisesRegex(TraceMismatch, "timing"):
+                verify_match(mp)
+
     def test_mechanisms_change_only_the_assigned_view(self):
         pairs = 0
         for job in batch.build_mechanisms_suite():
@@ -147,8 +239,12 @@ class TestObservationPolicy(unittest.TestCase):
             archive = root / "archived"
             archive.mkdir()
             path = archive / "match.json"
-            original = json.dumps({"observation_policy": "evidence-v1", "ledger": ledger})
+            original = json.dumps({**ledger, "ledger": ledger, "attribution": analyze_battle_attribution(ledger)})
             path.write_text(original)
+            for index, plan in enumerate(turns, 1):
+                outputs = {sid: {"actions": actions} for sid, actions in plan.items()}
+                (archive / f"turn-{index:02d}.json").write_text(json.dumps({"seat_outputs": outputs}))
+            self.assertEqual(verify_match(path)[0]["observation_policy"], "evidence-v1")
             with patch("sys.argv", ["run", "--suite", "smoke", "--out-root", tmp]), \
                     patch.object(batch, "LLMClient", side_effect=AssertionError("unexpected preflight")), \
                     self.assertRaisesRegex(ValueError, "observation policy"):

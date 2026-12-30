@@ -206,8 +206,12 @@ class GateLiveTests(unittest.TestCase):
         m["max_turns"] = 25
         m["ledger"]["max_turns"] = 25
         mp.write_text(json.dumps(m))
+        with self.assertRaisesRegex(ValueError, "turns_completed"):
+            gate_live._check_protocol(m, extra_dir.name, None)
+        # The horizon is part of the presented input; replay now catches the edit first.
         report = self.gate(False)
-        self.assertEqual(report["protocol_mismatches"], 1)
+        self.assertEqual(report["trace_mismatches"], 1)
+        self.assertIn("observation digest mismatch", report["fails"][0])
 
         # Verify _schedule_lpt launches Solo-8x-Thinking (50 serial waves) and 8v8 (400 calls) before 1v1 (50 calls)
         j_1v1 = dict(match_id="a_1v1", red_model="deepseek", blue_model="gpt63", red_n=1, blue_n=1, max_turns=25)

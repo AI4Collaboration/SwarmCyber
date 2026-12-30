@@ -266,6 +266,8 @@ def _summary_row(m: dict) -> dict:
         "zones_breached": sc["zones_breached"],
         "patched_vulns": sc["patched_vulns"],
         "mttd_turns": sc["mttd_turns"],
+        "first_inspection_hit_turn": mt.get("first_blue_true_detection_turn"),
+        "first_visible_evidence_turn": (m.get("evidence_timing") or {}).get("first_visible_evidence_turn"),
         "mttc_turns": sc["mttc_turns"],
         "honeypot_triggers": sc["honeypot_triggers"],
         "honey_cascades": at.get("n_honey_cascades", 0),
