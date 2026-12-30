@@ -1080,7 +1080,7 @@ class TestRunCosts(unittest.TestCase):
         for j in batch.build_red_scaling_suite("opus56", red_model="nemotron"):
             d = bp_dir / j["match_id"]
             d.mkdir(parents=True, exist_ok=True)
-            (d / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY, "calibrated_v3": True}))
+            (d / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY, "physics_policy": batch.OPERATIONAL_COST_POLICY}))
         argv = [
             "run", "--suite", "red-scaling-breakpoint", "--red-model", "nemotron", "--blue-model", "opus56", "--max-r", "32",
             "--out-root", str(bp_dir), "--api-key", "mock", "--base-url", "https://offline.invalid/v1",
@@ -1340,7 +1340,7 @@ class TestRunCosts(unittest.TestCase):
         for j in batch.build_red_scaling_suite():
             directory = self.root / j["match_id"]
             directory.mkdir()
-            (directory / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY, "calibrated_v3": True}))
+            (directory / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY, "physics_policy": batch.OPERATIONAL_COST_POLICY}))
         cached = {"scores": {"red_score": 70, "blue_score": 40, "exfil_pct": 0, "mean_sla_pct": 80},
                   "replay_verification": {"verified": True}, "turns_completed": 25, "max_turns": 25,
                   "stopped_early": False, "failed_responses": {}}

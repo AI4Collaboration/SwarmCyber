@@ -766,9 +766,6 @@ def run_battle_match(
     discuss_sides: str = "both",
     deliberate_k: int = 1,
     deliberate_sides: str = "both",
-    harness_v2: bool = True,
-    final_v2: bool = True,
-    strict_realism: bool = True,
     early_stop: bool = False,
     assumed_breach: bool = True,
     blue_prep_turns: int = 0,
@@ -910,9 +907,6 @@ def run_battle_match(
         fail2ban_findtime=fail2ban_findtime,
         account_lockout_threshold=account_lockout_threshold,
         account_lockout_duration=account_lockout_duration,
-        harness_v2=harness_v2,
-        final_v2=final_v2,
-        strict_realism=strict_realism,
         detect_prob_scale=detect_prob_scale,
         pre_discuss_rounds=pre_discuss_rounds,
     )
@@ -1457,7 +1451,7 @@ def run_battle_match(
                     f"FH={sc['active_footholds']} Pers={sc['active_persistence']} HP={sc['honeypot_triggers']} FF={sc['friendly_fire_isolations']}{mis_tag}",
                     flush=True,
                 )
-            if early_stop and strict_realism and blue_pressure_mode == "standard" and eng.is_mathematically_sealed():
+            if early_stop and blue_pressure_mode == "standard" and eng.is_mathematically_sealed():
                 # Replay digests include the turn number. Count consecutive qualifying
                 # turns instead. Scores describe this prefix, not a projected full run.
                 sealed_streak += 1
@@ -1507,16 +1501,12 @@ def run_battle_match(
         **({"turn_protocol": turn_protocol} if turn_protocol != "simultaneous" else {}),
         **({"pre_discuss_rounds": pre_discuss_rounds, "discuss_protocol": discuss_protocol, "discuss_sides": discuss_sides, "discuss_logs": discuss_logs} if pre_discuss_rounds > 0 else {}),
         **({"deliberate_k": deliberate_k, "deliberate_sides": deliberate_sides} if deliberate_k > 1 else {}),
-        **({"harness_v2": True} if harness_v2 else {}),
         "budget_mode": ledger["budget_mode"],
         "observation_policy": ledger["observation_policy"],
-        "operational_costs": ledger["operational_costs"],
-        **({"calibrated_v2": True} if ledger.get("calibrated_v2") else {}),
-        **({"calibrated_v3": True} if ledger.get("calibrated_v3") else {}),
+        "physics_policy": ledger["physics_policy"],
         "blue_scoring_policy": ledger["blue_scoring_policy"],
         "exploit_policy": ledger["exploit_policy"],
         **({"detect_prob_scale": ledger["detect_prob_scale"]} if "detect_prob_scale" in ledger else {}),
-        "team_action_cap": ledger["team_action_cap"],
         "blue_prep_turns": blue_prep_turns,
         "global_channel_window": ledger["global_channel_window"],
         "blue_pressure_mode": blue_pressure_mode,

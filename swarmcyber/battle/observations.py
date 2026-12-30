@@ -15,7 +15,7 @@ alert_key = itemgetter(*_ALERT_FIELDS)
 # seat/layer-sharded fields in SEAT_STATE so teammates share an identical prefix.
 _SCENARIO = (
     "scenario_id", "side", "max_turns", "blue_prep_turns", "team_size", "comm_enabled",
-    "obs_mode", "budget_mode", "team_action_cap", "zones", "fail2ban_policy",
+    "obs_mode", "budget_mode", "zones", "fail2ban_policy",
     "account_lockout_policy", "mission",
 )
 _TURN_SHARED = (

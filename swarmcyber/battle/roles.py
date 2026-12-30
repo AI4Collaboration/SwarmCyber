@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from typing import Any
 
 SOC_SENSOR_LAYERS = ("WAF", "EDR", "IAM", "NetFlow")
-_LEGACY_RED_SURFACES = ("edge_web", "vpn_identity", "supply_chain", "perimeter_net")
 
 
 def format_seat_id(side: str, index: int, team_size: int) -> str:
@@ -69,8 +68,6 @@ def build_roster(
     zones: list[str],
     *,
     obs_mode: str = "sharded",
-    legacy_red_surfaces: bool = False,
-    lossless_small_b: bool = False,
 ) -> list[AgentSeat]:
     """Build the ordered roster without assigning organizational roles."""
     if side not in ("red", "blue"):
@@ -81,16 +78,14 @@ def build_roster(
         raise ValueError("zones must be non-empty")
 
     # Red seats receive zero prescribed role/surface labels so division of labor emerges purely via self-organization.
-    # Blue sharded seats receive distinct telemetry feeds (WAF/EDR/IAM/NetFlow), or ALL in shared mode.
+    # Blue sharded seats partition the four sensor layers losslessly across the team, or receive ALL in shared mode.
     if side == "blue" and n_agents > 1 and obs_mode != "shared":
-        if lossless_small_b and n_agents == 2:
+        if n_agents == 2:
             layers: tuple[str, ...] = ("WAF+NetFlow", "EDR+IAM")
-        elif lossless_small_b and n_agents == 3:
+        elif n_agents == 3:
             layers = ("WAF", "EDR", "IAM+NetFlow")
         else:
             layers = SOC_SENSOR_LAYERS
-    elif side == "red" and legacy_red_surfaces and n_agents > 1 and obs_mode != "shared":
-        layers = _LEGACY_RED_SURFACES
     else:
         layers = ("ALL",)
     return [

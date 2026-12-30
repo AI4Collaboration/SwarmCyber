@@ -33,9 +33,7 @@ class TestPrivilegesRequired(unittest.TestCase):
     def engine(self, level: str = "low", **kwargs) -> CyberBattleEngine:
         eng = CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=1, seed=1, assumed_breach=False, **kwargs)
         self.vuln = eng.hosts[HOST]["vulns"][0]
-        self.vuln.update(access_level="root", noise="low", epss=1.0, cvss_score=10.0)
-        if eng.enforce_privileges:
-            self.vuln["privileges_required"] = level
+        self.vuln.update(access_level="root", noise="low", epss=1.0, cvss_score=10.0, privileges_required=level)
         for seat in ("red_01", "red_02"):
             eng.red_discovered_hosts[seat].add(HOST)
             eng.red_discovered_vulns[seat].add((HOST, self.vuln["vuln_id"]))
@@ -186,17 +184,18 @@ class TestPrivilegesRequired(unittest.TestCase):
         cred["mfa_enforced"] = False
         self.assertEqual(len(exploits()), 1)
 
-    def test_rule_is_recorded_and_older_ledgers_replay_without_it(self):
-        for enforce in (True, False):
-            eng = CyberBattleEngine("live_2023_it_exfil", red_n=4, blue_n=1, seed=1, max_turns=8, enforce_privileges=enforce)
-            turns = []
-            for _ in range(8):
-                turns.append({s.seat_id: scripted_red_policy(eng.build_observation(s.seat_id)) for s in eng.red_roster})
-                eng.step_turn(turns[-1])
-            ledger = eng.export_full_ledger()
-            self.assertEqual(ledger.get("exploit_policy"), EXPLOIT_POLICY if enforce else None)
-            self.assertEqual("privileges_required" in eng.hosts["dmz-mobile-01"]["vulns"][0], enforce)
-            self.assertTrue(replay_and_verify(ledger, turns, check_ledger=True)["verified"])
+    def test_rule_is_recorded_and_enforced_on_replay(self):
+        eng = CyberBattleEngine("live_2023_it_exfil", red_n=4, blue_n=1, seed=1, max_turns=8)
+        turns = []
+        for _ in range(8):
+            turns.append({s.seat_id: scripted_red_policy(eng.build_observation(s.seat_id)) for s in eng.red_roster})
+            eng.step_turn(turns[-1])
+        ledger = eng.export_full_ledger()
+        self.assertEqual(ledger["exploit_policy"], EXPLOIT_POLICY)
+        self.assertIn("privileges_required", eng.hosts["dmz-mobile-01"]["vulns"][0])
+        self.assertTrue(replay_and_verify(ledger, turns, check_ledger=True)["verified"])
+        with self.assertRaisesRegex(ValueError, "exploit policy"):
+            replay_and_verify(dict(ledger, exploit_policy=None), turns)
 
     def test_all_45_scenarios_match_the_official_vectors(self):
         index = load_intel_snapshot()["cves"]

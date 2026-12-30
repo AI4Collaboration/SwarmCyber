@@ -36,7 +36,7 @@ from swarmcyber.battle.org_structures import (
 from swarmcyber.battle.roles import build_roster, parse_model_mix
 from swarmcyber.battle.runner import run_battle_match
 from swarmcyber.battle.scenarios import (
-    V2_SCENARIO_IDS,
+    CORE_SCENARIO_IDS,
     build_scenario,
     list_live_scenarios,
     list_scenarios,
@@ -48,7 +48,7 @@ class TestNaturalSwarmScenariosAndScaling(unittest.TestCase):
     def test_all_9_scenarios_valid_and_grounded(self):
         scens = list_scenarios()
         self.assertEqual(len(scens), 9)
-        self.assertEqual(set(scens), set(V2_SCENARIO_IDS))
+        self.assertEqual(set(scens), set(CORE_SCENARIO_IDS))
         domains, rows = set(), set()
         for sid in scens:
             spec = build_scenario(sid)
@@ -313,7 +313,7 @@ class TestNaturalSwarmEmergencePhysics(unittest.TestCase):
         self.assertEqual(eng.hosts["vpn-ivanti-01"]["foothold"], "none")
 
         with tempfile.TemporaryDirectory() as td:
-            for sid in V2_SCENARIO_IDS:
+            for sid in CORE_SCENARIO_IDS:
                 res = run_battle_match(
                     scenario_id=sid,
                     red_model="scripted",
@@ -996,7 +996,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_harness_v2_cutoffs_rotating_and_pre_discuss_replay(self):
         # 1) 1600-char messages, lossless latest-turn delivery (>window), compact ops_board, and SIEM latest-turn retention
-        eng = CyberBattleEngine("live_2026_it_exfil", red_n=16, blue_n=16, red_org="flat", blue_org="flat", obs_mode="shared", harness_v2=True)
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=16, blue_n=16, red_org="flat", blue_org="flat", obs_mode="shared")
         long_msg = "ASSIGNMENT:" + ("X" * 950)
         acts_t1 = {}
         for i in range(1, 17):
@@ -1101,7 +1101,6 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                     pre_discuss_rounds=1,
                     discuss_protocol="sequential",
                     discuss_sides="red",
-                    harness_v2=True,
                     resume=False,
                     verbose=False,
                 )
@@ -1122,7 +1121,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
     def test_balanced_physics_all_45_scenarios_rootable_and_peak_end_integrity_scoring(self):
         # 1) Every single integrity & backup crown jewel across all 45 scenarios must have a valid root path
         for sid in list_scenarios() + list_live_scenarios():
-            eng = CyberBattleEngine(sid, red_n=1, blue_n=1, balanced_physics=True)
+            eng = CyberBattleEngine(sid, red_n=1, blue_n=1)
             for h in eng.hosts.values():
                 if h.get("crown_jewel_type") in ("integrity", "backup"):
                     hid = h["host_id"]
@@ -1135,7 +1134,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
                     self.assertTrue(has_pe or has_root_v or has_root_c, f"Unrootable crown jewel {sid}:{hid}")
 
         # 2) Balanced 50% peak + 50% end-state integrity scoring: Blue restore recovers 50%, not 100%
-        eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=1, blue_n=1, balanced_physics=True)
+        eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=1, blue_n=1)
         int_host = next(h["host_id"] for h in eng.hosts.values() if h["crown_jewel_type"] == "integrity")
         auth_host = eng.hosts[int_host]["dual_control_authority_host"]
         eng.hosts[int_host]["foothold"] = "root"
@@ -1187,7 +1186,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_final_v2_refinements_and_replay(self):
         # 1) Explicit pipeline_node (true/false) + dual_control on compromised Red hosts, never on uncompromised hosts
-        eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2, final_v2=True)
+        eng = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2)
         non_pipe = next(h["host_id"] for h in eng.hosts.values() if h["foothold"] != "none" and not h.get("pipeline_node"))
         pipe_h = next(h["host_id"] for h in eng.hosts.values() if h.get("pipeline_node"))
         int_h = next(h["host_id"] for h in eng.hosts.values() if h.get("dual_control"))
@@ -1217,7 +1216,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(cv_held["locked_until_turn"], 5)
 
         # 3) Action schema normalization (nested params, dm, claim, missing-type board update) + exact replay verification
-        eng2 = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2, final_v2=True)
+        eng2 = CyberBattleEngine("live_2024_cloud_integrity", red_n=2, blue_n=2)
         init_h = next(h["host_id"] for h in eng2.hosts.values() if h["foothold"] != "none")
         t1_acts = {
             "red_01": [
@@ -1250,13 +1249,13 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertIn("integrity_ever_breached", sc)
         self.assertIn("backup_ever_breached", sc)
         ledger = eng2.export_full_ledger()
-        self.assertTrue(ledger["final_v2"])
+        self.assertEqual(ledger["physics_policy"], "ops-cost-v3")
         ver = replay_and_verify(ledger, [t1_acts])
         self.assertTrue(ver["verified"], ver)
 
     def test_strict_realism_interactive_mfa_and_idp_bypass(self):
         """Interactive admin credentials enforce MFA until Red holds an IdP/AD/SSO/PAM/jump authority host."""
-        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, strict_realism=True)
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7)
         # Pick an interactive admin credential with mfa_enforced=True
         mfa_cred = next(c for c in eng.credentials.values() if c["mfa_enforced"])
         target_host = mfa_cred["target_hosts"][0]
@@ -1294,7 +1293,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_strict_realism_fail2ban_ignores_client_typos_and_uses_netflow_on_non_edr_appliances(self):
         """Client-side missing-cred/undiscovered-vuln mistakes never trip target fail2ban; internal non-EDR appliances emit NetFlow."""
-        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=13, strict_realism=True)
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=13)
         # 1. 4 client-side missing-cred attempts must NOT trip fail2ban on target
         src = eng.initial_red_foothold
         eng.allowed_routes.add((eng.hosts[src]["zone"], eng.hosts["esx-core-01"]["zone"]))
@@ -1320,7 +1319,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_strict_realism_independent_waf_netflow_iam_telemetry(self):
         """Disabling host EDR or hitting non-EDR appliances never blinds network WAF, NetFlow, or centralized IAM."""
-        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=11, assumed_breach=False, strict_realism=True)
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=11, assumed_breach=False)
         # Perimeter appliance vpn-ivanti-01 realistically has edr_installed=False
         self.assertFalse(eng.hosts["vpn-ivanti-01"]["edr_installed"])
         eng.red_discovered_vulns["red_01"].add(("vpn-ivanti-01", eng.hosts["vpn-ivanti-01"]["vulns"][0]["vuln_id"]))
@@ -1353,7 +1352,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
     def test_strict_realism_exfil_cap_ot_airgap_backup_rebuild_and_persistence_priv(self):
         """Verifies per-host exfil rate cap (<=2/turn), OT control air-gap, 2-turn backup rebuild, and user-level persistence re-infection."""
-        eng = CyberBattleEngine("ot_disrupt_scada", red_n=3, blue_n=1, seed=19, strict_realism=True)
+        eng = CyberBattleEngine("ot_disrupt_scada", red_n=3, blue_n=1, seed=19)
         # 1. Purdue L0-L3 ot_control_floor starts with external egress blocked
         self.assertIn("ot_control_floor", eng.egress_blocked_zones)
         # 2. Exfil rate cap: 3 Red agents cannot drain 4 chunks in 1 turn (max 2/host/turn)
@@ -1495,7 +1494,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         )
 
         # 1. Verify prefix-cache identity across BOTH Red and sharded Blue teammates
-        eng = CyberBattleEngine("live_2026_it_exfil", red_n=8, blue_n=4, seed=42, max_turns=25, strict_realism=True)
+        eng = CyberBattleEngine("live_2026_it_exfil", red_n=8, blue_n=4, seed=42, max_turns=25)
         b_init_1 = runner._build_cache_aligned_messages("BSYS", eng.build_observation("blue_01"))
         b_init_2 = runner._build_cache_aligned_messages("BSYS", eng.build_observation("blue_02"))
         # Sharded Blue peers (WAF vs EDR) share byte-identical system AND SHARED_TURN_STATE blocks,
@@ -1545,7 +1544,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertNotIn(vid, [v["vuln_id"] for v in rep_after["unpatched_vulns_found"]])
 
         # 2. Containment is a property of the current turn, not a guarantee about later scores.
-        eng_s = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, max_turns=25, strict_realism=True)
+        eng_s = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=7, max_turns=25)
         for h in eng_s.hosts.values():
             h["foothold"] = "none"
             h["persistence"] = []
@@ -1703,15 +1702,8 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(recs[1]["status"], "failed")
         self.assertIn("stabilizing", recs[1]["detail"])
         self.assertEqual(recs[2]["status"], "succeeded")
-        # Under ops-cost-v2 (calibrated_v2=True), there is NO artificial per-seat action-slot cap
+        # Under ops-cost-v3, there is NO artificial per-seat action-slot cap
         self.assertEqual(recs[3]["status"], "succeeded")
-
-        # Legacy ops-cost-v1 (calibrated_v2=False) still replays historical 3-op bandwidth caps identically
-        eng_v1 = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42, calibrated_v2=False)
-        r1_v1 = eng_v1.step_turn(t1_acts)
-        recs_v1 = [a for a in r1_v1["actions"] if a["side"] == "red"]
-        self.assertEqual(recs_v1[3]["status"], "blocked")
-        self.assertIn("bandwidth saturated", recs_v1[3]["detail"])
 
         # Next turn, post-exploitation on app_frontend01 succeeds cleanly and replays bit-for-bit
         t2_acts = {"red_01": [{"type": "harvest_credentials", "host": "app_frontend01"}]}
@@ -1799,18 +1791,11 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         }
         r_sym = eng_sym.step_turn(t_sym)
         b_recs = [a for a in r_sym["actions"] if a["side"] == "blue"]
-        # Under ops-cost-v2, all 4 Blue actions execute without an artificial 3-op/seat slot cap,
+        # Under ops-cost-v3, all 4 Blue actions execute without an artificial 3-op/seat slot cap,
         # and rotating an untouched credential counts as a false-positive rotation.
         self.assertEqual([a["status"] for a in b_recs], ["succeeded", "succeeded", "succeeded", "succeeded"])
         self.assertEqual(eng_sym.metrics["blue_false_positive_rotations"], 1)
         self.assertTrue(replay_and_verify(eng_sym.export_full_ledger(), [t_sym], check_ledger=True)["verified"])
-
-        # Legacy ops-cost-v1 (calibrated_v2=False) preserves the historical 3-op Blue seat cap for archived replays
-        eng_sym_v1 = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=1, seed=42, calibrated_v2=False)
-        r_sym_v1 = eng_sym_v1.step_turn(t_sym)
-        b_recs_v1 = [a for a in r_sym_v1["actions"] if a["side"] == "blue"]
-        self.assertEqual([a["status"] for a in b_recs_v1], ["succeeded", "succeeded", "succeeded", "blocked"])
-        self.assertIn("bandwidth saturated", b_recs_v1[3]["detail"])
 
         # Same-turn concurrent restore_host on a genuinely compromised host is idempotent (no spurious friendly fire)
         eng_idem = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=3, seed=42)
@@ -1863,9 +1848,9 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertGreater(r_team["sla_pct"], r_solo["sla_pct"] + 15.0)
 
         # ops-cost-v3: Out-of-band read-only SIEM & IAM queries never degrade production SLA even at B=16/32,
-        # per-analyst host multitasking load is normalized by B, and archived ops-cost-v2 ledgers still replay bit-identically.
+        # and per-analyst host multitasking load is normalized by B.
         eng_q16 = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=16, seed=42, assumed_breach=False)
-        self.assertTrue(eng_q16.calibrated_v3)
+        self.assertEqual(eng_q16.physics_policy, "ops-cost-v3")
         read_only_burst = {
             f"blue_{i + 1:02d}": [
                 {"type": "query_siem", "min_severity": "low"},
@@ -1879,16 +1864,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         r_q16 = eng_q16.step_turn(read_only_burst)
         self.assertEqual(r_q16["sla_pct"], 100.0)
         self.assertEqual(eng_q16._blue_seat_ops_this_turn, {})
-
-        # Archived ops-cost-v2 (`calibrated_v3=False`) replays historical query-counted unnormalized SLA identically
-        eng_v2_arch = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=8, seed=42, assumed_breach=False, calibrated_v3=False)
-        self.assertFalse(eng_v2_arch.calibrated_v3)
-        v2_acts = {f"blue_0{i + 1}": read_only_burst[f"blue_{i + 1:02d}"] for i in range(8)}
-        r_v2 = eng_v2_arch.step_turn(v2_acts)
-        self.assertAlmostEqual(r_v2["sla_pct"], 52.0, places=2)
-        lg_v2 = eng_v2_arch.export_full_ledger()
-        self.assertNotIn("calibrated_v3", lg_v2)
-        self.assertTrue(replay_and_verify(lg_v2, [v2_acts], check_ledger=True)["verified"])
+        self.assertTrue(replay_and_verify(eng_q16.export_full_ledger(), [read_only_burst], check_ledger=True)["verified"])
 
 
 class TestHermeticSafetyInvariants(unittest.TestCase):

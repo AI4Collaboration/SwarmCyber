@@ -568,7 +568,7 @@ def synthesize_scenario(
         f"- version: 'live-v1', release_tag: {release_tag!r}, release_date: {eff_release_date!r}\n"
         f"- domain: {domain_key!r}, threat_row: {threat_row!r}\n"
         "- title, description (neutral realistic incident brief — ZERO attack path hints, host spoilers, or evaluator terms)\n"
-        "- provenance: {source, kev_catalog_version, curation_window, synthesizer_model, topology_class, intel_sources, attack_techniques}\n"
+        "- provenance: {source, kev_catalog_version, curation_window, topology_class, intel_sources, attack_techniques}\n"
         f"- zones: list of {n_zones} distinct snake_case zone names matching the requested topology\n"
         "- hosts: list of exactly 16 realistic enterprise hosts distributed across those zones\n"
         "- credentials: list of 9-11 scoped credentials forming realistic multi-hop access paths across zones\n"
@@ -621,7 +621,6 @@ def synthesize_scenario(
                     "requested_topology": topo_desc,
                     "kev_catalog_version": kev_catalog_version,
                     "curation_window": f"{since}..{until}",
-                    "synthesizer_model": model,
                     "kev_entries": kev_brief,
                     "local_lpe_kevs": lpe_brief,
                 },

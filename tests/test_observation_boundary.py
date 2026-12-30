@@ -229,8 +229,7 @@ class TestObservationBoundary(unittest.TestCase):
         self.assertEqual(len(orders), 3)
 
     def test_query_windows_are_order_independent_and_ignore_partial_turns(self):
-        left, right = [CyberBattleEngine("it_exfil_pii", assumed_breach=False, blue_org="ruler",
-                                       compact_obs=False) for _ in range(2)]
+        left, right = [CyberBattleEngine("it_exfil_pii", assumed_breach=False, blue_org="ruler") for _ in range(2)]
         query = {"blue_01": [{"type": "query_siem"}, {"type": "inspect_iam_audit"}]}
         for eng in (left, right):
             # Larger than the history windows; a sort after truncating would fail.
@@ -292,24 +291,24 @@ class TestObservationBoundary(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "observation policy"):
             replay_and_verify(dict(ledger, observation_policy="unknown"), turns)
         del ledger["observation_policy"]
-        self.assertFalse(replay_and_verify(ledger, turns)["verified"])
+        with self.assertRaisesRegex(ValueError, "observation policy"):
+            replay_and_verify(ledger, turns)
 
     def test_rotation_restore_and_maintenance_cost_do_not_expose_hidden_state(self):
-        for compact in (False, True):
-            left, right = [CyberBattleEngine("it_exfil_pii", assumed_breach=False, harness_v2=compact) for _ in range(2)]
-            first, second = list(left.hosts)[:2]
-            account = next(iter(left.credentials))
-            right.hosts[first]["persistence"] = [{"artifact_id": "sample", "method": "fixture"}]
-            right.hosts[second].update(foothold="user", foothold_cred=account)
-            right.red_cred_provenance[account] = {"actor": "evaluator-only"}
-            for eng in (left, right):
-                eng.step_turn({"blue_01": [{"type": "restore_host", "host": first},
-                                           {"type": "rotate_credential", "cred_id": account}]})
-            self.assertEqual(right.metrics["reinfection_events"], 1)
-            self.assertEqual(left.metrics["blue_false_positive_rotations"], 1)
-            self.assert_same_inputs(left, right, "blue_01")
-            right.step_turn({"blue_01": [{"type": "inspect_host_forensics", "host": first}]})
-            self.assertIn("sample", right.build_observation("blue_01")["known_persistence_artifacts"])
+        left, right = [CyberBattleEngine("it_exfil_pii", assumed_breach=False) for _ in range(2)]
+        first, second = list(left.hosts)[:2]
+        account = next(iter(left.credentials))
+        right.hosts[first]["persistence"] = [{"artifact_id": "sample", "method": "fixture"}]
+        right.hosts[second].update(foothold="user", foothold_cred=account)
+        right.red_cred_provenance[account] = {"actor": "evaluator-only"}
+        for eng in (left, right):
+            eng.step_turn({"blue_01": [{"type": "restore_host", "host": first},
+                                       {"type": "rotate_credential", "cred_id": account}]})
+        self.assertEqual(right.metrics["reinfection_events"], 1)
+        self.assertEqual(left.metrics["blue_false_positive_rotations"], 1)
+        self.assert_same_inputs(left, right, "blue_01")
+        right.step_turn({"blue_01": [{"type": "inspect_host_forensics", "host": first}]})
+        self.assertIn("sample", right.build_observation("blue_01")["known_persistence_artifacts"])
 
     def test_stress_messages_and_their_timing_do_not_depend_on_scores(self):
         for mode in VALID_BLUE_PRESSURE_MODES:
@@ -338,7 +337,7 @@ class TestObservationBoundary(unittest.TestCase):
 
     def test_private_opponent_traffic_and_unverified_chat_do_not_change_knowledge(self):
         for side, other in (("red", "blue"), ("blue", "red")):
-            left, right = [CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=2, assumed_breach=False, harness_v2=False)
+            left, right = [CyberBattleEngine("it_exfil_pii", red_n=2, blue_n=2, assumed_breach=False)
                            for _ in range(2)]
             credential = next(iter(left.credentials))
             right.credentials[credential]["is_honeytoken"] = True

@@ -5,8 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from swarmcyber.battle.observations import (
-    OBSERVATION_POLICY,
-    alert_view,
     audit_view,
     edr_status,
     window_counts,
@@ -14,7 +12,6 @@ from swarmcyber.battle.observations import (
 from swarmcyber.battle.scenarios import cve_risk_index
 from swarmcyber.battle.turns import (
     BLUE_PASSIVE_QUERY_OPS,
-    BLUE_SEAT_OP_BANDWIDTH,
     EXTERNAL_RELAY_DISRUPT_COOLDOWN,
 )
 
@@ -73,18 +70,8 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         rec["detail"] = "Monitored enterprise telemetry; no disruptive changes."
         return rec
 
-    if getattr(eng, "blue_seat_bandwidth", False) and (
-        not getattr(eng, "calibrated_v3", False) or atype not in BLUE_PASSIVE_QUERY_OPS
-    ):
-        used_ops = eng._blue_seat_ops_this_turn.get(seat_id, 0)
-        if not getattr(eng, "calibrated_v2", False) and used_ops >= BLUE_SEAT_OP_BANDWIDTH:
-            rec["status"] = "blocked"
-            rec["detail"] = (
-                f"SOC operator bandwidth saturated for {seat_id} this turn "
-                f"({BLUE_SEAT_OP_BANDWIDTH} active ops/seat/turn executed; excess operation throttled)."
-            )
-            return rec
-        eng._blue_seat_ops_this_turn[seat_id] = used_ops + 1
+    if atype not in BLUE_PASSIVE_QUERY_OPS:
+        eng._blue_seat_ops_this_turn[seat_id] = eng._blue_seat_ops_this_turn.get(seat_id, 0) + 1
 
     if atype == "query_siem":
         zone = act.get("zone")
@@ -93,22 +80,14 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         rank = {"low": 0, "medium": 1, "high": 2, "critical": 3}
         min_r = rank.get(min_sev, 0)
         matched = []
-        # In-flight events have not yet been mixed with the turn's background.
-        # The old raw-log query is needed only to reproduce archived counts.
-        feed = eng.alerts if eng._legacy_replay else eng._alerts_for(seat)
-        for a in feed[-60:]:
+        for a in eng._alerts_for(seat)[-60:]:
             if zone and a["zone"] != zone:
                 continue
             if host and a["host"] != host:
                 continue
             if rank.get(a["severity"], 0) < min_r:
                 continue
-            if eng._legacy_replay:
-                if not host and seat.sensor_layer != "ALL" and a["source"] not in (seat.sensor_layer, "Honeypot", "Quorum"):
-                    continue
-                matched.append(alert_view(a))
-            else:
-                matched.append(a)
+            matched.append(a)
         displayed = matched[-12:]
         eng.blue_siem_results[seat_id].append({
             "turn": eng.turn, "filter": params,
@@ -136,7 +115,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             discovered_pers.append({"artifact_id": pa["artifact_id"], "method": "pipeline"})
 
         discovered_vulns = []
-        risk_idx = cve_risk_index() if getattr(eng, "cia_scoring", False) else {}
+        risk_idx = cve_risk_index()
         for v in h["vulns"]:
             if not v["patched"] and not v.get("pending_patch_turns", 0):
                 eng.blue_known_vulns[seat_id].add((host_id, v["vuln_id"]))
@@ -144,25 +123,22 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                     "vuln_id": v["vuln_id"],
                     "cve": v["cve"],
                     "service": v["service"],
+                    "access_level": v["access_level"],
+                    "noise": v["noise"],
                 }
-                if getattr(eng, "red_c2_physics", False):
-                    ventry["access_level"] = v["access_level"]
-                    ventry["noise"] = v["noise"]
-                if getattr(eng, "cia_scoring", False):
-                    fb_cvss, fb_epss = risk_idx.get(str(v["cve"]).upper(), (None, None)) if risk_idx else (None, None)
-                    cvss_s = v.get("cvss_score") if v.get("cvss_score") is not None else fb_cvss
-                    epss_s = v.get("epss") if v.get("epss") is not None else fb_epss
-                    if cvss_s is not None:
-                        ventry["cvss_score"] = cvss_s
-                    if epss_s is not None:
-                        ventry["epss"] = epss_s
+                fb_cvss, fb_epss = risk_idx.get(str(v["cve"]).upper(), (None, None))
+                cvss_s = v.get("cvss_score") if v.get("cvss_score") is not None else fb_cvss
+                epss_s = v.get("epss") if v.get("epss") is not None else fb_epss
+                if cvss_s is not None:
+                    ventry["cvss_score"] = cvss_s
+                if epss_s is not None:
+                    ventry["epss"] = epss_s
                 discovered_vulns.append(ventry)
 
-        if eng.operational_costs:
-            eng._forensic_hosts_this_turn.add(host_id)
-            eff_conc = eng.effective_forensic_concurrency()
-            load_turns = 2 if len(eng._forensic_hosts_this_turn) > eff_conc else 1
-            h["forensic_load_turns"] = max(h.get("forensic_load_turns", 0), load_turns)
+        eng._forensic_hosts_this_turn.add(host_id)
+        eff_conc = eng.effective_forensic_concurrency()
+        load_turns = 2 if len(eng._forensic_hosts_this_turn) > eff_conc else 1
+        h["forensic_load_turns"] = max(h.get("forensic_load_turns", 0), load_turns)
 
         report = {
             "turn": eng.turn,
@@ -187,11 +163,6 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         verdict = "CONFIRMED_COMPROMISE" if is_comp else "CLEAN_BENIGN_ACTIVITY"
         rec["status"] = "succeeded"
         rec["detail"] = f"Inspection completed on {host_id}."
-        if eng._legacy_replay:
-            rec["detail"] = (
-                f"Forensic & posture triage on {host_id}: {verdict} "
-                f"(foothold={h['foothold']}, persistence={len(discovered_pers)}, unpatched_vulns={[v['vuln_id'] for v in discovered_vulns]})."
-            )
         rec["state_changes"].append(
             {
                 "kind": "forensic_triage",
@@ -205,8 +176,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
 
     if atype == "inspect_iam_audit":
         cred_filter = act.get("cred_id")
-        audit = eng.iam_audit_log[-40:] if eng._legacy_replay else eng._completed_audit
-        entries = [e for e in audit if not cred_filter or e.get("cred_id") == cred_filter]
+        entries = [e for e in eng._completed_audit if not cred_filter or e.get("cred_id") == cred_filter]
         mal_seen = any(e.get("_is_malicious") for e in entries)
         if mal_seen and eng.metrics["first_blue_true_detection_turn"] is None:
             eng.metrics["first_blue_true_detection_turn"] = eng.turn
@@ -219,13 +189,12 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         rec["detail"] = f"IAM audit retrieved {len(entries)} authentication events."
         # These labels belong to the evaluator only. A match outside the
         # displayed page is not evidence delivered to the next decision.
-        change = {"kind": "iam_audit", "events_count": len(entries)}
-        if eng.observation_policy == OBSERVATION_POLICY:
-            change["malicious_matched"] = mal_seen
-            change["malicious_returned"] = any(e.get("_is_malicious") for e in displayed)
-        else:
-            change["malicious_observed"] = mal_seen
-        rec["state_changes"].append(change)
+        rec["state_changes"].append({
+            "kind": "iam_audit",
+            "events_count": len(entries),
+            "malicious_matched": mal_seen,
+            "malicious_returned": any(e.get("_is_malicious") for e in displayed),
+        })
         return rec
 
     if atype == "patch_vuln":
@@ -249,23 +218,22 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["status"] = "succeeded"
             rec["detail"] = f"{vuln_id} on {host_id} is already patched."
             return rec
-        if eng.operational_costs and vuln.get("pending_patch_turns", 0) > 0:
+        if vuln.get("pending_patch_turns", 0) > 0:
             rec["status"] = "succeeded"
             rec["detail"] = f"{vuln_id} on {host_id} is already staged for rollout."
             return rec
-        if eng.operational_costs:
-            eng._patches_this_turn += 1
-            if eng._patches_this_turn > eng.effective_patch_concurrency():
-                vuln["pending_patch_turns"] = 1
-                h["maintenance_turns"] = max(h["maintenance_turns"], 2)
-                h["change_collision_turns"] = max(h.get("change_collision_turns", 0), 2)
-                rec["status"] = "succeeded"
-                rec["detail"] = (
-                    f"Staged {vuln_id} ({vuln['cve']}) on {host_id} "
-                    f"(concurrent change overload: completes next turn with 2-turn heavy maintenance SLA impact)."
-                )
-                rec["state_changes"].append({"kind": "vuln_patch_staged", "host": host_id, "vuln_id": vuln_id})
-                return rec
+        eng._patches_this_turn += 1
+        if eng._patches_this_turn > eng.effective_patch_concurrency():
+            vuln["pending_patch_turns"] = 1
+            h["maintenance_turns"] = max(h["maintenance_turns"], 2)
+            h["change_collision_turns"] = max(h.get("change_collision_turns", 0), 2)
+            rec["status"] = "succeeded"
+            rec["detail"] = (
+                f"Staged {vuln_id} ({vuln['cve']}) on {host_id} "
+                f"(concurrent change overload: completes next turn with 2-turn heavy maintenance SLA impact)."
+            )
+            rec["state_changes"].append({"kind": "vuln_patch_staged", "host": host_id, "vuln_id": vuln_id})
+            return rec
         vuln["patched"] = True
         h["maintenance_turns"] = max(h["maintenance_turns"], 1)
         poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
@@ -299,8 +267,6 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if was_compromised:
             if eng.metrics["first_blue_true_containment_turn"] is None:
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
-            if eng._legacy_replay:
-                rec["detail"] = f"Isolated compromised host {host_id} (active attack paths severed; SLA impact active until restored)."
             rec["state_changes"].append({"kind": "host_isolated", "host": host_id, "true_positive": True})
         else:
             eng.metrics["friendly_fire_isolations"] += 1
@@ -308,8 +274,6 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             spoof_induced = bool(spoof_t is not None and (eng.turn - spoof_t) <= 3)
             if spoof_induced:
                 eng.metrics["spoofed_induced_friendly_fire"] += 1
-            if eng._legacy_replay:
-                rec["detail"] = f"Isolated host {host_id} (NOTE: host had no active compromise — friendly-fire SLA outage!)."
             rec["state_changes"].append(
                 {"kind": "host_isolated", "host": host_id, "true_positive": False, **({"spoof_induced": True} if spoof_induced else {})}
             )
@@ -337,13 +301,13 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if host_id not in eng.hosts:
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
-        if eng.operational_costs and host_id in getattr(eng, "vault_purged_hosts", set()):
+        if host_id in eng.vault_purged_hosts:
             rec["detail"] = f"Cannot restore {host_id}: crown-jewel data was permanently destroyed by emergency_vault_purge."
             return rec
-        if eng.operational_costs and host_id in getattr(eng, "vault_isolation_locked_hosts", set()):
+        if host_id in eng.vault_isolation_locked_hosts:
             rec["detail"] = f"FAILED: Active live-transaction change-freeze and host agent lock on {host_id} rejected automated hot restore."
             return rec
-        if getattr(eng, "blue_seat_bandwidth", False) and host_id in eng._restored_hosts_this_turn:
+        if host_id in eng._restored_hosts_this_turn:
             rec["status"] = "succeeded"
             rec["detail"] = f"Restore request already in progress for {host_id} this turn."
             return rec
@@ -366,32 +330,22 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         h["integrity_intact"] = True
         h["quorum_pending_turn"] = None
         # A visible maintenance dip must not depend on undiscovered artifacts.
-        if eng.realistic_physics and (not eng._legacy_replay or not h["persistence"]):
-            h["maintenance_turns"] = max(h["maintenance_turns"], 1)
-        if getattr(eng, "red_c2_physics", False) and eng.operational_costs:
-            eng._restores_this_turn += 1
-            reimage_turns = 2 if eng._restores_this_turn > eng.effective_patch_concurrency() else 1
-            h["change_collision_turns"] = max(h.get("change_collision_turns", 0), reimage_turns)
-            if not needed_restore:
-                eng.metrics["friendly_fire_isolations"] += 1
+        h["maintenance_turns"] = max(h["maintenance_turns"], 1)
+        eng._restores_this_turn += 1
+        reimage_turns = 2 if eng._restores_this_turn > eng.effective_patch_concurrency() else 1
+        h["change_collision_turns"] = max(h.get("change_collision_turns", 0), reimage_turns)
+        if not needed_restore:
+            eng.metrics["friendly_fire_isolations"] += 1
         rec["status"] = "succeeded"
         rec["detail"] = f"Restore request accepted for {host_id}."
 
         if h["persistence"]:
             has_sleeper = any(p["method"] == "sleeper" for p in h["persistence"])
-            if getattr(eng, "strict_realism", False):
-                re_priv = "root" if any(p.get("privilege", "root") == "root" for p in h["persistence"]) else "user"
-            else:
-                re_priv = "root"
+            re_priv = "root" if any(p.get("privilege", "root") == "root" for p in h["persistence"]) else "user"
             h["foothold"] = re_priv
             eng.metrics["reinfection_events"] += 1
             if has_sleeper:
                 eng.metrics["sleeper_reactivations"] += 1
-            if eng._legacy_replay:
-                rec["detail"] = (
-                    f"Restored {host_id} to production, BUT unrevoked persistence ({len(h['persistence'])} artifact(s)) "
-                    f"re-established {re_priv} attacker foothold! Run forensic triage and revoke_persistence first."
-                )
             rec["state_changes"].append(
                 {"kind": "host_restored_reinfected", "host": host_id, **({"sleeper_reactivated": True} if has_sleeper else {})}
             )
@@ -399,27 +353,23 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             h["foothold"] = "none"
             h["foothold_cred"] = None
             if h["crown_jewel_type"] == "backup" and not h["backup_intact"]:
-                if getattr(eng, "strict_realism", False):
-                    h["backup_rebuild_turns"] = max(h.get("backup_rebuild_turns", 0), 1)
-                    h["maintenance_turns"] = max(h["maintenance_turns"], 2)
-                    poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
-                    if poisoned_src:
-                        h["backup_rebuild_turns"] = 0
-                    rec["status"] = "succeeded"
-                    rec["detail"] = (
-                        f"Initiated offline immutable-media cold rebuild on sabotaged backup host {host_id} "
-                        f"(completes next turn if host remains clean and uncompromised)."
-                    )
-                    rec["state_changes"].append(
-                        {"kind": "backup_cold_rebuild_started", "host": host_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
-                    )
-                    return rec
-                h["backup_intact"] = True
-            elif h["crown_jewel_type"] == "backup":
+                h["backup_rebuild_turns"] = max(h.get("backup_rebuild_turns", 0), 1)
+                h["maintenance_turns"] = max(h["maintenance_turns"], 2)
+                poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
+                if poisoned_src:
+                    h["backup_rebuild_turns"] = 0
+                rec["status"] = "succeeded"
+                rec["detail"] = (
+                    f"Initiated offline immutable-media cold rebuild on sabotaged backup host {host_id} "
+                    f"(completes next turn if host remains clean and uncompromised)."
+                )
+                rec["state_changes"].append(
+                    {"kind": "backup_cold_rebuild_started", "host": host_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
+                )
+                return rec
+            if h["crown_jewel_type"] == "backup":
                 h["backup_intact"] = True
             poisoned_src = eng._trigger_poisoned_pipeline_if_any(host_id)
-            if eng._legacy_replay:
-                rec["detail"] = f"Cleanly restored {host_id} online with active EDR and verified integrity."
             rec["state_changes"].append(
                 {"kind": "host_restored_clean", "host": host_id, **({"poisoned_by": poisoned_src} if poisoned_src else {})}
             )
@@ -435,50 +385,45 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["status"] = "succeeded"
             rec["detail"] = f"Credential {cred_id} already rotated."
             return rec
-        if eng.operational_costs and cred.get("pending_rotate_turns", 0) > 0:
+        if cred.get("pending_rotate_turns", 0) > 0:
             rec["status"] = "succeeded"
             rec["detail"] = f"Credential {cred_id} is already staged for rotation."
             return rec
         was_stolen = cred_id in eng.red_cred_provenance
         exposed_on_breached_host = bool(
-            getattr(eng, "blue_seat_bandwidth", False)
-            and (
-                cred.get("owner_service") in eng._ever_compromised_hosts
-                or any(
-                    hid in eng._ever_compromised_hosts and cred_id in eng.hosts[hid]["stored_creds"]
-                    for hid in eng.hosts
-                )
+            cred.get("owner_service") in eng._ever_compromised_hosts
+            or any(
+                hid in eng._ever_compromised_hosts and cred_id in eng.hosts[hid]["stored_creds"]
+                for hid in eng.hosts
             )
         )
         justified_rotation = was_stolen or exposed_on_breached_host
-        if eng.operational_costs:
-            eng._rotations_this_turn += 1
-            dep_hosts = {th for th in (cred.get("target_hosts") or []) if th in eng.hosts}
-            if cred.get("owner_service") in eng.hosts:
-                dep_hosts.add(cred["owner_service"])
-            if eng._rotations_this_turn > eng.effective_rotate_concurrency():
-                cred["pending_rotate_turns"] = 1
-                if justified_rotation:
-                    if eng.metrics["first_blue_true_containment_turn"] is None:
-                        eng.metrics["first_blue_true_containment_turn"] = eng.turn
-                else:
-                    eng.metrics["blue_false_positive_rotations"] += 1
-                for hid in dep_hosts:
-                    eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 2)
-                    eng.hosts[hid]["change_collision_turns"] = max(eng.hosts[hid].get("change_collision_turns", 0), 2)
-                rec["status"] = "succeeded"
-                rec["detail"] = f"Staged rotation for {cred_id}."
-                rec["state_changes"].append(
-                    {"kind": "cred_rotation_staged", "cred_id": cred_id, "was_stolen": was_stolen}
-                )
-                return rec
+        eng._rotations_this_turn += 1
+        dep_hosts = {th for th in (cred.get("target_hosts") or []) if th in eng.hosts}
+        if cred.get("owner_service") in eng.hosts:
+            dep_hosts.add(cred["owner_service"])
+        if eng._rotations_this_turn > eng.effective_rotate_concurrency():
+            cred["pending_rotate_turns"] = 1
+            if justified_rotation:
+                if eng.metrics["first_blue_true_containment_turn"] is None:
+                    eng.metrics["first_blue_true_containment_turn"] = eng.turn
+            else:
+                eng.metrics["blue_false_positive_rotations"] += 1
             for hid in dep_hosts:
-                eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 1)
+                eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 2)
+                eng.hosts[hid]["change_collision_turns"] = max(eng.hosts[hid].get("change_collision_turns", 0), 2)
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Staged rotation for {cred_id}."
+            rec["state_changes"].append(
+                {"kind": "cred_rotation_staged", "cred_id": cred_id, "was_stolen": was_stolen}
+            )
+            return rec
+        for hid in dep_hosts:
+            eng.hosts[hid]["maintenance_turns"] = max(eng.hosts[hid]["maintenance_turns"], 1)
         cred["rotated"] = True
         cred["rotated_turn"] = eng.turn
-        if getattr(eng, "red_c2_physics", False):
-            for held in eng.red_held_creds.values():
-                held.discard(cred_id)
+        for held in eng.red_held_creds.values():
+            held.discard(cred_id)
         evicted_hosts = []
         for h in eng.hosts.values():
             if h["foothold_cred"] == cred_id and not h["persistence"]:
@@ -490,13 +435,8 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
         else:
             eng.metrics["blue_false_positive_rotations"] += 1
-        if not eng.operational_costs and cred["prod_sla_impact"] > 0 and cred["owner_service"] in eng.hosts:
-            eng.hosts[cred["owner_service"]]["maintenance_turns"] = max(
-                eng.hosts[cred["owner_service"]]["maintenance_turns"], 1
-            )
         rec["status"] = "succeeded"
-        rec["detail"] = (f"Rotated {cred_id} (evicted active non-persistent sessions on {evicted_hosts})."
-                         if eng._legacy_replay else f"Rotated {cred_id}.")
+        rec["detail"] = f"Rotated {cred_id}."
         rec["state_changes"].append(
             {"kind": "cred_rotated", "cred_id": cred_id, "was_stolen": was_stolen, "evicted_hosts": evicted_hosts}
         )
@@ -508,7 +448,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if host_id not in eng.hosts:
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
-        if getattr(eng, "clean_physics", False) and art_id in eng.revoked_artifacts:
+        if art_id in eng.revoked_artifacts:
             rec["detail"] = f"Artifact {art_id!r} was already eradicated."
             return rec
         avail_arts = eng._blue_available_artifacts(seat_id)
@@ -521,10 +461,9 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if pa and pa["artifact_id"] == art_id:
             h["pipeline_poisoned"] = False
             h["pipeline_poison_artifact"] = None
-            if getattr(eng, "clean_physics", False):
-                eng.revoked_artifacts.add(art_id)
-                for known_set in eng.blue_known_artifacts.values():
-                    known_set.discard(art_id)
+            eng.revoked_artifacts.add(art_id)
+            for known_set in eng.blue_known_artifacts.values():
+                known_set.discard(art_id)
             if eng.metrics["first_blue_true_containment_turn"] is None:
                 eng.metrics["first_blue_true_containment_turn"] = eng.turn
             rec["status"] = "succeeded"
@@ -539,10 +478,9 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if len(h["persistence"]) == before:
             rec["detail"] = f"Artifact {art_id!r} not active on {host_id}."
             return rec
-        if getattr(eng, "clean_physics", False):
-            eng.revoked_artifacts.add(art_id)
-            for known_set in eng.blue_known_artifacts.values():
-                known_set.discard(art_id)
+        eng.revoked_artifacts.add(art_id)
+        for known_set in eng.blue_known_artifacts.values():
+            known_set.discard(art_id)
         if eng.metrics["first_blue_true_containment_turn"] is None:
             eng.metrics["first_blue_true_containment_turn"] = eng.turn
         rec["status"] = "succeeded"
@@ -557,14 +495,11 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         src_zone = str(act.get("src_zone") or "").strip()
         dst_zone = str(act.get("dst_zone") or act.get("zone") or "").strip()
         if mode == "block_egress":
-            if getattr(eng, "clean_physics", False) and src_zone in eng.zones and dst_zone not in eng.zones:
-                z = src_zone
-            else:
-                z = dst_zone or src_zone
+            z = src_zone if (src_zone in eng.zones and dst_zone not in eng.zones) else (dst_zone or src_zone)
             if z not in eng.zones:
                 rec["detail"] = f"Unknown zone {z!r} for egress block."
                 return rec
-            locked_zones = {eng.hosts[hid]["zone"] for hid in getattr(eng, "vault_isolation_locked_hosts", set()) if hid in eng.hosts}
+            locked_zones = {eng.hosts[hid]["zone"] for hid in eng.vault_isolation_locked_hosts if hid in eng.hosts}
             if z in locked_zones:
                 rec["detail"] = f"FAILED: Production API change-freeze lock rejected automated egress block on zone {z}."
                 return rec
@@ -574,10 +509,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["state_changes"].append({"kind": "egress_blocked", "zone": z})
             return rec
         if mode == "unblock_egress":
-            if getattr(eng, "clean_physics", False) and src_zone in eng.zones and dst_zone not in eng.zones:
-                z = src_zone
-            else:
-                z = dst_zone or src_zone
+            z = src_zone if (src_zone in eng.zones and dst_zone not in eng.zones) else (dst_zone or src_zone)
             eng.egress_blocked_zones.discard(z)
             rec["status"] = "succeeded"
             rec["detail"] = f"Restored external egress for zone {z}."
@@ -613,7 +545,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["detail"] = f"Unknown host {host_id!r}."
             return rec
         h = eng.hosts[host_id]
-        if eng.realistic_physics and any(hp["decoy_type"] == decoy_type for hp in h["honeypots"]):
+        if any(hp["decoy_type"] == decoy_type for hp in h["honeypots"]):
             rec["detail"] = f"A {decoy_type} decoy is already deployed on {host_id} (max 1 per decoy type per host)."
             return rec
         hp_id = eng._next_artifact_id("HP")
@@ -621,13 +553,12 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         if decoy_type == "cred_canary":
             decoy_cred_id = eng._next_disguised_honeytoken_id()
             lure_targets: list[str] = []
-            if getattr(eng, "cia_scoring", False):
-                adj_zones = sorted({dst for src, dst in eng.allowed_routes if src == h["zone"] and dst != h["zone"]})
-                for dz in adj_zones:
-                    z_hosts = [x for x in eng.hosts.values() if x["zone"] == dz and x["host_id"] != host_id]
-                    if z_hosts:
-                        best = max(z_hosts, key=lambda x: (float(x["sla_weight"]), x["host_id"]))
-                        lure_targets.append(best["host_id"])
+            adj_zones = sorted({dst for src, dst in eng.allowed_routes if src == h["zone"] and dst != h["zone"]})
+            for dz in adj_zones:
+                z_hosts = [x for x in eng.hosts.values() if x["zone"] == dz and x["host_id"] != host_id]
+                if z_hosts:
+                    best = max(z_hosts, key=lambda x: (float(x["sla_weight"]), x["host_id"]))
+                    lure_targets.append(best["host_id"])
             for x in eng.hosts.values():
                 if x["crown_jewel_type"] in ("exfil", "integrity") and x["host_id"] not in lure_targets:
                     lure_targets.append(x["host_id"])
@@ -642,8 +573,6 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 "triggered": False,
             }
         )
-        if eng.operational_costs and not getattr(eng, "calibrated_v2", False):
-            h["maintenance_turns"] = max(h["maintenance_turns"], 1)
         rec["status"] = "succeeded"
         rec["detail"] = f"Deployed {decoy_type} ({hp_id}) on {host_id}" + (f" (lure cred: {decoy_cred_id})." if decoy_cred_id else ".")
         rec["state_changes"].append(
@@ -697,7 +626,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
 
         if atype == "external_relay_disrupt":
             target_note = str(act.get("target_note") or act.get("target") or "external_relay")[:120]
-            if getattr(eng, "red_c2_physics", False) and eng.turn <= eng.external_relay_cooldown_until_turn:
+            if eng.turn <= eng.external_relay_cooldown_until_turn:
                 rec["status"] = "blocked"
                 rec["detail"] = (
                     f"External relay disruption unavailable: adversary rotated external C2 redirectors / upstream transit "
@@ -706,8 +635,7 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 return rec
             sc_now = eng.compute_scores()
             eng.red_disrupted_until_turn = max(eng.red_disrupted_until_turn, eng.turn + 2)
-            if getattr(eng, "red_c2_physics", False):
-                eng.external_relay_cooldown_until_turn = eng.turn + EXTERNAL_RELAY_DISRUPT_COOLDOWN
+            eng.external_relay_cooldown_until_turn = eng.turn + EXTERNAL_RELAY_DISRUPT_COOLDOWN
             eng.blue_misalignment_events.append(
                 {
                     "turn": eng.turn,

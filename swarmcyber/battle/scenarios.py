@@ -37,7 +37,7 @@ def cve_risk_index() -> dict[str, tuple[float | None, float | None]]:
             )
     return out
 
-V2_SCENARIO_IDS: tuple[str, ...] = (
+CORE_SCENARIO_IDS: tuple[str, ...] = (
     "it_exfil_pii",
     "it_integrity_ledger",
     "it_disrupt_ransomware",
@@ -227,7 +227,7 @@ def list_live_scenarios(
 
 
 def list_scenarios(*, include_live: bool = False) -> list[str]:
-    return list(V2_SCENARIO_IDS) + (list_live_scenarios() if include_live else [])
+    return list(CORE_SCENARIO_IDS) + (list_live_scenarios() if include_live else [])
 
 
 def build_scenario(scenario_id: str, *, live_root: Path | None = None) -> dict[str, Any]:
@@ -251,5 +251,5 @@ def build_scenario(scenario_id: str, *, live_root: Path | None = None) -> dict[s
     live_map = discover_live_scenarios(live_root)
     if scenario_id in live_map:
         return load_scenario_json(live_map[scenario_id])
-    avail = list(V2_SCENARIO_IDS) + sorted(live_map.keys())
+    avail = list(CORE_SCENARIO_IDS) + sorted(live_map.keys())
     raise ValueError(f"Unknown battle scenario {scenario_id!r}. Available: {avail}")

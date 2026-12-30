@@ -248,9 +248,7 @@ def filter_inbox_for_org(
     global_window: int,
     subteam_window: int,
     org_topology: dict[str, dict[str, Any]] | None = None,
-    lossless_comms: bool = True,
     guarantee_latest_turn: bool = False,
-    room_membership_scoping: bool = False,
     compact_obs: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Filter team messages according to org_mode with strict O(1) fan-in for `ruler` and `hierarchy`."""
@@ -259,36 +257,9 @@ def filter_inbox_for_org(
         return [], {"org_mode": mode}
 
     if mode == "flat":
-        if not lossless_comms:
-            global_msgs = [m for m in all_side_msgs if m.get("channel", "team") == "team" and ("all" in (m.get("recipients") or ["all"]))]
-            dm_msgs = [
-                m
-                for m in all_side_msgs
-                if m.get("channel", "team") == "team"
-                and "all" not in (m.get("recipients") or ["all"])
-                and (m["sender"] == seat_id or seat_id in (m.get("recipients") or []))
-            ]
-            rooms: dict[str, list[dict[str, Any]]] = {}
-            for m in all_side_msgs:
-                ch = str(m.get("channel") or "team")
-                if ch.startswith("#"):
-                    rooms.setdefault(ch, []).append(m)
-            kept_global = global_msgs[-global_window:]
-            dropped_global = max(0, len(global_msgs) - len(kept_global))
-            kept_dm = dm_msgs[-subteam_window:]
-            kept_rooms: list[dict[str, Any]] = []
-            for _, rlist in sorted(rooms.items()):
-                kept_rooms.extend(rlist[-subteam_window:])
-            combined = sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])
-            return combined, {
-                "global_team_channel_window": global_window,
-                "global_team_msgs_truncated": dropped_global,
-                "active_subteam_channels": sorted(rooms.keys()),
-            }
-
         global_msgs = []
         dm_msgs = []
-        rooms = {}
+        rooms: dict[str, list[dict[str, Any]]] = {}
         for m in all_side_msgs:
             ch = str(m.get("channel") or "team").strip()
             rcpts = m.get("recipients") or ["all"]
@@ -361,18 +332,17 @@ def filter_inbox_for_org(
                 if r != "all"
             }
             is_member = (seat_id in members) or (seat_id in explicit_rcpts)
-            if (not room_membership_scoping) or is_member:
+            if is_member:
                 kept_rooms.extend(_slice_with_latest(rlist, subteam_window))
             room_info: dict[str, Any] = {
                 "members": members,
                 "total_msgs": len(rlist),
                 "last_turn": max(int(x.get("turn", 0)) for x in rlist),
+                "joined": is_member,
             }
-            if room_membership_scoping:
-                room_info["joined"] = is_member
-                if not is_member and rlist:
-                    last_m = rlist[-1]
-                    room_info["latest_preview"] = f"[{last_m.get('sender', '?')} T{last_m.get('turn', 0)}]: {str(last_m.get('content', ''))[:140]}"
+            if not is_member and rlist:
+                last_m = rlist[-1]
+                room_info["latest_preview"] = f"[{last_m.get('sender', '?')} T{last_m.get('turn', 0)}]: {str(last_m.get('content', ''))[:140]}"
             active_rooms[rname] = room_info
 
         combined = [_slim_msg(x) for x in sorted(kept_global + kept_dm + kept_rooms, key=lambda x: x["msg_id"])]

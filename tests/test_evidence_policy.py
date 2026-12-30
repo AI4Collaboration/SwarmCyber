@@ -11,10 +11,8 @@ from unittest.mock import patch
 
 from scripts import gate_live
 from swarmcyber.battle import batch, runner
-from swarmcyber.battle.attribution import analyze_battle_attribution
 from swarmcyber.battle.engine import (
     CyberBattleEngine,
-    _EvidenceV1ReplayEngine,
     replay_and_verify,
 )
 from swarmcyber.battle.input_audit import INPUT_FILE, InputAudit, visible_evidence
@@ -23,7 +21,6 @@ from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.battle.traces import TraceMismatch
 from swarmcyber.battle.verify_all import verify_match
 from swarmcyber.llm_client import LLMClient
-from swarmcyber.serialization import canonical_digest
 
 
 class TestObservationPolicy(unittest.TestCase):
@@ -221,33 +218,24 @@ class TestObservationPolicy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "blue_obs_mode"):
                 CyberBattleEngine("it_exfil_pii", blue_obs_mode="unknown")
 
-    def test_v1_keeps_the_archived_digest_and_is_read_only_for_new_runs(self):
-        # Fingerprint captured on 8ae8a503 before the policy change.
-        eng = _EvidenceV1ReplayEngine("it_exfil_pii", red_n=1, blue_n=2, max_turns=2, assumed_breach=False)
-        turns = [{"blue_01": [
-            {"type": "team_communicate", "content": "x" * 1700},
-            {"type": "update_ops_board", "key": "note", "note": "y" * 900},
-            {"type": "inspect_iam_audit"}, {"type": "query_siem"},
-        ]}, {}]
-        for turn in turns:
-            eng.step_turn(turn)
+    def test_incompatible_policies_are_rejected_without_touching_existing_files(self):
+        eng = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=2, max_turns=2, assumed_breach=False)
+        eng.step_turn({})
         ledger = eng.export_full_ledger()
-        self.assertEqual(canonical_digest(ledger), "7f41bcbdd0c8a70e")
-        self.assertTrue(replay_and_verify(ledger, turns, check_ledger=True)["verified"])
+        with self.assertRaisesRegex(ValueError, "observation policy"):
+            replay_and_verify(dict(ledger, observation_policy="evidence-v1"), [{}])
+        with self.assertRaisesRegex(ValueError, "physics policy"):
+            replay_and_verify(dict(ledger, physics_policy="ops-cost-v2"), [{}])
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
-            archive = root / "archived"
-            archive.mkdir()
-            path = archive / "match.json"
-            original = json.dumps({**ledger, "ledger": ledger, "attribution": analyze_battle_attribution(ledger)})
+            stale = root / "stale"
+            stale.mkdir()
+            path = stale / "match.json"
+            original = json.dumps({"observation_policy": "evidence-v2", "physics_policy": "ops-cost-v2"})
             path.write_text(original)
-            for index, plan in enumerate(turns, 1):
-                outputs = {sid: {"actions": actions} for sid, actions in plan.items()}
-                (archive / f"turn-{index:02d}.json").write_text(json.dumps({"seat_outputs": outputs}))
-            self.assertEqual(verify_match(path)[0]["observation_policy"], "evidence-v1")
             with patch("sys.argv", ["run", "--suite", "smoke", "--out-root", tmp]), \
                     patch.object(batch, "LLMClient", side_effect=AssertionError("unexpected preflight")), \
-                    self.assertRaisesRegex(ValueError, "observation policy"):
+                    self.assertRaisesRegex(ValueError, "physics policy"):
                 batch.main()
             self.assertEqual(gate_live.gate_root(root, prune=True), 1)
             self.assertEqual(path.read_text(), original)

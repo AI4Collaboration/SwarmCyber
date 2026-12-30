@@ -77,10 +77,9 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
         "web_access": WEB_ACCESS_POLICY,
         "budget_mode": ACTION_MODE,
         "observation_policy": OBSERVATION_POLICY,
+        "physics_policy": OPERATIONAL_COST_POLICY,
         "blue_scoring_policy": BLUE_SCORING_POLICY,
         "exploit_policy": EXPLOIT_POLICY,
-        "calibrated_v2": True,
-        "calibrated_v3": True,
     }
     if job is not None:
         required.update(

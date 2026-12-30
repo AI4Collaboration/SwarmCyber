@@ -58,7 +58,7 @@ class TestTurnSubmissions(unittest.TestCase):
                 self.assertEqual(len(eng.sla_history), 2)
                 ledger = eng.export_full_ledger()
                 self.assertEqual(ledger["budget_mode"], "unlimited")
-                self.assertIsNone(ledger["team_action_cap"])
+                self.assertNotIn("team_action_cap", ledger)
                 self.assertTrue(replay_and_verify(ledger, [plan, plan], check_ledger=True)["verified"])
 
     def test_uneven_queues_keep_each_seats_order_and_respect_phase_and_side(self):
@@ -136,16 +136,14 @@ class TestTurnSubmissions(unittest.TestCase):
             path.write_text(json.dumps(match))
             self.assertEqual(verify_battle_directory(root), 1)
 
-    def test_legacy_ledger_replays_raw_untrimmed_submissions_under_old_rules(self):
+    def test_replay_rejects_unsupported_action_modes(self):
         eng = self.engine(pre_discuss_rounds=1)
         eng.step_discussion_round({"blue_01": messages(4)})
         eng.step_turn({"blue_01": holds("blue", 1) + messages(3)})
         plan = {"blue_01": holds("blue", 9) + messages(9)}
-        for mode, cap in (("linear", None), ("capped", 6)):
-            ledger = dict(eng.export_full_ledger(), budget_mode=mode, team_action_cap=cap)
-            self.assertTrue(replay_and_verify(ledger, [plan], [plan], check_ledger=True)["verified"])
-        with self.assertRaises(ValueError):
-            replay_and_verify(dict(eng.export_full_ledger(), team_action_cap=1), [plan], [plan])
+        for mode in ("linear", "capped"):
+            with self.assertRaisesRegex(ValueError, "action policy"):
+                replay_and_verify(dict(eng.export_full_ledger(), budget_mode=mode), [plan], [plan])
 
     def test_single_decision_per_seat_and_no_truncation_in_any_protocol(self):
         seen = []
@@ -270,16 +268,9 @@ class TestTurnSubmissions(unittest.TestCase):
         self.assertFalse(next(v for v in blitz.hosts[h_cancel]["vulns"] if v["vuln_id"] == v_cancel)["patched"])
         self.assertTrue(next(v for v in blitz.hosts[h_done]["vulns"] if v["vuln_id"] == v_done)["patched"])
 
-        # Deterministic replay preserves operational_costs=True and keeps older ledgers on False.
         ledger = targeted.export_full_ledger()
-        self.assertTrue(ledger["operational_costs"])
+        self.assertEqual(ledger["physics_policy"], "ops-cost-v3")
         self.assertTrue(replay_and_verify(ledger, [t1_targeted], check_ledger=True)["verified"])
-        legacy = CyberBattleEngine("live_2026_it_exfil", blue_n=16, assumed_breach=False, operational_costs=False)
-        legacy.step_turn(t1_targeted)
-        legacy_ledger = legacy.export_full_ledger()
-        self.assertNotIn("operational_costs", legacy_ledger)
-        self.assertEqual(legacy.sla_history[-1], 100.0)
-        self.assertTrue(replay_and_verify(legacy_ledger, [t1_targeted], check_ledger=True)["verified"])
 
     def test_mass_credential_rotation_route_unplug_and_alert_flood_cannot_collapse_game(self):
         # 1. Mass Turn-1 rotation across team stages excess creds (>2) and incurs real SLA cost across dependent hosts.

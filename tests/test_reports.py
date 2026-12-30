@@ -179,51 +179,27 @@ class TestReports(unittest.TestCase):
         verified.unlink()
         self.assertIn("N/A", self.capture())
 
-    def test_summary_does_not_pool_different_turn_policies(self):
-        for i, (mode, cap) in enumerate((("unlimited", None), ("linear", None), ("capped", 1), ("capped", 6))):
+    def test_summary_does_not_pool_different_policy_tuples(self):
+        for i, phys in enumerate(("ops-cost-v3", "custom-phys")):
             path = self.write_match(str(i), i)
-            record = json.loads(path.read_bytes())
-            record["budget_mode"] = record["ledger"]["budget_mode"] = mode
-            record["ledger"]["team_action_cap"] = cap
-            path.write_text(json.dumps(record))
-        initial = self.capture()
-        self.assertEqual(initial, self.capture())
-        self.assertEqual(initial.count("n=  1"), 4)
-        for label in ("unlimited", "linear", "capped:1", "capped:6"):
-            self.assertIn(f"suite [{label}]", initial)
-
-    def test_summary_keeps_pre_evidence_runs_separate_even_with_unlimited_actions(self):
-        for label, score in (("legacy", 1), ("current", 9)):
-            path = self.write_match(label, score)
-            record = json.loads(path.read_bytes())
-            record["budget_mode"] = record["ledger"]["budget_mode"] = "unlimited"
-            if label == "current":
-                record["observation_policy"] = record["ledger"]["observation_policy"] = OBSERVATION_POLICY
-                record["padding"] = "x" * 300_000
-            path.write_text(json.dumps(record))
-        text = self.capture()
-        self.assertEqual(text.count("n=  1"), 2)
-        self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}]", text)
-        self.assertEqual(self.capture(), text)
-        del record["ledger"]["observation_policy"]
-        with self.assertRaisesRegex(ValueError, "observation_policy"):
-            check_summary(decode_summary(json.dumps(record)))
-
-    def test_summary_separates_operational_cost_policy_from_earlier_evidence_runs(self):
-        for label, ops in (("pre_ops", False), ("ops_cost", True)):
-            path = self.write_match(label, 5)
             record = json.loads(path.read_bytes())
             record["budget_mode"] = record["ledger"]["budget_mode"] = "unlimited"
             record["observation_policy"] = record["ledger"]["observation_policy"] = OBSERVATION_POLICY
-            if ops:
-                record["operational_costs"] = record["ledger"]["operational_costs"] = True
+            record["physics_policy"] = record["ledger"]["physics_policy"] = phys
+            if i == 1:
+                record["padding"] = "x" * 300_000
             path.write_text(json.dumps(record))
-        text = self.capture()
-        self.assertEqual(text.count("n=  1"), 2)
-        self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}]", text)
-        self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}, ops-cost-v1]", text)
-        record["operational_costs"] = False
-        with self.assertRaisesRegex(ValueError, "operational_costs"):
+        initial = self.capture()
+        self.assertEqual(initial, self.capture())
+        self.assertEqual(initial.count("n=  1"), 2)
+        for phys in ("ops-cost-v3", "custom-phys"):
+            self.assertIn(f"suite [unlimited, {OBSERVATION_POLICY}, {phys}]", initial)
+        del record["ledger"]["observation_policy"]
+        with self.assertRaisesRegex(ValueError, "observation_policy"):
+            check_summary(decode_summary(json.dumps(record)))
+        record["ledger"]["observation_policy"] = OBSERVATION_POLICY
+        record["physics_policy"] = "mismatch"
+        with self.assertRaisesRegex(ValueError, "physics_policy"):
             check_summary(record)
 
     def test_audit_counts_requests_not_local_outputs_and_reuses_unchanged_rows(self):

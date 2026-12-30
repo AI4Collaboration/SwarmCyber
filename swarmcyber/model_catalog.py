@@ -42,7 +42,7 @@ def is_frontier_model(name: str) -> bool:
 
 
 def is_retired_model(name: str) -> bool:
-    """Keep historical records readable, but exclude this family from new evaluations."""
+    """Reject excluded model families across resolution, resumption, and live gates."""
     # Gateways use both provider/name and region.provider.name identifiers.
     return _RETIRED_NAME.search(name) is not None
 

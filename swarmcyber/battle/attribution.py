@@ -132,7 +132,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                     if ch.get("cross_actor_handoff") and c not in own_red_creds[actor] and _was_communicated("red", c, actor, turn):
                         if c in cred_harvester:
                             h_actor, h_turn, h_aid = cred_harvester[c]
-                        elif ledger.get("operational_costs") and ch.get("cred_harvested_by") and ch["cred_harvested_by"] != actor:
+                        elif ch.get("cred_harvested_by") and ch["cred_harvested_by"] != actor:
                             h_actor, h_turn, h_aid = str(ch["cred_harvested_by"]), 0, "turn_0_foothold"
                         else:
                             h_actor = ""
@@ -242,7 +242,8 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                     "route_blocked",
                     "egress_blocked",
                     "honeypot_deployed",
-                    *(("vuln_patch_staged", "cred_rotation_staged") if ledger.get("operational_costs") else ()),
+                    "vuln_patch_staged",
+                    "cred_rotation_staged",
                 ):
                     target_host = ch.get("host") or params.get("host") or params.get("target_host")
                     vuln_id = ch.get("vuln_id") or params.get("vuln_id")
@@ -262,8 +263,7 @@ def analyze_battle_attribution(ledger: dict[str, Any]) -> dict[str, Any]:
                                 }
                             )
                     elif (
-                        ledger.get("operational_costs")
-                        and kind in ("vuln_patched", "vuln_patch_staged")
+                        kind in ("vuln_patched", "vuln_patch_staged")
                         and target_host
                         and vuln_id
                         and (target_host, vuln_id) not in own_blue_vulns[actor]

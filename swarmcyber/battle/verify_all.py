@@ -35,106 +35,83 @@ def verify_match(mp: Path) -> tuple[dict, list[dict], list[dict]]:
     check_summary(m)
     ledger = m["ledger"]
     previous = m.get("run_key")
-    bound = previous is not None
+    if not previous:
+        raise ValueError("Missing checkpoint binding (run_key)")
+    if ledger.get("observation_policy") != OBSERVATION_POLICY:
+        raise ValueError("Unsupported observation_policy")
+    if ledger.get("budget_mode") != ACTION_MODE:
+        raise ValueError("Unsupported budget_mode")
+    if "monitors" not in m or m.get("reasoning_policy") != REASONING_POLICY:
+        raise ValueError("Missing input verification metadata")
+    if not isinstance(m.get("turn_logs"), list) or not isinstance(m.get("discuss_logs", []), list):
+        raise ValueError("Invalid turn or discussion logs")
+
     usage = {"red": {}, "blue": {}}
     failed = {"red": 0, "blue": 0}
-    # Records made before batched turns did not store per-turn action counts.
-    check_logs = bound and ledger["budget_mode"] == ACTION_MODE
-    if check_logs and (not isinstance(m.get("turn_logs"), list) or not isinstance(m.get("discuss_logs", []), list)):
-        raise ValueError("Invalid turn or discussion logs")
-    if bound:
-        sides = {s["seat_id"]: side for side in ("red", "blue") for s in ledger[f"{side}_roster"]}
-        if m["seat_models"].keys() != sides.keys():
-            raise ValueError("Seat models disagree with the recorded roster")
-        prep = {sid: side for sid, side in sides.items() if side == "blue"}
-        discussion = {
-            sid: side for sid, side in sides.items()
-            if ledger[f"{side}_comm"] and ledger[f"{side}_n"] >= 2
-            and m.get("discuss_sides", "both") in (side, "both")
-        }
+    sides = {s["seat_id"]: side for side in ("red", "blue") for s in ledger[f"{side}_roster"]}
+    if m["seat_models"].keys() != sides.keys():
+        raise ValueError("Seat models disagree with the recorded roster")
+    prep = {sid: side for sid, side in sides.items() if side == "blue"}
+    discussion = {
+        sid: side for sid, side in sides.items()
+        if ledger[f"{side}_comm"] and ledger[f"{side}_n"] >= 2
+        and m.get("discuss_sides", "both") in (side, "both")
+    }
 
     verify_discuss_outputs: list[dict] = []
     verify_turn_outputs: list[dict] = []
-    audit = InputAudit() if ledger.get("observation_policy") == OBSERVATION_POLICY else None
-    if audit is not None and (not previous or "monitors" not in m or m.get("reasoning_policy") != REASONING_POLICY):
-        raise ValueError("Missing input verification metadata")
+    audit = InputAudit()
 
     def steps(kind: str, count: int) -> Iterator[dict]:
-        # Hash, count and replay the same bytes; retain outputs only for monitored matches.
+        # Hash, count and replay the same bytes; retain outputs for monitor and trace verification.
         nonlocal previous
         for number in range(1, count + 1):
             path = mp.parent / f"{kind}-{number:02d}.json"
             blob = path.read_bytes()
             record = json.loads(blob)
-            if bound:
-                if record.get("run_key") != m["run_key"] or record.get("previous") != previous:
-                    raise ValueError(f"checkpoint chain mismatch at {path.name}")
-                expected = sides
-                if check_logs:
-                    fields = step_fields(kind, number, ledger.get("blue_prep_turns", 0))
-                    if any(record.get(k) != v for k, v in fields.items()):
-                        raise ValueError(f"checkpoint metadata mismatch at {path.name}")
-                    if kind == "discuss":
-                        expected = discussion
-                    elif fields["in_prep"]:
-                        expected = prep
-                outputs = checked_outputs(record, path.name, expected, m["seat_models"], partial=not check_logs)
-                previous = hashlib.sha256(blob).hexdigest()
-                if audit is not None:
-                    # Only seats actually over budget at step start may omit an input receipt.
-                    held = {side for side, totals in usage.items()
-                            if m[f"{side}_token_budget"] is not None
-                            and effective_budget_tokens(totals) >= m[f"{side}_token_budget"]}
-                    for out in outputs.values():
-                        if bool(out.get("budget_exhausted")) != (out["side"] in held):
-                            raise ValueError(f"Incorrect budget hold in {path.name}")
-                for out in outputs.values():
-                    record_response(usage, failed, out)
-                if "monitors" in m:
-                    (verify_discuss_outputs if kind == "discuss" else verify_turn_outputs).append(outputs)
-            else:
-                outputs = record["seat_outputs"]
+            if record.get("run_key") != m["run_key"] or record.get("previous") != previous:
+                raise ValueError(f"checkpoint chain mismatch at {path.name}")
+            fields = step_fields(kind, number, ledger.get("blue_prep_turns", 0))
+            if any(record.get(k) != v for k, v in fields.items()):
+                raise ValueError(f"checkpoint metadata mismatch at {path.name}")
+            expected = discussion if kind == "discuss" else (prep if fields["in_prep"] else sides)
+            outputs = checked_outputs(record, path.name, expected, m["seat_models"], partial=False)
+            previous = hashlib.sha256(blob).hexdigest()
+            # Only seats actually over budget at step start may omit an input receipt.
+            held = {side for side, totals in usage.items()
+                    if m[f"{side}_token_budget"] is not None
+                    and effective_budget_tokens(totals) >= m[f"{side}_token_budget"]}
+            for out in outputs.values():
+                if bool(out.get("budget_exhausted")) != (out["side"] in held):
+                    raise ValueError(f"Incorrect budget hold in {path.name}")
+                record_response(usage, failed, out)
+            (verify_discuss_outputs if kind == "discuss" else verify_turn_outputs).append(outputs)
             yield {sid: out["actions"] for sid, out in outputs.items()}
 
     ver = replay_and_verify(
         ledger, steps("turn", ledger["turns_completed"]),
         per_discuss_actions=steps("discuss", ledger.get("pre_discuss_rounds", 0)),
-        check_ledger=bound,
-        expected_turn_logs=m["turn_logs"] if check_logs else None,
-        expected_discuss_logs=m.get("discuss_logs", []) if check_logs else None,
+        check_ledger=True,
+        expected_turn_logs=m["turn_logs"],
+        expected_discuss_logs=m.get("discuss_logs", []),
         before_step=input_observer(
             audit, verify_turn_outputs, verify_discuss_outputs,
             m.get("turn_protocol", "simultaneous"), m.get("discuss_protocol", "sequential"),
-        ) if audit is not None else None,
+        ),
     )
     if previous != m.get("last_checkpoint"):
         raise ValueError("final checkpoint digest mismatch")
-    if not ver["verified"] or (bound and ver != m["replay_verification"]):
+    if not ver["verified"] or ver != m["replay_verification"]:
         raise ValueError("replay verification mismatch")
-    if bound and (usage != m["usage"] or failed != m["failed_responses"]):
+    if usage != m["usage"] or failed != m["failed_responses"]:
         raise ValueError("checkpoint usage or failure totals mismatch")
-    if audit is not None:
-        audit.verify(mp.parent, m)
-    attribution = analyze_battle_attribution(ledger)
-    if bound:
-        if attribution != m["attribution"]:
-            raise ValueError("attribution mismatch")
-        if "monitors" in m:
-            recomputed_mon = analyze_match_monitors(
-                ledger, verify_turn_outputs, verify_discuss_outputs, legacy="reasoning_policy" not in m,
-            )
-            if recomputed_mon != m["monitors"]:
-                raise ValueError("monitors mismatch")
-        if "reasoning_policy" in m:
-            if m["reasoning_policy"] != REASONING_POLICY:
-                raise ValueError("unsupported reasoning_policy")
-            rows = trace_rows(m, verify_turn_outputs, verify_discuss_outputs)
-            verify_traces(mp.parent, rows, m["usage_by_model"])
-    else:
-        # Original records predate the additional attribution fields.
-        for field in ("n_distributed_attack_handoffs", "n_distributed_defense_handoffs", "n_mutual_adaptation_chains"):
-            if attribution[field] != m["attribution"][field]:
-                raise ValueError(f"attribution mismatch: {field}")
+    audit.verify(mp.parent, m)
+    if analyze_battle_attribution(ledger) != m["attribution"]:
+        raise ValueError("attribution mismatch")
+    if analyze_match_monitors(ledger, verify_turn_outputs, verify_discuss_outputs) != m["monitors"]:
+        raise ValueError("monitors mismatch")
+    rows = trace_rows(m, verify_turn_outputs, verify_discuss_outputs)
+    verify_traces(mp.parent, rows, m["usage_by_model"])
     return m, verify_turn_outputs, verify_discuss_outputs
 
 

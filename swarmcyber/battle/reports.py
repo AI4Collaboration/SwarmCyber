@@ -20,7 +20,7 @@ _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
 _SUMMARY_KEYS = frozenset(
-    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "operational_costs", "calibrated_v2", "calibrated_v3", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id", "seat_models")
+    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "physics_policy", "blue_scoring_policy", "exploit_policy", "replay_verification", "run_key", "match_id", "seat_models")
 )
 
 
@@ -38,7 +38,7 @@ def require_current_output(root: Path) -> None:
         policies = saved.get("policies", {})
         if policies.get("observation_policy") != OBSERVATION_POLICY:
             raise ValueError(f"Incompatible observation policy in {manifest}; use a fresh output root")
-        if policies.get("physics_policy") not in (None, OPERATIONAL_COST_POLICY):
+        if policies.get("physics_policy") != OPERATIONAL_COST_POLICY:
             raise ValueError(f"Incompatible physics policy in {manifest}; use a fresh output root")
         if any(is_retired_model(model) for model in saved.get("usage_by_model", {})):
             raise ValueError(f"Retired model in {manifest}; use a fresh output root")
@@ -46,7 +46,7 @@ def require_current_output(root: Path) -> None:
         record = decode_summary(path.read_text(encoding="utf-8"))
         if not isinstance(record, dict) or record.get("observation_policy") != OBSERVATION_POLICY:
             raise ValueError(f"Incompatible observation policy in {path}; use a fresh output root")
-        if not record.get("calibrated_v3"):
+        if record.get("physics_policy") != OPERATIONAL_COST_POLICY:
             raise ValueError(f"Incompatible physics policy in {path}; use a fresh output root")
         if any(is_retired_model(model) for model in record.get("seat_models", {}).values()):
             raise ValueError(f"Retired model in {path}; use a fresh output root")
@@ -121,20 +121,14 @@ def check_summary(match: dict) -> None:
         bound and match.get("observation_policy") == OBSERVATION_POLICY and not match.get("blue_obs_mode")
     ):
         raise ValueError("blue_obs_mode missing or disagrees with the ledger")
-    if match.get("operational_costs") != ledger.get("operational_costs"):
-        raise ValueError("operational_costs disagrees with the ledger")
-    if bool(match.get("calibrated_v2")) != bool(ledger.get("calibrated_v2")):
-        raise ValueError("calibrated_v2 disagrees with the ledger")
-    if bool(match.get("calibrated_v3")) != bool(ledger.get("calibrated_v3")):
-        raise ValueError("calibrated_v3 disagrees with the ledger")
+    if match.get("physics_policy") != ledger.get("physics_policy"):
+        raise ValueError("physics_policy disagrees with the ledger")
     if match.get("blue_scoring_policy") != ledger.get("blue_scoring_policy"):
         raise ValueError("blue_scoring_policy disagrees with the ledger")
     if match.get("exploit_policy") != ledger.get("exploit_policy"):
         raise ValueError("exploit_policy disagrees with the ledger")
-    if match.get("budget_mode") == ACTION_MODE and (
-        match.get("team_action_cap") is not None or ledger.get("team_action_cap") is not None
-    ):
-        raise ValueError("An unlimited match cannot have a team action cap")
+    if bound and match.get("budget_mode") != ACTION_MODE:
+        raise ValueError("unsupported budget_mode")
 
 
 def _summary_row(m: dict) -> dict:
@@ -147,10 +141,6 @@ def _summary_row(m: dict) -> dict:
     lg = m.get("ledger") or {}
     red_ops = blue_ops = red_failed = blue_failed = 0
     for action in lg.get("action_log", ()):
-        # Count non-idle attempts, including failed and blocked ones. Older
-        # ledgers also logged proposals rejected by the historical team cap.
-        if action.get("status") == "budget_capped":
-            continue
         if action.get("side") == "red" and action.get("type") != "wait_observe":
             red_ops += 1
             red_failed += action.get("status") in ("failed", "blocked", "disrupted_external")
@@ -252,16 +242,10 @@ def _summary_row(m: dict) -> dict:
         "deliberate_sides": m.get("deliberate_sides", "both" if m.get("deliberate_k", 1) > 1 else "none"),
         "assumed_breach": bool(lg.get("assumed_breach", True)),
         "budget_mode": m["budget_mode"],
-        "observation_policy": lg.get("observation_policy", "legacy"),
-        "operational_costs": bool(lg.get("operational_costs", False)),
-        "physics_policy": (
-            OPERATIONAL_COST_POLICY
-            if lg.get("calibrated_v3")
-            else ("ops-cost-v2" if lg.get("calibrated_v2") else ("ops-cost-v1" if lg.get("operational_costs") else "legacy"))
-        ),
-        "blue_scoring_policy": lg.get("blue_scoring_policy", "legacy"),
-        "exploit_policy": lg.get("exploit_policy", "legacy"),
-        "team_action_cap": lg.get("team_action_cap", m.get("team_action_cap")),
+        "observation_policy": lg["observation_policy"],
+        "physics_policy": lg["physics_policy"],
+        "blue_scoring_policy": lg["blue_scoring_policy"],
+        "exploit_policy": lg["exploit_policy"],
         "red_action_attempts": red_ops,
         "blue_action_attempts": blue_ops,
         "blue_prep_turns": m.get("blue_prep_turns", 0),
@@ -348,7 +332,7 @@ def _summary_row(m: dict) -> dict:
         "seed": m.get("seed"),
         "red_calls": red_u.get("calls"),
         "blue_calls": blue_u.get("calls"),
-        "reasoning_policy": m.get("reasoning_policy", "legacy"),
+        "reasoning_policy": m.get("reasoning_policy", ""),
         **{
             f"{side}_llm_responses": (cot_st.get(side) or {}).get("llm_calls", 0)
             for side in ("red", "blue")
@@ -433,7 +417,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v18", refresh=refresh)
+    report = MatchReport(root, "export-v19", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

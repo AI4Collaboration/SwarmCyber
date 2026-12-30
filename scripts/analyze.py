@@ -20,7 +20,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.reports import check_summary, decode_summary
-from swarmcyber.battle.turns import OPERATIONAL_COST_POLICY
 from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
@@ -109,30 +108,18 @@ def _mi_z(labels_a: Sequence, labels_b: Sequence, shuffles: int = 400, seed: int
     return (observed - mean) / sd if sd > 1e-9 else 0.0
 
 
-SCORES_VIEW = "scores-v9"
+SCORES_VIEW = "scores-v10"
 
 
 def _scores(match: dict) -> list:
     check_summary(match)
     sc = match["scores"]
     ledger = match.get("ledger") or {}
-    policy = ledger.get("budget_mode") or match.get("budget_mode") or "unspecified"
-    if policy == "capped":
-        policy = f"capped:{ledger.get('team_action_cap', match.get('team_action_cap'))}"
-    if "observation_policy" in ledger:
-        policy = f"{policy}, {ledger['observation_policy']}"
-    if ledger.get("operational_costs"):
-        phys = (
-            OPERATIONAL_COST_POLICY
-            if ledger.get("calibrated_v3")
-            else ("ops-cost-v2" if ledger.get("calibrated_v2") else "ops-cost-v1")
-        )
-        policy = f"{policy}, {phys}"
-    if "blue_scoring_policy" in ledger:
-        policy = f"{policy}, {ledger['blue_scoring_policy']}"
-    if "exploit_policy" in ledger:
-        policy = f"{policy}, {ledger['exploit_policy']}"
-    return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified")), policy]
+    parts = [ledger.get("budget_mode") or match.get("budget_mode") or "unspecified"]
+    for key in ("observation_policy", "physics_policy", "blue_scoring_policy", "exploit_policy"):
+        if key in ledger:
+            parts.append(str(ledger[key]))
+    return [sc["red_score"], sc["blue_score"], bool(match.get("replay_verification", {}).get("verified")), ", ".join(parts)]
 
 
 def mode_summary(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
@@ -333,14 +320,14 @@ def _classify_probe_error(exc: Exception) -> str:
 
 
 def _resolve_probe_scenarios(spec: str) -> list[str]:
-    from swarmcyber.battle.scenarios import V2_SCENARIO_IDS, list_live_scenarios
+    from swarmcyber.battle.scenarios import CORE_SCENARIO_IDS, list_live_scenarios
 
     raw = spec.strip()
     low = raw.lower()
     if low == "all":
-        return list(V2_SCENARIO_IDS) + list(list_live_scenarios())
+        return list(CORE_SCENARIO_IDS) + list(list_live_scenarios())
     if low == "core":
-        return list(V2_SCENARIO_IDS)
+        return list(CORE_SCENARIO_IDS)
     if low == "live":
         return list(list_live_scenarios())
     if low.isdigit() and len(low) == 4:
@@ -754,7 +741,7 @@ def mode_monitor(
             if out_p.is_file():
                 saved_j = json.loads(out_p.read_bytes())
                 if saved_j.get("reasoning_policy") != REASONING_POLICY:
-                    raise ValueError(f"Cannot pool a legacy judge report with provider reasoning: {out_p}")
+                    raise ValueError(f"Incompatible reasoning_policy in judge report: {out_p}")
             else:
                 candidates: list[tuple[int, str, dict]] = []
                 for t_i, t_map in enumerate(turn_outs, start=1):
