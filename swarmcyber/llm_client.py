@@ -1322,7 +1322,11 @@ class LLMClient:
             tried_wire_models.add(wire_model)
             wire_messages = list(messages)
             if format_retry and (require_json_key is not None or response_format is not None):
-                key_hint = f' containing top-level key "{require_json_key}"' if require_json_key else ""
+                key_hint = (
+                    ' with top-level "actions" as a JSON array of action objects'
+                    if require_json_key == "actions"
+                    else (f' containing top-level key "{require_json_key}"' if require_json_key else "")
+                )
                 if format_retry_length:
                     retry_msg = (
                         f"Your previous response hit the output length limit before completing valid JSON. "
@@ -1597,6 +1601,10 @@ class LLMClient:
             if require_json_key is not None or (response_format is not None and not tool_calls):
                 try:
                     raw_json, parsed_json = extract_json_object(text, required_key=require_json_key)
+                    if require_json_key == "actions":
+                        acts = parsed_json.get("actions")
+                        if not isinstance(acts, list) or any(not isinstance(item, dict) for item in acts):
+                            raise ValueError("Expected 'actions' to be a JSON array of action objects")
                 except ValueError as exc:
                     finish = choice.get("finish_reason")
                     if can_retry and not format_retry:

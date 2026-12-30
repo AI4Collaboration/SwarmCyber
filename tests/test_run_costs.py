@@ -43,11 +43,20 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(result["failed_responses"]["blue"], 1)
         self.assertTrue(result["replay_verification"]["verified"])
 
-    def test_invalid_action_shapes_count_as_failed_responses_without_new_requests(self):
-        self.client._post_raw.side_effect = [response('{"actions":"bad"}'), response('{"actions":[1]}'), response()]
+    def test_invalid_action_shapes_trigger_single_repair_retry_then_fail(self):
+        # Turn 1: bad shape repaired on single retry -> succeeds (2 calls, 0 failures)
+        # Turn 2: bad shape persists across single retry -> fails cleanly (2 calls, 1 failure)
+        # Turn 3: clean response (1 call, 0 failures)
+        self.client._post_raw.side_effect = [
+            response('{"actions":null}'),
+            response('{"actions":[]}'),
+            response('{"actions":"bad"}'),
+            response('{"actions":[1]}'),
+            response(),
+        ]
         result = runner.run_battle_match(**self.options)
-        self.assertEqual(result["failed_responses"]["blue"], 2)
-        self.assertEqual(result["usage"]["blue"]["calls"], 3)
+        self.assertEqual(result["failed_responses"]["blue"], 1)
+        self.assertEqual(result["usage"]["blue"]["calls"], 5)
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(self.root), 0)
 
@@ -75,11 +84,13 @@ class TestRunCosts(unittest.TestCase):
             {},
             {"content": '{"actions": false}'},
         ]
-        self.client._post_raw.side_effect = [
+        replies = [
             (200, {}, json.dumps({"choices": [{"message": {"content": '{"actions":[]}', **note}, "finish_reason": "stop"}],
                                   "usage": {"prompt_tokens": 5, "completion_tokens": 5, "reasoning_tokens": 2}}))
             for note in notes
         ]
+        # The final invalid-actions turn exhausts its single format-repair retry before recording an error.
+        self.client._post_raw.side_effect = [*replies, replies[-1]]
         result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "max_turns": len(notes)})
         mon = result["monitors"]
         stats = mon["cot_stats"]["blue"]

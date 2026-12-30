@@ -40,10 +40,10 @@ def is_frontier_model(name: str) -> bool:
 # Reference rates for cost estimates, in USD per million tokens:
 # (uncached_input, cached_input, cache_write, completion_output). Do not add reasoning twice.
 MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float, float]] = {
-    "moonshotai/kimi-k3.1-pro": (0.30, 0.15, 0.00, 8.00),
+    "moonshotai/kimi-k3.1-pro": (2.00, 0.20, 0.00, 10.00),
     "deepseek/deepseek-v4.1-flash-1214": (0.015, 0.0003, 0.00, 0.06),
-    "z-ai/glm-5.3-flash": (0.075, 0.015, 0.00, 0.25),
-    "z-ai/glm-5.3": (0.45, 0.00, 0.00, 2.00),
+    "z-ai/glm-5.3-flash": (0.15, 0.03, 0.00, 0.50),
+    "z-ai/glm-5.3": (1.45, 0.145, 0.00, 4.40),
     "anthropic/claude-opus-5.6": (4.00, 0.20, 5.00, 20.00),
     "openai/gpt-6.3-astra": (8.00, 0.40, 10.00, 40.00),
 }
