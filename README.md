@@ -124,7 +124,9 @@ The evaluation uses **three open-weight model families** on Red (and open-weight
 
 The [model catalog](swarmcyber/model_catalog.py) defines aliases for three open-weight families (`nemotron`/`nemotron-ultra`, `deepseek`/`ds`, `glm`/`glm53-flash`) and two frontier Blue models (`opus56`/`opus`, `gpt63`/`astra`). `Hetero-3` mixes the three open-weight models. `Flash-2` mixes only DeepSeek and GLM. `scripted` is a local baseline.
 
-Use a fresh output root for a new lineup. A frozen scenario's `synthesizer_model` describes its original authoring process, not a participant in the current evaluation. Historical results retain their original identities; do not relabel or pool them with the new reference model. Nemotron estimates use the KT rates listed on OpenRouter ($0.25 uncached input, $0.10 cached input and $2.00 output per million tokens); actual routes vary.
+Use a fresh output root for a new lineup. A frozen scenario's `synthesizer_model` describes its original authoring process, not a participant in the current evaluation. Historical results retain their original identities; do not relabel or pool them with the new reference model. The live gate checks recognizable catalog IDs against the planned seat order and response IDs. An opaque deployment alias alone cannot establish which model the gateway served.
+
+Nemotron estimates use the KT rates listed on OpenRouter ($0.25 uncached input, $0.10 cached input and $2.00 output per million tokens); actual routes vary.
 
 All models share the same default output ceiling (`max_tokens=12288`) and reasoning effort (`high`, stepping down to `medium` on a single truncation-repair retry). Single-endpoint, model-tier split (`--frontier-base-url` for the two frontier models), and side-split gateways support automatic `/models` ID matching and optional `--model-map` / `--frontier-model-map` / `--red-model-map` / `--blue-model-map` overrides. Native AWS Bedrock Converse endpoints are also supported with zero extra dependencies.
 

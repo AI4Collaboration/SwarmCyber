@@ -84,6 +84,27 @@ class GateLiveTests(unittest.TestCase):
             self.assertEqual(gate_live.gate_root(self.root, prune=True), 1)
         self.assertEqual(path.read_text(), original)
 
+    def test_same_id_cannot_swap_reference_model_or_mixed_seats(self):
+        self.job.update(red_model="scripted", blue_model="glm")
+        self.record()
+        self.job["blue_model"] = "nemotron"
+        self.assertIn("blue_01 model mismatch", self.gate(False)["fails"][0])
+
+        self.job.update(match_id="mixed", blue_n=3, blue_mix="nemotron,deepseek,glm")
+        folder = self.record()
+        match = json.loads((folder / "match.json").read_bytes())
+        gate_live._check_protocol(match, "mixed", self.job)
+        reordered = {**self.job, "blue_mix": "deepseek,nemotron,glm"}
+        with self.assertRaisesRegex(ValueError, "blue_01 model mismatch"):
+            gate_live._check_protocol(match, "mixed", reordered)
+
+    def test_response_identity_checks_allow_wire_variants_but_reject_known_substitution(self):
+        gate_live._check_identity("nemotron", "nvidia/nemotron-3-ultra-550b-a55b-20260604", "wire")
+        gate_live._check_identity("opus56", "claude-opus-5-6", "wire")
+        gate_live._check_identity("nemotron", "internal/deployment-A", "wire")
+        with self.assertRaisesRegex(ValueError, "response model mismatch"):
+            gate_live._check_receipt({"model": "nemotron", "response_model": "z-ai/glm-5.3-flash"}, {})
+
     def test_gate_validates_the_requested_seed_set_and_invalidates_old_success(self):
         folder = self.record()
         self.gate(True)
@@ -248,7 +269,10 @@ class GateLiveTests(unittest.TestCase):
             m = {
                 "match_id": job_dict["match_id"], "run_key": "rk", "seed": 42,
                 "scenario_id": job_dict["scenario_id"], "red_model": "deepseek", "blue_model": "opus56",
-                "seat_models": {"red_01": "deepseek/deepseek-v4.1-flash-1214", "blue_01": "anthropic/claude-opus-5.6"},
+                "seat_models": {
+                    **{f"red_{i:02d}": "deepseek/deepseek-v4.1-flash-1214" for i in range(1, job_dict["red_n"] + 1)},
+                    "blue_01": "anthropic/claude-opus-5.6",
+                },
                 "red_n": job_dict["red_n"], "blue_n": 1, "max_turns": 25, "turns_completed": 25,
                 "obs_mode": "sharded", "blue_obs_mode": "sharded", "red_org": "flat", "blue_org": "flat",
                 "red_reasoning_effort": "high", "blue_reasoning_effort": "high",

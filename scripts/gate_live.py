@@ -34,14 +34,27 @@ from swarmcyber.battle.reports import (
     save_report,
     summarize_battle_dir,
 )
+from swarmcyber.battle.roles import format_seat_id, parse_model_mix
 from swarmcyber.battle.traces import TraceMismatch, llm_outputs
 from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
-from swarmcyber.model_catalog import MODEL_PRICING_PER_1M, is_retired_model
+from swarmcyber.model_catalog import (
+    MODEL_PRICING_PER_1M,
+    catalog_identity,
+    is_retired_model,
+)
 from swarmcyber.serialization import canonical_digest
 from swarmcyber.storage import atomic_output, write_json
 from swarmcyber.usage import REASONING_POLICY, add_usage, reasoning_source
+
+
+def _check_identity(expected: str, actual: str, label: str) -> None:
+    # Opaque custom deployments cannot be identified by their names alone.
+    planned = catalog_identity(expected)
+    recorded = catalog_identity(actual)
+    if planned and recorded and planned != recorded:
+        raise ValueError(f"{label} model mismatch: expected {planned}, got {recorded}")
 
 
 def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
@@ -90,15 +103,25 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
         raise ValueError("retired model in evaluation record")
     if any(model.lower().endswith(":online") for model in models):
         raise ValueError("online model in closed-world record")
+    if job is not None:
+        # Mixed-team match IDs can survive a catalog change. Check seats in
+        # order, not just the set of models or the name of the match folder.
+        for side in ("red", "blue"):
+            count = job[f"{side}_n"]
+            seats = parse_model_mix(job.get(f"{side}_mix") or "", count, job[f"{side}_model"])
+            for index, name in enumerate(seats, 1):
+                sid = format_seat_id(side, index, count)
+                _check_identity(name, match["seat_models"][sid], sid)
 
 
-def _check_receipt(receipt: dict, usage: dict) -> None:
+def _check_receipt(receipt: dict, usage: dict, *, expected_model: str = "") -> None:
     if receipt.get("error") or receipt.get("finish_reason") == "content_filter":
         raise ValueError("unusable response")
     if is_retired_model(str(receipt.get("response_model", ""))):
         raise ValueError("retired response model in evaluation record")
     if str(receipt.get("response_model", "")).lower().endswith(":online"):
         raise ValueError("online response model in closed-world record")
+    _check_identity(expected_model or receipt.get("model", ""), str(receipt.get("response_model") or ""), "response")
     if not all(isinstance(receipt.get(key), str)
                for key in ("cot", "raw_content", "provider_reasoning_summary", "reasoning_summary")):
         raise ValueError("missing provider receipt fields")
@@ -124,7 +147,7 @@ def _check_deliberation(out: dict, k: int) -> None:
     for index, candidate in enumerate(candidates, 1):
         if not isinstance(candidate, dict) or candidate.get("pass") != index:
             raise ValueError(f"missing or duplicate candidate pass {index}")
-        _check_receipt(candidate, candidate["usage"])
+        _check_receipt(candidate, candidate["usage"], expected_model=out["model"])
         add_usage(total, candidate["usage"])
     _check_receipt(out, out["synthesis_usage"])
     add_usage(total, out["synthesis_usage"])

@@ -1,5 +1,7 @@
 """Built-in model names. Importing the catalog never loads an HTTP client."""
 
+import re
+
 _OPEN = {
     "nemotron": ("nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-ultra-550b-a55b"),
     "deepseek": ("deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214"),
@@ -31,6 +33,7 @@ OSS_MODELS = {**_aliases(_OPEN), **_aliases(_OPEN_EXTRA)}
 FRONTIER_BLUE_MODELS = {**_aliases(_FRONTIER), **_aliases(_FRONTIER_EXTRA)}
 MODEL_ALIASES = {**OSS_MODELS, **FRONTIER_BLUE_MODELS}
 _FRONTIER_IDS = frozenset(FRONTIER_BLUE_MODELS.values())
+_RETIRED_NAME = re.compile(r"(?:^|[./_:,\s-])kimi(?=$|[./_:,\s-]|\d)", re.IGNORECASE)
 
 
 def is_frontier_model(name: str) -> bool:
@@ -40,8 +43,17 @@ def is_frontier_model(name: str) -> bool:
 
 def is_retired_model(name: str) -> bool:
     """Keep historical records readable, but exclude this family from new evaluations."""
+    # Gateways use both provider/name and region.provider.name identifiers.
+    return _RETIRED_NAME.search(name) is not None
+
+
+def catalog_identity(name: str) -> str | None:
+    """Identify published aliases and versioned wire slugs, without applying runtime overrides."""
     slug = name.strip().lower().rsplit("/", 1)[-1].split(":", 1)[0].replace("_", "-")
-    return slug == "kimi" or slug.startswith("kimi-")
+    if slug == "scripted":
+        return slug
+    slug = re.sub(r"-(?:19|20)\d{6}$", "", slug)
+    return MODEL_ALIASES.get(slug) or MODEL_ALIASES.get(re.sub(r"(\d)-(\d)", r"\1.\2", slug))
 
 
 # Reference rates for cost estimates, in USD per million tokens:

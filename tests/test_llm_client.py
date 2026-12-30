@@ -42,6 +42,7 @@ from swarmcyber.llm_client import (
 )
 from swarmcyber.model_catalog import (
     MODEL_PRICING_PER_1M,
+    catalog_identity,
     estimate_token_cost_usd,
     resolve_pricing_rates,
 )
@@ -63,6 +64,9 @@ class TestLLMClientHelpers(unittest.TestCase):
         })
         self.assertEqual(len(set(MODEL_ALIASES.values())), 5)
         self.assertEqual(set(MODEL_PRICING_PER_1M), set(MODEL_ALIASES.values()))
+        for alias, model in MODEL_ALIASES.items():
+            self.assertEqual(catalog_identity(alias), model)
+            self.assertEqual(catalog_identity(model), model)
         for dropped in (
             "kimi", "kimi-k3.1-pro", "luna", "sol", "terra", "gpt-6.1-sol",
             "gpt62", "gpt-6.2-astra", "gpt-6.2-sol", "opus55", "gemini4", "deepseek-1017", "glm53",
@@ -99,6 +103,7 @@ class TestLLMClientHelpers(unittest.TestCase):
         retired = "moonshotai/kimi-k3.1-pro"
         self.assertIsNone(resolve_pricing_rates(retired))
         for name, mapping in (("kimi", None), ("KIMI-K3.1-Pro", None), (retired + ":free", None),
+                              ("global.moonshotai.kimi-k3.1-pro", None), ("moonshotai.kimi-k3.1-pro", None),
                               ("nemotron", {"nemotron": retired}), ("glm", {"*": retired})):
             with self.subTest(name=name), LLMClient(api_key="mock", base_url="https://offline.invalid/v1",
                                                      model_map=mapping) as client:
