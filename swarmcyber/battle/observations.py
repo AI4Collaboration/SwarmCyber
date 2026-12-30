@@ -2,7 +2,7 @@
 
 from operator import itemgetter
 
-OBSERVATION_POLICY = "evidence-v1"
+OBSERVATION_POLICY = "evidence-v2"
 _ALERT_FIELDS = ("turn", "host", "zone", "source", "severity")
 _ALERT_ORDER = itemgetter(*_ALERT_FIELDS)
 

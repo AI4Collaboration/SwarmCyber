@@ -27,7 +27,11 @@ from swarmcyber import __version__
 from swarmcyber.battle.cli_options import MATCH_TIMEOUT, add_request_options
 from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.org_structures import VALID_ORG_MODES
-from swarmcyber.battle.reports import save_report, summarize_battle_dir
+from swarmcyber.battle.reports import (
+    require_current_output,
+    save_report,
+    summarize_battle_dir,
+)
 from swarmcyber.battle.roles import model_groups
 from swarmcyber.battle.scenarios import DEFAULT_MAX_TURNS, list_scenarios
 from swarmcyber.battle.turns import (
@@ -304,16 +308,17 @@ def build_mechanisms_suite(
                            sc, mdl, "deepseek", 8, 1, **r_kw))
         jobs.append(_j(f"mech_red_het__{stag}__hetero3_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8))
+        # Vary one view at a time. Even a solo SOC seat sees the mode label.
         jobs.append(_j(f"mech_red_sym__{stag}__kimi_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared"))
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, obs_mode="shared", blue_obs_mode="sharded"))
         jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared"))
+                       sc, "kimi", "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared", blue_obs_mode="sharded"))
         jobs.append(_j(f"mech_blue_het__{stag}__kimi_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
         jobs.append(_j(f"mech_blue_sym__{stag}__kimi_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, obs_mode="shared"))
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_obs_mode="shared"))
         jobs.append(_j(f"mech_blue_het_sh__{stag}__kimi_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, obs_mode="shared"))
+                       sc, "kimi", "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, blue_obs_mode="shared"))
         # Complete single-Flash B=8 anchor (glm B=8 vs kimi R=2; ds B=8 is in blue-scaling) + Flash-2 cross-family mix
         jobs.append(_j(f"mech_fsoc_glm_ref__{stag}__kimi_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
                        sc, "kimi", "glm", 2, 8, **r_kw, **b_kw))
@@ -1337,6 +1342,8 @@ def _run_cli() -> None:
 
 def _run_selected(args: argparse.Namespace) -> None:
     out_root = Path(args.out_root)
+    if not args.dry_run:
+        require_current_output(out_root)
     is_union = args.suite in ("all", "pilot")
     pilot_mode = args.suite == "pilot"
     suites = list(CANONICAL_ALL_SUITES) if is_union else [SUITE_DIRS[args.suite]]

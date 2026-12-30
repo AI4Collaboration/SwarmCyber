@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.turns import ACTION_MODE, OPERATIONAL_COST_POLICY
 from swarmcyber.model_catalog import estimate_token_cost_usd, resolve_pricing_rates
 from swarmcyber.report_cache import MatchReport
@@ -15,7 +16,7 @@ _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
 _SUMMARY_KEYS = frozenset(
-    (*_DUPLICATED, "observation_policy", "operational_costs", "calibrated_v2", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id")
+    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "operational_costs", "calibrated_v2", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id")
 )
 
 
@@ -23,6 +24,19 @@ def save_report(path: Path, report: dict) -> None:
     """Leave an unchanged report and its modification time alone."""
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, report, pretty=True, skip_unchanged=True)
+
+
+def require_current_output(root: Path) -> None:
+    """Refuse a cross-policy write before preflight, pruning or replacing old reports."""
+    manifest = root / "run_manifest.json"
+    if manifest.is_file():
+        policy = json.loads(manifest.read_bytes()).get("policies", {}).get("observation_policy")
+        if policy != OBSERVATION_POLICY:
+            raise ValueError(f"Incompatible observation policy in {manifest}; use a fresh output root")
+    for path in root.rglob("match.json"):
+        record = decode_summary(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or record.get("observation_policy") != OBSERVATION_POLICY:
+            raise ValueError(f"Incompatible observation policy in {path}; use a fresh output root")
 
 
 def _summary_fields(text: str, pos: int, *, root: bool) -> tuple[dict, int]:
@@ -90,6 +104,10 @@ def check_summary(match: dict) -> None:
             raise ValueError(f"{match.get('match_id', 'match')}: {key} disagrees with the ledger")
     if match.get("observation_policy") != ledger.get("observation_policy"):
         raise ValueError("observation_policy disagrees with the ledger")
+    if match.get("blue_obs_mode") != ledger.get("blue_obs_mode") or (
+        bound and match.get("observation_policy") == OBSERVATION_POLICY and not match.get("blue_obs_mode")
+    ):
+        raise ValueError("blue_obs_mode missing or disagrees with the ledger")
     if match.get("operational_costs") != ledger.get("operational_costs"):
         raise ValueError("operational_costs disagrees with the ledger")
     if bool(match.get("calibrated_v2")) != bool(ledger.get("calibrated_v2")):
@@ -212,6 +230,7 @@ def _summary_row(m: dict) -> dict:
         "red_org": normalize_org_mode(m.get("red_org"), comm_enabled=m.get("red_comm", True)),
         "blue_org": normalize_org_mode(m.get("blue_org"), comm_enabled=m.get("blue_comm", True)),
         "obs_mode": m.get("obs_mode", "sharded"),
+        "blue_obs_mode": m.get("blue_obs_mode", m.get("obs_mode", "sharded")),
         "turn_protocol": m.get("turn_protocol", "simultaneous"),
         "pre_discuss_rounds": m.get("pre_discuss_rounds", lg.get("pre_discuss_rounds", 0)),
         "deliberate_k": m.get("deliberate_k", 1),
@@ -393,7 +412,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v15", refresh=refresh)
+    report = MatchReport(root, "export-v16", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

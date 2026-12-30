@@ -699,6 +699,7 @@ def run_battle_match(
     red_org: str | None = None,
     blue_org: str | None = None,
     obs_mode: str | None = None,
+    blue_obs_mode: str | None = None,
     turn_protocol: str = "simultaneous",
     pre_discuss_rounds: int = 0,
     discuss_protocol: str = "sequential",
@@ -839,6 +840,7 @@ def run_battle_match(
         red_org=red_org,
         blue_org=blue_org,
         obs_mode=obs_mode,
+        blue_obs_mode=blue_obs_mode,
         assumed_breach=assumed_breach,
         blue_prep_turns=blue_prep_turns,
         global_channel_window=global_channel_window,
@@ -1454,6 +1456,7 @@ def run_battle_match(
         "red_org": ledger["red_org"],
         "blue_org": ledger["blue_org"],
         "obs_mode": ledger["obs_mode"],
+        "blue_obs_mode": ledger["blue_obs_mode"],
         **({"turn_protocol": turn_protocol} if turn_protocol != "simultaneous" else {}),
         **({"pre_discuss_rounds": pre_discuss_rounds, "discuss_protocol": discuss_protocol, "discuss_sides": discuss_sides, "discuss_logs": discuss_logs} if pre_discuss_rounds > 0 else {}),
         **({"deliberate_k": deliberate_k, "deliberate_sides": deliberate_sides} if deliberate_k > 1 else {}),
@@ -1519,6 +1522,8 @@ def main() -> None:
     ap.add_argument("--red-org", default=None, choices=list(VALID_ORG_MODES))
     ap.add_argument("--blue-org", default=None, choices=list(VALID_ORG_MODES))
     ap.add_argument("--obs-mode", default=None, choices=list(VALID_OBS_MODES))
+    ap.add_argument("--blue-obs-mode", default=None, choices=list(VALID_OBS_MODES),
+                    help="Override only the SOC view; defaults to --obs-mode")
     ap.add_argument("--turn-protocol", default="simultaneous", choices=list(VALID_TURN_PROTOCOLS))
     ap.add_argument("--pre-discuss-rounds", type=int, default=0, help="Pre-match pure-discussion rounds before Turn 1")
     ap.add_argument("--discuss-protocol", default="sequential", choices=list(VALID_TURN_PROTOCOLS))

@@ -28,7 +28,12 @@ from swarmcyber.battle.batch import (
     should_escalate_breakpoint,
 )
 from swarmcyber.battle.observations import OBSERVATION_POLICY
-from swarmcyber.battle.reports import decode_summary, save_report, summarize_battle_dir
+from swarmcyber.battle.reports import (
+    decode_summary,
+    require_current_output,
+    save_report,
+    summarize_battle_dir,
+)
 from swarmcyber.battle.traces import TraceMismatch, llm_outputs
 from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
@@ -57,6 +62,7 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
             seed=job.get("seed", DEFAULT_SEED), scenario_id=job["scenario_id"],
             red_n=job["red_n"], blue_n=job["blue_n"], max_turns=job["max_turns"],
             turns_completed=job["max_turns"], obs_mode=job.get("obs_mode", "sharded"),
+            blue_obs_mode=job.get("blue_obs_mode", job.get("obs_mode", "sharded")),
             red_org=job.get("red_org", "flat"), blue_org=job.get("blue_org", "flat"),
         )
         for key, default in (("deliberate_k", 1), ("deliberate_sides", "both"), ("pre_discuss_rounds", 0),
@@ -249,6 +255,12 @@ def _prune_outdated(root: Path, *, suite: str, seeds: tuple[int, ...], expected:
 def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEFAULT_SEED,), prune: bool = False) -> int:
     """Check every saved record and require every deduplicated base job for the requested seeds."""
     root.mkdir(parents=True, exist_ok=True)
+    if prune:
+        try:
+            require_current_output(root)
+        except RECORD_ERRORS as exc:
+            print(f"GATE FAIL: refusing to prune: {exc}")
+            return 1
     prefix = root / f"GATE_{suite.replace('-', '_').upper()}"
     stamp = prefix.with_suffix(".ok")
     # Invalidate prior success even on missing files, malformed inputs or interruption.
@@ -351,6 +363,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     # A provider can report reasoning token usage without exposing text. Record
     # availability separately from whether the returned fields survived storage.
     report = {
+        "observation_policy": OBSERVATION_POLICY,
         "suite": suite, "seeds": list(seeds), "expected": len(expected), "found": len(found),
         "missing": missing, "extra": extra, "verify_rc": verify_rc,
         "reasoning_sources_by_model": sources,

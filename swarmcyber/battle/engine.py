@@ -195,6 +195,7 @@ class CyberBattleEngine:
     """Deterministic enterprise Red-vs-Blue simulation state machine for pure natural peer swarms."""
 
     _legacy_replay = False
+    observation_policy = OBSERVATION_POLICY
     FORENSIC_ROLLING_CONCURRENCY = FORENSIC_ROLLING_CONCURRENCY
     PATCH_ROLLING_CONCURRENCY = PATCH_ROLLING_CONCURRENCY
     CRED_ROTATE_ROLLING_CONCURRENCY = CRED_ROTATE_ROLLING_CONCURRENCY
@@ -212,6 +213,7 @@ class CyberBattleEngine:
         red_org: str | None = None,
         blue_org: str | None = None,
         obs_mode: str | None = "sharded",
+        blue_obs_mode: str | None = None,
         assumed_breach: bool = True,
         blue_prep_turns: int = 0,
         global_channel_window: int | None = None,
@@ -243,6 +245,8 @@ class CyberBattleEngine:
         obs_mode = obs_mode or "sharded"
         if obs_mode not in VALID_OBS_MODES:
             raise ValueError(f"Invalid obs_mode: {obs_mode!r}")
+        if blue_obs_mode is not None and blue_obs_mode not in VALID_OBS_MODES:
+            raise ValueError(f"Invalid blue_obs_mode: {blue_obs_mode!r}")
         if blue_pressure_mode not in VALID_BLUE_PRESSURE_MODES:
             raise ValueError(f"Invalid blue_pressure_mode: {blue_pressure_mode!r}")
         scale_val = float(detect_prob_scale)
@@ -267,6 +271,7 @@ class CyberBattleEngine:
         self.red_comm = False if self.red_org == "independent" else bool(red_comm)
         self.blue_comm = False if self.blue_org == "independent" else bool(blue_comm)
         self.obs_mode = obs_mode
+        self.blue_obs_mode = blue_obs_mode or obs_mode
         self.harness_v2: bool = bool(harness_v2)
         self.compact_obs: bool = bool(compact_obs) and self.harness_v2
         self.balanced_physics: bool = bool(balanced_physics)
@@ -429,7 +434,7 @@ class CyberBattleEngine:
             "red", self.red_n, self.zones, obs_mode=self.obs_mode, legacy_red_surfaces=not self.cia_scoring
         )
         self.blue_roster: list[AgentSeat] = build_roster(
-            "blue", self.blue_n, self.zones, obs_mode=self.obs_mode, lossless_small_b=self.calibrated_v2
+            "blue", self.blue_n, self.zones, obs_mode=self.blue_obs_mode, lossless_small_b=self.calibrated_v2
         )
         self.seats_by_id = {s.seat_id: s for team in (self.red_roster, self.blue_roster) for s in team}
         self._org_index: dict[str, dict[str, Any]] = {}
@@ -519,7 +524,7 @@ class CyberBattleEngine:
         self._published_alerts: list[dict] = []
         self._layer_alerts: dict[str, list[dict]] = (
             {s.sensor_layer: [] for s in self.blue_roster if s.sensor_layer != "ALL"}
-            if self.obs_mode == "sharded" and self.blue_n > 1
+            if self.blue_obs_mode == "sharded" and self.blue_n > 1
             else {}
         )
         self._completed_audit: list[dict] = []
@@ -1770,7 +1775,7 @@ class CyberBattleEngine:
             "team_size": len(roster),
             "teammates": org["direct_peers"][:8] if structured else [s.seat_id for s in roster if s.seat_id != sid],
             "comm_enabled": comm,
-            "obs_mode": self.obs_mode,
+            "obs_mode": self.blue_obs_mode if side == "blue" else self.obs_mode,
             "budget_mode": self.budget_mode,
             "team_action_cap": self.team_action_cap,
             "zones": self.zones,
@@ -2601,7 +2606,10 @@ class CyberBattleEngine:
         """Optional metadata common to the ledger and the canonical state digest."""
         out = {}
         if not self._legacy_replay:
-            out["observation_policy"] = OBSERVATION_POLICY
+            out["observation_policy"] = self.observation_policy
+        if self.observation_policy == OBSERVATION_POLICY:
+            out["blue_obs_mode"] = self.blue_obs_mode
+            out["explicit_global_window"] = self._explicit_global_window
         if self.operational_costs:
             out["operational_costs"] = True
         if self.calibrated_v2:
@@ -2718,7 +2726,13 @@ class CyberBattleEngine:
         return counts
 
 
-class _LegacyReplayEngine(CyberBattleEngine):
+class _EvidenceV1ReplayEngine(CyberBattleEngine):
+    """Replay archived joint-view experiments without changing their state digests."""
+
+    observation_policy = "evidence-v1"
+
+
+class _LegacyReplayEngine(_EvidenceV1ReplayEngine):
     """Reproduce pre-evidence checkpoints without offering a run-time policy switch."""
 
     _legacy_replay = True
@@ -2736,6 +2750,8 @@ def replay_and_verify(
     """Replay one record at a time. Modern offline checks also compare the entire saved ledger."""
     if "observation_policy" not in ledger:
         engine = _LegacyReplayEngine
+    elif ledger["observation_policy"] == "evidence-v1":
+        engine = _EvidenceV1ReplayEngine
     elif ledger["observation_policy"] == OBSERVATION_POLICY:
         engine = CyberBattleEngine
     else:
@@ -2751,9 +2767,11 @@ def replay_and_verify(
         red_org=ledger.get("red_org"),
         blue_org=ledger.get("blue_org"),
         obs_mode=ledger.get("obs_mode", "sharded"),
+        blue_obs_mode=ledger.get("blue_obs_mode"),
         assumed_breach=ledger.get("assumed_breach", True),
         blue_prep_turns=ledger.get("blue_prep_turns", 0),
-        global_channel_window=ledger.get("global_channel_window", GLOBAL_CHANNEL_WINDOW),
+        global_channel_window=ledger.get("global_channel_window", GLOBAL_CHANNEL_WINDOW)
+        if ledger.get("explicit_global_window", True) else None,
         blue_pressure_mode=ledger.get("blue_pressure_mode", "standard"),
         fail2ban_threshold=ledger.get("fail2ban_threshold", 0),
         fail2ban_duration=ledger.get("fail2ban_duration", DEFAULT_FAIL2BAN_DURATION),

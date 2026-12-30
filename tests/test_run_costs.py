@@ -847,7 +847,7 @@ class TestRunCosts(unittest.TestCase):
         ablation_keys = {
             "red_org", "blue_org", "red_token_budget", "blue_token_budget",
             "pre_discuss_rounds", "discuss_sides", "assumed_breach",
-            "obs_mode", "turn_protocol", "red_mix", "blue_mix",
+            "obs_mode", "blue_obs_mode", "turn_protocol", "red_mix", "blue_mix",
             "deliberate_k", "deliberate_sides",
         }
         all_base_cfgs = {
@@ -992,7 +992,7 @@ class TestRunCosts(unittest.TestCase):
         for j in batch.build_red_scaling_suite("opus56", red_model="kimi"):
             d = bp_dir / j["match_id"]
             d.mkdir(parents=True, exist_ok=True)
-            (d / "match.json").write_text("{}", encoding="utf-8")
+            (d / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY}))
         argv = [
             "run", "--suite", "red-scaling-breakpoint", "--red-model", "kimi", "--blue-model", "opus56", "--max-r", "32",
             "--out-root", str(bp_dir), "--api-key", "mock", "--base-url", "https://offline.invalid/v1",
@@ -1155,7 +1155,7 @@ class TestRunCosts(unittest.TestCase):
         for j in batch.build_red_scaling_suite():
             directory = self.root / j["match_id"]
             directory.mkdir()
-            (directory / "match.json").write_text("{}")
+            (directory / "match.json").write_text(json.dumps({"observation_policy": batch.OBSERVATION_POLICY}))
         cached = {"scores": {"red_score": 70, "blue_score": 40, "exfil_pct": 0, "mean_sla_pct": 80},
                   "replay_verification": {"verified": True}, "turns_completed": 25, "max_turns": 25,
                   "stopped_early": False, "failed_responses": {}}
