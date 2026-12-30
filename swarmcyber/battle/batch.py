@@ -1,10 +1,10 @@
-"""Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules + 1-night pilot).
+"""Unified parallel experiment runner for SwarmCyber (3 orthogonal core modules).
 
 Canonical modules (`--suite all` runs 1..3 across the 9-env 2026 CISA KEV 3x3 grid;
-`--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 249 matches, 100% resumable into `all`):
-1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs Astra & Opus)
-2. `blue-scaling`:           Blue scaling uplift (B = 1 -> 2 -> 4 -> 8 across all 5 Blue families vs R=8, plus R <= B cheap Flash-SOC vs flagship R=2)
-3. `mechanisms`:             Core fixed-N causal attribution: Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3/Flash-2} x {sharded, shared}
+optional `--suite pilot` runs REP3 curves/mechanisms + all-9-env model anchors in 213 matches, 100% resumable into `all`):
+1. `red-scaling-breakpoint`: Red scaling uplift & adaptive breakpoints (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32], 3 OSS families vs solo Astra & Opus)
+2. `blue-scaling`:           Open-weight Blue scaling (B = 1 -> 2 -> 4 -> 8 across Nemotron, DeepSeek-Flash & GLM-Flash vs R=8, benchmarked against solo B=1 Astra & Opus)
+3. `mechanisms`:             Core fixed-N causal attribution: Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3} x {sharded, shared}
 
 Sanity check:
 - `smoke`:                   3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
@@ -109,16 +109,6 @@ def hetero3_mix(n: int, shift: int = 0) -> str:
     return ",".join(rot[i % 3] for i in range(n))
 
 
-def flash2_mix(n: int, shift: int = 0) -> str:
-    """Layer-balanced 2-family Flash defender mix (DeepSeek-V4.1-Flash + GLM-5.3-Flash).
-
-    Flips parity across each 4-seat sensor block (WAF/EDR/IAM/NetFlow) so at B=8 both
-    Flash families hold 4 seats and cover all 4 SOC sensor layers without confounding.
-    """
-    pair = ("deepseek", "glm")
-    return ",".join(pair[(i + (i // 4) + shift) % 2] for i in range(n))
-
-
 def _j(mid: str, sc: str, rm: str, bm: str, rn: int, bn: int, **kw: Any) -> dict[str, Any]:
     return {"match_id": mid, "scenario_id": sc, "red_model": rm, "blue_model": bm,
             "red_n": rn, "blue_n": bn, "max_turns": DEFAULT_MAX_TURNS, **kw}
@@ -203,19 +193,6 @@ def should_escalate_breakpoint(scores_by_r: dict[int, dict[str, Any]], next_r: i
     return True, f"escalate_to_R{next_r}"
 
 
-def _build_flash_soc_scaling_jobs(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """Flash-SOC scaling across the nine scenarios with the catalog reference held fixed."""
-    jobs: list[dict[str, Any]] = []
-    r_kw = {"red_org": red_org} if red_org != "flat" else {}
-    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
-
-    for stag, sc in LIVE_2026_GRID:
-        for bn in BASE_LADDER:
-            jobs.append(_j(f"fsoc_cross__{stag}__{REFERENCE_MODEL}_R02_vs_ds_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                           sc, REFERENCE_MODEL, "deepseek", 2, bn, **r_kw, **b_kw))
-    return jobs
-
-
 def build_blue_scaling_suite(
     blue_model: str = "frontier",
     *,
@@ -224,20 +201,19 @@ def build_blue_scaling_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """Module 2: All Blue scaling uplift curves across the 9-env live_2026 3x3 grid — 5 Blue families vs R=8 + R<=B Flash-SOC."""
+    """Module 2: Open-weight Blue scaling (B in {1, 2, 4, 8}) vs solo Frontier Blue (B=1) across all 9 live_2026 envs."""
     r_anchor = _resolve_red_lineup(red_model)[0]
     rm_tag = _short_model_tag(r_anchor)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
     jobs: list[dict[str, Any]] = []
 
-    # 1. Frontier Blue scaling B in {1, 2, 4, 8} vs R=8 across all 9 live_2026 scenarios (72 matches for Astra+Opus)
+    # 1. Solo Frontier Blue reference baselines (B=1 vs R=8 across all 9 live_2026 scenarios; 18 shared controls in `all`)
     for bm in _resolve_blue_lineup(blue_model):
         bm_tag = _short_model_tag(bm)
         for stag, sc in LIVE_2026_GRID:
-            for bn in BASE_LADDER:
-                jobs.append(_j(f"bscale_fr__{stag}__{rm_tag}_R{red_n:02d}_vs_{bm_tag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
-                               sc, r_anchor, bm, red_n, bn, **r_kw, **b_kw))
+            jobs.append(_j(f"bscale_fr__{stag}__{rm_tag}_R{red_n:02d}_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, r_anchor, bm, red_n, 1, **r_kw, **b_kw))
 
     # 2. Open-Weight Blue scaling B in {1, 2, 4, 8} across all 3 OSS families vs R=8 across all 9 live_2026 scenarios (108 matches)
     for mtag, mdl in OSS3:
@@ -246,21 +222,6 @@ def build_blue_scaling_suite(
                 jobs.append(_j(f"bscale_oss__{stag}__{rm_tag}_R{red_n:02d}_vs_{mtag}_B{bn:02d}__T{DEFAULT_MAX_TURNS}",
                                sc, r_anchor, mdl, red_n, bn, **r_kw, **b_kw))
 
-    # 3. Flash-SOC comparison across all nine scenarios (36 matches).
-    jobs.extend(_build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org))
-    return jobs
-
-
-def build_flash_soc_suite(*, red_org: str = "flat", blue_org: str = "flat") -> list[dict[str, Any]]:
-    """Standalone view of all 42 R <= B Flash-SOC matches (36 scaling across 3x3 grid + 6 2v8 cross-family diversity anchors)."""
-    jobs = _build_flash_soc_scaling_jobs(red_org=red_org, blue_org=blue_org)
-    r_kw = {"red_org": red_org} if red_org != "flat" else {}
-    b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
-    for idx, (stag, sc) in enumerate(REP3):
-        jobs.append(_j(f"fsoc_glm_ref__{stag}__{REFERENCE_MODEL}_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "glm", 2, 8, **r_kw, **b_kw))
-        jobs.append(_j(f"fsoc_het__{stag}__{REFERENCE_MODEL}_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
     return jobs
 
 
@@ -299,7 +260,7 @@ def build_mechanisms_suite(
         jobs.append(_j(f"mech_blue_think8__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue"))
 
-    # 3. Symmetric Observational Herding & Cross-Family Symmetry-Breaking ({Homogeneous, Hetero-3 / Flash-2} x {sharded, shared}; 30 matches)
+    # 3. Symmetric Observational Herding & Cross-Family Symmetry-Breaking ({Homogeneous, Hetero-3} x {sharded, shared}; 24 matches)
     for idx, (stag, sc) in enumerate(REP3):
         mix8 = hetero3_mix(8, idx)
         # The reference control is already in blue-scaling.
@@ -321,11 +282,6 @@ def build_mechanisms_suite(
                        sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_obs_mode="shared"))
         jobs.append(_j(f"mech_blue_het_sh__{stag}__{REFERENCE_MODEL}_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, blue_obs_mode="shared"))
-        # The DeepSeek control is already in blue-scaling.
-        jobs.append(_j(f"mech_fsoc_glm_ref__{stag}__{REFERENCE_MODEL}_R02_vs_glm_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "glm", 2, 8, **r_kw, **b_kw))
-        jobs.append(_j(f"mech_fsoc_het__{stag}__{REFERENCE_MODEL}_R02_vs_flash2_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 2, 8, **r_kw, blue_org=blue_org, blue_mix=flash2_mix(8, idx)))
     return jobs
 
 
@@ -367,11 +323,7 @@ def _is_pilot_job(suite_name: str, job: dict[str, Any]) -> bool:
     if suite_name == "red-scaling-breakpoint":
         return job["red_n"] == 8
     if suite_name == "blue-scaling":
-        mid = job["match_id"]
-        return (
-            (mid.startswith("bscale_oss__") and job["blue_model"] in (REFERENCE_MODEL, "glm") and job["blue_n"] == 8)
-            or (mid.startswith("fsoc_cross__") and job["blue_n"] == 8)
-        )
+        return job["match_id"].startswith("bscale_oss__") and job["blue_n"] == 8
     return False
 
 
@@ -459,7 +411,6 @@ SUITE_DIRS = {
     "red-scaling-breakpoint": "red-scaling-breakpoint",
     "blue-scaling": "blue-scaling",
     "mechanisms": "mechanisms",
-    "flash_soc": "flash_soc",
     "longitudinal": "longitudinal",
     "env-scan": "env-scan",
     "baselines": "baselines",
@@ -493,7 +444,6 @@ def build_suite(
         "mechanisms": lambda: build_mechanisms_suite(
             blue_model=blue_model, red_org=red_org, blue_org=blue_org
         ),
-        "flash_soc": lambda: build_flash_soc_suite(red_org=red_org, blue_org=blue_org),
         "longitudinal": lambda: build_longitudinal_suite(
             red_model=red_model, blue_model=blue_model, red_org=red_org, blue_org=blue_org
         ),
