@@ -251,11 +251,17 @@ class GateLiveTests(unittest.TestCase):
             # 2. Add R=16 winning match -> passes gate
             _make_stub(r16_job, 70.0, 25.0)
             self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint"), 0)
-            # 3. Re-run R=8 now wins (65.5 > 20.1) while R=16 is left orphaned -> fails gate!
+            # 3. Re-run R=8 now wins (65.5 > 20.1) while R=16 is left orphaned -> fails gate until --prune cleans it!
             _make_stub(curve[-1], 65.5, 20.1)
+            (self.root / "GATE_PILOT.json").write_text("{}")
+            (self.root / "GATE_PILOT.ok").write_text("ok\n")
             self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint"), 1)
             rep3 = json.loads((self.root / "GATE_RED_SCALING_BREAKPOINT.json").read_bytes())
             self.assertIn("unexpected or orphaned extra match", rep3["fails"][0])
+            # 4. --prune automatically deletes orphaned R=16 and passes cleanly!
+            with patch.object(gate_live, "summarize_battle_dir", return_value=[]):
+                self.assertEqual(gate_live.gate_root(self.root, suite="red-scaling-breakpoint", prune=True), 0)
+            self.assertFalse((self.root / r16_job["match_id"]).exists())
 
 
 if __name__ == "__main__":

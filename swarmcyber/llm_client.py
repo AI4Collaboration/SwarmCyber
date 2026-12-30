@@ -449,8 +449,6 @@ def _model_vendor(model: str) -> str:
         return "anthropic"
     if slug.startswith("openai/") or "gpt-" in slug or "astra" in slug:
         return "openai"
-    if slug.startswith("google/") or "gemini" in slug:
-        return "google"
     if slug.startswith("moonshotai/") or "kimi" in slug:
         return "moonshot"
     if slug.startswith("deepseek/") or "deepseek" in slug:
@@ -1018,10 +1016,8 @@ class LLMClient:
                 for m, g in sorted(self._model_gates.items())
             }
 
-    def _effective_timeout(self, resolved_model: str) -> float:
-        """Honor the caller's configured timeout, raising GLM on full match budgets."""
-        if "glm" in resolved_model.lower() and self.timeout >= 180.0:
-            return max(self.timeout, 480.0 if self.timeout >= 400.0 else 300.0)
+    def _effective_timeout(self, _resolved_model: str) -> float:
+        """Honor the caller's configured timeout uniformly across all models."""
         return self.timeout
 
     def _record_latency(self, resolved_model: str, latency_s: float) -> None:
@@ -1378,12 +1374,8 @@ class LLMClient:
                 )
                 post_url: str | None = f"{self.endpoint}/model/{urllib.parse.quote(wire_model, safe='')}/converse"
             else:
-                ep_low = self.endpoint.lower()
                 vendor = _model_vendor(resolved_model)
-                use_anthropic_cache = not caps.get("no_cache_control") and (
-                    vendor == "anthropic"
-                    or ("openrouter.ai" in ep_low and vendor == "google")
-                )
+                use_anthropic_cache = not caps.get("no_cache_control") and vendor == "anthropic"
                 sys_cache_seed = ""
                 cleaned_messages: list[dict[str, Any]] = []
                 for m in wire_messages:
@@ -1419,6 +1411,7 @@ class LLMClient:
                     "messages": wire_messages,
                 }
                 if sys_cache_seed:
+                    ep_low = self.endpoint.lower()
                     cache_tag = f"sc_{hashlib.sha256(sys_cache_seed.encode('utf-8')).hexdigest()[:24]}"
                     if ("openrouter.ai" in ep_low or vendor != "anthropic") and not caps.get("no_user_field"):
                         payload["user"] = cache_tag

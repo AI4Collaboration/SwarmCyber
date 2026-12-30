@@ -488,16 +488,14 @@ class TestRunCosts(unittest.TestCase):
                 runner.main()
             self.assertEqual(run.call_count, 2)
 
-    def test_legacy_suite_name_has_the_same_filtered_dry_run(self):
-        outputs = []
-        for name in ("breakpoint", "vs_frontier"):
-            argv = ["run", "--suite", name, "--dry-run", "--filter", "cloud", "--exclude-filter", "R32"]
-            with patch("sys.argv", argv), redirect_stdout(io.StringIO()) as output:
-                batch.main()
-            outputs.append(output.getvalue())
-        self.assertIn("Adaptive reserve", outputs[0])
-        self.assertEqual(*outputs)
-        self.assertEqual(batch.build_suite("vs_frontier"), batch.build_suite("breakpoint"))
+    def test_filtered_breakpoint_dry_run_and_rejected_legacy_aliases(self):
+        argv = ["run", "--suite", "red-scaling-breakpoint", "--dry-run", "--filter", "cloud", "--exclude-filter", "R32"]
+        with patch("sys.argv", argv), redirect_stdout(io.StringIO()) as output:
+            batch.main()
+        self.assertIn("Adaptive reserve", output.getvalue())
+        for retired in ("vs_frontier", "oss_core", "def_swarm", "red_scale", "blue_scale", "breakpoint"):
+            with self.assertRaises(ValueError):
+                batch.build_suite(retired)
 
     def test_cli_map_is_isolated_even_if_a_preview_fails(self):
         argv = ["run", "--suite", "smoke", "--dry-run"]
@@ -817,8 +815,6 @@ class TestRunCosts(unittest.TestCase):
         # 1) Module 1 (`red-scaling-breakpoint`) covers R in {1,2,4,8} across all 3 OSS families x both Frontier Blue x all 9 live_2026 envs
         rscale_jobs = batch.build_suite("red-scaling-breakpoint")
         self.assertEqual(len(rscale_jobs), 216)
-        self.assertEqual(batch.build_suite("red-scaling"), rscale_jobs)
-        self.assertEqual(batch.build_suite("breakpoint"), rscale_jobs)
         for _, fam in batch.OSS3:
             for bm in batch.CANONICAL_FRONTIER_BLUE_MODELS:
                 for sc in grid_scenarios:
@@ -831,7 +827,6 @@ class TestRunCosts(unittest.TestCase):
         # 2) Module 2 (`blue-scaling`) covers B in {1,2,4,8} across all 5 Blue families vs R=8 + R<=B Flash-SOC across all 9 live_2026 envs
         bscale_jobs = batch.build_suite("blue-scaling")
         self.assertEqual(len(bscale_jobs), 216)
-        self.assertEqual(batch.build_suite("blue_scale"), bscale_jobs)
         for fam in (*batch.CANONICAL_FRONTIER_BLUE_MODELS, *(m for _, m in batch.OSS3)):
             for sc in grid_scenarios:
                 blue_ladder = {
@@ -843,7 +838,6 @@ class TestRunCosts(unittest.TestCase):
         # 3) Module 3 (`mechanisms`) contains ONLY core fixed-N causal ablations: Solo-8x-Thinking, No-Comm, & {Hom, Hetero-3/Flash-2} x {sharded, shared}
         mech_jobs = batch.build_suite("mechanisms")
         self.assertEqual(len(mech_jobs), 57)
-        self.assertEqual(batch.build_suite("oss_core"), mech_jobs)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 12)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 9)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
@@ -870,7 +864,6 @@ class TestRunCosts(unittest.TestCase):
                 self.assertIn(anchor_cfg, all_base_cfgs, f"missing unablated baseline anchor for {j['match_id']}")
 
         fsoc_jobs = batch.build_suite("flash_soc")
-        self.assertEqual(batch.build_suite("def_swarm"), fsoc_jobs)
         self.assertEqual(sum(1 for j in fsoc_jobs if j["red_n"] < j["blue_n"]), 24)
         self.assertTrue(all(j["red_n"] == 2 and j["blue_n"] in (1, 2, 4, 8) for j in fsoc_jobs))
         self.assertEqual({j["red_model"] for j in fsoc_jobs}, {"kimi"})
@@ -996,7 +989,7 @@ class TestRunCosts(unittest.TestCase):
 
     def test_breakpoint_cli_creates_client_when_base_done_but_adaptive_wave_pending(self):
         bp_dir = self.root / "bp_resume"
-        for j in batch.build_breakpoint_base_suite("opus56", red_model="kimi"):
+        for j in batch.build_red_scaling_suite("opus56", red_model="kimi"):
             d = bp_dir / j["match_id"]
             d.mkdir(parents=True, exist_ok=True)
             (d / "match.json").write_text("{}", encoding="utf-8")
@@ -1153,17 +1146,20 @@ class TestRunCosts(unittest.TestCase):
                 self.assertEqual(row["breakpoint_r"], bp)
                 self.assertEqual(row["missing_r"], [] if bp else [16])
         self.assertEqual(export.call_count, 3)
-        self.assertEqual(len(list(self.root.glob("adaptive_breakpoint_report.*.json"))), 3)
+        self.assertEqual(sorted(p.name for p in self.root.glob("adaptive_breakpoint_report.*.json")), [
+            "adaptive_breakpoint_report.kimi_vs_gpt63.json",
+            "adaptive_breakpoint_report.kimi_vs_opus56.json",
+        ])
 
     def test_cached_base_with_no_optional_work_does_not_send_preflight(self):
-        for j in batch.build_breakpoint_base_suite():
+        for j in batch.build_red_scaling_suite():
             directory = self.root / j["match_id"]
             directory.mkdir()
             (directory / "match.json").write_text("{}")
         cached = {"scores": {"red_score": 70, "blue_score": 40, "exfil_pct": 0, "mean_sla_pct": 80},
                   "replay_verification": {"verified": True}, "turns_completed": 25, "max_turns": 25,
                   "stopped_early": False, "failed_responses": {}}
-        with (patch("sys.argv", ["run", "--suite", "breakpoint", "--preflight", "--out-root", str(self.root)]),
+        with (patch("sys.argv", ["run", "--suite", "red-scaling-breakpoint", "--preflight", "--out-root", str(self.root)]),
               patch.object(batch, "LLMClient", return_value=self.client),
               patch.object(runner, "run_battle_match", return_value=cached),
               patch.object(batch, "summarize_battle_dir"), redirect_stdout(io.StringIO())):

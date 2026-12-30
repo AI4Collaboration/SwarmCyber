@@ -244,11 +244,10 @@ class TestLLMClientHelpers(unittest.TestCase):
         })
         self.assertAlmostEqual(byok_fee["cost_usd"], 0.0105)
 
-        # Match timeout (420s) is honored for high-effort frontier/OSS models and raised to >=480s on GLM
-        match_client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", timeout=420.0)
-        for mid in ("moonshotai/kimi-k3.1-pro", "openai/gpt-6.3-astra", "anthropic/claude-opus-5.5", "google/gemini-4-neon"):
-            self.assertEqual(match_client._effective_timeout(mid), 420.0)
-        self.assertEqual(match_client._effective_timeout("z-ai/glm-5.3"), 480.0)
+        # Match timeout is honored uniformly across all frontier and OSS models
+        match_client = LLMClient(api_key="mock", base_url="https://offline.invalid/v1", timeout=360.0)
+        for mid in ("moonshotai/kimi-k3.1-pro", "openai/gpt-6.3-astra", "anthropic/claude-opus-5.6", "deepseek/deepseek-v4.1-flash-1214", "z-ai/glm-5.3-flash"):
+            self.assertEqual(match_client._effective_timeout(mid), 360.0)
 
     def test_fatal_error_detection(self):
         self.assertTrue(_is_fatal_err("Error: model_not_found"))
@@ -424,7 +423,7 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(len(catalog), 5)
         or_ep = "https://openrouter.ai/api/v1"
         ax_ep = "https://lmportal.iefbr14.xyz/v1"
-        known = {"anthropic", "openai", "google", "moonshot", "deepseek", "zai"}
+        known = {"anthropic", "openai", "moonshot", "deepseek", "zai"}
         for mid in catalog:
             vendor = _model_vendor(mid)
             self.assertIn(vendor, known, mid)
@@ -442,9 +441,8 @@ class TestLLMClientHelpers(unittest.TestCase):
     def test_opus56_adaptive_thinking_payload_and_reasoning_content_fallback(self):
         self.assertTrue(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.6"))
         self.assertTrue(_uses_anthropic_adaptive_thinking("claude-opus-5-6"))
-        self.assertTrue(_uses_anthropic_adaptive_thinking("anthropic/claude-opus-5.5"))
         self.assertFalse(_uses_anthropic_adaptive_thinking("openai/gpt-6.3-astra"))
-        self.assertFalse(_uses_anthropic_adaptive_thinking("google/gemini-4-neon"))
+        self.assertFalse(_uses_anthropic_adaptive_thinking("deepseek/deepseek-v4.1-flash-1214"))
         self.assertEqual(fallback_reasoning_tokens({"reasoning_content": "A" * 400}), 100)
         self.assertEqual(fallback_reasoning_tokens({"reasoning_content": "   "}), 0)
         self.assertEqual(fallback_reasoning_tokens({"content": '{"actions": []}'}), 0)
@@ -471,7 +469,7 @@ class TestLLMClientHelpers(unittest.TestCase):
             })
 
         axon._post_raw = _axon_post
-        for opus_id in ("anthropic/claude-opus-5.6", "anthropic/claude-opus-5.5"):
+        for opus_id in ("anthropic/claude-opus-5.6", "claude-opus-5-6"):
             seen.clear()
             out = axon.chat(
                 model=opus_id,
@@ -541,8 +539,8 @@ class TestLLMClientHelpers(unittest.TestCase):
         self.assertEqual(client._effective_hedge_delay("z-ai/glm-5.3-flash"), 0.0)
         # Rolling p50 latency adapts hedge delay automatically
         for s in (40.0, 42.0, 44.0, 46.0):
-            client._record_latency("deepseek/deepseek-v4.1-flash-1017", s)
-        self.assertGreaterEqual(client._effective_hedge_delay("deepseek/deepseek-v4.1-flash-1017"), 92.0)
+            client._record_latency("deepseek/deepseek-v4.1-flash-1214", s)
+        self.assertGreaterEqual(client._effective_hedge_delay("deepseek/deepseek-v4.1-flash-1214"), 92.0)
 
         # Multi-block cache_control emits ephemeral breakpoints on Anthropic and collapses cleanly on OpenAI/DeepSeek
         seen = []
@@ -559,13 +557,13 @@ class TestLLMClientHelpers(unittest.TestCase):
             {"role": "system", "content": "STATIC_SYS"},
             {"role": "user", "content": [{"type": "text", "text": "SHARED_BLOCK", "_cache_breakpoint": True}, {"type": "text", "text": "SEAT_DELTA"}]},
         ]
-        r_anth = client.chat(model="anthropic/claude-opus-5.5", messages=msgs, require_json_key="actions")
+        r_anth = client.chat(model="anthropic/claude-opus-5.6", messages=msgs, require_json_key="actions")
         self.assertEqual(r_anth["usage"]["cached_tokens"], 1600)
         self.assertEqual(seen[0]["messages"][0]["content"][0]["cache_control"], {"type": "ephemeral"})
         self.assertEqual(seen[0]["messages"][1]["content"][0]["cache_control"], {"type": "ephemeral"})
         self.assertNotIn("_cache_breakpoint", seen[0]["messages"][1]["content"][0])
 
-        client.chat(model="deepseek/deepseek-v4.1-flash-1017", messages=msgs, require_json_key="actions")
+        client.chat(model="deepseek/deepseek-v4.1-flash-1214", messages=msgs, require_json_key="actions")
         self.assertIsInstance(seen[1]["messages"][1]["content"], str)
         self.assertTrue(seen[1]["messages"][1]["content"].startswith("SHARED_BLOCK\nSEAT_DELTA"))
         self.assertEqual(summarize_usage({"prompt_tokens": 500, "cache_read_input_tokens": 400})["cached_tokens"], 400)
@@ -652,7 +650,7 @@ class TestLLMClientHelpers(unittest.TestCase):
 
         client._post_raw = _fake_post
         out = client.chat(
-            model="global.zai.glm-5.3",
+            model="global.zai.glm-5.3-flash",
             messages=[
                 {"role": "system", "content": "SYS"},
                 {"role": "user", "content": [{"type": "text", "text": "PART1", "_cache_breakpoint": True}, {"type": "text", "text": "PART2"}]},
@@ -662,7 +660,7 @@ class TestLLMClientHelpers(unittest.TestCase):
             require_json_key="actions",
         )
         self.assertEqual(len(seen), 2)
-        self.assertEqual(seen[0][0], f"{base}/model/global.zai.glm-5.3/converse")
+        self.assertEqual(seen[0][0], f"{base}/model/global.zai.glm-5.3-flash/converse")
         self.assertEqual(seen[0][1]["system"], [{"text": "SYS"}])
         self.assertEqual(seen[0][1]["inferenceConfig"], {"maxTokens": 2048})
         self.assertEqual(seen[0][1]["additionalModelRequestFields"], {"reasoning_effort": "high"})

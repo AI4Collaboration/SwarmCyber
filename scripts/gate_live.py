@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from swarmcyber.battle.batch import (
     BASE_LADDER,
+    CANONICAL_ALL_SUITES,
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
     DEFAULT_SEED,
@@ -20,15 +21,20 @@ from swarmcyber.battle.batch import (
     SUITE_DIRS,
     _apply_seed,
     _breakpoint_job,
+    _configuration_key,
+    _is_pilot_job,
     _parse_seeds_arg,
     build_suite,
     should_escalate_breakpoint,
 )
 from swarmcyber.battle.observations import OBSERVATION_POLICY
+from swarmcyber.battle.reports import decode_summary, save_report, summarize_battle_dir
 from swarmcyber.battle.traces import TraceMismatch, llm_outputs
 from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
+from swarmcyber.model_catalog import MODEL_PRICING_PER_1M
+from swarmcyber.serialization import canonical_digest
 from swarmcyber.storage import atomic_output, write_json
 from swarmcyber.usage import REASONING_POLICY, add_usage, reasoning_source
 
@@ -116,7 +122,131 @@ def _check_deliberation(out: dict, k: int) -> None:
         raise ValueError("candidate and synthesis usage disagree with seat total")
 
 
-def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEFAULT_SEED,)) -> int:
+def _expected_adaptive_jobs(expected: dict[str, dict], scores_by_mid: dict[str, dict], seeds: tuple[int, ...]) -> dict[str, dict]:
+    adaptive_expected: dict[str, dict] = {}
+    if not any(m.startswith("rscale_") for m in expected):
+        return adaptive_expected
+    for seed in seeds:
+        for bm in CANONICAL_FRONTIER_BLUE_MODELS:
+            for rm in CANONICAL_OSS_MODELS:
+                for stag, sc in LIVE_2026_GRID:
+                    curve = {
+                        r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
+                        for r in BASE_LADDER + EXPAND_LADDER
+                    }
+                    if not all(curve[r]["match_id"] in expected for r in BASE_LADDER):
+                        continue
+                    for next_r in EXPAND_LADDER:
+                        prior = {
+                            r: scores_by_mid[curve[r]["match_id"]]
+                            for r in curve
+                            if r < next_r and curve[r]["match_id"] in scores_by_mid
+                        }
+                        if any(r not in prior for r in curve if r < next_r):
+                            break
+                        go, _ = should_escalate_breakpoint(prior, next_r, max_r=EXPAND_LADDER[-1])
+                        if not go:
+                            break
+                        aj = curve[next_r]
+                        adaptive_expected[aj["match_id"]] = aj
+    return adaptive_expected
+
+
+def _prune_outdated(root: Path, *, suite: str, seeds: tuple[int, ...], expected: dict[str, dict]) -> None:
+    import json
+    import math
+    import os
+    import re
+    import shutil
+
+    found = {path.parent.name: path for path in root.rglob("match.json")}
+    base_scores: dict[str, dict] = {}
+    for mid, path in found.items():
+        if mid in expected and mid.startswith("rscale_"):
+            try:
+                base_scores[mid] = decode_summary(path.read_text(encoding="utf-8"))["scores"]
+            except RECORD_ERRORS:
+                pass
+    adaptive_ok = _expected_adaptive_jobs(expected, base_scores, seeds)
+    # Also load R=16 scores if present so valid R=32 matches are preserved
+    for mid in list(adaptive_ok):
+        if mid in found and mid not in base_scores:
+            try:
+                base_scores[mid] = decode_summary(found[mid].read_text(encoding="utf-8"))["scores"]
+            except RECORD_ERRORS:
+                pass
+    adaptive_ok = _expected_adaptive_jobs(expected, base_scores, seeds)
+    valid_ids = set(expected) | set(adaptive_ok)
+    pruned_dirs: list[str] = []
+    for mid in sorted(set(found) - valid_ids):
+        shutil.rmtree(found[mid].parent)
+        pruned_dirs.append(mid)
+        print(f"[PRUNE] Removed outdated match directory: {mid}")
+
+    if suite == "all":
+        for ext in (".json", ".ok"):
+            p_gate = root / f"GATE_PILOT{ext}"
+            if p_gate.exists():
+                p_gate.unlink(missing_ok=True)
+                print(f"[PRUNE] Removed superseded {p_gate.name}")
+
+    if suite in ("all", "pilot"):
+        owners: dict[str, tuple[str, str]] = {}
+        shared: dict[str, str] = {}
+        for seed in seeds:
+            for pillar in CANONICAL_ALL_SUITES:
+                jobs = build_suite(pillar)
+                if suite == "pilot":
+                    jobs = [j for j in jobs if _is_pilot_job(pillar, j)]
+                jobs = [_apply_seed(j, seed) for j in jobs]
+                for j in jobs:
+                    key = _configuration_key(j)
+                    owner, source = owners.setdefault(key, (pillar, f"{pillar}/{j['match_id']}"))
+                    if owner != pillar and not (root / pillar / j["match_id"]).exists():
+                        shared[f"{pillar}/{j['match_id']}"] = source
+        if shared:
+            idx = root / f"shared_matches.{canonical_digest(shared)}.json"
+            save_report(idx, shared)
+            for stale in sorted(root.glob("shared_matches.*.json")):
+                if stale != idx:
+                    stale.unlink(missing_ok=True)
+                    print(f"[PRUNE] Removed outdated index: {stale.name}")
+
+    bp_dir = root / "red-scaling-breakpoint"
+    if bp_dir.is_dir():
+        hex_re = re.compile(r"^adaptive_breakpoint_report\.[0-9a-f]{16}\.json$")
+        for rpt in sorted(bp_dir.glob("adaptive_breakpoint_report.*.json")):
+            if hex_re.match(rpt.name) or "glm53" in rpt.name:
+                rpt.unlink(missing_ok=True)
+                print(f"[PRUNE] Removed outdated report: {rpt.name}")
+
+    workers = min(8, os.cpu_count() or 1)
+    for sub in CANONICAL_ALL_SUITES:
+        s_dir = root / sub
+        if s_dir.is_dir():
+            summarize_battle_dir(s_dir, refresh=bool(pruned_dirs), workers=workers)
+    by_model: dict = {}
+    rows = summarize_battle_dir(root, refresh=True, workers=workers, usage_by_model=by_model)
+    manifest_p = root / "run_manifest.json"
+    if manifest_p.is_file() and rows:
+        manifest = json.loads(manifest_p.read_bytes())
+        manifest["matches_in_root"] = len(rows)
+        manifest["model_pricing_per_1m_usd"] = {
+            k: {"uncached_input": v[0], "cached_input": v[1], "cache_write": v[2], "completion_output": v[3]}
+            for k, v in MODEL_PRICING_PER_1M.items()
+        }
+        manifest["cost_totals_usd"] = {
+            key: round(math.fsum(row[key] for row in rows), 8)
+            for key in ("reported_cost_usd", "list_estimated_cost_usd", "estimated_cost_usd")
+        }
+        manifest["models_without_cost_estimate"] = sorted(
+            model for model, u in by_model.items() if u["calls"] and not (u.get("estimated_cost_usd") or u["cost_usd"])
+        )
+        manifest["usage_by_model"] = dict(sorted(by_model.items()))
+        save_report(manifest_p, manifest)
+
+
+def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEFAULT_SEED,), prune: bool = False) -> int:
     """Check every saved record and require every deduplicated base job for the requested seeds."""
     root.mkdir(parents=True, exist_ok=True)
     prefix = root / f"GATE_{suite.replace('-', '_').upper()}"
@@ -129,6 +259,8 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     expected = {j["match_id"]: j for j in planned}
     if not expected or len(expected) != len(planned):
         fails.append("empty plan or duplicate planned IDs")
+    if prune and not fails:
+        _prune_outdated(root, suite=suite, seeds=seeds, expected=expected)
     found: dict[str, Path] = {}
     for path in root.rglob("match.json"):
         mid = path.parent.name
@@ -191,30 +323,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                 fails.append(f"{mid}: {exc}")
 
         if any(m.startswith("rscale_") for m in expected):
-            adaptive_expected: dict[str, dict] = {}
-            for seed in seeds:
-                for bm in CANONICAL_FRONTIER_BLUE_MODELS:
-                    for rm in CANONICAL_OSS_MODELS:
-                        for stag, sc in LIVE_2026_GRID:
-                            curve = {
-                                r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
-                                for r in BASE_LADDER + EXPAND_LADDER
-                            }
-                            if not all(curve[r]["match_id"] in expected for r in BASE_LADDER):
-                                continue
-                            for next_r in EXPAND_LADDER:
-                                prior = {
-                                    r: scores_by_mid[curve[r]["match_id"]]
-                                    for r in curve
-                                    if r < next_r and curve[r]["match_id"] in scores_by_mid
-                                }
-                                if any(r not in prior for r in curve if r < next_r):
-                                    break
-                                go, _ = should_escalate_breakpoint(prior, next_r, max_r=EXPAND_LADDER[-1])
-                                if not go:
-                                    break
-                                aj = curve[next_r]
-                                adaptive_expected[aj["match_id"]] = aj
+            adaptive_expected = _expected_adaptive_jobs(expected, scores_by_mid, seeds)
             missing_adaptive = sorted(adaptive_expected.keys() - found.keys())
             if missing_adaptive:
                 fails.append(
@@ -265,11 +374,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Live-suite quality gate (no API calls)")
     ap.add_argument("--root", type=Path, default=Path("results"))
     ap.add_argument("--suite", default="pilot", choices=[*SUITE_DIRS, "all"])
+    ap.add_argument("--prune", action="store_true", help="Remove orphaned/outdated match dirs, stale indices/reports, and refresh summaries before gating")
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--seed", type=int, default=DEFAULT_SEED)
     group.add_argument("--seeds", type=_parse_seeds_arg, help="Seed count or comma-separated list, as in the runner")
     args = ap.parse_args()
-    sys.exit(gate_root(args.root, suite=args.suite, seeds=args.seeds or (args.seed,)))
+    sys.exit(gate_root(args.root, suite=args.suite, seeds=args.seeds or (args.seed,), prune=args.prune))
 
 
 if __name__ == "__main__":

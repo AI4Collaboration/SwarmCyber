@@ -706,7 +706,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
 
         # 5) Balanced 3-model open-weight Hetero-3 mix & 2-family Flash-2 mix cover all 4 SOC sensor layers evenly
         from swarmcyber.battle.batch import (
-            build_oss_core_suite,
+            build_mechanisms_suite,
             flash2_mix,
             hetero3_mix,
         )
@@ -734,7 +734,7 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
             for mdl in ("deepseek", "glm"):
                 self.assertEqual(f2_counts[mdl], 4)
                 self.assertEqual(f2_layers[mdl], {"WAF", "EDR", "IAM", "NetFlow"})
-        oss_jobs = build_oss_core_suite()
+        oss_jobs = build_mechanisms_suite()
         self.assertEqual(len(oss_jobs), 57)
         self.assertTrue(all(j["red_n"] <= 8 and j["blue_n"] <= 8 for j in oss_jobs))
 

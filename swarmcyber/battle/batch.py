@@ -171,9 +171,6 @@ def build_red_scaling_suite(blue_model: str = "frontier", *, red_model: str = "o
     ]
 
 
-build_breakpoint_base_suite = build_red_scaling_suite
-
-
 def _observed_breakpoint(scores_by_r: dict[int, dict[str, Any]]) -> tuple[int | None, str]:
     """Use the same definition for the stopping decision and the published result."""
     for r in sorted(scores_by_r):
@@ -325,9 +322,6 @@ def build_mechanisms_suite(
     return jobs
 
 
-build_oss_core_suite = build_mechanisms_suite
-
-
 def _apply_seed(job: dict[str, Any], seed: int | None) -> dict[str, Any]:
     """Attach an explicit seed override, suffixing non-default seeds so multi-seed runs coexist cleanly."""
     if seed is None:
@@ -452,22 +446,13 @@ def build_baselines_suite(*, blue_model: str = "frontier") -> list[dict[str, Any
     return jobs
 
 
-# The directory name is also the canonical suite name. Resolve old CLI aliases
-# here so they cannot diverge from the current planner or report location.
 SUITE_DIRS = {
     "smoke": "smoke",
     "pilot": "pilot",
     "red-scaling-breakpoint": "red-scaling-breakpoint",
-    "red-scaling": "red-scaling-breakpoint",
-    "red_scale": "red-scaling-breakpoint",
-    "breakpoint": "red-scaling-breakpoint",
-    "vs_frontier": "red-scaling-breakpoint",
     "blue-scaling": "blue-scaling",
-    "blue_scale": "blue-scaling",
     "mechanisms": "mechanisms",
-    "oss_core": "mechanisms",
     "flash_soc": "flash_soc",
-    "def_swarm": "flash_soc",
     "longitudinal": "longitudinal",
     "env-scan": "env-scan",
     "baselines": "baselines",
@@ -1150,10 +1135,36 @@ def run_adaptive_breakpoint_suite(
             tot_fail += w_fail
             ran_new = ran_new or (w_ok > 0)
 
+    # Automatically remove orphaned adaptive R=16/R=32 directories when running unfiltered
+    if not filter_str and not exclude_str and not pilot_mode and out_dir.is_dir():
+        def _rm_tree(target: Path) -> None:
+            for root_s, dirs, files in os.walk(target, topdown=False):
+                rp = Path(root_s)
+                for fn in files:
+                    (rp / fn).unlink(missing_ok=True)
+                for dn in dirs:
+                    (rp / dn).rmdir()
+            target.rmdir()
+
+        for pair, p_curves in curves_by_pair.items():
+            for tag, jobs in p_curves.items():
+                req_set = set(required_by_pair[pair][tag])
+                if any(r not in scores(jobs) for r in BASE_LADDER):
+                    continue
+                for r in EXPAND_LADDER:
+                    if r in jobs and r not in req_set:
+                        orphan_dir = out_dir / jobs[r]["match_id"]
+                        if orphan_dir.is_dir():
+                            _rm_tree(orphan_dir)
+                            summaries.pop(jobs[r]["match_id"], None)
+                            ran_new = True
+
     if ran_new or (tot_ok and not preloaded_summaries):
         summarize_battle_dir(out_dir, workers=min(8, os.cpu_count() or 1))
     red_map, blue_map, has_fr, fr_map = _effective_side_maps(client, red_client, blue_client, frontier_client)
     per_pair_reports: dict[tuple[str, str], dict[str, Any]] = {}
+    valid_pair_files: set[str] = set()
+    seed_sfx = f".s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
     for (rm, bm), p_curves in curves_by_pair.items():
         config = {
             "red_model": resolve_model_id(rm, model_map=fr_map if (has_fr and is_frontier_model(rm)) else red_map),
@@ -1201,16 +1212,21 @@ def run_adaptive_breakpoint_suite(
                 "red_scores": {str(r): sc["red_score"] for r, sc in observed.items()},
                 "blue_scores": {str(r): sc["blue_score"] for r, sc in observed.items()},
             }
-        save_report(out_dir / f"adaptive_breakpoint_report.{canonical_digest(config)}.json", pair_report)
-        seed_sfx = f".s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
-        if len(curves_by_pair) > 1:
-            save_report(
-                out_dir / f"adaptive_breakpoint_report.{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}{seed_sfx}.json",
-                pair_report,
-            )
+        pair_fname = f"adaptive_breakpoint_report.{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}{seed_sfx}.json"
+        valid_pair_files.add(pair_fname)
+        save_report(out_dir / pair_fname, pair_report)
         per_pair_reports[(rm, bm)] = pair_report
 
-    seed_sfx = f".s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
+    if not filter_str and not exclude_str and not pilot_mode and red_model == "oss" and blue_model == "frontier" and out_dir.is_dir():
+        for rpt_p in out_dir.glob("adaptive_breakpoint_report.*.json"):
+            name = rpt_p.name
+            if name in valid_pair_files or name in ("adaptive_breakpoint_report.s101.json", "adaptive_breakpoint_report.s202.json"):
+                continue
+            if seed_sfx and not name.endswith(f"{seed_sfx}.json"):
+                continue
+            if not seed_sfx and name.endswith((".s101.json", ".s202.json")):
+                continue
+            rpt_p.unlink(missing_ok=True)
     if len(per_pair_reports) == 1:
         final_rep = next(iter(per_pair_reports.values()))
     else:
@@ -1686,6 +1702,9 @@ def _run_selected(args: argparse.Namespace) -> None:
                     for stale_idx in out_root.glob("shared_matches.*.json"):
                         if stale_idx != index:
                             stale_idx.unlink(missing_ok=True)
+                    if args.suite == "all":
+                        for ext in (".json", ".ok"):
+                            (out_root / f"GATE_PILOT{ext}").unlink(missing_ok=True)
                 print(f"Shared control paths: {index}")
             _export_manifest(interrupted=False)
             manifest_written = True
