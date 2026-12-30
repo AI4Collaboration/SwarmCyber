@@ -431,17 +431,6 @@ def _configuration_key(job: dict) -> str:
     return json.dumps(cfg, sort_keys=True)
 
 
-def build_pilot_suite(
-    blue_model: str = "frontier",
-    *,
-    red_model: str = "oss",
-    red_org: str = "flat",
-    blue_org: str = "flat",
-) -> list[dict[str, Any]]:
-    """The pilot's deduplicated subset of the three-pillar base plan."""
-    return build_suite("pilot", blue_model=blue_model, red_model=red_model, red_org=red_org, blue_org=blue_org)
-
-
 def build_longitudinal_suite(
     *,
     red_model: str = REFERENCE_MODEL,
