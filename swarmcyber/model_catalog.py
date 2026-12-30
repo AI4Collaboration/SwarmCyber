@@ -3,14 +3,14 @@
 import re
 
 _OPEN = {
-    "nemotron": ("nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-ultra-550b-a55b"),
     "deepseek": ("deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214"),
+    "nemotron": ("nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-ultra-550b-a55b"),
     "glm": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
 }
 _OPEN_EXTRA = {
+    "ds": ("deepseek-v4.1-flash-1214", _OPEN["deepseek"][1]),
     "nemotron-ultra": ("nemotron-3-ultra", _OPEN["nemotron"][1]),
-    "ds": ("deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-1214"),
-    "glm53-flash": ("glm-5.3-flash", "z-ai/glm-5.3-flash"),
+    "glm53-flash": ("glm-5.3-flash", _OPEN["glm"][1]),
 }
 _FRONTIER = {
     "gpt63": ("gpt-6.3-astra", "openai/gpt-6.3-astra"),

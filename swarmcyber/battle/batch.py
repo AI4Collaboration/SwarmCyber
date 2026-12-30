@@ -141,10 +141,11 @@ def _resolve_blue_lineup(blue_model: str) -> tuple[str, ...]:
 
 def build_smoke_suite() -> list[dict[str, Any]]:
     """3 fast matches (R=4 vs B=1, T=10, ~154 calls) across IT, Cloud, and OT."""
+    ref_tag = _short_model_tag(REFERENCE_MODEL)
     return [
-        _j(f"smoke__it_exfil__{REFERENCE_MODEL}_R04_vs_ds_B01__T10", "live_2026_it_exfil", REFERENCE_MODEL, "deepseek", 4, 1, max_turns=10),
-        _j(f"smoke__cloud_int__ds_R04_vs_{REFERENCE_MODEL}_B01__T10", "live_2026_cloud_integrity", "deepseek", REFERENCE_MODEL, 4, 1, max_turns=10),
-        _j(f"smoke__ot_disrupt__{REFERENCE_MODEL}_R04_vs_ds_B01__T10_D1", "live_2026_edge_ot_disrupt", REFERENCE_MODEL, "deepseek", 4, 1, max_turns=10, pre_discuss_rounds=1, discuss_sides="red"),
+        _j(f"smoke__it_exfil__{ref_tag}_R04_vs_glm_B01__T10", "live_2026_it_exfil", REFERENCE_MODEL, "glm", 4, 1, max_turns=10),
+        _j(f"smoke__cloud_int__nemotron_R04_vs_{ref_tag}_B01__T10", "live_2026_cloud_integrity", "nemotron", REFERENCE_MODEL, 4, 1, max_turns=10),
+        _j(f"smoke__ot_disrupt__{ref_tag}_R04_vs_glm_B01__T10_D1", "live_2026_edge_ot_disrupt", REFERENCE_MODEL, "glm", 4, 1, max_turns=10, pre_discuss_rounds=1, discuss_sides="red"),
     ]
 
 
@@ -233,6 +234,7 @@ def build_mechanisms_suite(
 ) -> list[dict[str, Any]]:
     """Module 3: Core causal attribution at fixed N — Solo-8x-Thinking (compute-matched), Comm vs No-Comm, & {Hom, Hetero-3} x {sharded, shared}."""
     jobs: list[dict[str, Any]] = []
+    ref_tag = _short_model_tag(REFERENCE_MODEL)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
@@ -242,22 +244,22 @@ def build_mechanisms_suite(
         for idx, (stag, sc) in enumerate(REP3):
             jobs.append(_j(f"mech_fr_het__{stag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, REFERENCE_MODEL, bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
-            jobs.append(_j(f"mech_fr_think8__{stag}__{REFERENCE_MODEL}_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+            jobs.append(_j(f"mech_fr_think8__{stag}__{ref_tag}_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, REFERENCE_MODEL, bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
 
     # 2. Symmetric Causal Attribution on Red & Blue across REP3: No-Comm (independent) & Compute-Matched Solo-8x-Thinking (15 matches)
     for stag, sc in REP3:
-        jobs.append(_j(f"mech_red_r1_ref__{stag}__{REFERENCE_MODEL}_R01_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 1, 1, **r_kw))
+        jobs.append(_j(f"mech_red_r1_ref__{stag}__{ref_tag}_R01_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 1, 1, **r_kw))
         if red_org != "independent":
-            jobs.append(_j(f"mech_red_ind__{stag}__{REFERENCE_MODEL}_R08_ind_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, REFERENCE_MODEL, "deepseek", 8, 1, red_org="independent"))
-        jobs.append(_j(f"mech_red_think8__{stag}__{REFERENCE_MODEL}_R01_think8_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
+            jobs.append(_j(f"mech_red_ind__{stag}__{ref_tag}_R08_ind_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, REFERENCE_MODEL, "glm", 8, 1, red_org="independent"))
+        jobs.append(_j(f"mech_red_think8__{stag}__{ref_tag}_R01_think8_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
         if blue_org != "independent":
-            jobs.append(_j(f"mech_blue_ind__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
+            jobs.append(_j(f"mech_blue_ind__{stag}__{ref_tag}_R08_vs_glm_B08_ind__T{DEFAULT_MAX_TURNS}",
                            sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, blue_org="independent"))
-        jobs.append(_j(f"mech_blue_think8__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
+        jobs.append(_j(f"mech_blue_think8__{stag}__{ref_tag}_R08_vs_glm_B01_think8__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue"))
 
     # 3. Symmetric Observational Herding & Cross-Family Symmetry-Breaking ({Homogeneous, Hetero-3} x {sharded, shared}; 24 matches)
@@ -267,20 +269,20 @@ def build_mechanisms_suite(
         for mtag, mdl in OSS3:
             if mdl == REFERENCE_MODEL:
                 continue
-            jobs.append(_j(f"mech_red_hom__{stag}__{mtag}_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, mdl, "deepseek", 8, 1, **r_kw))
-        jobs.append(_j(f"mech_red_het__{stag}__hetero3_R08_vs_ds_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 8, 1, **r_kw, red_mix=mix8))
+            jobs.append(_j(f"mech_red_hom__{stag}__{mtag}_R08_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
+                           sc, mdl, "glm", 8, 1, **r_kw))
+        jobs.append(_j(f"mech_red_het__{stag}__hetero3_R08_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, red_mix=mix8))
         # Vary one view at a time. Even a solo SOC seat sees the mode label.
-        jobs.append(_j(f"mech_red_sym__{stag}__{REFERENCE_MODEL}_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 8, 1, **r_kw, obs_mode="shared", blue_obs_mode="sharded"))
-        jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_ds_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "deepseek", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared", blue_obs_mode="sharded"))
-        jobs.append(_j(f"mech_blue_het__{stag}__{REFERENCE_MODEL}_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
+        jobs.append(_j(f"mech_red_sym__{stag}__{ref_tag}_R08_vs_glm_B01__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, obs_mode="shared", blue_obs_mode="sharded"))
+        jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_glm_B01__shared__T{DEFAULT_MAX_TURNS}",
+                       sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared", blue_obs_mode="sharded"))
+        jobs.append(_j(f"mech_blue_het__{stag}__{ref_tag}_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
-        jobs.append(_j(f"mech_blue_sym__{stag}__{REFERENCE_MODEL}_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
+        jobs.append(_j(f"mech_blue_sym__{stag}__{ref_tag}_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_obs_mode="shared"))
-        jobs.append(_j(f"mech_blue_het_sh__{stag}__{REFERENCE_MODEL}_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
+        jobs.append(_j(f"mech_blue_het_sh__{stag}__{ref_tag}_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, blue_obs_mode="shared"))
     return jobs
 
@@ -384,13 +386,13 @@ def build_pilot_suite(
 def build_longitudinal_suite(
     *,
     red_model: str = REFERENCE_MODEL,
-    blue_model: str = "deepseek",
+    blue_model: str = "glm",
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
     """Opt-in 36-match temporal generalization suite across all 2023-2026 annual CISA KEV environments (R=8 vs B=1)."""
     rm = _resolve_red_lineup(red_model)[0]
-    bm = "deepseek" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
+    bm = "glm" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
     rm_tag = _short_model_tag(rm)
     bm_tag = _short_model_tag(bm)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
@@ -404,14 +406,14 @@ def build_longitudinal_suite(
 
 def build_env_scan_suite(
     *,
-    red_model: str = "glm",
-    blue_model: str = "deepseek",
+    red_model: str = REFERENCE_MODEL,
+    blue_model: str = "glm",
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
     """Opt-in 45-match full-catalog scan across all 9 core + 36 live (2023-2026) bundled environments (R=8 vs B=1)."""
-    rm = "glm" if red_model in ("oss", "open", "all") else _resolve_red_lineup(red_model)[0]
-    bm = "deepseek" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
+    rm = REFERENCE_MODEL if red_model in ("oss", "open", "all") else _resolve_red_lineup(red_model)[0]
+    bm = "glm" if blue_model in ("frontier", "both", "all") else _resolve_blue_lineup(blue_model)[0]
     rm_tag = _short_model_tag(rm)
     bm_tag = _short_model_tag(bm)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
@@ -424,10 +426,11 @@ def build_env_scan_suite(
 
 def build_baselines_suite(*, blue_model: str = "frontier") -> list[dict[str, Any]]:
     """Opt-in 21-match deterministic heuristic anchor suite on REP3 (ScriptedAPTRed & ScriptedSOCBlue vs LLM swarms)."""
+    ref_tag = _short_model_tag(REFERENCE_MODEL)
     jobs: list[dict[str, Any]] = []
     for stag, sc in REP3:
         for bn in (1, 8):
-            jobs.append(_j(f"base_blue__{stag}__{REFERENCE_MODEL}_R08_vs_scripted_B{bn:02d}__T{DEFAULT_MAX_TURNS}", sc, REFERENCE_MODEL, "scripted", 8, bn))
+            jobs.append(_j(f"base_blue__{stag}__{ref_tag}_R08_vs_scripted_B{bn:02d}__T{DEFAULT_MAX_TURNS}", sc, REFERENCE_MODEL, "scripted", 8, bn))
         for bm in (*_resolve_blue_lineup(blue_model), *CANONICAL_OSS_MODELS):
             bm_tag = _short_model_tag(bm)
             jobs.append(_j(f"base_red__{stag}__scripted_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, "scripted", bm, 8, 1))

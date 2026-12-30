@@ -782,7 +782,7 @@ class TestRunCosts(unittest.TestCase):
         allowed_models = {"nemotron", "deepseek", "glm", "gpt63", "opus56", "scripted"}
         expected_counts = {
             "smoke": 3,
-            "pilot": 46,
+            "pilot": 45,
             "red-scaling-breakpoint": 36,
             "blue-scaling": 117,
             "mechanisms": 45,
@@ -831,14 +831,14 @@ class TestRunCosts(unittest.TestCase):
             for sc in grid_scenarios:
                 blue_ladder = {
                     j["blue_n"] for j in bscale_jobs
-                    if j["scenario_id"] == sc and j["red_model"] == "nemotron" and j["red_n"] == 8 and j["blue_model"] == fam
+                    if j["scenario_id"] == sc and j["red_model"] == batch.REFERENCE_MODEL and j["red_n"] == 8 and j["blue_model"] == fam
                 }
                 self.assertEqual(blue_ladder, {1, 2, 4, 8}, f"incomplete Blue scaling for {fam} on {sc}")
         for fam in batch.CANONICAL_FRONTIER_BLUE_MODELS:
             for sc in grid_scenarios:
                 frontier_sizes = {
                     j["blue_n"] for j in bscale_jobs
-                    if j["scenario_id"] == sc and j["red_model"] == "nemotron" and j["red_n"] == 8 and j["blue_model"] == fam
+                    if j["scenario_id"] == sc and j["red_model"] == batch.REFERENCE_MODEL and j["red_n"] == 8 and j["blue_model"] == fam
                 }
                 self.assertEqual(frontier_sizes, {1}, f"frontier Blue must stay solo B=1 for {fam} on {sc}")
 

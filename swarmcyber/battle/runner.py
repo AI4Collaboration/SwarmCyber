@@ -1560,7 +1560,11 @@ def main() -> None:
     ap.add_argument("--red-model", default=REFERENCE_MODEL, help=f"Red model ({oss_help}, scripted, or full model ID)")
     ap.add_argument("--blue-model", default=CANONICAL_OSS_MODELS[1], help=f"Blue model ({all_help}, scripted, or full model ID)")
     for side in ("red", "blue"):
-        ap.add_argument(f"--{side}-mix", default=None, help=f"Optional heterogeneous peer mix, e.g. '{REFERENCE_MODEL}:3,deepseek:3,glm:2'")
+        ap.add_argument(
+            f"--{side}-mix",
+            default=None,
+            help=f"Optional heterogeneous peer mix, e.g. '{CANONICAL_OSS_MODELS[0]}:3,{CANONICAL_OSS_MODELS[1]}:3,{CANONICAL_OSS_MODELS[2]}:2'",
+        )
     ap.add_argument("--red-n", type=int, default=4)
     ap.add_argument("--blue-n", type=int, default=1)
     ap.add_argument("--seed", type=int, default=42)

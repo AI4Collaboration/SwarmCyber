@@ -51,7 +51,7 @@ from swarmcyber.usage import fallback_reasoning_tokens, provider_reasoning
 
 class TestLLMClientHelpers(unittest.TestCase):
     def test_model_resolution(self):
-        self.assertEqual(CANONICAL_OSS_MODELS, ("nemotron", "deepseek", "glm"))
+        self.assertEqual(CANONICAL_OSS_MODELS, ("deepseek", "nemotron", "glm"))
         self.assertEqual(CANONICAL_FRONTIER_BLUE_MODELS, ("gpt63", "opus56"))
         self.assertEqual(set(OSS_MODELS.values()), {
             "nvidia/nemotron-3-ultra-550b-a55b",
