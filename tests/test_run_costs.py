@@ -988,6 +988,21 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(report["scenarios"]["ot_disrupt"]["breakpoint_r"], 32)
         self.assertEqual(report["scenarios"]["ot_disrupt"]["stop_reason"], "overcame_blue_at_R32")
 
+    def test_ordinary_batch_preserves_partial_work_and_other_seed_reports(self):
+        job = batch._breakpoint_job(*batch.REP3[0], "deepseek", "opus56", 16)
+        partial = self.root / job["match_id"] / "pending-turn-01.json"
+        partial.parent.mkdir()
+        partial.write_text("unfinished")
+        foreign = self.root / "adaptive_breakpoint_report.s777.json"
+        foreign.write_text("different seed")
+        summaries = {j["match_id"]: {"scores": {"red_score": 60, "blue_score": 40}}
+                     for j in batch.build_red_scaling_suite(red_model="oss")}
+        with patch.object(batch, "run_suite_jobs", side_effect=AssertionError("no new work expected")):
+            batch.run_adaptive_breakpoint_suite(self.root, client=None, red_model="oss",
+                                                preloaded_summaries=summaries)
+        self.assertEqual(partial.read_text(), "unfinished")
+        self.assertEqual(foreign.read_text(), "different seed")
+
     def test_breakpoint_cli_creates_client_when_base_done_but_adaptive_wave_pending(self):
         bp_dir = self.root / "bp_resume"
         for j in batch.build_red_scaling_suite("opus56", red_model="nemotron"):
@@ -1022,11 +1037,16 @@ class TestRunCosts(unittest.TestCase):
               patch.object(batch, "LLMClient", return_value=self.client),
               patch.object(self.client, "preflight_check") as check):
             batch.main()
+            index, = self.root.glob("shared_matches.*.json")
+            protected = ("GATE_PILOT.ok", "GATE_PILOT.json", "shared_matches.other.json")
+            for name in protected:
+                (self.root / name).write_text("other run")
             batch.main()
             self.assertEqual(self.client.calls_started, 2)
             check.assert_called_once_with(["mock"])
-            index, = self.root.glob("shared_matches.*.json")
             self.assertEqual(json.loads(index.read_bytes()), {"mechanisms/shared": "blue-scaling/control"})
+            for name in protected:
+                self.assertEqual((self.root / name).read_text(), "other run")
             argv.extend(["--filter", "shared"])
             batch.main()  # the original is no longer selected, so this entry is not skipped
             self.assertEqual(self.client.calls_started, 3)

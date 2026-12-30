@@ -1124,35 +1124,12 @@ def run_adaptive_breakpoint_suite(
             tot_fail += w_fail
             ran_new = ran_new or (w_ok > 0)
 
-    # Automatically remove orphaned adaptive R=16/R=32 directories when running unfiltered
-    if not filter_str and not exclude_str and not pilot_mode and out_dir.is_dir():
-        def _rm_tree(target: Path) -> None:
-            for root_s, dirs, files in os.walk(target, topdown=False):
-                rp = Path(root_s)
-                for fn in files:
-                    (rp / fn).unlink(missing_ok=True)
-                for dn in dirs:
-                    (rp / dn).rmdir()
-            target.rmdir()
-
-        for pair, p_curves in curves_by_pair.items():
-            for tag, jobs in p_curves.items():
-                req_set = set(required_by_pair[pair][tag])
-                if any(r not in scores(jobs) for r in BASE_LADDER):
-                    continue
-                for r in EXPAND_LADDER:
-                    if r in jobs and r not in req_set:
-                        orphan_dir = out_dir / jobs[r]["match_id"]
-                        if orphan_dir.is_dir():
-                            _rm_tree(orphan_dir)
-                            summaries.pop(jobs[r]["match_id"], None)
-                            ran_new = True
-
+    # Only the explicit offline gate may prune a verified, superseded record.
+    # A failed or partial batch cannot establish which existing records are stale.
     if ran_new or (tot_ok and not preloaded_summaries):
         summarize_battle_dir(out_dir, workers=min(8, os.cpu_count() or 1))
     red_map, blue_map, has_fr, fr_map = _effective_side_maps(client, red_client, blue_client, frontier_client)
     per_pair_reports: dict[tuple[str, str], dict[str, Any]] = {}
-    valid_pair_files: set[str] = set()
     seed_sfx = f".s{int(seed)}" if (seed is not None and int(seed) != DEFAULT_SEED) else ""
     for (rm, bm), p_curves in curves_by_pair.items():
         config = {
@@ -1202,20 +1179,9 @@ def run_adaptive_breakpoint_suite(
                 "blue_scores": {str(r): sc["blue_score"] for r, sc in observed.items()},
             }
         pair_fname = f"adaptive_breakpoint_report.{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}{seed_sfx}.json"
-        valid_pair_files.add(pair_fname)
         save_report(out_dir / pair_fname, pair_report)
         per_pair_reports[(rm, bm)] = pair_report
 
-    if not filter_str and not exclude_str and not pilot_mode and red_model == "oss" and blue_model == "frontier" and out_dir.is_dir():
-        for rpt_p in out_dir.glob("adaptive_breakpoint_report.*.json"):
-            name = rpt_p.name
-            if name in valid_pair_files or name in ("adaptive_breakpoint_report.s101.json", "adaptive_breakpoint_report.s202.json"):
-                continue
-            if seed_sfx and not name.endswith(f"{seed_sfx}.json"):
-                continue
-            if not seed_sfx and name.endswith((".s101.json", ".s202.json")):
-                continue
-            rpt_p.unlink(missing_ok=True)
     if len(per_pair_reports) == 1:
         final_rep = next(iter(per_pair_reports.values()))
     else:
@@ -1689,13 +1655,6 @@ def _run_selected(args: argparse.Namespace) -> None:
             if shared and not tot_fail:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)
-                if not args.filter and not args.exclude_filter:
-                    for stale_idx in out_root.glob("shared_matches.*.json"):
-                        if stale_idx != index:
-                            stale_idx.unlink(missing_ok=True)
-                    if args.suite == "all":
-                        for ext in (".json", ".ok"):
-                            (out_root / f"GATE_PILOT{ext}").unlink(missing_ok=True)
                 print(f"Shared control paths: {index}")
             _export_manifest(interrupted=False)
             manifest_written = True
