@@ -895,6 +895,14 @@ class TestLLMClientHelpers(unittest.TestCase):
                          reasoning_effort="low", require_effort=True, require_json_key="actions")
         self.assertEqual(low_rep["reasoning_effort_sent"], "low")
 
+        # 8. HTTP 200 with generic upstream error envelope ("Provider returned error") retries cleanly instead of FatalAPIError
+        c._post_raw = Mock(side_effect=[
+            (200, {}, '{"error": {"message": "Provider returned error", "code": "internal_server_error"}}'),
+            _ok('{"actions": []}', "stop"),
+        ])
+        rec_200 = c.chat(model="kimi", messages=[{"role": "user", "content": "act"}], require_json_key="actions")
+        self.assertEqual(rec_200["usage"]["calls"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from typing import Any
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
@@ -1083,6 +1083,8 @@ def run_battle_match(
         protocol: str,
         step_num: int,
         partial: dict[str, dict[str, Any]],
+        partial_lock: Lock,
+        on_partial_save: Any = None,
         is_discussion: bool = False,
     ) -> dict[str, dict[str, Any]]:
         batch_out: dict[str, dict[str, Any]] = {}
@@ -1170,12 +1172,16 @@ def run_battle_match(
             if step_abort.is_set():
                 raise step_abort_err[0]
             sid = seat_obj.seat_id
-            cached = partial.get(sid)
+            with partial_lock:
+                cached = partial.get(sid)
             if cached and cached.get("obs_digest") == _obs_digest(obs_obj):
                 return cached
             output = _query_once(seat_obj, obs_obj)
             if seat_model_map[sid] != "scripted" and not output.get("error"):
-                partial[sid] = output
+                with partial_lock:
+                    partial[sid] = output
+                if on_partial_save is not None:
+                    on_partial_save()
             return output
 
         def _ordered_side(side_seats: list[AgentSeat], rotating: bool) -> list[AgentSeat]:
@@ -1339,14 +1345,24 @@ def run_battle_match(
                     to_query.append(seat)
                     observations[sid] = (eng.build_discussion_observation(sid, number, pre_discuss_rounds)
                                          if discussion else eng.build_observation(sid))
+            partial_lock = Lock()
+
+            def _save_live_partial() -> None:
+                if len(to_query) > 1:
+                    with partial_lock:
+                        if partial:
+                            write_json(pending, {**record, "seat_outputs": dict(partial)})
+
             try:
                 outputs.update(_execute_seat_batch(
                     to_query, observations, protocol=discuss_protocol if discussion else turn_protocol,
-                    step_num=number, partial=partial, is_discussion=discussion,
+                    step_num=number, partial=partial, partial_lock=partial_lock,
+                    on_partial_save=_save_live_partial, is_discussion=discussion,
                 ))
             except BaseException:
-                if partial:
-                    write_json(pending, {**record, "seat_outputs": partial})
+                with partial_lock:
+                    if partial:
+                        write_json(pending, {**record, "seat_outputs": dict(partial)})
                 raise
             blob = write_json(path, {**record, "seat_outputs": outputs})
             pending.unlink(missing_ok=True)
@@ -1550,7 +1566,17 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import signal
+
+    def _on_term(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    for _sig_name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, _sig_name):
+            signal.signal(getattr(signal, _sig_name), _on_term)
     try:
         main()
+    except KeyboardInterrupt:
+        raise SystemExit("Interrupted; checkpoints saved. Rerun with the same options and output path to resume.") from None
     except (FatalAPIError, RequestFailed) as exc:
         raise SystemExit(f"Stopped: {exc}. Rerun with the same options and output path to resume.") from None

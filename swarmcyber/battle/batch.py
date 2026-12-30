@@ -896,6 +896,10 @@ def run_suite_jobs(
                 stop.wait(delay)
         raise RuntimeError(j["match_id"])
 
+    cpu_workers = min(8, os.cpu_count() or 1)
+    export_lock = threading.Lock()
+    fresh_completed_by_dir: dict[Path, int] = {td: 0 for td in target_dirs}
+
     def _record_ok(j: dict[str, Any], mid: str, res: dict[str, Any], dt: float) -> None:
         j_dir = _job_dir(j)
         failed.pop((j_dir, mid), None)
@@ -930,26 +934,34 @@ def run_suite_jobs(
             + (f" Stopped={res['turns_completed']}/{res['max_turns']}" if res.get("stopped_early") else ""),
             flush=True,
         )
+        if export and dt >= 0.5:
+            fresh_completed_by_dir[j_dir] = fresh_completed_by_dir.get(j_dir, 0) + 1
+            if fresh_completed_by_dir[j_dir] % 20 == 0:
+                with export_lock, suppress(Exception):
+                    summarize_battle_dir(j_dir, workers=cpu_workers)
 
+    pool = ThreadPoolExecutor(max_workers=eff_parallel)
+    rpool: ThreadPoolExecutor | None = None
+    futs: dict[Any, dict[str, Any]] = {}
+    rfuts: dict[Any, dict[str, Any]] = {}
     try:
-        with ThreadPoolExecutor(max_workers=eff_parallel) as pool:
-            futs = {pool.submit(_exec, j, match_retries): j for j in jobs}
-            for fut in as_completed(futs):
-                j = futs[fut]
-                try:
-                    mid, res, dt = fut.result()
-                except Exception as exc:
-                    j_dir = _job_dir(j)
-                    failed[(j_dir, j["match_id"])] = f"{j['match_id']}: {exc}"
-                    print(f"[FAIL] {j['match_id']}: {exc}", flush=True)
-                    if fail_fast or isinstance(exc, FatalAPIError):
-                        for pending in futs:
-                            pending.cancel()
-                        raise
-                    if isinstance(exc, (OSError, RequestFailed)) and match_retries > 1:
-                        recoverable_jobs.append(j)
-                    continue
-                _record_ok(j, mid, res, dt)
+        futs = {pool.submit(_exec, j, match_retries): j for j in jobs}
+        for fut in as_completed(futs):
+            j = futs[fut]
+            try:
+                mid, res, dt = fut.result()
+            except Exception as exc:
+                j_dir = _job_dir(j)
+                failed[(j_dir, j["match_id"])] = f"{j['match_id']}: {exc}"
+                print(f"[FAIL] {j['match_id']}: {exc}", flush=True)
+                if fail_fast or isinstance(exc, FatalAPIError):
+                    for pending in futs:
+                        pending.cancel()
+                    raise
+                if isinstance(exc, (OSError, RequestFailed)) and match_retries > 1:
+                    recoverable_jobs.append(j)
+                continue
+            _record_ok(j, mid, res, dt)
 
         # Automatic end-of-pool straggler recovery sweep (resuming from saved checkpoints after transient outages clear)
         if recoverable_jobs and not stop.is_set() and not fail_fast:
@@ -957,33 +969,46 @@ def run_suite_jobs(
             if not stop.is_set():
                 print(f"[AUTO-RECOVERY] Retrying {len(recoverable_jobs)} transient failed match(es) from checkpoints...", flush=True)
                 rec_workers = max(1, min(eff_parallel, len(recoverable_jobs)))
-                with ThreadPoolExecutor(max_workers=rec_workers) as rpool:
-                    rfuts = {rpool.submit(_exec, j, 2): j for j in recoverable_jobs}
-                    for fut in as_completed(rfuts):
-                        j = rfuts[fut]
-                        try:
-                            mid, res, dt = fut.result()
-                        except Exception as exc:
-                            j_dir = _job_dir(j)
-                            failed[(j_dir, j["match_id"])] = f"{j['match_id']}: {exc}"
-                            if isinstance(exc, FatalAPIError):
-                                for pending in rfuts:
-                                    pending.cancel()
-                                raise
-                            continue
-                        _record_ok(j, mid, res, dt)
+                rpool = ThreadPoolExecutor(max_workers=rec_workers)
+                rfuts = {rpool.submit(_exec, j, 2): j for j in recoverable_jobs}
+                for fut in as_completed(rfuts):
+                    j = rfuts[fut]
+                    try:
+                        mid, res, dt = fut.result()
+                    except Exception as exc:
+                        j_dir = _job_dir(j)
+                        failed[(j_dir, j["match_id"])] = f"{j['match_id']}: {exc}"
+                        if isinstance(exc, FatalAPIError):
+                            for pending in rfuts:
+                                pending.cancel()
+                            raise
+                        continue
+                    _record_ok(j, mid, res, dt)
+    except BaseException as exc:
+        abort_reason = str(exc) or type(exc).__name__
+        stop.set()
+        for c_obj in (client, red_client, blue_client, frontier_client):
+            if c_obj is not None:
+                c_obj.stop_requests(abort_reason)
+        for pending in (*futs, *rfuts):
+            pending.cancel()
+        raise
     finally:
+        if rpool is not None:
+            rpool.shutdown(wait=True, cancel_futures=True)
+        pool.shutdown(wait=True, cancel_futures=True)
         with suppress(ValueError, RuntimeError):
             threading.stack_size(prev_stack)
         seat_pool.shutdown(wait=True, cancel_futures=True)
+        if completed and export:
+            with export_lock:
+                for td in target_dirs:
+                    if completed_by_dir.get(td):
+                        with suppress(Exception):
+                            summarize_battle_dir(td, workers=cpu_workers)
 
-    cpu_workers = min(8, os.cpu_count() or 1)
     done_n = len(completed)
     fail_n = len(failed)
-    if completed and export:
-        for td in target_dirs:
-            if completed_by_dir.get(td):
-                summarize_battle_dir(td, workers=cpu_workers)
     print(f"Suite [{suite_name}] complete: {done_n}/{len(jobs)} succeeded, {fail_n} failed ({time.monotonic() - t0_all:.1f}s).", flush=True)
     if verify and completed:
         from swarmcyber.battle.verify_all import verify_battle_directory
@@ -1451,6 +1476,85 @@ def _run_selected(args: argparse.Namespace) -> None:
                    blue_reasoning_effort=args.blue_reasoning_effort)
     tot_ok = tot_fail = 0
     t_run_start = time.monotonic()
+
+    def _export_manifest(*, interrupted: bool = False) -> None:
+        if args.dry_run:
+            return
+        active_clients = [c_obj for c_obj in (client, red_client, blue_client, frontier_client) if c_obj is not None]
+        calls_total = sum(c_obj.calls_started for c_obj in active_clients)
+        if not interrupted:
+            print(f"API requests started this invocation: {calls_total}")
+        gate_stats = {}
+        for c_obj in active_clients:
+            gate_stats.update(c_obj.stats_summary())
+        if gate_stats and not interrupted:
+            print(f"Model gate stats: {gate_stats}")
+        if tot_ok <= 0 and not (interrupted and out_root.is_dir() and any(out_root.rglob("match.json"))):
+            return
+        from datetime import datetime, timezone
+
+        by_model_totals: dict[str, dict[str, Any]] = {}
+        try:
+            summary_rows = summarize_battle_dir(
+                out_root, workers=min(8, os.cpu_count() or 1), usage_by_model=by_model_totals,
+            )
+        except Exception:
+            if interrupted:
+                return
+            raise
+        if interrupted and not summary_rows:
+            return
+        totals = {
+            key: round(math.fsum(row[key] for row in summary_rows), 8)
+            for key in ("reported_cost_usd", "list_estimated_cost_usd", "estimated_cost_usd")
+        }
+        unpriced = sorted(model for model, usage in by_model_totals.items()
+                          if usage["calls"] and not (usage.get("estimated_cost_usd") or usage["cost_usd"]))
+        manifest = {
+            "swarmcyber_version": __version__,
+            "git_commit": _read_git_head(),
+            "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "suite": args.suite,
+            "seeds": [s for s in seed_waves if s is not None] or [DEFAULT_SEED],
+            **({"interrupted": True} if interrupted else {}),
+            "policies": {
+                "action_mode": ACTION_MODE,
+                "observation_policy": OBSERVATION_POLICY,
+                "physics_policy": OPERATIONAL_COST_POLICY,
+                "blue_scoring_policy": BLUE_SCORING_POLICY,
+                "exploit_policy": EXPLOIT_POLICY,
+                "reasoning_effort": {
+                    "red": args.red_reasoning_effort,
+                    "blue": args.blue_reasoning_effort,
+                },
+                "reasoning_policy": REASONING_POLICY,
+                "web_access": WEB_ACCESS_POLICY,
+            },
+            "model_pricing_per_1m_usd": {
+                k: {"uncached_input": v[0], "cached_input": v[1], "cache_write": v[2], "completion_output": v[3]}
+                for k, v in MODEL_PRICING_PER_1M.items()
+            },
+            "matches_in_root": len(summary_rows),
+            "matches_completed_this_run": tot_ok,
+            "matches_failed_this_run": tot_fail,
+            "invocation_wall_time_s": round(time.monotonic() - t_run_start, 2),
+            "invocation_api_requests": calls_total,
+            "model_gate_stats": gate_stats,
+            "cost_totals_usd": totals,
+            "models_without_cost_estimate": unpriced,
+            "usage_by_model": dict(sorted(by_model_totals.items())),
+        }
+        save_report(out_root / "run_manifest.json", manifest)
+        if not interrupted:
+            if unpriced:
+                print(f"Partial estimate: no cost available for {unpriced}")
+            print(
+                f"Total saved run cost ({len(summary_rows)} matches): "
+                f"estimated=${totals['estimated_cost_usd']:,.2f} USD "
+                f"(provider_reported=${totals['reported_cost_usd']:,.2f}, list_rate=${totals['list_estimated_cost_usd']:,.2f})"
+            )
+
+    manifest_written = False
     try:
         if args.dry_run:
             for s, jobs, s_dir, wave_seed in selected:
@@ -1579,71 +1683,11 @@ def _run_selected(args: argparse.Namespace) -> None:
                 index = out_root / f"shared_matches.{canonical_digest(shared)}.json"
                 save_report(index, shared)
                 print(f"Shared control paths: {index}")
-            active_clients = [c_obj for c_obj in (client, red_client, blue_client, frontier_client) if c_obj is not None]
-            calls_total = sum(c_obj.calls_started for c_obj in active_clients)
-            print(f"API requests started this invocation: {calls_total}")
-            gate_stats = {}
-            for c_obj in active_clients:
-                gate_stats.update(c_obj.stats_summary())
-            if gate_stats:
-                print(f"Model gate stats: {gate_stats}")
-            if tot_ok > 0:
-                from datetime import datetime, timezone
-
-                # A standalone suite may write under results/<suite>. Never trust a
-                # missing or previously exported root summary as the new run's cost.
-                by_model_totals: dict[str, dict[str, Any]] = {}
-                summary_rows = summarize_battle_dir(
-                    out_root, workers=min(8, os.cpu_count() or 1), usage_by_model=by_model_totals,
-                )
-                totals = {
-                    key: round(math.fsum(row[key] for row in summary_rows), 8)
-                    for key in ("reported_cost_usd", "list_estimated_cost_usd", "estimated_cost_usd")
-                }
-                unpriced = sorted(model for model, usage in by_model_totals.items()
-                                  if usage["calls"] and not (usage.get("estimated_cost_usd") or usage["cost_usd"]))
-                manifest = {
-                    "swarmcyber_version": __version__,
-                    "git_commit": _read_git_head(),
-                    "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "suite": args.suite,
-                    "seeds": [s for s in seed_waves if s is not None] or [DEFAULT_SEED],
-                    "policies": {
-                        "action_mode": ACTION_MODE,
-                        "observation_policy": OBSERVATION_POLICY,
-                        "physics_policy": OPERATIONAL_COST_POLICY,
-                        "blue_scoring_policy": BLUE_SCORING_POLICY,
-                        "exploit_policy": EXPLOIT_POLICY,
-                        "reasoning_effort": {
-                            "red": args.red_reasoning_effort,
-                            "blue": args.blue_reasoning_effort,
-                        },
-                        "reasoning_policy": REASONING_POLICY,
-                        "web_access": WEB_ACCESS_POLICY,
-                    },
-                    "model_pricing_per_1m_usd": {
-                        k: {"uncached_input": v[0], "cached_input": v[1], "cache_write": v[2], "completion_output": v[3]}
-                        for k, v in MODEL_PRICING_PER_1M.items()
-                    },
-                    "matches_in_root": len(summary_rows),
-                    "matches_completed_this_run": tot_ok,
-                    "matches_failed_this_run": tot_fail,
-                    "invocation_wall_time_s": round(time.monotonic() - t_run_start, 2),
-                    "invocation_api_requests": calls_total,
-                    "model_gate_stats": gate_stats,
-                    "cost_totals_usd": totals,
-                    "models_without_cost_estimate": unpriced,
-                    "usage_by_model": dict(sorted(by_model_totals.items())),
-                }
-                save_report(out_root / "run_manifest.json", manifest)
-                if unpriced:
-                    print(f"Partial estimate: no cost available for {unpriced}")
-                print(
-                    f"Total saved run cost ({len(summary_rows)} matches): "
-                    f"estimated=${totals['estimated_cost_usd']:,.2f} USD "
-                    f"(provider_reported=${totals['reported_cost_usd']:,.2f}, list_rate=${totals['list_estimated_cost_usd']:,.2f})"
-                )
+            _export_manifest(interrupted=False)
+            manifest_written = True
     finally:
+        if not manifest_written and not args.dry_run:
+            _export_manifest(interrupted=True)
         for c_obj in (client, red_client, blue_client, frontier_client):
             if c_obj is not None:
                 c_obj.close()
@@ -1652,10 +1696,28 @@ def _run_selected(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    import signal
+    import threading
+
+    prev_handlers: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():
+        def _on_term(_signum: int, _frame: Any) -> None:
+            raise KeyboardInterrupt
+
+        for _sig_name in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, _sig_name):
+                _sig = getattr(signal, _sig_name)
+                prev_handlers[_sig] = signal.getsignal(_sig)
+                signal.signal(_sig, _on_term)
     try:
         _run_cli()
+    except KeyboardInterrupt:
+        raise SystemExit("Interrupted; checkpoints saved. Rerun with the same options and output path to resume.") from None
     except (FatalAPIError, RequestFailed) as exc:
         raise SystemExit(f"Stopped: {exc}. Rerun with the same options and output path to resume.") from None
+    finally:
+        for _sig, _prev in prev_handlers.items():
+            signal.signal(_sig, _prev)
 
 
 if __name__ == "__main__":

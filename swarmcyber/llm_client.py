@@ -1070,6 +1070,7 @@ class LLMClient:
                 "User-Agent": f"swarmcyber/{__version__}",
             }
             found: list[str] = []
+            fetched_ok = False
             try:
                 if self._http_pool is not None:
                     import urllib3
@@ -1091,6 +1092,7 @@ class LLMClient:
                         status = int(getattr(resp, "status", 200))
                         raw = resp.read().decode("utf-8", errors="replace")
                 if 200 <= status < 300:
+                    fetched_ok = True
                     parsed = json.loads(raw)
                     items = parsed.get("data") if isinstance(parsed, dict) else parsed
                     if isinstance(items, list):
@@ -1102,8 +1104,9 @@ class LLMClient:
             except Exception:
                 found = []
             result = tuple(dict.fromkeys(found))
-            with _MODELS_CACHE_LOCK:
-                _GATEWAY_MODELS_CACHE[cache_key] = result
+            if fetched_ok:
+                with _MODELS_CACHE_LOCK:
+                    _GATEWAY_MODELS_CACHE[cache_key] = result
             return result
 
     def preflight_check(self, models: list[str]) -> dict[str, dict[str, Any]]:
@@ -1303,7 +1306,6 @@ class LLMClient:
         usage["calls"] = 0
         format_retry = False
         format_retry_length = False
-        timeouts = 0
         tried_wire_models: set[str] = set()
         local_overrides: dict[str, Any] = {}
         req_timeout = self._effective_timeout(resolved_model)
@@ -1480,9 +1482,8 @@ class LLMClient:
                 )
                 request_latency = time.monotonic() - t0
             except TimeoutError as exc:
-                if can_retry and timeouts < 4:
+                if can_retry:
                     self.sleep_fn(_retry_delay(attempt, None, self.timeout))
-                    timeouts += 1
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
@@ -1570,15 +1571,9 @@ class LLMClient:
                 if _is_fatal_err(err_lower) or str(code) in {str(c) for c in FATAL_STATUSES}:
                     raise FatalAPIError(f"{actor} ({resolved_model}): provider error {err_str[-350:]}")
                 is_429 = str(code) in ("429", "529") or "rate limit" in err_lower
-                retriable = (
-                    is_429
-                    or code in RETRIABLE_STATUSES
-                    or str(code) in {str(c) for c in RETRIABLE_STATUSES}
-                    or any(tok in err_lower for tok in ("overloaded", "temporarily unavailable", "timeout"))
-                )
                 if is_429 and model_gate is not None:
                     model_gate.on_rate_limit()
-                if retriable and can_retry:
+                if can_retry:
                     delay = _retry_delay(attempt, None, self.timeout)
                     if is_429:
                         _record_cooldown(self.endpoint, resolved_model, delay)
@@ -1586,10 +1581,7 @@ class LLMClient:
                     continue
                 if model_gate is not None:
                     model_gate.on_error()
-                error = f"{actor} ({resolved_model}): provider error {err_str[-350:]}"
-                if not retriable:
-                    raise FatalAPIError(error)
-                raise RequestFailed(error, usage)
+                raise RequestFailed(f"{actor} ({resolved_model}): provider error {err_str[-350:]}", usage)
 
             choices = data.get("choices") if isinstance(data, dict) else None
             choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}

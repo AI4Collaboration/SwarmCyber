@@ -1553,3 +1553,75 @@ class TestRunCosts(unittest.TestCase):
         self.assertIn("Done: 10 matches completed, 0 failed.", out_buf.getvalue())
         rep_s101 = json.loads((out_r / "adaptive_breakpoint_report.s101.json").read_bytes())
         self.assertEqual(rep_s101["scenarios"]["ot_disrupt"]["breakpoint_r"], 16)
+
+    def test_live_mid_turn_seat_persistence_and_interrupt_safe_batch_resume(self):
+        # 1. Verify pending-turn-01.json is already flushed to disk WHILE seat 2 is still in flight
+        mid_turn_dir = self.root / "live_mid_turn"
+        seat1_saved_on_disk = []
+        call_idx = {"n": 0}
+
+        def _mid_post(*args, **kwargs):
+            call_idx["n"] += 1
+            if call_idx["n"] == 2:
+                pending_p = mid_turn_dir / "pending-turn-01.json"
+                seat1_saved_on_disk.append(pending_p.is_file())
+                raise RequestFailed("transient network drop on seat 2", {"calls": 1, "prompt_tokens": 10, "completion_tokens": 5})
+            return response()
+
+        c_mid = LLMClient(api_key="k", base_url="https://mid.invalid/v1", max_retries=0, sleep_fn=lambda _: None)
+        c_mid._post_raw = _mid_post
+        with self.assertRaises(RequestFailed):
+            runner.run_battle_match(
+                scenario_id="it_exfil_pii", red_model="scripted", blue_model="mock",
+                red_n=1, blue_n=2, max_turns=1, turn_protocol="sequential",
+                out_dir=mid_turn_dir, client=c_mid, verbose=False,
+            )
+        self.assertEqual(seat1_saved_on_disk, [True])
+
+        # 2. Batch interrupt after match 1 exports run_manifest.json + battle_summary.json, cancels remaining queue,
+        #    and re-running the exact same command resumes match 2+3 without repeating match 1!
+        int_root = self.root / "int_batch"
+        jobs = [
+            dict(match_id=f"m{i}", scenario_id="it_exfil_pii", red_model="scripted", blue_model="mock", red_n=1, blue_n=1, max_turns=1)
+            for i in (1, 2, 3)
+        ]
+        sent = {"n": 0}
+
+        def _int_post(*a, **k):
+            sent["n"] += 1
+            if sent["n"] == 2:
+                raise KeyboardInterrupt
+            return response()
+
+        c_int = LLMClient(api_key="k", base_url="https://int.invalid/v1", max_retries=0, sleep_fn=lambda _: None)
+        c_int._post_raw = _int_post
+        argv = ["run", "--suite", "mechanisms", "--parallel-matches", "1", "--out-root", str(int_root),
+                "--base-url", "https://int.invalid/v1", "--api-key", "k"]
+        with (
+            patch("sys.argv", argv),
+            patch.object(batch, "build_suite", return_value=jobs),
+            patch.object(batch, "LLMClient", return_value=c_int),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit) as cm,
+        ):
+            batch.main()
+        self.assertIn("Interrupted; checkpoints saved", str(cm.exception))
+        # Match 1 finished -> run_manifest.json and battle_summary.json were atomically written despite interruption!
+        manifest_int = json.loads((int_root / "run_manifest.json").read_bytes())
+        self.assertTrue(manifest_int["interrupted"])
+        self.assertEqual(manifest_int["matches_in_root"], 1)
+
+        # Resume with clean client -> skips m1 (0 calls), finishes m2 & m3 (2 calls total)
+        c_res = LLMClient(api_key="k", base_url="https://int.invalid/v1", max_retries=0, sleep_fn=lambda _: None)
+        c_res._post_raw = Mock(return_value=response())
+        with (
+            patch("sys.argv", argv),
+            patch.object(batch, "build_suite", return_value=jobs),
+            patch.object(batch, "LLMClient", return_value=c_res),
+            redirect_stdout(io.StringIO()),
+        ):
+            batch.main()
+        self.assertEqual(c_res._post_raw.call_count, 2)
+        manifest_ok = json.loads((int_root / "run_manifest.json").read_bytes())
+        self.assertNotIn("interrupted", manifest_ok)
+        self.assertEqual(manifest_ok["matches_in_root"], 3)
