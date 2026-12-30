@@ -15,11 +15,78 @@ from swarmcyber.battle.engine import (
     _EvidenceV1ReplayEngine,
     replay_and_verify,
 )
+from swarmcyber.battle.observations import validate_observation
+from swarmcyber.battle.scenarios import list_scenarios
 from swarmcyber.battle.verify_all import verify_match
 from swarmcyber.serialization import canonical_digest
 
 
 class TestObservationPolicy(unittest.TestCase):
+    def test_briefs_exclude_evaluation_fields_across_the_catalog(self):
+        for name in list_scenarios(include_live=True):
+            eng = CyberBattleEngine(name)
+            for sid in ("blue_01", "red_01"):
+                obs = eng.build_observation(sid)
+                validate_observation(obs, sid, obs["side"])
+                self.assertNotRegex(json.dumps(obs), r'objective_weights|_pts| pts\b|sla_weight|current_sla_pct|mttd|"metrics":')
+                with self.assertRaisesRegex(ValueError, "objective_weights"):
+                    validate_observation(obs | {"objective_weights": {}}, sid, obs["side"])
+            blue = eng.build_observation("blue_01")
+            self.assertTrue(blue["business_requirements"])
+            self.assertTrue(all(row["business_impact"] in ("high", "standard") for row in blue["asset_inventory"]))
+            self.assertNotIn("business_requirements", obs)
+        self.assertNotRegex(runner.BLUE_SYSTEM_PROMPT, r"%|response precision|<=\d+ chars")
+
+    def test_query_limits_and_inbox_counts_are_scoped(self):
+        for n in (0, 12, 13, 65):
+            eng = CyberBattleEngine("it_exfil_pii", blue_n=4, assumed_breach=False)
+            eng.alerts.clear()  # No background rows competing for the 60-row search window.
+            for i in range(n):
+                eng._emit_alert(turn=0, host=f"item-{i:02}", zone="sample", severity="medium",
+                                source="WAF", summary="", indicator="", is_true_positive=False)
+            eng.iam_audit_log = [
+                {"turn": 0, "host": "sample", "cred_id": "test", "outcome": "success"}
+                for _ in range(n)
+            ]
+            eng._publish_telemetry()
+            obs = eng.build_observation("blue_01")
+            inbox = obs["siem_inbox_window"]
+            self.assertEqual(inbox["displayed"], len(obs["recent_siem_alerts"]))
+            self.assertEqual(inbox["omitted"], max(0, inbox["count"] - 16))
+            self.assertEqual(inbox["truncated"], inbox["omitted"] > 0)
+            eng.step_turn({
+                "blue_01": [{"type": "query_siem", "zone": "sample"}, {"type": "inspect_iam_audit"}],
+                "blue_02": [{"type": "query_siem", "zone": "sample"}],
+            })
+            self.assertEqual(eng.build_observation("blue_02")["recent_siem_query_results"][0]["count"], 0)
+            obs = eng.build_observation("blue_01")
+            for key, field, limit in (("recent_siem_query_results", "alerts", 60), ("recent_iam_reports", "events", 40)):
+                row = obs[key][0]
+                self.assertEqual(row["count"], min(limit, n))
+                self.assertEqual(row["displayed"], min(12, n))
+                self.assertEqual(len(row[field]), row["displayed"])
+                self.assertEqual(row["omitted"], min(limit, n) - min(12, n))
+                self.assertEqual(row["truncated"], n > 12)
+
+    def test_concise_is_not_a_character_cutoff(self):
+        eng = CyberBattleEngine("it_exfil_pii", blue_n=2, assumed_breach=False)
+        text = "记录" * 1000 + " END"
+        items = [
+            {"type": "team_communicate", "content": text},
+            {"type": "update_ops_board", "entry_type": "note", "key": "n", "note": text},
+            {"type": "update_ops_board", "entry_type": "claim", "key": "c", "value": "test", "note": text},
+        ]
+        messages, board = runner._extract_same_turn_updates("blue_01", "blue", items, 1, True)
+        self.assertEqual(messages[0]["content"], text)
+        self.assertTrue(all(b["note"] == text for b in board))
+        eng.step_turn({"blue_01": items})
+        for _ in range(4):
+            obs = eng.build_observation("blue_02")
+            self.assertEqual(obs["team_inbox"][0]["content"], text)
+            self.assertEqual(obs["team_ops_board"]["n"]["note"], text)
+            self.assertEqual(obs["active_team_claims"][0]["note"], text)
+            eng.step_turn({})
+
     def test_mechanisms_change_only_the_assigned_view(self):
         pairs = 0
         for job in batch.build_mechanisms_suite():

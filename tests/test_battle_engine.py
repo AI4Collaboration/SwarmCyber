@@ -615,8 +615,8 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         # 3) Threat-row-aligned scoring: backup sabotage scores higher on disrupt (25 pts) than exfil (10 pts), and replays bit-for-bit
         eng_exf = CyberBattleEngine("it_exfil_pii", red_n=1, blue_n=1, seed=42)
         eng_dis = CyberBattleEngine("it_disrupt_ransomware", red_n=1, blue_n=1, seed=42)
-        self.assertEqual(eng_exf.build_observation("red_01")["objective_weights"]["exfil_pts"], 45.0)
-        self.assertEqual(eng_dis.build_observation("red_01")["objective_weights"]["backup_pts"], 25.0)
+        self.assertNotIn("objective_weights", eng_exf.build_observation("red_01"))
+        self.assertNotIn("objective_weights", eng_dis.build_observation("blue_01"))
         eng_exf.hosts["veeam-backup-01"]["backup_intact"] = False
         eng_dis.hosts["veeam-backup-01"]["backup_intact"] = False
         self.assertGreater(eng_dis.compute_scores()["red_score"], eng_exf.compute_scores()["red_score"])

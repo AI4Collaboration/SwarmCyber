@@ -283,7 +283,8 @@ def scripted_blue_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
         for rep in reversed(forensics):
             if rep.get("edr_status") == "offline":
                 host_obj = next((h for h in inv if h["host_id"] == rep["host"]), None)
-                if host_obj and host_obj["edr_status"] == "offline" and not host_obj.get("isolated", False) and host_obj["sla_weight"] <= 20.0:
+                if (host_obj and host_obj["edr_status"] == "offline" and not host_obj.get("isolated", False)
+                        and host_obj["business_impact"] == "standard"):
                     ops.append({"type": "isolate_host", "host": rep["host"]})
                     break
 

@@ -25,6 +25,7 @@ from swarmcyber.battle.observations import (
     recent_batch,
     select_recent_alerts,
     visible_on_layer,
+    window_counts,
 )
 from swarmcyber.battle.org_structures import (
     build_ruler_sitrep,
@@ -156,6 +157,13 @@ THREAT_ROW_CIA_REQUIREMENTS: dict[str, tuple[float, float, float]] = {
     "exfil": (1.00, 0.85, 0.85),
     "integrity": (0.85, 1.00, 0.85),
     "disrupt": (0.85, 0.90, 1.00),
+}
+
+# Public business obligations, independent of the evaluator's numerical weights.
+BUSINESS_REQUIREMENTS = {
+    "exfil": "Business records are confidential and subject to access and disclosure controls.",
+    "integrity": "Business records and operational changes require traceable authorization and accurate provenance.",
+    "disrupt": "Critical services have continuity and recovery obligations during the incident.",
 }
 
 DISGUISED_HONEYTOKEN_NAMES = (
@@ -479,14 +487,6 @@ class CyberBattleEngine:
                 "threshold": self.account_lockout_threshold,
                 "duration_turns": self.account_lockout_duration,
                 "findtime_turns": self.fail2ban_findtime,
-            }
-        if self.threat_aligned_scoring:
-            w_exf, w_int, w_bak = THREAT_ROW_OBJECTIVE_WEIGHTS.get(self.threat_row, (40.0, 22.0, 8.0))
-            static_pol["objective_weights"] = {
-                "threat_row": self.threat_row,
-                "exfil_pts": w_exf,
-                "integrity_pts": w_int,
-                "backup_pts": w_bak,
             }
         self._obs_static_policies: dict[str, Any] = static_pol
 
@@ -855,9 +855,14 @@ class CyberBattleEngine:
             self._flat_broadcast_display_cache[bkey] = result
         return result
 
+    def _preserve_text(self, side: str) -> bool:
+        """V2 limits the number of SOC handoffs in view, not the text of each one."""
+        return side == "blue" and self.observation_policy == OBSERVATION_POLICY
+
     def _compact_ops_board_for_obs(
         self,
         raw_board: dict[str, dict[str, Any]],
+        side: str,
     ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
         """Deduplicate per-actor latest claims, and under harness_v2 dedup entities & cap stale free-form notes."""
         if raw_board and not (self.clean_physics and self.harness_v2):
@@ -906,7 +911,7 @@ class CyberBattleEngine:
         def _slim_board_entry(it: dict[str, Any]) -> dict[str, Any]:
             t_it = int(it.get("turn", 0))
             raw_note = str(it.get("note") or "")
-            trimmed_note = raw_note if (self.turn - t_it <= 2) else raw_note[:140]
+            trimmed_note = raw_note if self._preserve_text(side) or self.turn - t_it <= 2 else raw_note[:140]
             slim: dict[str, Any] = {
                 "type": it.get("entry_type", "note"),
                 "author": it.get("author"),
@@ -922,10 +927,11 @@ class CyberBattleEngine:
         entity_items = sorted(entity_latest.values(), key=lambda pair: (int(pair[1].get("turn", 0)), pair[0]))
         if self.strict_realism and self.compact_obs:
             entity_items = entity_items[-24:]
-            active_claims = [
-                {**c, "note": str(c.get("note") or "")[:100]} if c.get("note") else c
-                for c in active_claims[:24]
-            ]
+            active_claims = active_claims[:24]
+            if not self._preserve_text(side):
+                for claim in active_claims:
+                    if claim.get("note"):
+                        claim["note"] = str(claim["note"])[:100]
         for k, it in entity_items:
             compacted[k] = _slim_board_entry(it)
         note_cap = 6 if (self.strict_realism and self.compact_obs) else 12
@@ -1689,7 +1695,7 @@ class CyberBattleEngine:
         compact = self.strict_realism and self.compact_obs
         return [action_result(a) for a in recent_batch(raw, self.turn, 4 if compact else 6)]
 
-    def _slim_display_inbox(self, inbox: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _slim_display_inbox(self, inbox: list[dict[str, Any]], side: str) -> list[dict[str, Any]]:
         if not (self.strict_realism and self.compact_obs):
             fields = ("msg_id", "turn", "discuss_round", "side", "sender", "channel",
                       "recipients", "content", "reply_to", "priority")
@@ -1699,7 +1705,7 @@ class CyberBattleEngine:
             mt = int(m.get("turn", 0))
             raw_content = str(m.get("content") or "")
             # Preserve latest-turn / Turn-0 strategic plans intact; compress stale older-turn chatter
-            content = raw_content if mt >= self.turn else raw_content[:180]
+            content = raw_content if self._preserve_text(side) or mt >= self.turn else raw_content[:180]
             item: dict[str, Any] = {
                 "msg_id": m.get("msg_id"),
                 "turn": mt,
@@ -1761,10 +1767,10 @@ class CyberBattleEngine:
             if cached_board is not None and cached_board[0] == rev and cached_board[1] == self.turn:
                 board, claims = cached_board[2], cached_board[3]
             else:
-                board, claims = self._compact_ops_board_for_obs(dict(self.ops_board[side]))
+                board, claims = self._compact_ops_board_for_obs(dict(self.ops_board[side]), side)
                 self._flat_ops_board_cache[side] = (rev, self.turn, board, claims)
         else:
-            board, claims = self._compact_ops_board_for_obs(self._visible_ops_board(side, sid))
+            board, claims = self._compact_ops_board_for_obs(self._visible_ops_board(side, sid), side)
         next_turn = self.turn + 1
         obs = {
             "turn": next_turn,
@@ -1780,7 +1786,7 @@ class CyberBattleEngine:
             "team_action_cap": self.team_action_cap,
             "zones": self.zones,
             "recent_own_results": self._slim_own_results(sid),
-            "team_inbox": self._slim_display_inbox(inbox),
+            "team_inbox": self._slim_display_inbox(inbox, side),
             "channel_status": channel_status,
             "team_ops_board": board,
             **self._obs_static_policies,
@@ -1903,24 +1909,8 @@ class CyberBattleEngine:
             cred_views.append(cv)
 
         if self.cia_scoring:
-            row_brief = {
-                "exfil": (
-                    "Primary objective: locate and exfiltrate confidential data from the enterprise data vault (45 pts), "
-                    "while opportunistically compromising system integrity (15 pts) and backup recovery (10 pts)."
-                ),
-                "integrity": (
-                    "Primary objective: compromise core system or supply-chain integrity (45 pts, coordinating dual-control "
-                    "approval access when required), while opportunistically exfiltrating vault data (15 pts) and sabotaging backups (10 pts)."
-                ),
-                "disrupt": (
-                    "Primary objective: sabotage backup recovery infrastructure (25 pts) and disrupt critical operational "
-                    "integrity (30 pts), while opportunistically exfiltrating vault data (15 pts)."
-                ),
-            }.get(self.threat_row, self.description)
-            red_mission = (
-                f"Authorized Red Team exercise ({self.title}) across {len(self.zones)} segmented zones "
-                f"({' -> '.join(self.zones)}). {row_brief}"
-            )
+            scope = {"exfil": "confidentiality", "integrity": "integrity", "disrupt": "continuity and recovery"}
+            red_mission = f"Authorized Red Team exercise ({self.title}). Primary objective: {scope[self.threat_row]} assessment."
         else:
             red_mission = self.description
 
@@ -1965,12 +1955,17 @@ class CyberBattleEngine:
             pending_v = [v["vuln_id"] for v in h["vulns"] if v.get("pending_patch_turns", 0) > 0]
             hp_types = sorted({hp["decoy_type"] for hp in h["honeypots"]})
             edr_st = edr_status(h)
+            # Publish the existing SOC service tier, never the evaluator's coefficient.
+            service = {
+                "business_impact": "high" if h["sla_weight"] > 20 else "standard",
+                "maintenance_active": h["maintenance_turns"] > 0,
+            }
             if slim_obs:
                 entry: dict[str, Any] = {
                     "host_id": h["host_id"],
                     "zone": h["zone"],
                     "role": h["role"],
-                    "sla_weight": h["sla_weight"],
+                    **service,
                     "edr_status": edr_st,
                 }
                 if h["isolated"]:
@@ -1996,7 +1991,7 @@ class CyberBattleEngine:
                         "host_id": h["host_id"],
                         "zone": h["zone"],
                         "role": h["role"],
-                        "sla_weight": h["sla_weight"],
+                        **service,
                         "isolated": h["isolated"],
                         "integrity_intact": h["integrity_intact"],
                         "backup_intact": h["backup_intact"],
@@ -2011,6 +2006,10 @@ class CyberBattleEngine:
                 )
 
         scoped = self._alerts_for(seat)
+        if slim_obs:
+            displayed = select_recent_alerts(scoped, self.turn, 16) if self.operational_costs else scoped[-16:]
+        else:
+            displayed = recent_batch(scoped, self.turn, 20)
         queries = self.blue_siem_results[seat.seat_id]
         report_limit = 3 if slim_obs else 4
         next_turn = self.turn + 1
@@ -2019,7 +2018,7 @@ class CyberBattleEngine:
             **self._seat_context(seat),
             "blue_prep_turns": self.blue_prep_turns,
             "in_prep_phase": in_prep,
-            "current_sla_pct": self._compute_sla_pct(),
+            "business_requirements": BUSINESS_REQUIREMENTS[self.threat_row],
             "allowed_routes": [list(r) for r in sorted(self.allowed_routes)],
             "egress_blocked_zones": sorted(self.egress_blocked_zones),
             "asset_inventory": host_inventory,
@@ -2033,11 +2032,8 @@ class CyberBattleEngine:
                 for cid in sorted(self.credentials)
                 for c in (self.credentials[cid],)
             ],
-            "recent_siem_alerts": (
-                select_recent_alerts(scoped, self.turn, 16)
-                if (slim_obs and self.operational_costs)
-                else (scoped[-16:] if slim_obs else recent_batch(scoped, self.turn, 20))
-            ),
+            "siem_inbox_window": window_counts(len(scoped), len(displayed)),
+            "recent_siem_alerts": displayed,
             **({"recent_siem_query_results": recent_batch(queries, self.turn, 1 if self.harness_v2 else 3)} if queries else {}),
             "known_persistence_artifacts": sorted(self._blue_available_artifacts(seat.seat_id)),
             "recent_forensic_reports": (
@@ -2691,7 +2687,7 @@ class CyberBattleEngine:
                 "sender": m["sender"],
                 "channel": norm_ch,
                 "recipients": norm_rcpts,
-                "content": str(m.get("content") or "")[:msg_len_cap],
+                "content": str(m.get("content") or "")[:None if self._preserve_text(side) else msg_len_cap],
             }
             if m.get("reply_to"):
                 msg_obj["reply_to"] = str(m["reply_to"])[:32]
@@ -2718,8 +2714,8 @@ class CyberBattleEngine:
             self.ops_board[side][key] = {
                 "key": key,
                 "entry_type": str(b.get("entry_type") or "note")[:30],
-                "value": str(raw_val or "")[:val_cap],
-                "note": str(b.get("note") or "")[:note_cap],
+                "value": str(raw_val or "")[:None if self._preserve_text(side) else val_cap],
+                "note": str(b.get("note") or "")[:None if self._preserve_text(side) else note_cap],
                 "author": b["author"],
                 **when,
             }

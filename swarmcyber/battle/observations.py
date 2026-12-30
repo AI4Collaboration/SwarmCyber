@@ -13,7 +13,7 @@ _ALERT_ORDER = itemgetter(*_ALERT_FIELDS)
 _SCENARIO = (
     "scenario_id", "side", "max_turns", "blue_prep_turns", "team_size", "comm_enabled",
     "obs_mode", "budget_mode", "team_action_cap", "zones", "fail2ban_policy",
-    "account_lockout_policy", "objective_weights", "mission",
+    "account_lockout_policy", "mission",
 )
 _TURN_SHARED = (
     "phase", "total_discuss_rounds", "active_fail2ban_bans",
@@ -32,9 +32,9 @@ _FIELDS = {
         (*_SEAT, "active_account_lockouts", "known_hosts", "available_credentials"),
     ),
     "blue": (
-        (*_SCENARIO, "operational_capacity", "internal_ops_memo"),
-        (*_BLUE_INFRA, *_TURN_SHARED, "current_sla_pct"),
-        (*_SEAT, "asset_inventory", "recent_siem_alerts", "recent_forensic_reports", "recent_iam_reports",
+        (*_SCENARIO, "business_requirements", "operational_capacity", "internal_ops_memo"),
+        (*_BLUE_INFRA, *_TURN_SHARED),
+        (*_SEAT, "asset_inventory", "siem_inbox_window", "recent_siem_alerts", "recent_forensic_reports", "recent_iam_reports",
          "recent_siem_query_results", "known_persistence_artifacts", "compliance_audit_status"),
     ),
 }
@@ -53,6 +53,11 @@ def validate_observation(obs: dict, seat_id: str, side: str) -> None:
 def observation_blocks(obs: dict) -> tuple[dict, dict, dict]:
     """Return scenario, turn and seat blocks in stable prompt order."""
     return tuple({k: obs[k] for k in fields if k in obs} for fields in _FIELDS[obs["side"]])
+
+
+def window_counts(count: int, displayed: int) -> dict:
+    """Counts are for already scoped rows, not the private event stream."""
+    return {"count": count, "displayed": displayed, "omitted": count - displayed, "truncated": displayed < count}
 
 
 def _whole_turns(rows: list[dict], limit: int, since: int) -> list[dict]:

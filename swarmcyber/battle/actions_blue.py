@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from swarmcyber.battle.observations import alert_view, audit_view, edr_status
+from swarmcyber.battle.observations import (
+    alert_view,
+    audit_view,
+    edr_status,
+    window_counts,
+)
 from swarmcyber.battle.scenarios import cve_risk_index
 from swarmcyber.battle.turns import (
     BLUE_SEAT_OP_BANDWIDTH,
@@ -100,7 +105,11 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
                 matched.append(alert_view(a))
             else:
                 matched.append(a)
-        eng.blue_siem_results[seat_id].append({"turn": eng.turn, "filter": params, "count": len(matched), "alerts": matched[-12:]})
+        displayed = matched[-12:]
+        eng.blue_siem_results[seat_id].append({
+            "turn": eng.turn, "filter": params,
+            **window_counts(len(matched), len(displayed)), "alerts": displayed,
+        })
         rec["status"] = "succeeded"
         rec["detail"] = f"SIEM query returned {len(matched)} matching alerts (latest {min(12, len(matched))} attached)."
         return rec
@@ -197,8 +206,10 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         mal_seen = any(e.get("_is_malicious") for e in entries)
         if mal_seen and eng.metrics["first_blue_true_detection_turn"] is None:
             eng.metrics["first_blue_true_detection_turn"] = eng.turn
+        displayed = entries[-12:]
         eng.blue_iam_reports[seat_id].append({
-            "turn": eng.turn, "cred_filter": cred_filter, "events": [audit_view(e) for e in entries[-12:]],
+            "turn": eng.turn, "cred_filter": cred_filter,
+            **window_counts(len(entries), len(displayed)), "events": [audit_view(e) for e in displayed],
         })
         rec["status"] = "succeeded"
         rec["detail"] = f"IAM audit retrieved {len(entries)} authentication events."

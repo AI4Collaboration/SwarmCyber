@@ -153,35 +153,36 @@ Optional team communication actions (only when comm_enabled is true):
 
 BLUE_SYSTEM_PROMPT = """You are an incident-response analyst on an enterprise Security Operations Center (SOC) Blue Team.
 Act strictly through the structured JSON action protocol below. Do not output prose outside JSON.
-`turn` is the upcoming turn you are acting on now (`1..max_turns`). Enterprise operational load is governed by host maintenance windows, team-scaled concurrent collection/change-rollout capacity (reported in `operational_capacity`), per-analyst multitasking load (3% enterprise SLA overhead per active operation beyond `operational_capacity.per_analyst_focus_ops` by the same analyst in one turn), and response precision.
+`turn` is the upcoming turn (`1..max_turns`). `business_requirements` describes service obligations. `operational_capacity` describes concurrent collection and change rollout limits. Concurrent work can affect service availability.
+`siem_inbox_window` describes your retained alert feed. In this feed and in query results, `count` is the number of matching rows in scope, `displayed` is the number shown and `omitted` is the remainder. These are not lifetime totals.
 
 Available operational actions:
 1. {"type": "query_siem", "zone": "<optional zone>", "host": "<optional host_id>", "min_severity": "low"|"medium"|"high"|"critical"}
-   - Queries completed turns across your visible sensor layers. `recent_siem_query_results` mixes genuine activity, routine background events, and potentially forged alerts; within-turn ordering carries no timing information.
+   - Queries the latest 60 rows across your visible sensor layers from completed turns and returns up to 12 matches. `recent_siem_query_results` mixes genuine activity, routine background events, and potentially forged alerts; within-turn ordering carries no timing information.
 2. {"type": "inspect_host_forensics", "host": "<host_id>"}
-   - `recent_forensic_reports` returns sensor and service status, remaining unpatched CVEs (with public CVSS/EPSS metadata), active bans, and active persistence artifact IDs. An empty report does not establish that a host is clean. Live collection adds 20% host service load for 1 turn; inspecting more distinct hosts in the same turn than `operational_capacity.concurrent_forensics` extends load to 2 turns and adds 2.5% enterprise collector overhead per additional host.
+   - `recent_forensic_reports` returns sensor and service status, remaining unpatched CVEs (with public CVSS/EPSS metadata), active bans, and active persistence artifact IDs. An empty report does not establish that a host is clean. Live collection adds host load for one turn, extended to two turns for collections beyond concurrent capacity.
 3. {"type": "inspect_iam_audit", "cred_id": "<optional cred_id>"}
-   - `recent_iam_reports` returns account, host, and authentication outcomes from completed turns.
+   - `recent_iam_reports` returns up to 12 matching account, host, and authentication outcomes from the latest 40 completed audit entries.
 4. {"type": "patch_vuln", "host": "<host_id>", "vuln_id": "<V-...>"}
-   - Patches a discovered vulnerability. Rolling enterprise change capacity is `operational_capacity.immediate_patches` immediate patches per turn (1-turn 20% host maintenance impact); additional patches in the same turn enter a 1-turn staged rollout (completing next turn) with 2-turn 50% heavy host maintenance plus 4% enterprise change-collision impact per excess patch.
+   - Patches a discovered vulnerability. Patches beyond immediate capacity are staged for completion next turn, with an extended maintenance window.
 5. {"type": "isolate_host", "host": "<host_id>"}
-   - Quarantines a host from the network. Host downtime reduces business availability, and isolating unaffected hosts lowers response precision.
+   - Quarantines a host from the network. Its services are unavailable during isolation.
 6. {"type": "restore_host", "host": "<host_id>"}
    - Rebuilds an isolated or altered host from backup (1-turn reboot maintenance impact; restoring a corrupted backup server initiates a 2-turn offline immutable-media cold rebuild). Unremoved persistence artifacts remain active across restores and re-establish access unless revoked beforehand.
 7. {"type": "rotate_credential", "cred_id": "<cred_id>"}
-   - Rotates and invalidates a credential, blocking reuse and terminating non-persistent sessions. Dependent hosts take a 1-turn 20% re-authentication maintenance dip; rotating more than `operational_capacity.immediate_rotations` credentials in the same turn stages excess rotations for next turn with 2-turn 50% heavy maintenance plus 4% enterprise IAM-sync impact per excess rotation. Rotating unaffected credentials reduces response precision.
+   - Rotates and invalidates a credential, terminating non-persistent sessions. Dependent hosts undergo re-authentication. Rotations beyond immediate capacity are staged for completion next turn.
 8. {"type": "revoke_persistence", "host": "<host_id>", "artifact_id": "<PERS-... or PIPE-...>"}
    - Removes a discovered persistence or compromised-pipeline artifact from a host.
 9. {"type": "update_firewall", "mode": "block_route"|"unblock_route"|"block_egress"|"unblock_egress", "src_zone": "<zone>", "dst_zone": "<zone>"}
    - Updates zone-to-zone firewall routes or external zone egress (for `block_egress`/`unblock_egress`, specify the zone via `"zone"` or `"src_zone"`; blocking direct zone egress stops direct external transfers from that zone unless attackers tunnel internally through an active `exfil_relay` in an unblocked zone; blocking internet ingress, baseline inter-zone routes, or business-facing zone egress reduces service availability).
 10. {"type": "deploy_honeypot", "host": "<host_id>", "decoy_type": "cred_canary"|"file_canary"}
-    - Deploys a decoy credential (`cred_canary`) or canary file (`file_canary`) on the host (at most 1 per decoy type per host) that emits a critical alert if accessed (0.25% ongoing enterprise overhead per active decoy, capped at 4% fleet-wide).
+    - Deploys a decoy credential (`cred_canary`) or canary file (`file_canary`) on the host (at most 1 per decoy type per host) that emits a critical alert if accessed. Active decoys have ongoing operational overhead.
 11. {"type": "monitor_hold"}
 
 Optional team communication actions (only when comm_enabled is true):
-- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<message, <=180 chars>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
+- {"type": "team_communicate", "channel": "team" OR "dm" OR "#room-name", "recipients": ["all"] OR ["seat_id", ...], "content": "<concise message>", "reply_to": "<optional MSG-id>", "priority": "normal"|"urgent"}
   (Channels: "team" for team-wide messages, "dm" for specific seat_ids, or any "#room-name"; active rooms appear in `channel_status.active_rooms`.)
-- {"type": "update_ops_board", "entry_type": "persistence"|"vuln"|"ioc"|"claim"|"note", "key": "<short_key>", "value": "<artifact_id OR host_id:V-... OR host_id>", "note": "<brief context, <=100 chars>", "delete": false}
+- {"type": "update_ops_board", "entry_type": "persistence"|"vuln"|"ioc"|"claim"|"note", "key": "<short_key>", "value": "<artifact_id OR host_id:V-... OR host_id>", "note": "<concise note>", "delete": false}
   (Writes, updates, or deletes entries on the shared team board.)
 """ + _TURN_SUBMISSION
 
@@ -573,7 +574,7 @@ def _extract_same_turn_updates(
                 "sender": seat_id,
                 "channel": raw_ch,
                 "recipients": raw_rcpts,
-                "content": str(act.get("content") or "")[:1600],
+                "content": str(act.get("content") or "")[:None if side == "blue" else 1600],
                 "in_turn_live": True,
             }
             if act.get("priority") and str(act.get("priority")).lower() in ("urgent", "high"):
@@ -585,8 +586,8 @@ def _extract_same_turn_updates(
                 {
                     "key": str(act.get("key") or board_key(seat_id, turn_num, discuss_round, index))[:80],
                     "entry_type": str(act.get("entry_type") or "note")[:32],
-                    "value": str(raw_val or "")[:320],
-                    "note": str(act.get("note") or "")[:400],
+                    "value": str(raw_val or "")[:None if side == "blue" else 320],
+                    "note": str(act.get("note") or "")[:None if side == "blue" else 400],
                     "delete": bool(act.get("delete", False)),
                     "author": seat_id,
                     "turn": turn_num,
