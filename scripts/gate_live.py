@@ -42,7 +42,12 @@ from swarmcyber.battle.observations import OBSERVATION_POLICY
 from swarmcyber.battle.reports import save_report, summarize_battle_dir
 from swarmcyber.battle.roles import format_seat_id, parse_model_mix
 from swarmcyber.battle.traces import TRACE_FILE, TraceMismatch, llm_outputs
-from swarmcyber.battle.turns import ACTION_MODE, BLUE_SCORING_POLICY, EXPLOIT_POLICY
+from swarmcyber.battle.turns import (
+    ACTION_MODE,
+    BLUE_SCORING_POLICY,
+    EXPLOIT_POLICY,
+    OPERATIONAL_COST_POLICY,
+)
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
 from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
 from swarmcyber.model_catalog import (
@@ -75,6 +80,7 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
         "blue_scoring_policy": BLUE_SCORING_POLICY,
         "exploit_policy": EXPLOIT_POLICY,
         "calibrated_v2": True,
+        "calibrated_v3": True,
     }
     if job is not None:
         required.update(
@@ -428,10 +434,16 @@ def _same_scope_report(path: Path, suite: str, seeds: tuple[int, ...]) -> dict |
     try:
         data = json.loads(path.read_bytes())
         policy = data.get("observation_policy") or data.get("policies", {}).get("observation_policy")
+        phys = data.get("physics_policy") or data.get("policies", {}).get("physics_policy")
         if any(is_retired_model(model) for key in ("usage_by_model", "reasoning_sources_by_model")
                for model in data.get(key, {})):
             return None
-        if data.get("suite") == suite and set(data["seeds"]) == set(seeds) and policy == OBSERVATION_POLICY:
+        if (
+            data.get("suite") == suite
+            and set(data["seeds"]) == set(seeds)
+            and policy == OBSERVATION_POLICY
+            and phys in (None, OPERATIONAL_COST_POLICY)
+        ):
             return data
     except RECORD_ERRORS:
         pass
@@ -643,6 +655,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     # availability separately from whether the returned fields survived storage.
     report = {
         "observation_policy": OBSERVATION_POLICY,
+        "physics_policy": OPERATIONAL_COST_POLICY,
         "suite": suite, "seeds": list(seeds), "expected": len(expected), "found": len(found),
         "missing": missing, "extra": extra, "verify_rc": verify_rc,
         "reasoning_sources_by_model": sources,

@@ -5,13 +5,14 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 ACTION_MODE = "unlimited"
-OPERATIONAL_COST_POLICY = "ops-cost-v2"
+OPERATIONAL_COST_POLICY = "ops-cost-v3"
 BLUE_SCORING_POLICY = "cia-v1"
 EXPLOIT_POLICY = "cvss-pr-v1"
 LPE_SUCCESS_PROB = 0.70
 
 RED_SEAT_OP_BANDWIDTH = 3
 BLUE_SEAT_OP_BANDWIDTH = 3
+BLUE_PASSIVE_QUERY_OPS: frozenset[str] = frozenset({"monitor_hold", "query_siem", "inspect_iam_audit"})
 MAX_EXFIL_CHUNKS_PER_HOST_PER_TURN = 2
 EXTERNAL_RELAY_DISRUPT_COOLDOWN = 8
 

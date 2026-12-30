@@ -13,6 +13,7 @@ from swarmcyber.battle.observations import (
 )
 from swarmcyber.battle.scenarios import cve_risk_index
 from swarmcyber.battle.turns import (
+    BLUE_PASSIVE_QUERY_OPS,
     BLUE_SEAT_OP_BANDWIDTH,
     EXTERNAL_RELAY_DISRUPT_COOLDOWN,
 )
@@ -72,7 +73,9 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         rec["detail"] = "Monitored enterprise telemetry; no disruptive changes."
         return rec
 
-    if getattr(eng, "blue_seat_bandwidth", False):
+    if getattr(eng, "blue_seat_bandwidth", False) and (
+        not getattr(eng, "calibrated_v3", False) or atype not in BLUE_PASSIVE_QUERY_OPS
+    ):
         used_ops = eng._blue_seat_ops_this_turn.get(seat_id, 0)
         if not getattr(eng, "calibrated_v2", False) and used_ops >= BLUE_SEAT_OP_BANDWIDTH:
             rec["status"] = "blocked"

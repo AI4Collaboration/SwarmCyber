@@ -20,7 +20,7 @@ _DUPLICATED = ("scores", "metrics", "scenario_id", "domain", "threat_row", "seed
                "red_n", "blue_n", "red_org", "blue_org", "red_comm", "blue_comm",
                "max_turns", "turns_completed", "obs_mode", "budget_mode")
 _SUMMARY_KEYS = frozenset(
-    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "operational_costs", "calibrated_v2", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id", "seat_models")
+    (*_DUPLICATED, "blue_obs_mode", "observation_policy", "operational_costs", "calibrated_v2", "calibrated_v3", "blue_scoring_policy", "exploit_policy", "team_action_cap", "replay_verification", "run_key", "match_id", "seat_models")
 )
 
 
@@ -35,15 +35,19 @@ def require_current_output(root: Path) -> None:
     manifest = root / "run_manifest.json"
     if manifest.is_file():
         saved = json.loads(manifest.read_bytes())
-        policy = saved.get("policies", {}).get("observation_policy")
-        if policy != OBSERVATION_POLICY:
+        policies = saved.get("policies", {})
+        if policies.get("observation_policy") != OBSERVATION_POLICY:
             raise ValueError(f"Incompatible observation policy in {manifest}; use a fresh output root")
+        if policies.get("physics_policy") not in (None, OPERATIONAL_COST_POLICY):
+            raise ValueError(f"Incompatible physics policy in {manifest}; use a fresh output root")
         if any(is_retired_model(model) for model in saved.get("usage_by_model", {})):
             raise ValueError(f"Retired model in {manifest}; use a fresh output root")
     for path in root.rglob("match.json"):
         record = decode_summary(path.read_text(encoding="utf-8"))
         if not isinstance(record, dict) or record.get("observation_policy") != OBSERVATION_POLICY:
             raise ValueError(f"Incompatible observation policy in {path}; use a fresh output root")
+        if not record.get("calibrated_v3"):
+            raise ValueError(f"Incompatible physics policy in {path}; use a fresh output root")
         if any(is_retired_model(model) for model in record.get("seat_models", {}).values()):
             raise ValueError(f"Retired model in {path}; use a fresh output root")
 
@@ -121,6 +125,8 @@ def check_summary(match: dict) -> None:
         raise ValueError("operational_costs disagrees with the ledger")
     if bool(match.get("calibrated_v2")) != bool(ledger.get("calibrated_v2")):
         raise ValueError("calibrated_v2 disagrees with the ledger")
+    if bool(match.get("calibrated_v3")) != bool(ledger.get("calibrated_v3")):
+        raise ValueError("calibrated_v3 disagrees with the ledger")
     if match.get("blue_scoring_policy") != ledger.get("blue_scoring_policy"):
         raise ValueError("blue_scoring_policy disagrees with the ledger")
     if match.get("exploit_policy") != ledger.get("exploit_policy"):
@@ -248,7 +254,11 @@ def _summary_row(m: dict) -> dict:
         "budget_mode": m["budget_mode"],
         "observation_policy": lg.get("observation_policy", "legacy"),
         "operational_costs": bool(lg.get("operational_costs", False)),
-        "physics_policy": OPERATIONAL_COST_POLICY if lg.get("calibrated_v2") else ("ops-cost-v1" if lg.get("operational_costs") else "legacy"),
+        "physics_policy": (
+            OPERATIONAL_COST_POLICY
+            if lg.get("calibrated_v3")
+            else ("ops-cost-v2" if lg.get("calibrated_v2") else ("ops-cost-v1" if lg.get("operational_costs") else "legacy"))
+        ),
         "blue_scoring_policy": lg.get("blue_scoring_policy", "legacy"),
         "exploit_policy": lg.get("exploit_policy", "legacy"),
         "team_action_cap": lg.get("team_action_cap", m.get("team_action_cap")),
@@ -423,7 +433,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v17", refresh=refresh)
+    report = MatchReport(root, "export-v18", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

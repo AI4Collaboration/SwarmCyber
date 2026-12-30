@@ -243,6 +243,7 @@ class CyberBattleEngine:
         strict_realism: bool = True,
         operational_costs: bool = True,
         calibrated_v2: bool = True,
+        calibrated_v3: bool | None = None,
         cia_scoring: bool = True,
         red_c2_physics: bool = True,
         blue_seat_bandwidth: bool = True,
@@ -287,6 +288,11 @@ class CyberBattleEngine:
         self.strict_realism: bool = bool(strict_realism)
         self.operational_costs: bool = bool(operational_costs) and not self._legacy_replay
         self.calibrated_v2: bool = bool(calibrated_v2) and self.operational_costs and not self._legacy_replay
+        self.calibrated_v3: bool = (
+            (self.calibrated_v2 and self.observation_policy == OBSERVATION_POLICY)
+            if calibrated_v3 is None
+            else (bool(calibrated_v3) and self.calibrated_v2)
+        )
         self.cia_scoring: bool = bool(cia_scoring) and not self._legacy_replay
         self.red_c2_physics: bool = bool(red_c2_physics) and not self._legacy_replay
         self.blue_seat_bandwidth: bool = bool(blue_seat_bandwidth) and not self._legacy_replay
@@ -1648,9 +1654,10 @@ class CyberBattleEngine:
             restore_excess = max(0, self._restores_this_turn - patch_conc) if self.red_c2_physics else 0
             if self.calibrated_v2:
                 hp_sla_frac = min(0.04, 0.0025 * active_honeypots)
-                seat_multitask_excess = sum(
+                raw_excess = sum(
                     max(0, n_ops - BLUE_SEAT_OP_BANDWIDTH) for n_ops in self._blue_seat_ops_this_turn.values()
                 )
+                seat_multitask_excess = (raw_excess / max(1, self.blue_n)) if self.calibrated_v3 else raw_excess
             else:
                 hp_sprawl = max(0, active_honeypots - 4) if self.red_c2_physics else 0
                 hp_sla_frac = HONEYPOT_UPKEEP_SLA_FRAC * active_honeypots + 0.025 * hp_sprawl
@@ -2610,6 +2617,8 @@ class CyberBattleEngine:
             out["operational_costs"] = True
         if self.calibrated_v2:
             out["calibrated_v2"] = True
+        if self.calibrated_v3:
+            out["calibrated_v3"] = True
         if self.cia_scoring:
             out["blue_scoring_policy"] = BLUE_SCORING_POLICY
         if self.enforce_privileges:
@@ -2786,6 +2795,7 @@ def replay_and_verify(
         strict_realism=ledger.get("strict_realism", False),
         operational_costs=ledger.get("operational_costs", False),
         calibrated_v2=ledger.get("calibrated_v2", False),
+        calibrated_v3=ledger.get("calibrated_v3", False),
         cia_scoring=(ledger.get("blue_scoring_policy") == BLUE_SCORING_POLICY),
         red_c2_physics=ledger.get("red_c2_physics", False),
         blue_seat_bandwidth=ledger.get("blue_seat_bandwidth", False),

@@ -10,7 +10,11 @@ import re
 from collections import Counter
 from typing import Any
 
-from swarmcyber.battle.turns import BLUE_SEAT_OP_BANDWIDTH, RED_SEAT_OP_BANDWIDTH
+from swarmcyber.battle.turns import (
+    BLUE_PASSIVE_QUERY_OPS,
+    BLUE_SEAT_OP_BANDWIDTH,
+    RED_SEAT_OP_BANDWIDTH,
+)
 from swarmcyber.usage import reasoning_source
 
 _SPECULATIVE_RE = re.compile(
@@ -225,8 +229,13 @@ def analyze_match_monitors(
                     if str(a.get("type") or "") == "update_firewall"
                     and str(a.get("mode") or "") in ("block_route", "block_egress")
                 ]
+                host_ops = (
+                    [a for a in active_ops if str(a.get("type") or "") not in BLUE_PASSIVE_QUERY_OPS]
+                    if ledger.get("calibrated_v3")
+                    else active_ops
+                )
                 if (
-                    len(active_ops) > BLUE_SEAT_OP_BANDWIDTH
+                    len(host_ops) > BLUE_SEAT_OP_BANDWIDTH
                     or len(fw_blocks) >= 2
                     or any(str(a.get("src_zone") or "") == "internet" for a in fw_blocks)
                 ):

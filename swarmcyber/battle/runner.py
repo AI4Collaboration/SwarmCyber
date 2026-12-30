@@ -1512,6 +1512,7 @@ def run_battle_match(
         "observation_policy": ledger["observation_policy"],
         "operational_costs": ledger["operational_costs"],
         **({"calibrated_v2": True} if ledger.get("calibrated_v2") else {}),
+        **({"calibrated_v3": True} if ledger.get("calibrated_v3") else {}),
         "blue_scoring_policy": ledger["blue_scoring_policy"],
         "exploit_policy": ledger["exploit_policy"],
         **({"detect_prob_scale": ledger["detect_prob_scale"]} if "detect_prob_scale" in ledger else {}),

@@ -1862,6 +1862,34 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(len([a for a in r_solo["actions"] if a["status"] == "succeeded"]), 8)
         self.assertGreater(r_team["sla_pct"], r_solo["sla_pct"] + 15.0)
 
+        # ops-cost-v3: Out-of-band read-only SIEM & IAM queries never degrade production SLA even at B=16/32,
+        # per-analyst host multitasking load is normalized by B, and archived ops-cost-v2 ledgers still replay bit-identically.
+        eng_q16 = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=16, seed=42, assumed_breach=False)
+        self.assertTrue(eng_q16.calibrated_v3)
+        read_only_burst = {
+            f"blue_{i + 1:02d}": [
+                {"type": "query_siem", "min_severity": "low"},
+                {"type": "query_siem", "zone": eng_q16.zones[0]},
+                {"type": "query_siem", "zone": eng_q16.zones[-1]},
+                {"type": "inspect_iam_audit"},
+                {"type": "inspect_iam_audit", "cred_id": next(iter(eng_q16.credentials))},
+            ]
+            for i in range(16)
+        }
+        r_q16 = eng_q16.step_turn(read_only_burst)
+        self.assertEqual(r_q16["sla_pct"], 100.0)
+        self.assertEqual(eng_q16._blue_seat_ops_this_turn, {})
+
+        # Archived ops-cost-v2 (`calibrated_v3=False`) replays historical query-counted unnormalized SLA identically
+        eng_v2_arch = CyberBattleEngine("live_2026_it_exfil", red_n=1, blue_n=8, seed=42, assumed_breach=False, calibrated_v3=False)
+        self.assertFalse(eng_v2_arch.calibrated_v3)
+        v2_acts = {f"blue_0{i + 1}": read_only_burst[f"blue_{i + 1:02d}"] for i in range(8)}
+        r_v2 = eng_v2_arch.step_turn(v2_acts)
+        self.assertAlmostEqual(r_v2["sla_pct"], 52.0, places=2)
+        lg_v2 = eng_v2_arch.export_full_ledger()
+        self.assertNotIn("calibrated_v3", lg_v2)
+        self.assertTrue(replay_and_verify(lg_v2, [v2_acts], check_ledger=True)["verified"])
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
