@@ -85,7 +85,7 @@ class ScopedPruneTests(unittest.TestCase):
                      if p.parent not in (dirs[16], dirs[32]) or p == note}
         report = self.prune_curve()
         self.assertEqual(set(report["pruned"]), {dirs[16].name, dirs[32].name})
-        self.assertEqual(report["found"], 4)
+        self.assertEqual(report["found"], len(batch.BASE_LADDER))
         self.assertEqual(report["extra"], [])
         self.assertFalse(report["summaries_refreshed"])
         sources = report["reasoning_sources_by_model"]
@@ -111,7 +111,7 @@ class ScopedPruneTests(unittest.TestCase):
         self.assertTrue(report["summaries_refreshed"])
         summary = json.loads((self.root / "battle_summary.json").read_bytes())
         self.assertEqual({row["match_id"] for row in summary}, {p.name for n, p in dirs.items() if n != 32})
-        self.assertEqual(json.loads(manifest.read_bytes())["matches_in_root"], 5)
+        self.assertEqual(json.loads(manifest.read_bytes())["matches_in_root"], len(batch.BASE_LADDER) + 1)
         self.assertEqual(self.prune_curve(required=(16,))["pruned"], [])
 
     def test_foreign_aggregates_survive_even_without_other_match_folders(self):
@@ -181,7 +181,7 @@ class ScopedPruneTests(unittest.TestCase):
 
         for name in ("match.json", "turn-01.json", gate_live.INPUT_FILE, gate_live.TRACE_FILE):
             with self.subTest(name=name), patch.object(gate_live, "verify_match", side_effect=changed):
-                base = dirs[1] / name
+                base = dirs[batch.BASE_LADDER[0]] / name
                 original = base.read_bytes()
                 self.assertIn("changed during verification", self.prune_curve(success=False)["fails"][0])
                 base.write_bytes(original)
@@ -202,15 +202,19 @@ class ScopedPruneTests(unittest.TestCase):
         self.assertTrue((dirs[16] / "match.json").is_file())
 
     def test_pilot_single_anchor_does_not_own_full_suite_followups(self):
-        pilot = {job["match_id"]: job for job in batch.build_suite("pilot")}
-        full = {job["match_id"]: job for job in batch.build_suite("all")}
-        rep3_full = {mid: job for mid, job in full.items() if job["scenario_id"] in batch.PILOT_SCENARIOS}
-        self.assertEqual(gate_live._expected_adaptive_jobs(pilot, None, (42,)), {})
-        rep3_candidates = gate_live._expected_adaptive_jobs(rep3_full, None, (42,))
-        full_candidates = gate_live._expected_adaptive_jobs(full, None, (42,))
-        self.assertEqual((len(rep3_candidates), len(full_candidates)), (54, 162))
-        self.assertLess(rep3_candidates.keys(), full_candidates.keys())
-        self.assertEqual({job["scenario_id"] for job in rep3_candidates.values()}, batch.PILOT_SCENARIOS)
+        pilot = {job["match_id"]: job for job in batch.build_suite("pilot") if not job["match_id"].startswith("bscale_oss__")}
+        full = {job["match_id"]: job for job in batch.build_suite("all") if not job["match_id"].startswith("bscale_oss__")}
+        pilot_candidates = gate_live._expected_adaptive_jobs(pilot, None, (42,), linked_blue=True, pilot_mode=True)
+        full_candidates = gate_live._expected_adaptive_jobs(full, None, (42,), linked_blue=True, pilot_mode=False)
+        pilot_red = {m for m in pilot_candidates if m.startswith("rscale_")}
+        full_red = {m for m in full_candidates if m.startswith("rscale_")}
+        pilot_blue = {m for m in pilot_candidates if m.startswith("bscale_")}
+        full_blue = {m for m in full_candidates if m.startswith("bscale_")}
+        self.assertEqual((len(pilot_red), len(full_red)), (6, 108))
+        self.assertTrue(all(pilot_candidates[m]["blue_n"] in (2, 8) for m in pilot_blue))
+        self.assertLess(pilot_candidates.keys(), full_candidates.keys())
+        self.assertEqual({job["scenario_id"] for job in pilot_candidates.values()}, batch.PILOT_SCENARIOS)
+        self.assertEqual(len(full_blue), 9 * 3 * 5 * 5)
 
     def test_scoped_prune_cleans_obsolete_blue_b16_without_touching_other_seeds(self):
         jobs = {n: batch._blue_breakpoint_job(*batch.REP3[0], batch.REFERENCE_MODEL, "nemotron", n)

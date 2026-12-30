@@ -21,6 +21,7 @@ from swarmcyber.battle.batch import (
     CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS,
     DEFAULT_SEED,
+    ESCALATION_BLUE_ANCHOR,
     EXPAND_LADDER,
     LIVE_2026_GRID,
     REFERENCE_MODEL,
@@ -32,6 +33,7 @@ from swarmcyber.battle.batch import (
     _is_pilot_job,
     _parse_seeds_arg,
     build_suite,
+    resolve_escalation_red_n,
     should_escalate_blue_breakpoint,
     should_escalate_breakpoint,
 )
@@ -160,23 +162,41 @@ def _check_deliberation(out: dict, k: int) -> None:
 
 
 def _expected_adaptive_jobs(
-    expected: dict[str, dict], scores_by_mid: dict[str, dict] | None, seeds: tuple[int, ...],
+    expected: dict[str, dict],
+    scores_by_mid: dict[str, dict] | None,
+    seeds: tuple[int, ...],
+    *,
+    linked_blue: bool = False,
+    pilot_mode: bool = False,
+    scores_by_cfg: dict[str, dict] | None = None,
 ) -> dict[str, dict]:
     """None enumerates the scope; a score map yields only required, reachable stages."""
     adaptive_expected: dict[str, dict] = {}
     has_red = any(m.startswith("rscale_") for m in expected)
     has_blue = any(m.startswith("bscale_oss__") for m in expected)
-    if not (has_red or has_blue):
+    if not (has_red or has_blue or linked_blue):
         return adaptive_expected
+    by_cfg = scores_by_cfg or {}
 
-    def _collect(curve: dict[int, dict], decide) -> None:
-        if not all(curve[n]["match_id"] in expected for n in BASE_LADDER):
+    def _score_for(job: dict) -> dict | None:
+        assert scores_by_mid is not None
+        if job["match_id"] in scores_by_mid:
+            return scores_by_mid[job["match_id"]]
+        return by_cfg.get(_configuration_key(job))
+
+    def _collect_expand(curve: dict[int, dict], decide, *, require_in_expected: bool = True) -> None:
+        if require_in_expected and not all(curve[n]["match_id"] in expected for n in BASE_LADDER):
             return
         for next_n in EXPAND_LADDER:
             if scores_by_mid is not None:
-                if any(curve[n]["match_id"] not in scores_by_mid for n in curve if n < next_n):
+                prior = {}
+                for n in curve:
+                    if n < next_n:
+                        sc = _score_for(curve[n])
+                        if sc is not None:
+                            prior[n] = sc
+                if any(n not in prior for n in curve if n < next_n):
                     break
-                prior = {n: scores_by_mid[curve[n]["match_id"]] for n in curve if n < next_n}
                 go, _ = decide(prior, next_n)
                 if not go:
                     break
@@ -192,15 +212,62 @@ def _expected_adaptive_jobs(
                             r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
                             for r in BASE_LADDER + EXPAND_LADDER
                         }
-                        _collect(curve, lambda prior, n: should_escalate_breakpoint(prior, n, max_r=EXPAND_LADDER[-1]))
-        if has_blue:
+                        _collect_expand(curve, lambda prior, n: should_escalate_breakpoint(prior, n, max_r=EXPAND_LADDER[-1]))
+        if has_blue and not linked_blue:
             for bm in CANONICAL_OSS_MODELS:
                 for stag, sc in LIVE_2026_GRID:
                     curve = {
                         bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn), seed)
                         for bn in BASE_LADDER + EXPAND_LADDER
                     }
-                    _collect(curve, lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=EXPAND_LADDER[-1]))
+                    _collect_expand(curve, lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=EXPAND_LADDER[-1]))
+        if linked_blue and has_red:
+            blue_base_sizes = (BASE_LADDER[0], BASE_LADDER[-1]) if pilot_mode else BASE_LADDER
+            blue_all_sizes = blue_base_sizes if pilot_mode else (BASE_LADDER + EXPAND_LADDER)
+            for stag, sc in LIVE_2026_GRID:
+                anchor_curve = {
+                    r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), seed)
+                    for r in BASE_LADDER + EXPAND_LADDER
+                }
+                if not all(anchor_curve[r]["match_id"] in expected for r in BASE_LADDER):
+                    continue
+                if scores_by_mid is None:
+                    for bm in CANONICAL_OSS_MODELS:
+                        for rn in BASE_LADDER + EXPAND_LADDER:
+                            for bn in blue_all_sizes:
+                                bj = _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn, red_n=rn), seed)
+                                adaptive_expected[bj["match_id"]] = bj
+                    continue
+                if any(anchor_curve[r]["match_id"] not in scores_by_mid for r in BASE_LADDER):
+                    continue
+                anchor_scores = {r: scores_by_mid[anchor_curve[r]["match_id"]] for r in BASE_LADDER}
+                complete = True
+                for next_r in EXPAND_LADDER:
+                    go, _ = should_escalate_breakpoint(anchor_scores, next_r, max_r=EXPAND_LADDER[-1])
+                    if not go:
+                        break
+                    if anchor_curve[next_r]["match_id"] not in scores_by_mid:
+                        complete = False
+                        break
+                    anchor_scores[next_r] = scores_by_mid[anchor_curve[next_r]["match_id"]]
+                if not complete:
+                    continue
+                r_star, _ = resolve_escalation_red_n(anchor_scores)
+                for bm in CANONICAL_OSS_MODELS:
+                    b_curve = {
+                        bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn, red_n=r_star), seed)
+                        for bn in BASE_LADDER + EXPAND_LADDER
+                    }
+                    for bn in blue_base_sizes:
+                        bj = b_curve[bn]
+                        if _configuration_key(bj) not in by_cfg:
+                            adaptive_expected[bj["match_id"]] = bj
+                    if not pilot_mode:
+                        _collect_expand(
+                            b_curve,
+                            lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=EXPAND_LADDER[-1]),
+                            require_in_expected=False,
+                        )
     return adaptive_expected
 
 
@@ -404,11 +471,22 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     stamp.unlink(missing_ok=True)
     fails: list[str] = []
     base = build_suite(suite)
+    linked = (
+        suite in ("all", "pilot")
+        and any(j["match_id"].startswith("rscale_") for j in base)
+        and any(j["match_id"].startswith("bscale_oss__") for j in base)
+    )
+    if linked:
+        # Phase 2 Blue depends on Phase 1's verified R*(scenario, seed); require static Phase 1 + mechanisms first.
+        base = [j for j in base if not j["match_id"].startswith("bscale_oss__")]
     planned = [_apply_seed(job, seed) for seed in seeds for job in base]
     expected = {j["match_id"]: j for j in planned}
     if not expected or len(expected) != len(planned):
         fails.append("empty plan or duplicate planned IDs")
-    optional = _expected_adaptive_jobs(expected, None, seeds) if prune else {}
+    optional = (
+        _expected_adaptive_jobs(expected, None, seeds, linked_blue=linked, pilot_mode=(suite == "pilot"))
+        if prune else {}
+    )
     owners = _scope_owners(suite, seeds, expected, optional) if prune else {}
     preserved: list[str] = []
     pruned: list[str] = []
@@ -433,6 +511,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     stats = Counter()
     verify_rc = None
     scores_by_mid: dict[str, dict] = {}
+    scores_by_cfg: dict[str, dict] = {}
     snapshots: dict[str, dict[Path, tuple[int, ...]]] = {}
     superseded: list[str] = []
     if not fails:
@@ -458,6 +537,8 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                     raise ValueError("unrecognized model identity")
                 if not obsolete:
                     scores_by_mid[mid] = match["scores"]
+                    if job is not None:
+                        scores_by_cfg[_configuration_key(job)] = match["scores"]
                 k = match.get("deliberate_k", 1)
                 sides = match.get("deliberate_sides", "both")
                 for kind, number, sid, out in llm_outputs(turns, discussions):
@@ -489,15 +570,32 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
         # summary files. A missing required step is not proof of obsolescence.
         for mid in sorted(expected):
             check_record(mid, expected[mid])
-        if any(mid.startswith(("rscale_", "bscale_oss__")) for mid in expected):
+        if linked or any(mid.startswith(("rscale_", "bscale_oss__")) for mid in expected):
             adaptive_expected: dict[str, dict] = {}
-            for size in EXPAND_LADDER:
-                required = _expected_adaptive_jobs(expected, scores_by_mid, seeds)
+            checked_adaptive: set[str] = set()
+
+            def _verify_wave(predicate) -> None:
+                required = _expected_adaptive_jobs(
+                    expected, scores_by_mid, seeds,
+                    linked_blue=linked, pilot_mode=(suite == "pilot"), scores_by_cfg=scores_by_cfg,
+                )
                 for mid, job in sorted(required.items()):
-                    if (job["blue_n"] if mid.startswith("bscale_") else job["red_n"]) == size:
+                    if predicate(mid, job):
                         adaptive_expected[mid] = job
-                        if mid in found:
+                        if mid in found and mid not in checked_adaptive:
+                            checked_adaptive.add(mid)
                             check_record(mid, job)
+
+            # Wave 1: Phase 1 Red adaptive (R=16, then R=32)
+            for size in EXPAND_LADDER:
+                _verify_wave(lambda m, j, s=size: m.startswith("rscale_") and j["red_n"] == s)
+            # Wave 2: Phase 2 Blue base at verified R* (linked all/pilot only)
+            if linked:
+                _verify_wave(lambda m, j: m.startswith("bscale_") and j["blue_n"] in BASE_LADDER)
+            # Wave 3: Phase 2 Blue adaptive (B=16, then B=32)
+            for size in EXPAND_LADDER:
+                _verify_wave(lambda m, j, s=size: m.startswith("bscale_") and j["blue_n"] == s)
+
             missing_adaptive = sorted(adaptive_expected.keys() - found.keys())
             if missing_adaptive:
                 fails.append(
