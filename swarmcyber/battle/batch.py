@@ -826,7 +826,7 @@ def run_suite_jobs(
         return r_s + b_s
 
     active_seats = sorted((_effective_job_seats(j) for j in pending_lpt), reverse=True)
-    seat_workers = max(1, min(1024, sum(active_seats[:eff_parallel])))
+    seat_workers = max(1, min(4096, sum(active_seats[:eff_parallel])))
     prev_stack = threading.stack_size()
     with suppress(ValueError, RuntimeError):
         threading.stack_size(512 * 1024)

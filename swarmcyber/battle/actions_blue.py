@@ -390,6 +390,17 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
             rec["detail"] = f"Credential {cred_id} is already staged for rotation."
             return rec
         was_stolen = cred_id in eng.red_cred_provenance
+        if cred.get("is_honeytoken"):
+            cred["rotated"] = True
+            cred["rotated_turn"] = eng.turn
+            for held in eng.red_held_creds.values():
+                held.discard(cred_id)
+            rec["status"] = "succeeded"
+            rec["detail"] = f"Retired decoy credential {cred_id}."
+            rec["state_changes"].append(
+                {"kind": "cred_rotated", "cred_id": cred_id, "was_stolen": was_stolen, "evicted_hosts": []}
+            )
+            return rec
         exposed_on_breached_host = bool(
             cred.get("owner_service") in eng._ever_compromised_hosts
             or any(

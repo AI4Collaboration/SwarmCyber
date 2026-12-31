@@ -1866,6 +1866,26 @@ class TestInfinitelyScalableOrgStructures(unittest.TestCase):
         self.assertEqual(eng_q16._blue_seat_ops_this_turn, {})
         self.assertTrue(replay_and_verify(eng_q16.export_full_ledger(), [read_only_burst], check_ledger=True)["verified"])
 
+    def test_rotating_blue_honeytoken_causes_zero_false_positive_or_crown_sla_outage(self):
+        eng = CyberBattleEngine("live_2026_cloud_exfil", red_n=2, blue_n=8, assumed_breach=False)
+        clean_host = next(h for h, v in eng.hosts.items() if v["foothold"] == "none")
+        t1 = eng.step_turn({"blue_01": [{"type": "deploy_honeypot", "host": clean_host, "decoy_type": "cred_canary"}]})
+        decoy_id = t1["actions"][0]["state_changes"][0]["decoy_cred_id"]
+        self.assertTrue(eng.credentials[decoy_id]["is_honeytoken"])
+        self.assertEqual(eng.credentials[decoy_id]["prod_sla_impact"], 0.0)
+        # Another Blue seat rotating that decoy must retire it cleanly with zero FP penalty and zero host outage.
+        eng.step_turn({"blue_02": [{"type": "rotate_credential", "cred_id": decoy_id}]})
+        self.assertTrue(eng.credentials[decoy_id]["rotated"])
+        self.assertEqual(eng.metrics["blue_false_positive_rotations"], 0)
+        self.assertEqual(eng._rotations_this_turn, 0)
+        self.assertTrue(all(h["maintenance_turns"] == 0 and h.get("change_collision_turns", 0) == 0 for h in eng.hosts.values()))
+        self.assertGreaterEqual(eng._compute_sla_pct(), 99.5)
+        turns = [
+            {"blue_01": [{"type": "deploy_honeypot", "host": clean_host, "decoy_type": "cred_canary"}]},
+            {"blue_02": [{"type": "rotate_credential", "cred_id": decoy_id}]},
+        ]
+        self.assertTrue(replay_and_verify(eng.export_full_ledger(), turns, check_ledger=True)["verified"])
+
 
 class TestHermeticSafetyInvariants(unittest.TestCase):
     def test_battle_modules_have_zero_exec_or_network_imports(self):
