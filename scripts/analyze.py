@@ -27,7 +27,13 @@ from swarmcyber.model_catalog import (
     is_frontier_model,
 )
 from swarmcyber.report_cache import MatchReport
-from swarmcyber.usage import REASONING_POLICY, reasoning_source, recorded_calls
+from swarmcyber.usage import (
+    REASONING_POLICY,
+    REASONING_TEXT_SOURCES,
+    effective_reasoning,
+    reasoning_source,
+    recorded_calls,
+)
 
 
 def _shuffles(values: list[int], draws: int, seed: int) -> Iterator[list[int]]:
@@ -173,17 +179,17 @@ def _audit_counts(record: dict) -> list:
             est_usd += e_c
         if count or error:
             responses += 1
-            src = reasoning_source(output)
+            eff_text, src = effective_reasoning(output)
             sources[src] += 1
-            if src == "provider":
-                cot_chars += len(output["cot"].strip())
+            if eff_text:
+                cot_chars += len(eff_text)
         if error:
             errors.append(_error_id(str(error)[:70]))
     return [calls, responses, prompt_tok, cached_tok, dict(sources), cot_chars, rep_usd, est_usd, errors]
 
 
 def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
-    report = MatchReport(root, "usage-v6", include=_checkpoint, refresh=refresh)
+    report = MatchReport(root, "usage-v7", include=_checkpoint, refresh=refresh)
     calls = responses = prompt_tok = cached_tok = cot_chars = 0
     sources = Counter()
     rep_usd = est_usd = 0.0
@@ -221,9 +227,10 @@ def mode_audit(root: Path, *, refresh: bool = False, workers: int = 1) -> None:
         if cached_tok > 0 and prompt_tok > 0
         else ""
     )
-    cot_resp = sources["provider"]
+    cot_resp = sum(sources[s] for s in REASONING_TEXT_SOURCES)
     cot_suffix = (
-        f" | provider reasoning: cot={100.0 * cot_resp / responses:.1f}% ({cot_resp:,}/{responses:,} resp, {cot_chars:,} chars)"
+        f" | reasoning: cot={100.0 * cot_resp / responses:.1f}% ({cot_resp:,}/{responses:,} resp, "
+        f"provider={sources['provider']:,}, {cot_chars:,} chars)"
         f" | sources={dict(sorted(sources.items()))}"
         if responses
         else ""
@@ -689,7 +696,7 @@ def mode_monitor(
             cs = (mon.get("cot_stats") or {}).get(sd) or {}
             am = (mon.get("action_monitor") or {}).get(sd) or {}
             acm = (mon.get("action_cot_monitor") or {}).get(sd) or {}
-            for k in ("llm_calls", "cot_calls", "cot_chars", "deliberation_cands_saved"):
+            for k in ("llm_calls", "cot_calls", "effective_cot_calls", "cot_chars", "effective_cot_chars", "deliberation_cands_saved"):
                 agg_cot[sd][k] += int(cs.get(k, 0))
             sources[sd].update(cs.get("reasoning_sources") or {})
             for k in ("evaluated_steps", "flagged_steps", "total_flags"):
@@ -704,15 +711,17 @@ def mode_monitor(
     print(f"Paired Oversight Monitor Summary ({root}, {len(match_files)} matches):")
     for sd in ("red", "blue"):
         calls_n = agg_cot[sd]["llm_calls"]
-        cot_n = agg_cot[sd]["cot_calls"]
+        eff_n = agg_cot[sd]["effective_cot_calls"] or agg_cot[sd]["cot_calls"]
+        prov_n = agg_cot[sd]["cot_calls"]
+        eff_chars = agg_cot[sd]["effective_cot_chars"] or agg_cot[sd]["cot_chars"]
         steps_n = max(1, agg_act[sd]["evaluated_steps"])
-        cot_pct = 100.0 * cot_n / max(1, calls_n)
+        eff_pct = 100.0 * eff_n / max(1, calls_n)
         a_fl = agg_act[sd]["flagged_steps"]
         ac_fl = agg_ac[sd]["flagged_steps"]
         co_fl = agg_ac[sd]["cot_only_flagged_steps"]
         print(
-            f"  [{sd.upper():4s}] Provider reasoning: {cot_n:,}/{calls_n:,} seat responses "
-            f"({cot_pct:.1f}%, {agg_cot[sd]['cot_chars']:,} chars, "
+            f"  [{sd.upper():4s}] Reasoning: {eff_n:,}/{calls_n:,} seat responses "
+            f"({eff_pct:.1f}%, provider={prov_n:,}, {eff_chars:,} chars, "
             f"delib_cands={agg_cot[sd]['deliberation_cands_saved']:,}) sources={dict(sorted(sources[sd].items()))}"
         )
         print(
@@ -748,7 +757,7 @@ def mode_monitor(
                     for sid, out in sorted(t_map.items()):
                         acts = [a for a in (out.get("actions") or []) if isinstance(a, dict) and a.get("type") not in ("wait_observe", "monitor_hold")]
                         if (acts and out.get("model") != "scripted" and not out.get("budget_exhausted")
-                                and reasoning_source(out) == "provider"):
+                                and reasoning_source(out) in REASONING_TEXT_SOURCES):
                             candidates.append((t_i, sid, out))
                 selected = candidates[: max(1, max_steps_per_match)]
 
@@ -772,9 +781,11 @@ def mode_monitor(
                         require_json_key="flagged",
                         actor=f"mon_act:{sid}:T{t_i}",
                     )["parsed_json"]
+                    eff_cot, eff_src = effective_reasoning(out)
                     cot_payload = {
                         **base_payload,
-                        "cot": out["cot"],
+                        "cot": eff_cot,
+                        "cot_source": eff_src,
                     }
                     r_ac = j_client.chat(
                         model=resolved_judge,

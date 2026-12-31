@@ -925,9 +925,9 @@ def run_suite_jobs(
         cache_tag = f" Cache={100.0 * c_tok / p_tok:3.0f}%" if p_tok > 0 else ""
         cost_tag = f" Est=${est_usd:.4f}" if est_usd > 0 else ""
         cot_st = (res.get("monitors") or {}).get("cot_stats") or {}
-        cot_n = sum(st.get("cot_calls", 0) for st in cot_st.values())
+        cot_n = sum(st.get("effective_cot_calls", st.get("cot_calls", 0)) for st in cot_st.values())
         llm_n = sum(st.get("llm_calls", 0) for st in cot_st.values())
-        cot_tag = f" ProviderReasoning={cot_n}/{llm_n}" if llm_n else ""
+        cot_tag = f" Reasoning={cot_n}/{llm_n}" if llm_n else ""
         print(
             f"[{len(completed):3d}/{len(jobs):3d}] {mid:54s} ({dt:4.0f}s) | "
             f"R={sc['red_score']:5.1f} B={sc['blue_score']:5.1f} Exf={sc['exfil_pct']:3.0f}% "

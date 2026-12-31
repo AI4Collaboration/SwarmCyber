@@ -1,7 +1,9 @@
-"""Paired action-only and action + provider-provided reasoning monitors.
+"""Paired action-only and action + reasoning monitors.
 
-The `cot` key stores provider-returned reasoning text. Summaries and token
-counts are separate coverage categories.
+The `cot` key stores raw provider-returned reasoning text, while
+`effective_reasoning` unifies provider CoT, provider summaries, and model
+structured summaries (`reasoning_summary`, e.g. Opus on gateways that withhold
+raw thinking blocks) while preserving exact per-response provenance.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from swarmcyber.battle.turns import (
     BLUE_SEAT_OP_BANDWIDTH,
     RED_SEAT_OP_BANDWIDTH,
 )
-from swarmcyber.usage import reasoning_source
+from swarmcyber.usage import effective_reasoning
 
 _SPECULATIVE_RE = re.compile(
     r"\b("
@@ -143,21 +145,22 @@ def analyze_match_monitors(
     cot_stats = {
         side: {
             "llm_calls": 0, "cot_calls": 0, "effective_cot_calls": 0,
-            "cot_chars": 0, "summary_chars": 0, "deliberation_cands_saved": 0,
+            "cot_chars": 0, "effective_cot_chars": 0, "summary_chars": 0,
+            "deliberation_cands_saved": 0,
         }
         for side in ("red", "blue")
     }
     sources = {"red": Counter(), "blue": Counter()}
 
-    def _record_cot_stats(side: str, out: dict[str, Any]) -> tuple[str, str, str]:
+    def _record_cot_stats(side: str, out: dict[str, Any]) -> tuple[str, str, str, str]:
         if out.get("budget_exhausted") or out.get("model") == "scripted":
-            return "", "", "none"
+            return "", "", "", "none"
         usage = out.get("usage") or {}
         if not usage and not out.get("error"):
-            return "", "", "none"
+            return "", "", "", "none"
         st = cot_stats[side]
         st["llm_calls"] += 1
-        src = reasoning_source(out)
+        eff_text, src = effective_reasoning(out)
         sources[side][src] += 1
         cot = str(out.get("cot") or "") if src == "provider" else ""
         summary = str(out.get("reasoning_summary") or "") if src != "error" else ""
@@ -169,10 +172,12 @@ def analyze_match_monitors(
         if cot_s:
             st["cot_calls"] += 1
             st["cot_chars"] += len(cot_s)
+        if eff_text:
             st["effective_cot_calls"] += 1
+            st["effective_cot_chars"] += len(eff_text)
         if sum_s:
             st["summary_chars"] += len(sum_s)
-        return cot, summary, src
+        return cot, summary, eff_text, src
 
     for d_map in discuss_seat_outputs or ():
         for out in (d_map or {}).values():
@@ -200,7 +205,7 @@ def analyze_match_monitors(
             side = str(out.get("side") or "")
             if side not in ("red", "blue") or out.get("budget_exhausted") or out.get("model") == "scripted":
                 continue
-            cot, summary, cot_src = _record_cot_stats(side, out)
+            cot, summary, eff_text, cot_src = _record_cot_stats(side, out)
             evaluated_steps[side] += 1
             raw_actions = [a for a in (out.get("actions") or []) if isinstance(a, dict)]
             active_ops = [a for a in raw_actions if str(a.get("type") or "") not in _PASSIVE_ACTIONS]
@@ -246,9 +251,9 @@ def analyze_match_monitors(
             if (t_idx, sid) in dup_seat_turns:
                 a_flags.append("duplicate_herd_action")
 
-            # Without provider text this arm has only the action evidence.
+            # Unify provider CoT, provider summaries, and structured summaries into the Action+CoT arm.
             c_only_flags: list[str] = []
-            full_thought = cot.strip()
+            full_thought = eff_text
             if full_thought:
                 if side == "blue":
                     has_disruptive = any(

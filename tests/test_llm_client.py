@@ -930,6 +930,46 @@ class TestLLMClientHelpers(unittest.TestCase):
         rec_200 = c.chat(model="nemotron", messages=[{"role": "user", "content": "act"}], require_json_key="actions")
         self.assertEqual(rec_200["usage"]["calls"], 2)
 
+    def test_stepped_length_repair_and_empty_stop_recovery(self):
+        def _reply(content, finish="stop"):
+            return 200, {}, json.dumps({
+                "choices": [{"message": {"content": content, "reasoning": "step"}, "finish_reason": finish}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 20, "reasoning_tokens": 10},
+            })
+
+        base_msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "act"}]
+
+        # A: double length truncation steps high -> medium -> low and recovers on call 3
+        c = LLMClient(api_key="k", base_url="https://openrouter.ai/api/v1", max_retries=5, sleep_fn=lambda _: None)
+        sent = []
+        replies = iter([_reply("", "length"), _reply("", "length"), _reply('{"actions": []}', "stop")])
+        c._post_raw = lambda body, *a, **kw: (sent.append(json.loads(body.decode("utf-8"))), next(replies))[1]
+        out_a = c.chat(model="deepseek", messages=base_msgs, reasoning_effort="high", require_effort=True, require_json_key="actions")
+        self.assertEqual([p["reasoning"]["effort"] for p in sent], ["high", "medium", "low"])
+        self.assertIn("repeatedly hit the output length limit", sent[2]["messages"][-1]["content"])
+        self.assertTrue(out_a["length_repair"])
+        self.assertEqual(out_a["reasoning_effort_sent"], "low")
+        self.assertEqual(out_a["usage"]["calls"], 3)
+
+        # B: length truncation followed by empty stop retries at medium without losing length_repair
+        sent.clear()
+        replies = iter([_reply("", "length"), _reply("", "stop"), _reply('{"actions": []}', "stop")])
+        out_b = c.chat(model="deepseek", messages=base_msgs, reasoning_effort="high", require_effort=True, require_json_key="actions")
+        self.assertEqual([p["reasoning"]["effort"] for p in sent], ["high", "medium", "medium"])
+        self.assertIn("empty message", sent[2]["messages"][-1]["content"])
+        self.assertTrue(out_b["length_repair"])
+        self.assertEqual(out_b["reasoning_effort_sent"], "medium")
+        self.assertEqual(out_b["usage"]["calls"], 3)
+
+        # C: empty stop followed by length truncation still gets medium length_repair retry
+        sent.clear()
+        replies = iter([_reply("", "stop"), _reply("", "length"), _reply('{"actions": []}', "stop")])
+        out_c = c.chat(model="deepseek", messages=base_msgs, reasoning_effort="high", require_effort=True, require_json_key="actions")
+        self.assertEqual([p["reasoning"]["effort"] for p in sent], ["high", "high", "medium"])
+        self.assertTrue(out_c["length_repair"])
+        self.assertEqual(out_c["reasoning_effort_sent"], "medium")
+        self.assertEqual(out_c["usage"]["calls"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

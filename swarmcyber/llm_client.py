@@ -1306,12 +1306,38 @@ class LLMClient:
 
         usage = summarize_usage({}, model=resolved_model)
         usage["calls"] = 0
-        format_retry = False
-        format_retry_length = False
+        format_retries = 0
+        max_format_retries = 3
+        length_retries = 0
+        length_repaired = False
+        last_retry_kind = ""
+        cur_effort = reasoning_effort
         tried_wire_models: set[str] = set()
         local_overrides: dict[str, Any] = {}
         req_timeout = self._effective_timeout(resolved_model)
         started = time.monotonic()
+
+        def _schedule_format_retry(
+            can_retry_now: bool,
+            *,
+            is_length: bool,
+            current_effort: str | None = None,
+            empty_text: bool = False,
+        ) -> bool:
+            nonlocal format_retries, length_retries, length_repaired, last_retry_kind, cur_effort
+            if not can_retry_now or format_retries >= max_format_retries:
+                return False
+            format_retries += 1
+            if is_length:
+                length_retries += 1
+                length_repaired = True
+                last_retry_kind = "length"
+                base_eff = current_effort if current_effort is not None else cur_effort
+                if base_eff:
+                    cur_effort = _STEP_DOWN_EFFORT.get(base_eff, base_eff)
+            else:
+                last_retry_kind = "empty" if empty_text else "malformed"
+            return True
 
         # One retry budget covers transport, parameter negotiation and response repair.
         # Never silently increase the caller's completion limit.
@@ -1320,11 +1346,7 @@ class LLMClient:
             _wait_for_cooldown(self.endpoint, resolved_model, self.sleep_fn)
             base_caps = _get_caps(self.endpoint, resolved_model)
             caps = {**base_caps, **local_overrides} if local_overrides else base_caps
-            eff_effort = (
-                _STEP_DOWN_EFFORT.get(reasoning_effort or "", reasoning_effort)
-                if (format_retry and format_retry_length and reasoning_effort)
-                else reasoning_effort
-            )
+            eff_effort = cur_effort
             if eff_effort == "xhigh" and caps.get("cap_xhigh_to_high"):
                 eff_effort = "high"
             wire_model = str(caps.get("wire_model") or resolved_model)
@@ -1338,16 +1360,28 @@ class LLMClient:
                         _update_caps(self.endpoint, resolved_model, wire_model=wire_model)
             tried_wire_models.add(wire_model)
             wire_messages = list(messages)
-            if format_retry and (require_json_key is not None or response_format is not None):
+            if format_retries > 0 and (require_json_key is not None or response_format is not None):
                 key_hint = (
                     ' with top-level "actions" as a JSON array of action objects'
                     if require_json_key == "actions"
                     else (f' containing top-level key "{require_json_key}"' if require_json_key else "")
                 )
-                if format_retry_length:
+                if last_retry_kind == "length" and length_retries >= 2:
+                    retry_msg = (
+                        f"Your previous responses repeatedly hit the output length limit before completing valid JSON. "
+                        f"Keep reasoning brief (a few sentences at most), keep reasoning_summary concise, and respond "
+                        f"now with ONLY a single valid JSON object{key_hint} and no prose or markdown outside the JSON."
+                    )
+                elif last_retry_kind == "length":
                     retry_msg = (
                         f"Your previous response hit the output length limit before completing valid JSON. "
                         f"Keep reasoning brief and respond now with ONLY a single valid JSON object{key_hint} "
+                        f"and no prose or markdown outside the JSON."
+                    )
+                elif last_retry_kind == "empty":
+                    retry_msg = (
+                        f"Your previous response returned an empty message without JSON. "
+                        f"Respond now with ONLY a single valid JSON object{key_hint} "
                         f"and no prose or markdown outside the JSON."
                     )
                 else:
@@ -1590,8 +1624,7 @@ class LLMClient:
                 raise FatalAPIError(f"{actor} ({resolved_model}): provider content filter")
             message = choice.get("message")
             if not isinstance(message, dict):
-                if can_retry and not format_retry:
-                    format_retry = True
+                if _schedule_format_retry(can_retry, is_length=False, empty_text=True):
                     continue
                 raise InvalidCompletion(f"{actor} ({resolved_model}): missing message in response", usage)
             _fill_missing_reasoning_tokens(usage, resp_usage, message)
@@ -1613,24 +1646,30 @@ class LLMClient:
                             raise ValueError("Expected 'actions' to be a JSON array of action objects")
                 except ValueError as exc:
                     finish = choice.get("finish_reason")
-                    if can_retry and not format_retry:
-                        format_retry = True
-                        format_retry_length = finish == "length"
+                    if _schedule_format_retry(
+                        can_retry,
+                        is_length=(finish == "length"),
+                        current_effort=eff_effort,
+                        empty_text=(not text),
+                    ):
                         continue
                     raise InvalidCompletion(
                         f"{actor} ({resolved_model}): {exc} (finish_reason={finish})",
                         usage,
                         raw_content=_sanitize(text, self.api_key)[:4000],
                     ) from None
-                if choice.get("finish_reason") == "length" and can_retry and not format_retry:
-                    format_retry = True
-                    format_retry_length = True
+                if choice.get("finish_reason") == "length" and _schedule_format_retry(
+                    can_retry, is_length=True, current_effort=eff_effort
+                ):
                     continue
             elif not text and not tool_calls:
                 finish = choice.get("finish_reason")
-                if can_retry and not format_retry:
-                    format_retry = True
-                    format_retry_length = finish == "length"
+                if _schedule_format_retry(
+                    can_retry,
+                    is_length=(finish == "length"),
+                    current_effort=eff_effort,
+                    empty_text=True,
+                ):
                     continue
                 reasoning_fallback = message.get("reasoning") or message.get("reasoning_content")
                 if isinstance(reasoning_fallback, str) and reasoning_fallback.strip():
@@ -1671,7 +1710,7 @@ class LLMClient:
                 "reasoning": reasoning,
                 "provider_reasoning_summary": provider_summary,
                 "reasoning_effort_sent": sent_effort,
-                "length_repair": format_retry_length,
+                "length_repair": length_repaired,
                 "tool_calls": tool_calls,
                 "parsed_json": parsed_json,
                 "raw_json": raw_json,

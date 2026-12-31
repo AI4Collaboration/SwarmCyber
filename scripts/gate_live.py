@@ -49,7 +49,7 @@ from swarmcyber.battle.turns import (
     OPERATIONAL_COST_POLICY,
 )
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
-from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY
+from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY, _STEP_DOWN_EFFORT
 from swarmcyber.model_catalog import (
     MODEL_PRICING_PER_1M,
     catalog_identity,
@@ -57,7 +57,7 @@ from swarmcyber.model_catalog import (
 )
 from swarmcyber.serialization import canonical_digest
 from swarmcyber.storage import atomic_output, write_json
-from swarmcyber.usage import REASONING_POLICY, add_usage, reasoning_source
+from swarmcyber.usage import REASONING_POLICY, REASONING_TEXT_SOURCES, add_usage, reasoning_source
 
 
 def _check_identity(expected: str, actual: str, label: str) -> None:
@@ -139,9 +139,22 @@ def _check_receipt(receipt: dict, usage: dict, *, expected_model: str = "") -> N
     if not isinstance(receipt.get("actions"), list) or not all(isinstance(a, dict) for a in receipt["actions"]):
         raise ValueError("invalid actions")
     repaired = receipt.get("length_repair") is True
-    expected = "medium" if repaired else DEFAULT_REASONING_EFFORT
+    sent = receipt.get("reasoning_effort_sent")
     calls = usage.get("calls")
-    if receipt.get("reasoning_effort_sent") != expected or type(calls) is not int or calls < (2 if repaired else 1):
+    if repaired:
+        min_calls = None
+        step = DEFAULT_REASONING_EFFORT
+        for rung in range(2, 5):
+            nxt = _STEP_DOWN_EFFORT.get(step, step)
+            if nxt == sent:
+                min_calls = rung
+                break
+            if nxt == step:
+                break
+            step = nxt
+        if min_calls is None or type(calls) is not int or calls < min_calls:
+            raise ValueError("missing or inconsistent transmitted reasoning effort / request count")
+    elif sent != DEFAULT_REASONING_EFFORT or type(calls) is not int or calls < 1:
         raise ValueError("missing or inconsistent transmitted reasoning effort / request count")
 
 
@@ -558,7 +571,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                         src = reasoning_source(out)
                         sources[out["model"]][src] += 1
                         usage = out.get("synthesis_usage") or out["usage"]
-                        if usage.get("reasoning_tokens") and src != "provider":
+                        if usage.get("reasoning_tokens") and src not in REASONING_TEXT_SOURCES:
                             stats["reasoning_without_cot"] += 1
                     # verify_match has already reconciled failed_responses with these rows.
                     stats["error_seats"] += bool(out.get("error"))
@@ -648,8 +661,9 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
 
     print(f"IDs: expected={len(expected)} found={len(found)} missing={len(missing)} extra={len(extra)}")
     for model, counts in sorted(sources.items()):
-        print(f"{model}: provider reasoning={counts['provider']}/{sum(counts.values())} "
-              f"seat responses; sources={dict(sorted(counts.items()))}")
+        unified = sum(counts[s] for s in REASONING_TEXT_SOURCES)
+        print(f"{model}: reasoning={unified}/{sum(counts.values())} "
+              f"seat responses (provider={counts['provider']}); sources={dict(sorted(counts.items()))}")
     # A provider can report reasoning token usage without exposing text. Record
     # availability separately from whether the returned fields survived storage.
     report = {

@@ -6,6 +6,7 @@ from swarmcyber.model_catalog import estimate_token_cost_usd
 
 _TOKEN_FIELDS = ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens")
 REASONING_POLICY = "provider-reasoning-v1"
+REASONING_TEXT_SOURCES = frozenset({"provider", "provider_summary", "structured_summary"})
 _THINK_BLOCK = re.compile(r"<think\s*>(.*?)</think\s*>", re.IGNORECASE | re.DOTALL)
 
 
@@ -70,17 +71,22 @@ def provider_reasoning(message: dict | None) -> tuple[str, str]:
     return "\n\n".join(chunks), "\n\n".join(summaries)
 
 
-def reasoning_source(output: dict) -> str:
-    """One coverage category per committed LLM response, irrespective of retries."""
+def effective_reasoning(output: dict) -> tuple[str, str]:
+    """Return unified reasoning text and its provenance source for a committed response."""
     if output.get("error"):
-        return "error"
+        return "", "error"
     for key, source in (("cot", "provider"), ("provider_reasoning_summary", "provider_summary"),
                         ("reasoning_summary", "structured_summary")):
         text = output.get(key)
         if isinstance(text, str) and text.strip():
-            return source
+            return text.strip(), source
     usage = output.get("synthesis_usage") or output.get("usage") or {}
-    return "tokens_only" if usage.get("reasoning_tokens") else "none"
+    return "", ("tokens_only" if usage.get("reasoning_tokens") else "none")
+
+
+def reasoning_source(output: dict) -> str:
+    """One coverage category per committed LLM response, irrespective of retries."""
+    return effective_reasoning(output)[1]
 
 
 def fallback_reasoning_tokens(message: dict | None) -> int:

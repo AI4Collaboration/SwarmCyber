@@ -359,6 +359,36 @@ class GateLiveTests(unittest.TestCase):
                 self.assertEqual(gate_live.gate_root(self.root, suite="blue-scaling", prune=True), 0)
             self.assertFalse((self.root / b16_job["match_id"]).exists())
 
+    def test_receipt_accepts_stepped_low_length_repair_and_enforces_call_floor(self):
+        base = {
+            "model": "deepseek",
+            "response_model": "deepseek/deepseek-v4.1-flash-1214",
+            "cot": "plan", "raw_content": '{"actions":[]}',
+            "provider_reasoning_summary": "", "reasoning_summary": "plan",
+            "actions": [], "length_repair": True,
+        }
+        gate_live._check_receipt({**base, "reasoning_effort_sent": "medium"}, {"calls": 2})
+        gate_live._check_receipt({**base, "reasoning_effort_sent": "low"}, {"calls": 3})
+        with self.assertRaisesRegex(ValueError, "request count"):
+            gate_live._check_receipt({**base, "reasoning_effort_sent": "low"}, {"calls": 2})
+        with self.assertRaisesRegex(ValueError, "effort"):
+            gate_live._check_receipt({**base, "reasoning_effort_sent": "high"}, {"calls": 2})
+        with self.assertRaisesRegex(ValueError, "effort"):
+            gate_live._check_receipt({**base, "length_repair": False, "reasoning_effort_sent": "medium"}, {"calls": 2})
+
+    def test_gate_unifies_structured_summary_as_reasoning(self):
+        def structured_reply(*args, **kwargs):
+            return self.reply('{"reasoning_summary":"concise opus rationale","actions":[]}')
+
+        self.record(structured_reply)
+        with (patch.object(gate_live, "build_suite", return_value=[self.job]),
+              redirect_stdout(io.StringIO()) as out):
+            rc = gate_live.gate_root(self.root, seeds=(42,))
+        report = json.loads((self.root / "GATE_PILOT.json").read_bytes())
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(report["reasoning_without_cot"], 0)
+        self.assertIn("reasoning=1/1 seat responses (provider=0); sources={'structured_summary': 1}", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

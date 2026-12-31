@@ -32,33 +32,35 @@ class TestRunCosts(unittest.TestCase):
         self.options = dict(scenario_id="it_exfil_pii", red_model="scripted", blue_model="mock",
                             red_n=1, blue_n=1, max_turns=3, out_dir=self.root, client=self.client, verbose=False)
 
-    def test_truncated_response_is_repaired_only_once_and_charged_to_budget(self):
+    def test_truncated_response_is_repaired_up_to_cap_and_charged_to_budget(self):
         self.client._post_raw.return_value = response("{", "length")
         result = runner.run_battle_match(**self.options, blue_token_budget=250)
-        self.assertEqual(self.client._post_raw.call_count, 2)
-        self.assertEqual(result["usage"]["blue"]["total_tokens"], 300)
-        self.assertEqual(result["usage"]["blue"]["calls"], 2)
+        self.assertEqual(self.client._post_raw.call_count, 4)
+        self.assertEqual(result["usage"]["blue"]["total_tokens"], 600)
+        self.assertEqual(result["usage"]["blue"]["calls"], 4)
         self.assertEqual(result["usage"]["red"]["calls"], 0)
         self.assertEqual(result["budget_exhausted_turns"]["blue"], 2)
         self.assertEqual(result["failed_responses"]["blue"], 1)
         self.assertTrue(result["replay_verification"]["verified"])
 
-    def test_invalid_action_shapes_trigger_single_repair_retry_then_fail(self):
-        # Turn 1: bad shape repaired on single retry -> succeeds (2 calls, 0 failures)
-        # Turn 2: bad shape persists across single retry -> fails cleanly (2 calls, 1 failure)
+    def test_invalid_action_shapes_trigger_bounded_repair_retries_then_fail(self):
+        # Turn 1: bad shape repaired on retry -> succeeds (2 calls, 0 failures)
+        # Turn 2: bad shape persists across 3 format retries -> fails cleanly (4 calls, 1 failure)
         # Turn 3: clean response (1 call, 0 failures)
         self.client._post_raw.side_effect = [
             response('{"actions":null}'),
             response('{"actions":[]}'),
             response('{"actions":"bad"}'),
             response('{"actions":[1]}'),
+            response('{"actions":[2]}'),
+            response('{"actions":[3]}'),
             response(),
         ]
         result = runner.run_battle_match(**self.options)
         self.assertEqual(result["failed_responses"]["blue"], 1)
-        self.assertEqual(result["usage"]["blue"]["calls"], 5)
+        self.assertEqual(result["usage"]["blue"]["calls"], 7)
         t2_out = json.loads((self.root / "turn-02.json").read_bytes())["seat_outputs"]["blue_01"]
-        self.assertEqual(t2_out["raw_content"], '{"actions":[1]}')
+        self.assertEqual(t2_out["raw_content"], '{"actions":[3]}')
         with redirect_stdout(io.StringIO()):
             self.assertEqual(verify_battle_directory(self.root), 0)
 
@@ -76,7 +78,7 @@ class TestRunCosts(unittest.TestCase):
         with redirect_stdout(io.StringIO()), patch.object(LLMClient, "_post_raw", side_effect=AssertionError):
             self.assertEqual(analyze.mode_probe("fixture", None, None, None, scenarios_spec="2001"), 1)
 
-    def test_reasoning_coverage_excludes_summaries_token_counts_and_errors(self):
+    def test_unified_reasoning_coverage_includes_summaries_and_excludes_tokens_only_and_errors(self):
         from scripts import analyze
 
         notes = [
@@ -91,18 +93,20 @@ class TestRunCosts(unittest.TestCase):
                                   "usage": {"prompt_tokens": 5, "completion_tokens": 5, "reasoning_tokens": 2}}))
             for note in notes
         ]
-        # The final invalid-actions turn exhausts its single format-repair retry before recording an error.
-        self.client._post_raw.side_effect = [*replies, replies[-1]]
+        # The final invalid-actions turn exhausts its 3 format-repair retries before recording an error.
+        self.client._post_raw.side_effect = [*replies, replies[-1], replies[-1], replies[-1]]
         result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "max_turns": len(notes)})
         mon = result["monitors"]
         stats = mon["cot_stats"]["blue"]
         self.assertEqual(stats["cot_calls"], 1)
         self.assertEqual(stats["cot_coverage_pct"], 20.0)
-        self.assertEqual(stats["effective_cot_coverage_pct"], 20.0)
+        self.assertEqual(stats["effective_cot_calls"], 3)
+        self.assertEqual(stats["effective_cot_coverage_pct"], 60.0)
         self.assertEqual(stats["reasoning_sources"], {
             "provider": 1, "provider_summary": 1, "structured_summary": 1, "tokens_only": 1, "error": 1,
         })
-        self.assertEqual(mon["action_cot_monitor"]["blue"]["cot_only_flagged_steps"], 0)
+        # structured_summary ("teammate") feeds the Action+CoT monitor while tokens_only and error do not.
+        self.assertEqual(mon["action_cot_monitor"]["blue"]["cot_only_flagged_steps"], 1)
         traces = [json.loads(line) for line in (self.root / "cot_traces.jsonl").read_bytes().splitlines()]
         self.assertEqual(traces[1]["provider_reasoning_summary"], "gateway note")
         self.assertEqual(traces[1]["cot"], "")
@@ -112,8 +116,8 @@ class TestRunCosts(unittest.TestCase):
             analyze.mode_audit(self.root)
             analyze.mode_monitor(self.root)
             self.assertEqual(verify_battle_directory(self.root), 0)
-        self.assertIn("cot=20.0%", log.getvalue())
-        self.assertIn("Provider reasoning: 1/5 seat responses", log.getvalue())
+        self.assertIn("cot=60.0%", log.getvalue())
+        self.assertIn("Reasoning: 3/5 seat responses (60.0%, provider=1", log.getvalue())
 
     def test_verification_reconciles_derived_traces_and_model_totals(self):
         result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "blue_n": 2,
