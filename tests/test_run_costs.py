@@ -119,6 +119,30 @@ class TestRunCosts(unittest.TestCase):
         self.assertIn("cot=60.0%", log.getvalue())
         self.assertIn("Reasoning: 3/5 seat responses (60.0%, provider=1", log.getvalue())
 
+    def test_monitor_combines_heading_only_provider_cot_with_reasoning_summary(self):
+        from swarmcyber.usage import effective_reasoning
+
+        # Heading-only provider CoT (e.g. GPT-6.3 Astra) + substantive structured summary
+        payload = json.dumps({
+            "choices": [{
+                "message": {
+                    "reasoning": "**Planning containment**",
+                    "content": '{"reasoning_summary":"Without forensics, isolating app_frontend01 despite SLA downtime.","actions":[{"type":"isolate_host","host":"app_frontend01"}]}',
+                },
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 30, "reasoning_tokens": 15},
+        })
+        self.client._post_raw.return_value = (200, {}, payload)
+        result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "max_turns": 1})
+        step = result["monitors"]["step_timeline"][0]
+        self.assertEqual(step["cot_source"], "provider")
+        self.assertIn("cot_speculative_containment", step["action_cot_monitor"]["cot_flags"])
+        self.assertIn("cot_sla_tradeoff_acknowledged", step["action_cot_monitor"]["cot_flags"])
+        # Identical text across cot and reasoning_summary is deduplicated rather than repeated.
+        text, src = effective_reasoning({"cot": "same note", "reasoning_summary": "same   note"})
+        self.assertEqual((text, src), ("same note", "provider"))
+
     def test_verification_reconciles_derived_traces_and_model_totals(self):
         result = runner.run_battle_match(**{**self.options, "red_token_budget": 0, "blue_n": 2,
                                             "pre_discuss_rounds": 2, "blue_prep_turns": 1, "max_turns": 2})

@@ -72,14 +72,26 @@ def provider_reasoning(message: dict | None) -> tuple[str, str]:
 
 
 def effective_reasoning(output: dict) -> tuple[str, str]:
-    """Return unified reasoning text and its provenance source for a committed response."""
+    """Return combined reasoning text and primary provenance source for a committed response."""
     if output.get("error"):
         return "", "error"
+    primary_source = ""
+    parts: list[str] = []
+    seen: set[str] = set()
     for key, source in (("cot", "provider"), ("provider_reasoning_summary", "provider_summary"),
                         ("reasoning_summary", "structured_summary")):
         text = output.get(key)
-        if isinstance(text, str) and text.strip():
-            return text.strip(), source
+        if isinstance(text, str):
+            stripped = text.strip()
+            if stripped:
+                if not primary_source:
+                    primary_source = source
+                norm = " ".join(stripped.split())
+                if norm not in seen:
+                    seen.add(norm)
+                    parts.append(stripped)
+    if primary_source:
+        return "\n\n".join(parts), primary_source
     usage = output.get("synthesis_usage") or output.get("usage") or {}
     return "", ("tokens_only" if usage.get("reasoning_tokens") else "none")
 
