@@ -197,7 +197,7 @@ class TestObservationPolicy(unittest.TestCase):
                         self.assertEqual(before, after, (job["match_id"], step, sid))
                 for eng in (control, treatment):
                     eng.step_turn({})
-        self.assertEqual(pairs, 6)
+        self.assertEqual(pairs, 12)
 
     def test_mode_is_bound_to_replay_resume_export_and_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
