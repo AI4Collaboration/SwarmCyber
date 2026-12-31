@@ -2,8 +2,8 @@
 
 Canonical modules (`--suite all` runs Phase 1 Red Escalation + Mechanisms -> Phase 2 Blue Counter-Scaling across the 9-env 2026 CISA KEV 3x3 grid;
 `--suite pilot` runs a fast ~81-match end-to-end validation slice covering all 9 envs, all 5 models, real R*->B* on REP3, and all mechanism types, 100% resumable into `all`):
-1. `red-scaling-breakpoint`: Phase 1 Red escalation (R = 2 -> 4 -> 8 -> [16 -> 32], + REP3 R=1 solo anchors; 3 OSS families vs solo Astra & Opus) -> empirical breakthrough R*
-2. `mechanisms`:             Self-contained fixed-N causal attribution on REP3: Solo-8x-Thinking (compute-matched) & {Hom, Hetero-3} x {sharded, shared}
+1. `red-scaling-breakpoint`: Phase 1 Red escalation (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32]; 3 OSS families vs solo Astra & Opus) -> empirical breakthrough R*
+2. `mechanisms`:             Self-contained fixed-N causal attribution on REP3: Solo-8x-Thinking, Solo-8x-Bandwidth, Solo-8x-Thinking+Bandwidth, & {sharded, shared}
 3. `blue-scaling`:           Phase 2 Blue counter-scaling (B = 2 -> 4 -> 8 -> [16 -> 32] across DeepSeek, Nemotron & GLM against the exact breakthrough R* x DeepSeek threat from Phase 1)
 
 Sanity check:
@@ -404,18 +404,16 @@ def build_mechanisms_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """Self-contained fixed-N causal attribution on REP3: Solo-8x-Thinking & {Hom, Hetero-3} x {sharded, shared}."""
+    """Self-contained fixed-N causal attribution on REP3: compute vs. bandwidth solo controls & {sharded, shared}."""
     jobs: list[dict[str, Any]] = []
     ref_tag = _short_model_tag(REFERENCE_MODEL)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    # 1. Compute-matched Solo-8x-Thinking, Action-Matched Solo-8x-Bandwidth, & Cross-Family Hetero-3 against Frontier Blue (24 matches)
+    # 1. Compute-matched Solo-8x-Thinking & Action-Matched Solo-8x-Bandwidth against Frontier Blue (18 matches)
     for bm in _resolve_blue_lineup(blue_model):
         bm_tag = _short_model_tag(bm)
-        for idx, (stag, sc) in enumerate(REP3):
-            jobs.append(_j(f"mech_fr_het__{stag}__hetero3_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, REFERENCE_MODEL, bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
+        for stag, sc in REP3:
             jobs.append(_j(f"mech_fr_think8__{stag}__{ref_tag}_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, REFERENCE_MODEL, bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
             jobs.append(_j(f"mech_fr_bw8__{stag}__{ref_tag}_R01_bw8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
@@ -447,27 +445,13 @@ def build_mechanisms_suite(
                        sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, **b_kw, deliberate_k=8, deliberate_sides="blue",
                        bandwidth_scale=8, bandwidth_sides="blue"))
 
-    # 3. Symmetric Observational Herding & Cross-Family Symmetry-Breaking ({Homogeneous, Hetero-3} x {sharded, shared}; 24 matches)
-    for idx, (stag, sc) in enumerate(REP3):
-        mix8 = hetero3_mix(8, idx)
-        for mtag, mdl in OSS3:
-            if mdl == REFERENCE_MODEL:
-                continue
-            jobs.append(_j(f"mech_red_hom__{stag}__{mtag}_R08_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, mdl, "glm", 8, 1, **r_kw))
-        jobs.append(_j(f"mech_red_het__{stag}__hetero3_R08_vs_glm_B01__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, red_mix=mix8))
+    # 3. Single-Side Observational Herding ({sharded, shared}; 6 matches)
+    for stag, sc in REP3:
         # Vary one view at a time. Even a solo SOC seat sees the mode label.
         jobs.append(_j(f"mech_red_sym__{stag}__{ref_tag}_R08_vs_glm_B01__shared__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, obs_mode="shared", blue_obs_mode="sharded"))
-        jobs.append(_j(f"mech_red_het_sh__{stag}__hetero3_R08_vs_glm_B01__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "glm", 8, 1, **r_kw, red_mix=mix8, obs_mode="shared", blue_obs_mode="sharded"))
-        jobs.append(_j(f"mech_blue_het__{stag}__{ref_tag}_R08_vs_hetero3_B08__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8))
         jobs.append(_j(f"mech_blue_sym__{stag}__{ref_tag}_R08_vs_glm_B08__shared__T{DEFAULT_MAX_TURNS}",
                        sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_obs_mode="shared"))
-        jobs.append(_j(f"mech_blue_het_sh__{stag}__{ref_tag}_R08_vs_hetero3_B08__shared__T{DEFAULT_MAX_TURNS}",
-                       sc, REFERENCE_MODEL, "glm", 8, 8, **r_kw, **b_kw, blue_mix=mix8, blue_obs_mode="shared"))
     return jobs
 
 
