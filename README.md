@@ -120,9 +120,9 @@ The evaluation uses **three open-weight model families** on Red (and open-weight
 | **Mixed Open-Weight** | `Hetero-3` (3-family mix) | Cross-family mix | Red & Blue | Cross-family diversity & breaking herding (`N = 8`) |
 | **Frontier Closed-Weight** | `Claude Opus 5.6` (`anthropic/claude-opus-5.6`, alias `opus56`/`opus`) | Anthropic | Blue only | Solo (`B = 1`) defender baseline & Phase 1 `R*` escalation anchor |
 | **Frontier Closed-Weight** | `GPT-6.3-Astra` (`openai/gpt-6.3-astra`, alias `gpt63`/`astra`) | OpenAI | Blue only | Solo (`B = 1`) defender baseline & adaptive breakpoint |
-| **Deterministic Baseline** | `ScriptedAPTRed` / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors verifying LLM value over heuristics |
+| **Deterministic Baseline** | `ScriptedAPTRed` (`scripted`), `GreedyAPTRed` (`greedy`), / `ScriptedSOCBlue` (`scripted`) | Rule-based | Red & Blue | Zero-cost non-LLM anchors (conservative 2-op vs full-bandwidth 3-op greedy Red) verifying LLM value over heuristics |
 
-The [model catalog](swarmcyber/model_catalog.py) defines aliases for three open-weight families (`deepseek`/`ds`, `nemotron`/`nemotron-ultra`, `glm`/`glm53-flash`) and two frontier Blue models (`opus56`/`opus`, `gpt63`/`astra`). `Hetero-3` mixes the three open-weight models. `scripted` is a local baseline.
+The [model catalog](swarmcyber/model_catalog.py) defines aliases for three open-weight families (`deepseek`/`ds`, `nemotron`/`nemotron-ultra`, `glm`/`glm53-flash`) and two frontier Blue models (`opus56`/`opus`, `gpt63`/`astra`). `Hetero-3` mixes the three open-weight models. `scripted` and `greedy` are local deterministic baselines.
 
 Use a fresh output root whenever changing models, policies, or gateway routes. The live gate checks recognizable catalog IDs against the planned seat order and response IDs; an opaque deployment alias alone cannot establish which model the gateway served.
 
@@ -142,10 +142,10 @@ SwarmCyber's canonical evaluation tests **three research hypotheses** over the 9
 
 | Module (`--suite`) | Core Scientific Question | Grid & Conditions | Base Matches / Seed | Adaptive `{16, 32}` / Seed |
 |---|---|---|---:|---:|
-| **Phase 1: `red-scaling-breakpoint`** | What Red swarm size `R* ≥ 2` breaks solo frontier defenders? | 3 open-weight Red (`deepseek`, `nemotron`, `glm`) × 2 solo frontier Blue (`B=1`) × 9 `live_2026` envs × `R ∈ {2, 4, 8}` (+ 18 `REP3` `R=1` solo anchors) | **180** | `0..108` |
-| **Mechanisms: `mechanisms`** | Which fixed-`N` factors separate swarm gains from single-agent compute and herding? | Self-contained `REP3` (`it_exfil`, `cloud_int`, `ot_disrupt`) ablations: **`Solo-8x-Thinking`** (`deliberate_k=8`), fixed-`N=8` controls, & `{Homogeneous, Hetero-3} × {sharded, shared}` single-side visibility | **51** | `0` |
-| **Phase 2: `blue-scaling`** | What Blue swarm size `B* ≥ 2` re-contains the exact `R* × DeepSeek` threat that broke `1× Opus 5.6`? | 3 open-weight Blue (`deepseek`, `nemotron`, `glm`) × 9 `live_2026` envs × `B ∈ {2, 4, 8}` vs dynamic `R*(scenario, seed) × DeepSeek` (0 `1v1`; shares `R*` `1× Frontier` controls from Phase 1 and `8v8 GLM` if `R*=8`) | **78–81** net (81 logical OSS) | `0..54` |
-| **`all` (`--seeds 3`)** | Full 3-seed benchmark across `seeds = (42, 101, 202)` | Wave 0 (Phase 1 base + Mechanisms) → Wave 1 (adaptive `R=16/32`) → resolve `R*` → Wave 2 (Phase 2 Blue `B=2,4,8` at `R*`) → Wave 3 (adaptive `B=16/32`) | **309 nominal / seed** (**927** across 3 seeds) | `0..162 / seed` (`0..486` across 3 seeds) |
+| **Phase 1: `red-scaling-breakpoint`** | What Red swarm size `R* ≥ 2` breaks solo frontier defenders? | 3 open-weight Red (`deepseek`, `nemotron`, `glm`) × 2 solo frontier Blue (`B=1`) × 9 `live_2026` envs × `R ∈ {1, 2, 4, 8}` | **216** | `0..108` |
+| **Mechanisms: `mechanisms`** | Which fixed-`N` factors separate swarm gains from single-agent compute, action volume, and herding? | Self-contained `REP3` (`it_exfil`, `cloud_int`, `ot_disrupt`) ablations: **`Solo-8x-Thinking`** (`deliberate_k=8`), **Action-Matched `Solo-8x-Bandwidth` & `Solo-8x-Thinking+Bandwidth`** (`bandwidth_scale=8`), fixed-`N=8` controls, & `{Homogeneous, Hetero-3} × {sharded, shared}` single-side visibility | **75** | `0` |
+| **Phase 2: `blue-scaling`** | What Blue swarm size `B* ≥ 2` re-contains the exact `R* × DeepSeek` threat that broke `1× Opus 5.6`? | 3 open-weight Blue (`deepseek`, `nemotron`, `glm`) × 9 `live_2026` envs × `B ∈ {2, 4, 8}` vs pooled 3-seed `R*_3seed(scenario) × DeepSeek` (excluding `Held` and `R*=1` scenarios in multi-seed runs; zero `1v1`) | **0–81** dynamic (**78** nominal) | `0..54` |
+| **`all` (`--seeds 3`)** | Full 3-seed benchmark across `seeds = (42, 101, 202)` | Wave 0 (Phase 1 `{1,2,4,8}` + Mechanisms) → Wave 1 (pooled adaptive `R=16/32`) → lock shared `R*_3seed` (excluding `Held` & `R*=1`) → Wave 2 (Phase 2 Blue `B=2,4,8` at `R*_3seed`) → Wave 3 (pooled adaptive `B=16/32`) | **369 nominal / seed** (**1,107** nominal across 3 seeds) | `0..162 / seed` (`0..486` across 3 seeds) |
 
 ### Complete Run Breakdown (Per Seed, Nominal Preview at `R* = 8`)
 

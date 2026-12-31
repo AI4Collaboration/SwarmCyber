@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
 
+from swarmcyber.model_catalog import is_local_policy_model
 from swarmcyber.serialization import compact_json
 from swarmcyber.storage import atomic_output
 from swarmcyber.usage import add_usage, reasoning_source
@@ -21,7 +22,7 @@ def llm_outputs(turns: list[dict], discussions: list[dict]) -> Iterator[tuple[st
     for kind, steps in (("discuss", discussions), ("turn", turns)):
         for number, seats in enumerate(steps, 1):
             for sid, out in sorted(seats.items()):
-                if out.get("model") != "scripted" and not out.get("budget_exhausted"):
+                if not is_local_policy_model(out.get("model")) and not out.get("budget_exhausted"):
                     yield kind, number, sid, out
 
 

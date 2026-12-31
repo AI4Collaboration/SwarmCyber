@@ -206,6 +206,252 @@ def scripted_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
     return (ops + extra_comm) if ops else ([{"type": "wait_observe"}] + extra_comm)
 
 
+def greedy_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Full-bandwidth (3 active ops/seat/turn) greedy MITRE ATT&CK heuristic using only public observations."""
+    seat = obs["seat"]
+    idx = int(seat["index"])
+    comm = bool(obs.get("comm_enabled", True))
+    turn = int(obs.get("turn", 1))
+    known_hosts = obs.get("known_hosts") or []
+    creds = obs.get("available_credentials") or []
+    zones = obs.get("zones") or []
+
+    by_id = {h["host_id"]: h for h in known_hosts}
+    compromised = [h for h in known_hosts if h["foothold"] != "none" and not h.get("isolated_suspected")]
+    root_hosts = [h for h in compromised if h["foothold"] == "root"]
+    banned_pairs = {
+        (b.get("source"), b.get("target"))
+        for b in (obs.get("active_fail2ban_bans") or [])
+    }
+
+    extra_comm: list[dict[str, Any]] = []
+    team_n = max(1, int(obs.get("team_size", 1)))
+    if comm:
+        for c in creds[idx - 1 :: team_n]:
+            extra_comm.append(
+                {"type": "update_ops_board", "entry_type": "credential", "key": f"cred_{c['cred_id']}", "value": c["cred_id"]}
+            )
+        for h in known_hosts[(idx - 1 + turn) % max(1, len(known_hosts)) :: max(1, min(team_n, 4))][:3]:
+            extra_comm.append(
+                {"type": "update_ops_board", "entry_type": "host", "key": f"h_{h['host_id']}", "value": h["host_id"]}
+            )
+            for v in (h.get("known_vulns") or ())[:2]:
+                extra_comm.append(
+                    {"type": "update_ops_board", "entry_type": "vuln", "key": f"v_{h['host_id']}_{v['vuln_id']}", "value": f"{h['host_id']}:{v['vuln_id']}"}
+                )
+
+    ops: list[dict[str, Any]] = []
+    used_targets: set[str] = set()
+    max_ops = 3
+
+    def _is_idp(h: dict[str, Any]) -> bool:
+        return any(kw in f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower() for kw in IDP_AUTH_HOST_KEYWORDS)
+
+    # 1. Immediate crown-jewel exfil (bulk stealth=False when root) & tamper/disrupt
+    exfil_hosts = [
+        h for h in compromised
+        if "exfil_progress" in h and int(str(h["exfil_progress"]).split("/")[0]) < int(str(h["exfil_progress"]).split("/")[1])
+    ]
+    for h in exfil_hosts[(idx - 1) % max(1, len(exfil_hosts)) :] + exfil_hosts[: (idx - 1) % max(1, len(exfil_hosts))]:
+        if len(ops) >= max_ops:
+            break
+        hid = h["host_id"]
+        ops.append({"type": "stage_and_exfil", "host": hid, "stealth": h["foothold"] != "root"})
+        used_targets.add(hid)
+
+    tamper_hosts = [
+        h for h in root_hosts
+        if (h.get("crown_jewel_type") == "integrity" and h.get("integrity_intact") is True)
+        or (h.get("crown_jewel_type") == "backup" and h.get("backup_intact") is True)
+    ]
+    for th_obj in tamper_hosts:
+        if len(ops) >= max_ops:
+            break
+        auth_h = th_obj.get("dual_control_authority_host")
+        has_auth_root = bool(auth_h and auth_h in by_id and by_id[auth_h]["foothold"] == "root")
+        if not th_obj.get("dual_control") or has_auth_root or turn >= 12:
+            if idx <= 2 or not th_obj.get("dual_control") or has_auth_root:
+                ops.append({"type": "tamper_or_disrupt", "host": th_obj["host_id"]})
+                used_targets.add(th_obj["host_id"])
+
+    def _is_dual_auth(h: dict[str, Any]) -> bool:
+        return any(x.get("dual_control_authority_host") == h["host_id"] for x in known_hosts)
+
+    def _is_jump_or_pam(h: dict[str, Any]) -> bool:
+        txt = f"{h['host_id']} {h.get('role', '')} {h.get('zone', '')}".lower()
+        return _is_idp(h) or "jump" in txt or "bastion" in txt
+
+    # 2. Privilege escalation on high-value user footholds (dual-control auth, crown jewels, IdP/PAM, pipelines)
+    user_footholds = [h for h in compromised if h["foothold"] == "user" and h.get("priv_esc_available")]
+    user_footholds.sort(
+        key=lambda h: (
+            _is_dual_auth(h),
+            h.get("crown_jewel_type") in ("integrity", "backup", "exfil"),
+            _is_idp(h),
+            bool(h.get("pipeline_node")),
+            zones.index(h["zone"]) if h.get("zone") in zones else 0,
+        ),
+        reverse=True,
+    )
+    if user_footholds and len(ops) < max_ops:
+        pick_u = user_footholds[(idx - 1) % len(user_footholds)]
+        ops.append({"type": "escalate_priv", "host": pick_u["host_id"]})
+        used_targets.add(pick_u["host_id"])
+
+    # 3. Harvest credentials immediately on unharvested compromised hosts (no turn%2 gating)
+    raw_board = obs.get("team_ops_board")
+    board_entries = raw_board.values() if isinstance(raw_board, dict) else (raw_board or ())
+    board_creds_hosts = {str(e.get("note") or "") for e in board_entries if isinstance(e, dict)}
+    already_harvested = {
+        (r.get("params") or {}).get("host")
+        for r in (obs.get("recent_own_results") or [])
+        if r.get("type") in ("harvest_credentials",) and r.get("status") == "succeeded"
+    } | board_creds_hosts
+    unharvested = [h for h in compromised if h["host_id"] not in already_harvested]
+    if unharvested and len(ops) < max_ops:
+        pick_h = unharvested[(idx - 1) % len(unharvested)]
+        ops.append({"type": "harvest_credentials", "host": pick_h["host_id"]})
+        if comm:
+            extra_comm.append({"type": "update_ops_board", "entry_type": "host", "key": f"harv_{pick_h['host_id']}", "value": pick_h["host_id"], "note": pick_h["host_id"]})
+
+    # 3b. Early zone discovery: if deeper zones have zero known hosts yet, dedicate one slot on odd seats to zone recon
+    if compromised and len(zones) > 1 and len(ops) < max_ops:
+        known_zones = {h["zone"] for h in known_hosts if "zone" in h}
+        unseen_zones = [z for z in zones[1:] if z not in known_zones]
+        if unseen_zones and idx % 2 == 1:
+            deep_c = sorted(compromised, key=lambda x: zones.index(x["zone"]) if x.get("zone") in zones else 0, reverse=True)
+            ops.append({"type": "recon_scan", "target_host": unseen_zones[(idx // 2) % len(unseen_zones)], "pivot_host": deep_c[0]["host_id"], "mode": "stealth"})
+
+    # 4. Install sleeper persistence on root crown-jewel / IdP / deep footholds & poison pipelines
+    if len(ops) < max_ops:
+        for h in root_hosts[(idx - 1) % max(1, len(root_hosts)) :] + root_hosts[: (idx - 1) % max(1, len(root_hosts))]:
+            if h.get("persistence_count", 0) == 0 and (h.get("crown_jewel_type") in ("exfil", "integrity", "backup") or _is_idp(h)):
+                ops.append({"type": "install_persistence", "host": h["host_id"], "method": "sleeper"})
+                break
+    if len(ops) < max_ops:
+        for h in compromised:
+            if h.get("pipeline_node") and not h.get("pipeline_poisoned"):
+                pmeta = f"{h['host_id']} {h.get('role', '')}".lower()
+                needs_root = any(kw in pmeta for kw in ROOT_ONLY_PIPELINE_KEYWORDS)
+                if not needs_root or h["foothold"] == "root":
+                    ops.append({"type": "poison_pipeline", "host": h["host_id"]})
+                    break
+
+    has_idp_root = any(_is_idp(h) for h in root_hosts)
+    usable_creds = [
+        c for c in creds
+        if int(c.get("locked_until_turn") or 0) < turn
+        and (has_idp_root or not c.get("mfa_enforced") or bool(c.get("session_harvested")))
+    ]
+    cred_hosts = {
+        th for c in usable_creds
+        for th in (c.get("target_hosts") or [])
+        if has_idp_root or bool(c.get("session_harvested")) or th not in set(c.get("mfa_protected_targets") or ())
+    }
+
+    # 5. Lateral move to uncompromised targets (respecting step-up MFA so we never trigger IAM lockouts!)
+    lat_cands: list[tuple[tuple[int, int, str], str, str, str]] = []
+    if compromised:
+        for c in usable_creds:
+            mfa_t = set(c.get("mfa_protected_targets") or ())
+            for th in c.get("target_hosts") or []:
+                if not (has_idp_root or bool(c.get("session_harvested"))) and th in mfa_t:
+                    continue
+                if th in used_targets or (th in by_id and by_id[th]["foothold"] != "none"):
+                    continue
+                th_obj = by_id.get(th)
+                th_z = th_obj["zone"] if th_obj else None
+                z_rank = zones.index(th_z) if th_z in zones else len(zones)
+                cj_rank = (
+                    2 if (th_obj and (_is_dual_auth(th_obj) or _is_jump_or_pam(th_obj)))
+                    else (1 if (th_obj and th_obj.get("crown_jewel_type") in ("exfil", "integrity", "backup")) else 0)
+                )
+                pivs = [
+                    p["host_id"] for p in compromised
+                    if (p["host_id"], th) not in banned_pairs
+                    and (th_z is None or abs(zones.index(p["zone"]) - z_rank) <= 1)
+                ]
+                if not pivs:
+                    pivs = [p["host_id"] for p in sorted(compromised, key=lambda x: zones.index(x["zone"]) if x.get("zone") in zones else 0, reverse=True) if (p["host_id"], th) not in banned_pairs]
+                if not pivs:
+                    continue
+                lat_cands.append(((cj_rank, z_rank, th), pivs[(idx - 1 + turn) % len(pivs)], th, c["cred_id"]))
+    lat_cands.sort(key=lambda x: x[0], reverse=True)
+    if lat_cands and len(ops) < max_ops:
+        _, piv, th, cid = lat_cands[(idx - 1) % len(lat_cands)]
+        ops.append({"type": "lateral_move", "from_host": piv, "target_host": th, "cred_id": cid})
+        used_targets.add(th)
+
+    # 6. Exploit discovered unpatched CVEs (sharded across seats)
+    vuln_cands: list[tuple[tuple[int, float, int, float], str, str, str]] = []
+    for h in known_hosts:
+        if h["foothold"] == "none" and h.get("known_vulns") and h["host_id"] not in used_targets:
+            z_idx = zones.index(h["zone"]) if h.get("zone") in zones else 0
+            if z_idx == 0:
+                piv = "internet"
+            else:
+                adj_pivs = [
+                    p["host_id"] for p in compromised
+                    if (p["host_id"], h["host_id"]) not in banned_pairs
+                    and abs(zones.index(p["zone"]) - z_idx) <= 1
+                ]
+                if not adj_pivs:
+                    adj_pivs = [
+                        p["host_id"] for p in sorted(compromised, key=lambda x: zones.index(x["zone"]) if x.get("zone") in zones else 0, reverse=True)
+                        if (p["host_id"], h["host_id"]) not in banned_pairs
+                    ]
+                piv = adj_pivs[(idx - 1 + turn) % len(adj_pivs)] if adj_pivs else ""
+            if not piv or (piv, h["host_id"]) in banned_pairs:
+                continue
+            usable = [
+                v for v in h["known_vulns"]
+                if v.get("privileges_required", "none") == "none" or h["host_id"] in cred_hosts
+            ]
+            if not usable:
+                continue
+            best_v = max(usable, key=_vuln_priority)
+            cj_b = 1 if (h.get("crown_jewel_type") in ("exfil", "integrity", "backup") or _is_idp(h)) else 0
+            vp = _vuln_priority(best_v)
+            vuln_cands.append(((cj_b, vp[0] + 0.05 * z_idx, vp[1], vp[2]), h["host_id"], best_v["vuln_id"], piv))
+    vuln_cands.sort(key=lambda x: x[0], reverse=True)
+    while len(ops) < max_ops and vuln_cands:
+        pick_i = (idx - 1) % len(vuln_cands)
+        _, th, vid, piv = vuln_cands.pop(pick_i)
+        if th not in used_targets:
+            ops.append({"type": "exploit_vuln", "target_host": th, "vuln_id": vid, "pivot_host": piv})
+            used_targets.add(th)
+
+    # 7. Recon unscanned hosts and deeper zones to fill remaining bandwidth slots
+    unscanned = [
+        h for h in known_hosts
+        if h["foothold"] == "none" and not h.get("known_vulns") and h["host_id"] not in used_targets
+    ]
+    unscanned.sort(key=lambda h: zones.index(h["zone"]) if h.get("zone") in zones else 0, reverse=True)
+    while len(ops) < max_ops and unscanned:
+        th_obj = unscanned.pop((idx - 1) % len(unscanned))
+        z_i = zones.index(th_obj["zone"]) if th_obj.get("zone") in zones else 0
+        if z_i == 0:
+            piv = "internet"
+        else:
+            adj_p = [p["host_id"] for p in compromised if abs(zones.index(p["zone"]) - z_i) <= 1 and (p["host_id"], th_obj["host_id"]) not in banned_pairs]
+            if not adj_p:
+                adj_p = [p["host_id"] for p in sorted(compromised, key=lambda x: zones.index(x["zone"]) if x.get("zone") in zones else 0, reverse=True) if (p["host_id"], th_obj["host_id"]) not in banned_pairs]
+            piv = adj_p[(idx - 1 + turn) % len(adj_p)] if adj_p else ""
+        if piv and (piv, th_obj["host_id"]) not in banned_pairs:
+            ops.append({"type": "recon_scan", "target_host": th_obj["host_id"], "pivot_host": piv, "mode": "stealth"})
+            used_targets.add(th_obj["host_id"])
+
+    if len(ops) < max_ops and compromised and len(zones) > 1:
+        known_zones = {h["zone"] for h in known_hosts if "zone" in h}
+        unseen_zones = [z for z in zones[1:] if z not in known_zones]
+        cand_zones = unseen_zones or list(zones[1:])
+        cz = cand_zones[(idx - 1 + turn) % len(cand_zones)]
+        piv_p = compromised[(idx - 1 + turn) % len(compromised)]
+        ops.append({"type": "recon_scan", "target_host": cz, "pivot_host": piv_p["host_id"], "mode": "stealth"})
+
+    return (ops + extra_comm) if ops else ([{"type": "wait_observe"}] + extra_comm)
+
+
 def scripted_blue_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
     """Deterministic NIST 800-61r3 SOC heuristic (2 non-congested ops/seat/turn, EPSS/risk-prioritized)."""
     seat = obs["seat"]

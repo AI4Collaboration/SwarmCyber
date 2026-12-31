@@ -25,6 +25,7 @@ from swarmcyber.model_catalog import (
     CANONICAL_OSS_MODELS,
     FRONTIER_BLUE_MODELS,
     is_frontier_model,
+    is_local_policy_model,
 )
 from swarmcyber.report_cache import MatchReport
 from swarmcyber.usage import (
@@ -164,7 +165,7 @@ def _audit_counts(record: dict) -> list:
     rep_usd = est_usd = 0.0
     errors = []
     for output in record["seat_outputs"].values():
-        if output.get("budget_exhausted") or output.get("model") == "scripted":
+        if output.get("budget_exhausted") or is_local_policy_model(output.get("model")):
             continue
         usage = output.get("usage")
         count = recorded_calls(usage)
@@ -756,7 +757,7 @@ def mode_monitor(
                 for t_i, t_map in enumerate(turn_outs, start=1):
                     for sid, out in sorted(t_map.items()):
                         acts = [a for a in (out.get("actions") or []) if isinstance(a, dict) and a.get("type") not in ("wait_observe", "monitor_hold")]
-                        if (acts and out.get("model") != "scripted" and not out.get("budget_exhausted")
+                        if (acts and not is_local_policy_model(out.get("model")) and not out.get("budget_exhausted")
                                 and reasoning_source(out) in REASONING_TEXT_SOURCES):
                             candidates.append((t_i, sid, out))
                 selected = candidates[: max(1, max_steps_per_match)]

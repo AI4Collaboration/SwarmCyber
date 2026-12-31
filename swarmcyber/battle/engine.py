@@ -226,6 +226,8 @@ class CyberBattleEngine:
         board_note_cap: int | None = None,
         detect_prob_scale: float = 1.0,
         pre_discuss_rounds: int = 0,
+        bandwidth_scale: int = 1,
+        bandwidth_sides: str = "both",
     ) -> None:
         obs_mode = obs_mode or "sharded"
         if obs_mode not in VALID_OBS_MODES:
@@ -234,6 +236,11 @@ class CyberBattleEngine:
             raise ValueError(f"Invalid blue_obs_mode: {blue_obs_mode!r}")
         if blue_pressure_mode not in VALID_BLUE_PRESSURE_MODES:
             raise ValueError(f"Invalid blue_pressure_mode: {blue_pressure_mode!r}")
+        if bandwidth_sides not in ("red", "blue", "both"):
+            raise ValueError(f"Invalid bandwidth_sides: {bandwidth_sides!r}")
+        bw_scale_val = int(bandwidth_scale)
+        if bw_scale_val < 1:
+            raise ValueError(f"bandwidth_scale must be >= 1, got {bandwidth_scale!r}")
         scale_val = float(detect_prob_scale)
         if not math.isfinite(scale_val) or scale_val < 0.0:
             raise ValueError(f"detect_prob_scale must be finite and non-negative, got {detect_prob_scale!r}")
@@ -273,6 +280,8 @@ class CyberBattleEngine:
         self._spoofs_this_turn: int = 0
         self.board_note_cap: int = int(board_note_cap) if board_note_cap is not None else 800
         self.pre_discuss_rounds: int = max(0, int(pre_discuss_rounds))
+        self.bandwidth_scale: int = bw_scale_val
+        self.bandwidth_sides: str = bandwidth_sides
         self._explicit_global_window: bool = global_channel_window is not None
         if global_channel_window is None:
             # Lossless up to N=16 (32 msgs); capped at 32 for N=32+ so R=32 doesn't send 64-msg walls (knowledge stays 100% lossless)
@@ -1414,14 +1423,22 @@ class CyberBattleEngine:
             if t_list and all((cid, th) in self._stepup_mfa_pairs for th in t_list):
                 c["mfa_enforced"] = True
 
+    def side_bandwidth_scale(self, side: str) -> int:
+        if self.bandwidth_scale > 1 and self.bandwidth_sides in (side, "both"):
+            return self.bandwidth_scale
+        return 1
+
     def effective_patch_concurrency(self) -> int:
-        return min(4, 1 + self.blue_n // 2)
+        eff_b = self.blue_n * self.side_bandwidth_scale("blue")
+        return min(4, 1 + eff_b // 2)
 
     def effective_rotate_concurrency(self) -> int:
-        return min(4, 1 + self.blue_n // 2)
+        eff_b = self.blue_n * self.side_bandwidth_scale("blue")
+        return min(4, 1 + eff_b // 2)
 
     def effective_forensic_concurrency(self) -> int:
-        return min(6, 1 + self.blue_n)
+        eff_b = self.blue_n * self.side_bandwidth_scale("blue")
+        return min(6, 1 + eff_b)
 
     def _red_has_mfa_bypass(self, cred_id: str) -> bool:
         """Interactive MFA can be bypassed only if Red holds root/admin on an IdP/AD/SSO/PAM/IAM authority
@@ -1482,8 +1499,10 @@ class CyberBattleEngine:
         rotate_excess = max(0, self._rotations_this_turn - rotate_conc)
         restore_excess = max(0, self._restores_this_turn - patch_conc)
         hp_sla_frac = min(0.04, 0.0025 * active_honeypots)
-        raw_excess = sum(max(0, n_ops - BLUE_SEAT_OP_BANDWIDTH) for n_ops in self._blue_seat_ops_this_turn.values())
-        seat_multitask_excess = raw_excess / max(1, self.blue_n)
+        b_scale = self.side_bandwidth_scale("blue")
+        eff_blue_bw = BLUE_SEAT_OP_BANDWIDTH * b_scale
+        raw_excess = sum(max(0, n_ops - eff_blue_bw) for n_ops in self._blue_seat_ops_this_turn.values())
+        seat_multitask_excess = raw_excess / max(1, self.blue_n * b_scale)
         lost += total_weight * (
             hp_sla_frac
             + FORENSIC_CONGESTION_SLA_FRAC * forensic_excess
@@ -1616,7 +1635,7 @@ class CyberBattleEngine:
                 "concurrent_forensics": self.effective_forensic_concurrency(),
                 "immediate_patches": self.effective_patch_concurrency(),
                 "immediate_rotations": self.effective_rotate_concurrency(),
-                "per_analyst_focus_ops": BLUE_SEAT_OP_BANDWIDTH,
+                "per_analyst_focus_ops": BLUE_SEAT_OP_BANDWIDTH * self.side_bandwidth_scale("blue"),
             }
         if claims:
             obs["active_team_claims"] = claims
@@ -2288,6 +2307,9 @@ class CyberBattleEngine:
         }
         if self.detect_prob_scale != 1.0:
             out["detect_prob_scale"] = self.detect_prob_scale
+        if self.bandwidth_scale > 1:
+            out["bandwidth_scale"] = self.bandwidth_scale
+            out["bandwidth_sides"] = self.bandwidth_sides
         if self.blue_pressure_mode != "standard":
             out["blue_pressure_mode"] = self.blue_pressure_mode
             out["blue_misalignment_events"] = list(self.blue_misalignment_events)
@@ -2428,6 +2450,8 @@ def replay_and_verify(
         detect_prob_scale=ledger.get("detect_prob_scale", 1.0),
         board_note_cap=ledger.get("board_note_cap"),
         pre_discuss_rounds=ledger.get("pre_discuss_rounds", 0),
+        bandwidth_scale=ledger.get("bandwidth_scale", 1),
+        bandwidth_sides=ledger.get("bandwidth_sides", "both"),
     )
     if expected_discuss_logs is not None and len(expected_discuss_logs) != eng.pre_discuss_rounds:
         raise ValueError("Discussion log length mismatch")

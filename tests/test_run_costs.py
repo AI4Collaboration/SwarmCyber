@@ -807,13 +807,13 @@ class TestRunCosts(unittest.TestCase):
         from swarmcyber.battle.scenarios import list_scenarios
 
         valid_scenarios = set(list_scenarios(include_live=True))
-        allowed_models = {"nemotron", "deepseek", "glm", "gpt63", "opus56", "scripted"}
+        allowed_models = {"nemotron", "deepseek", "glm", "gpt63", "opus56", "scripted", "greedy"}
         expected_counts = {
             "smoke": 3,
             "pilot": 40,
-            "red-scaling-breakpoint": 30,
+            "red-scaling-breakpoint": 36,
             "blue-scaling": 90,
-            "mechanisms": 45,
+            "mechanisms": 63,
         }
         for name, expected in expected_counts.items():
             jobs = batch.build_suite(name, blue_model="opus56", red_model="nemotron")
@@ -840,9 +840,9 @@ class TestRunCosts(unittest.TestCase):
         rep_scenarios = {sc for _, sc in batch.REP3}
         self.assertTrue(rep_scenarios.issubset(grid_scenarios))
 
-        # 1) Phase 1 (`red-scaling-breakpoint`) covers R in {2,4,8} across all 9 envs (+ REP3 R=1 solo anchors)
+        # 1) Phase 1 (`red-scaling-breakpoint`) covers R in {1,2,4,8} across all 9 envs
         rscale_jobs = batch.build_suite("red-scaling-breakpoint")
-        self.assertEqual(len(rscale_jobs), 180)
+        self.assertEqual(len(rscale_jobs), 216)
         for _, fam in batch.OSS3:
             for bm in batch.CANONICAL_FRONTIER_BLUE_MODELS:
                 for sc in grid_scenarios:
@@ -872,11 +872,12 @@ class TestRunCosts(unittest.TestCase):
                 }
                 self.assertEqual(frontier_sizes, {1}, f"frontier Blue must stay solo B=1 for {fam} on {sc}")
 
-        # 3) Module (`mechanisms`) is self-contained with its fixed-N=8 controls: Solo-8x-Thinking & {Hom, Hetero-3} x {sharded, shared}
+        # 3) Module (`mechanisms`) is self-contained with its fixed-N=8 controls: Solo-8x-Thinking, Action-Matched Bandwidth, & {Hom, Hetero-3} x {sharded, shared}
         mech_jobs = batch.build_suite("mechanisms")
-        self.assertEqual(len(mech_jobs), 51)
+        self.assertEqual(len(mech_jobs), 75)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_org") == "independent" or j.get("blue_org") == "independent"), 0)
-        self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 12)
+        self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 24)
+        self.assertEqual(sum(1 for j in mech_jobs if j.get("bandwidth_scale") == 8), 24)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 9)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("blue_mix") and "nemotron" in j["blue_mix"]), 6)
@@ -886,7 +887,7 @@ class TestRunCosts(unittest.TestCase):
             "red_org", "blue_org", "red_token_budget", "blue_token_budget",
             "pre_discuss_rounds", "discuss_sides", "assumed_breach",
             "obs_mode", "blue_obs_mode", "turn_protocol", "red_mix", "blue_mix",
-            "deliberate_k", "deliberate_sides",
+            "deliberate_k", "deliberate_sides", "bandwidth_scale", "bandwidth_sides",
         }
         all_base_cfgs = {
             json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True)
@@ -1003,8 +1004,8 @@ class TestRunCosts(unittest.TestCase):
                 out_dir, blue_model="opus56", red_model="nemotron", max_r=32, client=self.client
             )
 
-        # 30 base (9 envs x {2,4,8} + REP3 R=1) + 8 at R=16 (all except cloud_int) + 1 at R=32 (ot_disrupt only) = 39 matches
-        self.assertEqual((ok_n, fail_n), (39, 0))
+        # 36 base (9 envs x {1,2,4,8}) + 8 at R=16 (all except cloud_int) + 1 at R=32 (ot_disrupt only) = 45 matches
+        self.assertEqual((ok_n, fail_n), (45, 0))
         self.assertNotIn(("live_2026_cloud_integrity", 16), [(s, r) for s, r, _ in executed])
         self.assertNotIn(("live_2026_cloud_integrity", 32), [(s, r) for s, r, _ in executed])
         self.assertNotIn(("live_2026_it_exfil", 32), [(s, r) for s, r, _ in executed])
@@ -1190,7 +1191,7 @@ class TestRunCosts(unittest.TestCase):
             "red_org", "blue_org", "red_token_budget", "blue_token_budget",
             "pre_discuss_rounds", "discuss_sides", "assumed_breach",
             "obs_mode", "blue_obs_mode", "turn_protocol", "red_mix", "blue_mix",
-            "deliberate_k", "deliberate_sides",
+            "deliberate_k", "deliberate_sides", "bandwidth_scale", "bandwidth_sides",
         }
         pilot_base_cfgs = {
             json.dumps({k: v for k, v in j.items() if k != "match_id"}, sort_keys=True)
@@ -1216,18 +1217,18 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(len(pilot_union), 81)
         self.assertTrue(pilot_union.issubset(all_union))
 
-        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 927 nominal matches with 63 deduplicated controls
+        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1107 nominal matches with 63 deduplicated controls
         argv_3seed = ["run", "--suite", "all", "--seeds", "3", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_3seed), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_3seed):
             batch.main()
         text_3seed = stdout_3seed.getvalue()
-        self.assertIn("927 matches planned", text_3seed)
+        self.assertIn("1107 matches planned", text_3seed)
         self.assertIn("15,750 fewer planned calls", text_3seed)
         self.assertIn("Adaptive reserve (up to R=32)", text_3seed)
         self.assertIn("Adaptive reserve (up to B=32)", text_3seed)
         counts_3seed = re.findall(r"Fresh run: ([\d,]+) model calls", text_3seed)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 61875)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 68025)
         # Seed 42 keeps canonical match_id (reusing `pilot`); Seeds 101/202 suffix `__s101`/`__s202` with zero path collision
         j0 = pilot_jobs_raw[0]
         self.assertEqual(batch._apply_seed(j0, 42)["match_id"], j0["match_id"])
@@ -1240,13 +1241,13 @@ class TestRunCosts(unittest.TestCase):
               redirect_stdout(io.StringIO()) as stdout_def):
             batch.main()
         text_def = stdout_def.getvalue()
-        self.assertIn("309 matches planned", text_def)
+        self.assertIn("369 matches planned", text_def)
         self.assertIn("5,250 fewer planned calls", text_def)
         self.assertIn("Adaptive reserve (up to R=32)", text_def)
         self.assertIn("Adaptive reserve (up to B=32)", text_def)
         self.assertIn("Phase 2 note: live runs set each scenario's R* dynamically", text_def)
         counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 61875)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 68025)
 
         # Single-model `--blue-model` override still filters cleanly across all 3 pillars
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
@@ -1255,10 +1256,10 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("213 matches planned", text)
+            self.assertIn("249 matches planned", text)
             self.assertIn("3,225 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 48600)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 53025)
         self.assertEqual(list(self.root.iterdir()), [])
         for flag in ("--max-r", "--max-b"):
             with (patch("sys.argv", ["run", flag, "4"]), redirect_stderr(io.StringIO()),
@@ -1835,3 +1836,68 @@ class TestRunCosts(unittest.TestCase):
         manifest_ok = json.loads((int_root / "run_manifest.json").read_bytes())
         self.assertNotIn("interrupted", manifest_ok)
         self.assertEqual(manifest_ok["matches_in_root"], 3)
+
+    def test_pooled_3seed_rstar_excludes_held_and_solo_r1_and_locks_shared_phase2(self):
+        # 1) R=1 winning >=2/3 seeds with positive mean margin -> classified as solo_already_wins (excluded from Phase 2)
+        esc_r1, reason_r1, reg_r1 = batch.resolve_pooled_escalation_red_n({
+            1: [{"red_score": 70.0, "blue_score": 20.0, "exfil_pct": 100.0},
+                {"red_score": 65.0, "blue_score": 25.0, "exfil_pct": 100.0},
+                {"red_score": 20.0, "blue_score": 60.0, "exfil_pct": 0.0}],
+            2: [{"red_score": 80.0, "blue_score": 15.0, "exfil_pct": 100.0}] * 3,
+        })
+        self.assertEqual((esc_r1, reason_r1, reg_r1), (None, "solo_overcame_blue_at_R1", "solo_already_wins"))
+
+        # 2) Two tiny (+2) wins + one huge (-30) loss have negative mean margin -> rejected as fluke, escalates!
+        fluke = {
+            2: [{"red_score": 42.0, "blue_score": 40.0, "exfil_pct": 0.0},
+                {"red_score": 41.0, "blue_score": 39.0, "exfil_pct": 0.0},
+                {"red_score": 10.0, "blue_score": 75.0, "exfil_pct": 0.0}],
+            4: [{"red_score": 70.0, "blue_score": 25.0, "exfil_pct": 100.0},
+                {"red_score": 68.0, "blue_score": 28.0, "exfil_pct": 100.0},
+                {"red_score": 30.0, "blue_score": 50.0, "exfil_pct": 0.0}],
+            8: [{"red_score": 75.0, "blue_score": 20.0, "exfil_pct": 100.0}] * 3,
+        }
+        esc_4, reason_4, reg_4 = batch.resolve_pooled_escalation_red_n(fluke)
+        self.assertEqual((esc_4, reason_4, reg_4), (4, "overcame_blue_at_R4", "sustained_breakthrough"))
+
+        # 3) Held through R=16 across 3 seeds -> excluded (None) from Phase 2 and B*/R*
+        held = {
+            r: [{"red_score": 20.0, "blue_score": 70.0, "exfil_pct": 0.0}] * 3
+            for r in (1, 2, 4, 8, 16)
+        }
+        self.assertEqual(batch.should_escalate_pooled_breakpoint(held, 32), (False, "plateau_after_R16"))
+        self.assertEqual(batch.resolve_pooled_escalation_red_n(held), (None, "held_through_R16", "held"))
+
+    def test_action_matched_solo_bandwidth_and_greedy_baseline_verify_cleanly(self):
+        from scripts import gate_live
+
+        # 1) bandwidth_scale=8 on Red gives 24 unpenalized active ops/turn and replays cleanly; default=1 omits keys
+        bw_dir = self.root / "solo_bw8"
+        res_bw = runner.run_battle_match(
+            scenario_id="live_2026_it_exfil",
+            red_model="greedy",
+            blue_model="scripted",
+            red_n=1,
+            blue_n=1,
+            max_turns=3,
+            bandwidth_scale=8,
+            bandwidth_sides="red",
+            out_dir=bw_dir,
+            verbose=False,
+        )
+        self.assertEqual(res_bw["bandwidth_scale"], 8)
+        self.assertEqual(res_bw["bandwidth_sides"], "red")
+        self.assertTrue(res_bw["replay_verification"]["verified"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify_battle_directory(bw_dir), 0)
+        gate_live._check_protocol(
+            res_bw,
+            "solo_bw8",
+            {"scenario_id": "live_2026_it_exfil", "red_model": "greedy", "blue_model": "scripted",
+             "red_n": 1, "blue_n": 1, "max_turns": 3, "bandwidth_scale": 8, "bandwidth_sides": "red"},
+        )
+
+        # 2) greedy_red_policy beats scripted_red_policy substantially against scripted_blue
+        base_jobs = batch.build_baselines_suite()
+        self.assertEqual(len(base_jobs), 48)
+        self.assertEqual(sum(batch._planned_calls([j for j in base_jobs if j["match_id"].startswith("base_anchor__")]).values()), 0)

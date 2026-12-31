@@ -25,6 +25,7 @@ from swarmcyber.battle.batch import (
     EXPAND_LADDER,
     LIVE_2026_GRID,
     REFERENCE_MODEL,
+    SOLO_ANCHOR_SCENARIOS,
     SUITE_DIRS,
     _apply_seed,
     _blue_breakpoint_job,
@@ -34,8 +35,11 @@ from swarmcyber.battle.batch import (
     _parse_seeds_arg,
     build_suite,
     resolve_escalation_red_n,
+    resolve_pooled_escalation_red_n,
     should_escalate_blue_breakpoint,
     should_escalate_breakpoint,
+    should_escalate_pooled_blue_breakpoint,
+    should_escalate_pooled_breakpoint,
 )
 from swarmcyber.battle.input_audit import INPUT_FILE
 from swarmcyber.battle.observations import OBSERVATION_POLICY
@@ -53,6 +57,7 @@ from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY, _
 from swarmcyber.model_catalog import (
     MODEL_PRICING_PER_1M,
     catalog_identity,
+    is_local_policy_model,
     is_retired_model,
 )
 from swarmcyber.serialization import canonical_digest
@@ -89,8 +94,9 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
             blue_obs_mode=job.get("blue_obs_mode", job.get("obs_mode", "sharded")),
             red_org=job.get("red_org", "flat"), blue_org=job.get("blue_org", "flat"),
         )
-        for key, default in (("deliberate_k", 1), ("deliberate_sides", "both"), ("pre_discuss_rounds", 0),
-                             ("turn_protocol", "simultaneous"), ("discuss_sides", "both")):
+        for key, default in (("deliberate_k", 1), ("deliberate_sides", "both"),
+                             ("bandwidth_scale", 1), ("bandwidth_sides", "both"),
+                             ("pre_discuss_rounds", 0), ("turn_protocol", "simultaneous"), ("discuss_sides", "both")):
             if match.get(key, default) != job.get(key, default):
                 raise ValueError(f"{key} disagrees with the plan")
         if match["ledger"].get("assumed_breach", True) != job.get("assumed_breach", True):
@@ -105,10 +111,13 @@ def _check_protocol(match: dict, mid: str, job: dict | None) -> None:
             raise ValueError(f"{key} missing or incorrect (expected {expected!r})")
     if not match.get("run_key") or not match["replay_verification"]["verified"]:
         raise ValueError("missing checkpoint binding or unverified replay")
-    if not match.get("monitors") or not match.get("usage_by_model"):
+    all_local = all(is_local_policy_model(m) for m in match["seat_models"].values())
+    if not match.get("monitors") or ("usage_by_model" not in match) or (not all_local and not match.get("usage_by_model")):
         raise ValueError("monitors or usage_by_model missing")
     if match.get("deliberate_sides", "both") not in ("red", "blue", "both"):
         raise ValueError("invalid deliberate_sides")
+    if match.get("bandwidth_sides", "both") not in ("red", "blue", "both"):
+        raise ValueError("invalid bandwidth_sides")
     models = [match["red_model"], match["blue_model"], *match["seat_models"].values()]
     if any(is_retired_model(model) for model in models):
         raise ValueError("retired model in evaluation record")
@@ -221,6 +230,134 @@ def _expected_adaptive_jobs(
                     break
             aj = curve[next_n]
             adaptive_expected[aj["match_id"]] = aj
+
+    if len(seeds) > 1 and scores_by_mid is not None:
+        if has_red:
+            for bm in CANONICAL_FRONTIER_BLUE_MODELS:
+                for rm in CANONICAL_OSS_MODELS:
+                    for stag, sc in LIVE_2026_GRID:
+                        r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER
+                        curves_by_s = [
+                            {r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), s) for r in r_sizes}
+                            for s in seeds
+                        ]
+                        if not all(c_map[n]["match_id"] in expected for c_map in curves_by_s for n in BASE_LADDER):
+                            continue
+                        for next_r in EXPAND_LADDER:
+                            prior_r: dict[int, list[dict]] = {}
+                            incomplete = False
+                            for r in r_sizes:
+                                if r >= next_r:
+                                    continue
+                                row_s = [s_sc for c_map in curves_by_s if (s_sc := _score_for(c_map[r])) is not None]
+                                if r == 1:
+                                    if len(row_s) == len(seeds):
+                                        prior_r[1] = row_s
+                                elif len(row_s) != len(seeds):
+                                    incomplete = True
+                                    break
+                                else:
+                                    prior_r[r] = row_s
+                            if incomplete:
+                                break
+                            go, _ = should_escalate_pooled_breakpoint(prior_r, next_r, max_r=EXPAND_LADDER[-1], include_solo=True)
+                            if not go:
+                                break
+                            for c_map in curves_by_s:
+                                aj = c_map[next_r]
+                                adaptive_expected[aj["match_id"]] = aj
+        if has_blue and not linked_blue:
+            for bm in CANONICAL_OSS_MODELS:
+                for stag, sc in LIVE_2026_GRID:
+                    curves_by_s = [
+                        {bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn), s) for bn in BASE_LADDER + EXPAND_LADDER}
+                        for s in seeds
+                    ]
+                    if not all(c_map[n]["match_id"] in expected for c_map in curves_by_s for n in BASE_LADDER):
+                        continue
+                    for next_b in EXPAND_LADDER:
+                        prior_b: dict[int, list[dict]] = {}
+                        incomplete_b = False
+                        for bn in BASE_LADDER + EXPAND_LADDER:
+                            if bn >= next_b:
+                                continue
+                            row_b = [s_sc for c_map in curves_by_s if (s_sc := _score_for(c_map[bn])) is not None]
+                            if len(row_b) != len(seeds):
+                                incomplete_b = True
+                                break
+                            prior_b[bn] = row_b
+                        if incomplete_b:
+                            break
+                        go, _ = should_escalate_pooled_blue_breakpoint(prior_b, next_b, max_b=EXPAND_LADDER[-1])
+                        if not go:
+                            break
+                        for c_map in curves_by_s:
+                            aj = c_map[next_b]
+                            adaptive_expected[aj["match_id"]] = aj
+        if linked_blue and has_red:
+            blue_base_sizes = (BASE_LADDER[0], BASE_LADDER[-1]) if pilot_mode else BASE_LADDER
+            for stag, sc in LIVE_2026_GRID:
+                r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER
+                anc_curves = [
+                    {r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), s) for r in r_sizes}
+                    for s in seeds
+                ]
+                if not all(c_map[r]["match_id"] in expected for c_map in anc_curves for r in BASE_LADDER):
+                    continue
+                if any(c_map[r]["match_id"] not in scores_by_mid for c_map in anc_curves for r in BASE_LADDER):
+                    continue
+                anc_by_r: dict[int, list[dict]] = {
+                    r: [scores_by_mid[c_map[r]["match_id"]] for c_map in anc_curves]
+                    for r in BASE_LADDER
+                }
+                if 1 in r_sizes and all(c_map[1]["match_id"] in scores_by_mid for c_map in anc_curves):
+                    anc_by_r[1] = [scores_by_mid[c_map[1]["match_id"]] for c_map in anc_curves]
+                complete = True
+                for next_r in EXPAND_LADDER:
+                    go, _ = should_escalate_pooled_breakpoint(anc_by_r, next_r, max_r=EXPAND_LADDER[-1], include_solo=True)
+                    if not go:
+                        break
+                    if any(c_map[next_r]["match_id"] not in scores_by_mid for c_map in anc_curves):
+                        complete = False
+                        break
+                    anc_by_r[next_r] = [scores_by_mid[c_map[next_r]["match_id"]] for c_map in anc_curves]
+                if not complete:
+                    continue
+                r_star, _, _ = resolve_pooled_escalation_red_n(anc_by_r)
+                if r_star is None:
+                    continue
+                for bm in CANONICAL_OSS_MODELS:
+                    b_curves = [
+                        {bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn, red_n=r_star), s)
+                         for bn in BASE_LADDER + EXPAND_LADDER}
+                        for s in seeds
+                    ]
+                    for c_map in b_curves:
+                        for bn in blue_base_sizes:
+                            bj = c_map[bn]
+                            if _configuration_key(bj) not in by_cfg or (found_ids is not None and bj["match_id"] in found_ids):
+                                adaptive_expected[bj["match_id"]] = bj
+                    if not pilot_mode:
+                        for next_b in EXPAND_LADDER:
+                            prior_b = {}
+                            inc_b = False
+                            for bn in BASE_LADDER + EXPAND_LADDER:
+                                if bn >= next_b:
+                                    continue
+                                row_b = [s_sc for c_map in b_curves if (s_sc := _score_for(c_map[bn])) is not None]
+                                if len(row_b) != len(seeds):
+                                    inc_b = True
+                                    break
+                                prior_b[bn] = row_b
+                            if inc_b:
+                                break
+                            go, _ = should_escalate_pooled_blue_breakpoint(prior_b, next_b, max_b=EXPAND_LADDER[-1])
+                            if not go:
+                                break
+                            for c_map in b_curves:
+                                aj = c_map[next_b]
+                                adaptive_expected[aj["match_id"]] = aj
+        return adaptive_expected
 
     for seed in seeds:
         if has_red:

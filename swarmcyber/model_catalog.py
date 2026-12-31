@@ -29,11 +29,16 @@ def _aliases(models: dict[str, tuple[str, str]]) -> dict[str, str]:
 CANONICAL_OSS_MODELS = tuple(_OPEN)
 REFERENCE_MODEL = CANONICAL_OSS_MODELS[0]
 CANONICAL_FRONTIER_BLUE_MODELS = tuple(_FRONTIER)
+LOCAL_POLICY_MODELS = frozenset({"scripted", "greedy"})
 OSS_MODELS = {**_aliases(_OPEN), **_aliases(_OPEN_EXTRA)}
 FRONTIER_BLUE_MODELS = {**_aliases(_FRONTIER), **_aliases(_FRONTIER_EXTRA)}
 MODEL_ALIASES = {**OSS_MODELS, **FRONTIER_BLUE_MODELS}
 _FRONTIER_IDS = frozenset(FRONTIER_BLUE_MODELS.values())
 _RETIRED_NAME = re.compile(r"(?:^|[./_:,\s-])kimi(?=$|[./_:,\s-]|\d)", re.IGNORECASE)
+
+
+def is_local_policy_model(name: str | None) -> bool:
+    return (name or "").strip().lower() in LOCAL_POLICY_MODELS
 
 
 def is_frontier_model(name: str) -> bool:
@@ -50,7 +55,7 @@ def is_retired_model(name: str) -> bool:
 def catalog_identity(name: str) -> str | None:
     """Identify published aliases and versioned wire slugs, without applying runtime overrides."""
     slug = name.strip().lower().rsplit("/", 1)[-1].split(":", 1)[0].replace("_", "-")
-    if slug == "scripted":
+    if slug in LOCAL_POLICY_MODELS:
         return slug
     slug = re.sub(r"-(?:19|20)\d{6}$", "", slug)
     return MODEL_ALIASES.get(slug) or MODEL_ALIASES.get(re.sub(r"(\d)-(\d)", r"\1.\2", slug))
@@ -71,7 +76,7 @@ MODEL_PRICING_PER_1M: dict[str, tuple[float, float, float, float]] = {
 def resolve_pricing_rates(model: str) -> tuple[float, float, float, float] | None:
     """Lookup (uncached_in, cached_in, cache_write, out) USD/1M rates for any catalog alias or wire slug."""
     raw = (model or "").strip()
-    if not raw or raw.lower() == "scripted":
+    if not raw or is_local_policy_model(raw):
         return None
     low = raw.lower()
     if low in MODEL_ALIASES and MODEL_ALIASES[low] in MODEL_PRICING_PER_1M:

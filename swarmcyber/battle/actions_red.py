@@ -145,8 +145,9 @@ def execute_red_op(
         return rec
 
     used_ops = eng._red_seat_ops_this_turn.get(seat_id, 0)
-    if used_ops >= RED_SEAT_OP_BANDWIDTH:
-        excess_idx = used_ops - RED_SEAT_OP_BANDWIDTH + 1
+    eff_red_bw = RED_SEAT_OP_BANDWIDTH * eng.side_bandwidth_scale("red")
+    if used_ops >= eff_red_bw:
+        excess_idx = used_ops - eff_red_bw + 1
         burst_cand = str(
             act.get("target_host") or act.get("host") or act.get("pivot_host") or act.get("from_host") or ""
         ).strip()
@@ -499,7 +500,8 @@ def execute_red_op(
         p_exploit += 0.06 if vuln["access_level"] == "root" else -0.02
         p_exploit += {"low": 0.06, "medium": 0.0, "high": -0.08}.get(vuln["noise"], 0.0)
         p_exploit = max(0.18, min(0.95, p_exploit))
-        seat_excess = max(0, eng._red_seat_ops_this_turn.get(seat_id, 1) - RED_SEAT_OP_BANDWIDTH)
+        eff_red_bw = RED_SEAT_OP_BANDWIDTH * eng.side_bandwidth_scale("red")
+        seat_excess = max(0, eng._red_seat_ops_this_turn.get(seat_id, 1) - eff_red_bw)
         if seat_excess > 0:
             p_exploit = max(0.15, p_exploit * max(0.45, 1.0 - 0.12 * seat_excess))
         # Always draw, so the gate does not shift the random stream of later events.

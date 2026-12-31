@@ -23,6 +23,7 @@ from swarmcyber.model_catalog import (
     CANONICAL_FRONTIER_BLUE_MODELS as CANONICAL_FRONTIER_BLUE_MODELS,
     CANONICAL_OSS_MODELS as CANONICAL_OSS_MODELS,
     FRONTIER_BLUE_MODELS as FRONTIER_BLUE_MODELS,
+    LOCAL_POLICY_MODELS,
     MODEL_ALIASES,
     OSS_MODELS as OSS_MODELS,
     is_retired_model,
@@ -141,8 +142,8 @@ def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> s
     raw = name.strip()
     _check_model(raw)
     key = raw.lower()
-    if key == "scripted":
-        return "scripted"
+    if key in LOCAL_POLICY_MODELS:
+        return key
     if not model_map and not _RUNTIME_MODEL_MAP and not os.environ.get("SWARMCYBER_MODEL_MAP"):
         return MODEL_ALIASES.get(key, raw)
     overrides = _effective_model_map()
@@ -157,8 +158,8 @@ def resolve_model_id(name: str, *, model_map: dict[str, str] | None = None) -> s
         default = MODEL_ALIASES.get(key, raw)
         target = overrides.get(default.lower(), overrides.get("*", default))
     _check_model(target)
-    if target.lower() == "scripted":
-        return "scripted"
+    if target.lower() in LOCAL_POLICY_MODELS:
+        return target.lower()
     if overrides.get(target.lower(), target) != target:
         raise ValueError(f"Ambiguous model map: {target!r} is both a target and an alias for another model")
     return target
@@ -256,7 +257,8 @@ def _wait_for_cooldown(endpoint: str, model: str, sleep_fn: Callable[[float], No
         until = _COOLDOWN_UNTIL.get(key, 0.0)
     remaining = until - time.monotonic()
     if remaining > 0:
-        sleep_fn(remaining)
+        jitter = random.uniform(0.05, 1.8) if sleep_fn is time.sleep else 0.0
+        sleep_fn(remaining + jitter)
 
 
 def _record_cooldown(endpoint: str, model: str, seconds: float) -> None:
@@ -337,7 +339,7 @@ def _retry_delay(
     # next capacity frees up! Use bounded jittered backoff (capped at ~15-30s on retry) instead of sleeping 65s.
     exp_delay = min(30.0, (1.8 ** attempt) * 1.1 + random.uniform(0.4, 1.8))
     if sec is not None and sec > 2.0:
-        return min(sec, float(timeout), 45.0) + random.uniform(0.5, 2.5)
+        return max(exp_delay, min(sec, float(timeout), 45.0)) + random.uniform(0.5, 2.5)
     if reset_sec is not None and reset_sec > 0:
         return min(max(exp_delay, min(reset_sec * 0.15, 8.0)), 30.0)
     return exp_delay
@@ -843,7 +845,7 @@ class _AdaptiveModelGate:
     def on_success(self) -> None:
         with self._cond:
             self.ok += 1
-            if self.retries_429 >= 4 and time.monotonic() - self._last_429_ts < 5.0:
+            if self.retries_429 >= 4 and time.monotonic() - self._last_429_ts < 30.0:
                 return
             self._ok_streak += 1
             if self._ok_streak >= max(4, self.cur_limit // 3) and self.cur_limit < self.max_limit:
@@ -1115,7 +1117,7 @@ class LLMClient:
         """Verify endpoint connectivity, auth, and model readiness in parallel before a sweep."""
         from concurrent.futures import ThreadPoolExecutor
 
-        unique = sorted({resolve_model_id(m, model_map=self.model_map) for m in models if m} - {"scripted"})
+        unique = sorted({resolve_model_id(m, model_map=self.model_map) for m in models if m} - set(LOCAL_POLICY_MODELS))
         results: dict[str, dict[str, Any]] = {}
         if not unique:
             return results
