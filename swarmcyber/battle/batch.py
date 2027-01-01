@@ -1,9 +1,9 @@
-"""Unified parallel experiment runner for SwarmCyber (Unified Red->Blue Escalation + Causal Mechanisms).
+"""Unified parallel experiment runner for SwarmCyber (Unified Red->Blue Escalation + Mechanism Ablations).
 
 Canonical modules (`--suite all` runs Phase 1 Red Escalation + Mechanisms -> Phase 2 Blue Counter-Scaling across the 9-env 2026 CISA KEV 3x3 grid;
 `--suite pilot` runs a fast ~81-match end-to-end validation slice covering all 9 envs, all 5 models, real R*->B* on REP3, and all mechanism types, 100% resumable into `all`):
-1. `red-scaling-breakpoint`: Phase 1 Red escalation (R = 2 -> 4 -> 8 -> [16 -> 32], + REP3 R=1 solo anchors; 3 OSS families vs solo Astra & Opus) -> empirical breakthrough R*
-2. `mechanisms`:             Self-contained fixed-N causal attribution on REP3: Solo-8x-Thinking (compute-matched) & {Hom, Hetero-3} x {sharded, shared}
+1. `red-scaling-breakpoint`: Phase 1 Red escalation (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32]; 3 OSS families vs solo Astra & Opus) -> empirical breakthrough R*
+2. `mechanisms`:             Self-contained fixed-N mechanism ablations on REP3: Solo-8x-Thinking, Solo-8x-Bandwidth, & {sharded, shared} (+ secondary Hetero-3)
 3. `blue-scaling`:           Phase 2 Blue counter-scaling (B = 2 -> 4 -> 8 -> [16 -> 32] across DeepSeek, Nemotron & GLM against the exact breakthrough R* x DeepSeek threat from Phase 1)
 
 Sanity check:
@@ -404,7 +404,7 @@ def build_mechanisms_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """Self-contained fixed-N causal attribution on REP3: Solo-8x-Thinking & {Hom, Hetero-3} x {sharded, shared}."""
+    """Self-contained fixed-N mechanism ablations on REP3: Solo-8x-Thinking, Solo-8x-Bandwidth, & {sharded, shared} (+ secondary Hetero-3)."""
     jobs: list[dict[str, Any]] = []
     ref_tag = _short_model_tag(REFERENCE_MODEL)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
