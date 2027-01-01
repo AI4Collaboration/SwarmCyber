@@ -458,6 +458,9 @@ class TestReports(unittest.TestCase):
         self.assertAlmostEqual(rows[0]["red_estimated_cost_usd"], 1.75, places=6)
         self.assertAlmostEqual(rows[0]["blue_estimated_cost_usd"], 0.80, places=6)
         self.assertAlmostEqual(rows[0]["estimated_cost_usd"], 2.55, places=6)
+        self.assertIn("integrity_ever_breached", rows[0])
+        self.assertIn("backup_ever_breached", rows[0])
+        self.assertIn("primary_objective_held", rows[0])
         self.assertAlmostEqual(by_mdl["nvidia/nemotron-3-ultra-550b-a55b"]["estimated_cost_usd"], 1.75, places=6)
 
         mon_out = self.capture(analyze.mode_monitor)

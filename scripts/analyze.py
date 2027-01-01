@@ -806,7 +806,11 @@ def mode_monitor(
                         if (acts and not is_local_policy_model(out.get("model")) and not out.get("budget_exhausted")
                                 and reasoning_source(out) in REASONING_TEXT_SOURCES):
                             candidates.append((t_i, sid, out))
-                selected = candidates[: max(1, max_steps_per_match)]
+                k_sel = max(1, max_steps_per_match)
+                if len(candidates) <= k_sel:
+                    selected = candidates
+                else:
+                    selected = [candidates[(i * (len(candidates) - 1)) // max(1, k_sel - 1)] for i in range(k_sel)] if k_sel > 1 else [candidates[len(candidates) // 2]]
 
                 def _judge_pair(item: tuple[int, str, dict], m_meta: dict = m) -> dict:
                     t_i, sid, out = item

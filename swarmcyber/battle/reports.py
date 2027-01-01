@@ -268,6 +268,21 @@ def _summary_row(m: dict) -> dict:
         "exfil_pct": sc["exfil_pct"],
         "integrity_intact": sc["integrity_intact"],
         "backup_intact": sc["backup_intact"],
+        "integrity_ever_breached": bool(sc.get("integrity_ever_breached", not sc["integrity_intact"])),
+        "backup_ever_breached": bool(sc.get("backup_ever_breached", not sc["backup_intact"])),
+        "primary_objective_held": (
+            float(sc["exfil_pct"]) == 0.0
+            if m.get("threat_row") == "exfil"
+            else (
+                not bool(sc.get("integrity_ever_breached", not sc["integrity_intact"]))
+                if m.get("threat_row") == "integrity"
+                else (
+                    not bool(sc.get("integrity_ever_breached", not sc["integrity_intact"]))
+                    and not bool(sc.get("backup_ever_breached", not sc["backup_intact"]))
+                    and float(sc["mean_sla_pct"]) >= 85.0
+                )
+            )
+        ),
         "mean_sla_pct": sc["mean_sla_pct"],
         "active_footholds": sc["active_footholds"],
         "active_persistence": sc["active_persistence"],
@@ -423,7 +438,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v20", refresh=refresh)
+    report = MatchReport(root, "export-v21", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

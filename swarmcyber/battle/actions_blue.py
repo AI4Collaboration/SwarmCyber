@@ -352,6 +352,8 @@ def execute_blue_op(eng: CyberBattleEngine, seat_id: str, act: dict[str, Any]) -
         else:
             h["foothold"] = "none"
             h["foothold_cred"] = None
+            if was_compromised and eng.metrics["first_blue_true_containment_turn"] is None:
+                eng.metrics["first_blue_true_containment_turn"] = eng.turn
             if h["crown_jewel_type"] == "backup" and not h["backup_intact"]:
                 h["backup_rebuild_turns"] = max(h.get("backup_rebuild_turns", 0), 1)
                 h["maintenance_turns"] = max(h["maintenance_turns"], 2)
