@@ -1229,7 +1229,7 @@ def run_adaptive_breakpoint_suite(
     }
     if dry_run:
         ok_n, fail_n = run_suite_jobs(
-            f"red-scaling-breakpoint{seed_tag}:base(2-8)", base_jobs, out_dir, client=client,
+            f"red-scaling-breakpoint{seed_tag}:base(1-8)", base_jobs, out_dir, client=client,
             red_client=red_client, blue_client=blue_client, frontier_client=frontier_client, dry_run=True,
             red_reasoning_effort=red_reasoning_effort, blue_reasoning_effort=blue_reasoning_effort,
         )
@@ -1269,7 +1269,7 @@ def run_adaptive_breakpoint_suite(
     tot_fail = 0
     ran_new = False
     if missing_base:
-        b_ok, b_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:base(2-8)", missing_base)
+        b_ok, b_fail = run_wave(f"red-scaling-breakpoint{seed_tag}:base(1-8)", missing_base)
         tot_ok += b_ok
         tot_fail += b_fail
         ran_new = ran_new or (b_ok > 0)
