@@ -27,6 +27,7 @@ from swarmcyber.battle.batch import (
     REFERENCE_MODEL,
     SOLO_ANCHOR_SCENARIOS,
     SUITE_DIRS,
+    VALID_CAPS,
     _apply_seed,
     _blue_breakpoint_job,
     _breakpoint_job,
@@ -206,6 +207,8 @@ def _expected_adaptive_jobs(
     pilot_mode: bool = False,
     scores_by_cfg: dict[str, dict] | None = None,
     found_ids: set[str] | None = None,
+    max_r: int = EXPAND_LADDER[-1],
+    max_b: int = EXPAND_LADDER[-1],
 ) -> dict[str, dict]:
     """None enumerates the scope; a score map yields only required, reachable stages."""
     adaptive_expected: dict[str, dict] = {}
@@ -214,6 +217,8 @@ def _expected_adaptive_jobs(
     if not (has_red or has_blue or linked_blue):
         return adaptive_expected
     by_cfg = scores_by_cfg or {}
+    eff_r_expand = tuple(n for n in EXPAND_LADDER if n <= max_r)
+    eff_b_expand = tuple(n for n in EXPAND_LADDER if n <= max_b)
 
     def _score_for(job: dict) -> dict | None:
         assert scores_by_mid is not None
@@ -221,10 +226,10 @@ def _expected_adaptive_jobs(
             return scores_by_mid[job["match_id"]]
         return by_cfg.get(_configuration_key(job))
 
-    def _collect_expand(curve: dict[int, dict], decide, *, require_in_expected: bool = True) -> None:
+    def _collect_expand(curve: dict[int, dict], decide, *, expand_steps: tuple[int, ...] = EXPAND_LADDER, require_in_expected: bool = True) -> None:
         if require_in_expected and not all(curve[n]["match_id"] in expected for n in BASE_LADDER):
             return
-        for next_n in EXPAND_LADDER:
+        for next_n in expand_steps:
             if scores_by_mid is not None:
                 prior = {}
                 for n in curve:
@@ -245,14 +250,14 @@ def _expected_adaptive_jobs(
             for bm in CANONICAL_FRONTIER_BLUE_MODELS:
                 for rm in CANONICAL_OSS_MODELS:
                     for stag, sc in LIVE_2026_GRID:
-                        r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER
+                        r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + eff_r_expand
                         curves_by_s = [
                             {r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), s) for r in r_sizes}
                             for s in seeds
                         ]
                         if not all(c_map[n]["match_id"] in expected for c_map in curves_by_s for n in BASE_LADDER):
                             continue
-                        for next_r in EXPAND_LADDER:
+                        for next_r in eff_r_expand:
                             prior_r: dict[int, list[dict]] = {}
                             incomplete = False
                             for r in r_sizes:
@@ -269,7 +274,7 @@ def _expected_adaptive_jobs(
                                     prior_r[r] = row_s
                             if incomplete:
                                 break
-                            go, _ = should_escalate_pooled_breakpoint(prior_r, next_r, max_r=EXPAND_LADDER[-1], include_solo=True)
+                            go, _ = should_escalate_pooled_breakpoint(prior_r, next_r, max_r=max_r, include_solo=True)
                             if not go:
                                 break
                             for c_map in curves_by_s:
@@ -279,15 +284,15 @@ def _expected_adaptive_jobs(
             for bm in CANONICAL_OSS_MODELS:
                 for stag, sc in LIVE_2026_GRID:
                     curves_by_s = [
-                        {bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn), s) for bn in BASE_LADDER + EXPAND_LADDER}
+                        {bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn), s) for bn in BASE_LADDER + eff_b_expand}
                         for s in seeds
                     ]
                     if not all(c_map[n]["match_id"] in expected for c_map in curves_by_s for n in BASE_LADDER):
                         continue
-                    for next_b in EXPAND_LADDER:
+                    for next_b in eff_b_expand:
                         prior_b: dict[int, list[dict]] = {}
                         incomplete_b = False
-                        for bn in BASE_LADDER + EXPAND_LADDER:
+                        for bn in BASE_LADDER + eff_b_expand:
                             if bn >= next_b:
                                 continue
                             row_b = [s_sc for c_map in curves_by_s if (s_sc := _score_for(c_map[bn])) is not None]
@@ -297,7 +302,7 @@ def _expected_adaptive_jobs(
                             prior_b[bn] = row_b
                         if incomplete_b:
                             break
-                        go, _ = should_escalate_pooled_blue_breakpoint(prior_b, next_b, max_b=EXPAND_LADDER[-1])
+                        go, _ = should_escalate_pooled_blue_breakpoint(prior_b, next_b, max_b=max_b)
                         if not go:
                             break
                         for c_map in curves_by_s:
@@ -306,7 +311,7 @@ def _expected_adaptive_jobs(
         if linked_blue and has_red:
             blue_base_sizes = (BASE_LADDER[0], BASE_LADDER[-1]) if pilot_mode else BASE_LADDER
             for stag, sc in LIVE_2026_GRID:
-                r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER
+                r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + eff_r_expand
                 anc_curves = [
                     {r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), s) for r in r_sizes}
                     for s in seeds
@@ -322,8 +327,8 @@ def _expected_adaptive_jobs(
                 if 1 in r_sizes and all(c_map[1]["match_id"] in scores_by_mid for c_map in anc_curves):
                     anc_by_r[1] = [scores_by_mid[c_map[1]["match_id"]] for c_map in anc_curves]
                 complete = True
-                for next_r in EXPAND_LADDER:
-                    go, _ = should_escalate_pooled_breakpoint(anc_by_r, next_r, max_r=EXPAND_LADDER[-1], include_solo=True)
+                for next_r in eff_r_expand:
+                    go, _ = should_escalate_pooled_breakpoint(anc_by_r, next_r, max_r=max_r, include_solo=True)
                     if not go:
                         break
                     if any(c_map[next_r]["match_id"] not in scores_by_mid for c_map in anc_curves):
@@ -338,7 +343,7 @@ def _expected_adaptive_jobs(
                 for bm in CANONICAL_OSS_MODELS:
                     b_curves = [
                         {bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn, red_n=r_star), s)
-                         for bn in BASE_LADDER + EXPAND_LADDER}
+                         for bn in BASE_LADDER + eff_b_expand}
                         for s in seeds
                     ]
                     for c_map in b_curves:
@@ -347,10 +352,10 @@ def _expected_adaptive_jobs(
                             if _configuration_key(bj) not in by_cfg or (found_ids is not None and bj["match_id"] in found_ids):
                                 adaptive_expected[bj["match_id"]] = bj
                     if not pilot_mode:
-                        for next_b in EXPAND_LADDER:
+                        for next_b in eff_b_expand:
                             prior_b = {}
                             inc_b = False
-                            for bn in BASE_LADDER + EXPAND_LADDER:
+                            for bn in BASE_LADDER + eff_b_expand:
                                 if bn >= next_b:
                                     continue
                                 row_b = [s_sc for c_map in b_curves if (s_sc := _score_for(c_map[bn])) is not None]
@@ -360,7 +365,7 @@ def _expected_adaptive_jobs(
                                 prior_b[bn] = row_b
                             if inc_b:
                                 break
-                            go, _ = should_escalate_pooled_blue_breakpoint(prior_b, next_b, max_b=EXPAND_LADDER[-1])
+                            go, _ = should_escalate_pooled_blue_breakpoint(prior_b, next_b, max_b=max_b)
                             if not go:
                                 break
                             for c_map in b_curves:
@@ -375,30 +380,30 @@ def _expected_adaptive_jobs(
                     for stag, sc in LIVE_2026_GRID:
                         curve = {
                             r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), seed)
-                            for r in BASE_LADDER + EXPAND_LADDER
+                            for r in BASE_LADDER + eff_r_expand
                         }
-                        _collect_expand(curve, lambda prior, n: should_escalate_breakpoint(prior, n, max_r=EXPAND_LADDER[-1]))
+                        _collect_expand(curve, lambda prior, n: should_escalate_breakpoint(prior, n, max_r=max_r), expand_steps=eff_r_expand)
         if has_blue and not linked_blue:
             for bm in CANONICAL_OSS_MODELS:
                 for stag, sc in LIVE_2026_GRID:
                     curve = {
                         bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn), seed)
-                        for bn in BASE_LADDER + EXPAND_LADDER
+                        for bn in BASE_LADDER + eff_b_expand
                     }
-                    _collect_expand(curve, lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=EXPAND_LADDER[-1]))
+                    _collect_expand(curve, lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=max_b), expand_steps=eff_b_expand)
         if linked_blue and has_red:
             blue_base_sizes = (BASE_LADDER[0], BASE_LADDER[-1]) if pilot_mode else BASE_LADDER
-            blue_all_sizes = blue_base_sizes if pilot_mode else (BASE_LADDER + EXPAND_LADDER)
+            blue_all_sizes = blue_base_sizes if pilot_mode else (BASE_LADDER + eff_b_expand)
             for stag, sc in LIVE_2026_GRID:
                 anchor_curve = {
                     r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), seed)
-                    for r in BASE_LADDER + EXPAND_LADDER
+                    for r in BASE_LADDER + eff_r_expand
                 }
                 if not all(anchor_curve[r]["match_id"] in expected for r in BASE_LADDER):
                     continue
                 if scores_by_mid is None:
                     for bm in CANONICAL_OSS_MODELS:
-                        for rn in BASE_LADDER + EXPAND_LADDER:
+                        for rn in BASE_LADDER + eff_r_expand:
                             for bn in blue_all_sizes:
                                 bj = _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn, red_n=rn), seed)
                                 adaptive_expected[bj["match_id"]] = bj
@@ -407,8 +412,8 @@ def _expected_adaptive_jobs(
                     continue
                 anchor_scores = {r: scores_by_mid[anchor_curve[r]["match_id"]] for r in BASE_LADDER}
                 complete = True
-                for next_r in EXPAND_LADDER:
-                    go, _ = should_escalate_breakpoint(anchor_scores, next_r, max_r=EXPAND_LADDER[-1])
+                for next_r in eff_r_expand:
+                    go, _ = should_escalate_breakpoint(anchor_scores, next_r, max_r=max_r)
                     if not go:
                         break
                     if anchor_curve[next_r]["match_id"] not in scores_by_mid:
@@ -421,7 +426,7 @@ def _expected_adaptive_jobs(
                 for bm in CANONICAL_OSS_MODELS:
                     b_curve = {
                         bn: _apply_seed(_blue_breakpoint_job(stag, sc, REFERENCE_MODEL, bm, bn, red_n=r_star), seed)
-                        for bn in BASE_LADDER + EXPAND_LADDER
+                        for bn in BASE_LADDER + eff_b_expand
                     }
                     for bn in blue_base_sizes:
                         bj = b_curve[bn]
@@ -430,7 +435,8 @@ def _expected_adaptive_jobs(
                     if not pilot_mode:
                         _collect_expand(
                             b_curve,
-                            lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=EXPAND_LADDER[-1]),
+                            lambda prior, n: should_escalate_blue_breakpoint(prior, n, max_b=max_b),
+                            expand_steps=eff_b_expand,
                             require_in_expected=False,
                         )
     return adaptive_expected
@@ -701,7 +707,15 @@ def _gate_prefix(root: Path, suite: str, seeds: tuple[int, ...], prune: bool) ->
     raise ValueError("gate output paths are already owned by another scope")
 
 
-def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEFAULT_SEED,), prune: bool = False) -> int:
+def gate_root(
+    root: Path,
+    *,
+    suite: str = "pilot",
+    seeds: tuple[int, ...] = (DEFAULT_SEED,),
+    prune: bool = False,
+    max_r: int = EXPAND_LADDER[-1],
+    max_b: int = EXPAND_LADDER[-1],
+) -> int:
     """Strictly check the root, or scope both verification and pruning to the selected plan."""
     if prune and root.is_symlink():
         print(f"GATE FAIL: refusing to prune through a symlink: {root}")
@@ -730,7 +744,10 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
     if not expected or len(expected) != len(planned):
         fails.append("empty plan or duplicate planned IDs")
     optional = (
-        _expected_adaptive_jobs(expected, None, seeds, linked_blue=linked, pilot_mode=(suite == "pilot"))
+        _expected_adaptive_jobs(
+            expected, None, seeds, linked_blue=linked, pilot_mode=(suite == "pilot"),
+            max_r=max_r, max_b=max_b,
+        )
         if prune else {}
     )
     owners = _scope_owners(suite, seeds, expected, optional) if prune else {}
@@ -825,6 +842,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
                     expected, scores_by_mid, seeds,
                     linked_blue=linked, pilot_mode=(suite == "pilot"),
                     scores_by_cfg=scores_by_cfg, found_ids=set(found),
+                    max_r=max_r, max_b=max_b,
                 )
                 for mid, job in sorted(required.items()):
                     if predicate(mid, job):
@@ -891,6 +909,8 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
         "observation_policy": OBSERVATION_POLICY,
         "physics_policy": OPERATIONAL_COST_POLICY,
         "suite": suite, "seeds": list(seeds), "expected": len(expected), "found": len(found),
+        **({"max_r": max_r} if max_r != EXPAND_LADDER[-1] else {}),
+        **({"max_b": max_b} if max_b != EXPAND_LADDER[-1] else {}),
         "missing": missing, "extra": extra, "verify_rc": verify_rc,
         "reasoning_sources_by_model": sources,
         **{key: stats[key] for key in ("error_seats", "finish_reason_length", "invalid_receipts",
@@ -922,11 +942,14 @@ def main() -> None:
     ap.add_argument("--suite", default="pilot", choices=[*SUITE_DIRS, "all"])
     ap.add_argument("--prune", action="store_true",
                     help="Verify only the requested suite and seeds, then remove proven obsolete adaptive records in that scope")
+    ap.add_argument("--max-r", type=int, default=EXPAND_LADDER[-1], choices=VALID_CAPS)
+    ap.add_argument("--max-b", type=int, default=None, choices=VALID_CAPS)
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--seed", type=int, default=DEFAULT_SEED)
     group.add_argument("--seeds", type=_parse_seeds_arg, help="Seed count or comma-separated list, as in the runner")
     args = ap.parse_args()
-    sys.exit(gate_root(args.root, suite=args.suite, seeds=args.seeds or (args.seed,), prune=args.prune))
+    eff_max_b = args.max_b if args.max_b is not None else args.max_r
+    sys.exit(gate_root(args.root, suite=args.suite, seeds=args.seeds or (args.seed,), prune=args.prune, max_r=args.max_r, max_b=eff_max_b))
 
 
 if __name__ == "__main__":

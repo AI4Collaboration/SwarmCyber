@@ -813,7 +813,7 @@ class TestRunCosts(unittest.TestCase):
             "pilot": 40,
             "red-scaling-breakpoint": 36,
             "blue-scaling": 90,
-            "mechanisms": 63,
+            "mechanisms": 78,
         }
         for name, expected in expected_counts.items():
             jobs = batch.build_suite(name, blue_model="opus56", red_model="nemotron")
@@ -872,12 +872,12 @@ class TestRunCosts(unittest.TestCase):
                 }
                 self.assertEqual(frontier_sizes, {1}, f"frontier Blue must stay solo B=1 for {fam} on {sc}")
 
-        # 3) Module (`mechanisms`) is self-contained with its fixed-N=8 controls: Solo-8x-Thinking, Action-Matched Bandwidth, & {Hom, Hetero-3} x {sharded, shared}
+        # 3) Module (`mechanisms`) is self-contained with its fixed-N=8 controls: Solo-8x-Thinking, 9-env Action-Matched Bandwidth, & {Hom, Hetero-3} x {sharded, shared}
         mech_jobs = batch.build_suite("mechanisms")
-        self.assertEqual(len(mech_jobs), 75)
+        self.assertEqual(len(mech_jobs), 105)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_org") == "independent" or j.get("blue_org") == "independent"), 0)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("deliberate_k") == 8), 24)
-        self.assertEqual(sum(1 for j in mech_jobs if j.get("bandwidth_scale") == 8), 24)
+        self.assertEqual(sum(1 for j in mech_jobs if j.get("bandwidth_scale") == 8), 54)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode", "sharded") == "sharded"), 9)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("red_mix") and j.get("obs_mode") == "shared"), 3)
         self.assertEqual(sum(1 for j in mech_jobs if j.get("blue_mix") and "nemotron" in j["blue_mix"]), 6)
@@ -1217,18 +1217,18 @@ class TestRunCosts(unittest.TestCase):
         self.assertEqual(len(pilot_union), 81)
         self.assertTrue(pilot_union.issubset(all_union))
 
-        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1107 nominal matches with 63 deduplicated controls
+        # 3-seed full run (`--seeds 3` -> 42, 101, 202) plans 1197 nominal matches with 63 deduplicated controls
         argv_3seed = ["run", "--suite", "all", "--seeds", "3", "--dry-run", "--out-root", str(self.root)]
         with (patch("sys.argv", argv_3seed), patch.object(batch, "LLMClient", side_effect=AssertionError),
               redirect_stdout(io.StringIO()) as stdout_3seed):
             batch.main()
         text_3seed = stdout_3seed.getvalue()
-        self.assertIn("1107 matches planned", text_3seed)
+        self.assertIn("1197 matches planned", text_3seed)
         self.assertIn("15,750 fewer planned calls", text_3seed)
         self.assertIn("Adaptive reserve (up to R=32)", text_3seed)
         self.assertIn("Adaptive reserve (up to B=32)", text_3seed)
         counts_3seed = re.findall(r"Fresh run: ([\d,]+) model calls", text_3seed)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 68025)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_3seed), 3 * 69525)
         # Seed 42 keeps canonical match_id (reusing `pilot`); Seeds 101/202 suffix `__s101`/`__s202` with zero path collision
         j0 = pilot_jobs_raw[0]
         self.assertEqual(batch._apply_seed(j0, 42)["match_id"], j0["match_id"])
@@ -1241,13 +1241,13 @@ class TestRunCosts(unittest.TestCase):
               redirect_stdout(io.StringIO()) as stdout_def):
             batch.main()
         text_def = stdout_def.getvalue()
-        self.assertIn("369 matches planned", text_def)
+        self.assertIn("399 matches planned", text_def)
         self.assertIn("5,250 fewer planned calls", text_def)
         self.assertIn("Adaptive reserve (up to R=32)", text_def)
         self.assertIn("Adaptive reserve (up to B=32)", text_def)
         self.assertIn("Phase 2 note: live runs set each scenario's R* dynamically", text_def)
         counts_def = re.findall(r"Fresh run: ([\d,]+) model calls", text_def)
-        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 68025)
+        self.assertEqual(sum(int(c.replace(",", "")) for c in counts_def), 69525)
 
         # Single-model `--blue-model` override still filters cleanly across all 3 pillars
         for model in batch.CANONICAL_FRONTIER_BLUE_MODELS:
@@ -1256,10 +1256,10 @@ class TestRunCosts(unittest.TestCase):
                   redirect_stdout(io.StringIO()) as stdout):
                 batch.main()
             text = stdout.getvalue()
-            self.assertIn("249 matches planned", text)
+            self.assertIn("264 matches planned", text)
             self.assertIn("3,225 fewer planned calls", text)
             counts = re.findall(r"Fresh run: ([\d,]+) model calls", text)
-            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 53025)
+            self.assertEqual(sum(int(c.replace(",", "")) for c in counts), 53775)
         self.assertEqual(list(self.root.iterdir()), [])
         for flag in ("--max-r", "--max-b"):
             with (patch("sys.argv", ["run", flag, "4"]), redirect_stderr(io.StringIO()),
@@ -1899,5 +1899,5 @@ class TestRunCosts(unittest.TestCase):
 
         # 2) greedy_red_policy beats scripted_red_policy substantially against scripted_blue
         base_jobs = batch.build_baselines_suite()
-        self.assertEqual(len(base_jobs), 48)
+        self.assertEqual(len(base_jobs), 60)
         self.assertEqual(sum(batch._planned_calls([j for j in base_jobs if j["match_id"].startswith("base_anchor__")]).values()), 0)

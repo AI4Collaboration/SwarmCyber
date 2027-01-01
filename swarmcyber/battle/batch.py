@@ -410,7 +410,7 @@ def build_mechanisms_suite(
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
     b_kw = {"blue_org": blue_org} if blue_org != "flat" else {}
 
-    # 1. Compute-matched Solo-8x-Thinking, Action-Matched Solo-8x-Bandwidth, & Cross-Family Hetero-3 against Frontier Blue (24 matches)
+    # 1. Compute-matched Solo-8x-Thinking, Full-Grid Action-Matched Solo-8x-Bandwidth (DS+GLM), & Secondary Hetero-3 against Frontier Blue (54 matches)
     for bm in _resolve_blue_lineup(blue_model):
         bm_tag = _short_model_tag(bm)
         for idx, (stag, sc) in enumerate(REP3):
@@ -418,11 +418,14 @@ def build_mechanisms_suite(
                            sc, REFERENCE_MODEL, bm, 8, 1, **r_kw, red_mix=hetero3_mix(8, idx)))
             jobs.append(_j(f"mech_fr_think8__{stag}__{ref_tag}_R01_think8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, REFERENCE_MODEL, bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red"))
-            jobs.append(_j(f"mech_fr_bw8__{stag}__{ref_tag}_R01_bw8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
-                           sc, REFERENCE_MODEL, bm, 1, 1, **r_kw, bandwidth_scale=8, bandwidth_sides="red"))
             jobs.append(_j(f"mech_fr_think8_bw8__{stag}__{ref_tag}_R01_think8_bw8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
                            sc, REFERENCE_MODEL, bm, 1, 1, **r_kw, deliberate_k=8, deliberate_sides="red",
                            bandwidth_scale=8, bandwidth_sides="red"))
+        for rm_bw in (REFERENCE_MODEL, "glm"):
+            rm_bw_tag = _short_model_tag(rm_bw)
+            for stag, sc in LIVE_2026_GRID:
+                jobs.append(_j(f"mech_fr_bw8__{stag}__{rm_bw_tag}_R01_bw8_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}",
+                               sc, rm_bw, bm, 1, 1, **r_kw, bandwidth_scale=8, bandwidth_sides="red"))
 
     # 2. Fixed-N=8 reference controls + symmetric Solo-8x-Thinking & Action-Matched Bandwidth on Red & Blue across REP3 (27 matches)
     for stag, sc in REP3:
@@ -595,7 +598,7 @@ def build_env_scan_suite(
 
 
 def build_baselines_suite(*, blue_model: str = "frontier") -> list[dict[str, Any]]:
-    """Opt-in 48-match deterministic heuristic anchor suite on REP3 (ScriptedAPTRed, GreedyAPTRed, & ScriptedSOCBlue vs LLM swarms)."""
+    """Opt-in 60-match deterministic heuristic anchor suite (REP3 Scripted/Greedy/SOC matrix + full 9-env Greedy vs Frontier B=1)."""
     ref_tag = _short_model_tag(REFERENCE_MODEL)
     jobs: list[dict[str, Any]] = []
     for stag, sc in REP3:
@@ -606,6 +609,12 @@ def build_baselines_suite(*, blue_model: str = "frontier") -> list[dict[str, Any
         for bm in (*_resolve_blue_lineup(blue_model), *CANONICAL_OSS_MODELS):
             bm_tag = _short_model_tag(bm)
             jobs.append(_j(f"base_red__{stag}__scripted_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, "scripted", bm, 8, 1))
+            jobs.append(_j(f"base_greedy__{stag}__greedy_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, "greedy", bm, 8, 1))
+    for stag, sc in LIVE_2026_GRID:
+        if sc in PILOT_SCENARIOS:
+            continue
+        for bm in _resolve_blue_lineup(blue_model):
+            bm_tag = _short_model_tag(bm)
             jobs.append(_j(f"base_greedy__{stag}__greedy_R08_vs_{bm_tag}_B01__T{DEFAULT_MAX_TURNS}", sc, "greedy", bm, 8, 1))
     return jobs
 
