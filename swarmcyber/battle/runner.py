@@ -19,7 +19,11 @@ from threading import Event, Lock
 from typing import Any
 
 from swarmcyber.battle.attribution import analyze_battle_attribution
-from swarmcyber.battle.baselines import greedy_red_policy, scripted_blue_policy, scripted_red_policy
+from swarmcyber.battle.baselines import (
+    greedy_red_policy,
+    scripted_blue_policy,
+    scripted_red_policy,
+)
 from swarmcyber.battle.cli_options import (
     MATCH_TIMEOUT,
     MAX_RETRIES,

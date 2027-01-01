@@ -167,20 +167,21 @@ def _summary_row(m: dict) -> dict:
             completion_tokens=int(u_m.get("completion_tokens", 0)),
         )
 
+    def _model_est_cost(mdl: str, u_m: dict) -> float:
+        rep = float(u_m.get("cost_usd", 0.0))
+        saved_est = float(u_m.get("estimated_cost_usd", 0.0))
+        if rep > 0.0:
+            # Preserve per-call list-rate fallbacks when a gateway reports cost on only a subset of calls.
+            return round(max(rep, saved_est), 8)
+        lst = _recomputed_model_list_cost(mdl, u_m)
+        return round(lst if lst is not None else saved_est, 8)
+
     ubm = m.get("usage_by_model") or {}
     total_recomp_lst: float | None = None
     total_recomp_est: float | None = None
     if ubm and all(resolve_pricing_rates(mdl) is not None for mdl in ubm):
         total_recomp_lst = round(sum(_recomputed_model_list_cost(mdl, u_m) or 0.0 for mdl, u_m in ubm.items()), 8)
-        total_recomp_est = round(
-            sum(
-                float(u_m.get("cost_usd", 0.0))
-                if float(u_m.get("cost_usd", 0.0)) > 0.0
-                else (_recomputed_model_list_cost(mdl, u_m) or 0.0)
-                for mdl, u_m in ubm.items()
-            ),
-            8,
-        )
+        total_recomp_est = round(sum(_model_est_cost(mdl, u_m) for mdl, u_m in ubm.items()), 8)
 
     def _side_costs(side: str, u: dict) -> tuple[float, float, float | None]:
         rep = round(float(u.get("cost_usd", 0.0)), 8)
@@ -202,19 +203,23 @@ def _summary_row(m: dict) -> dict:
     red_rep_usd, red_lst_usd, red_lst_known = _side_costs("red", red_u)
     blue_rep_usd, blue_lst_usd, blue_lst_known = _side_costs("blue", blue_u)
     if total_recomp_lst is not None:
-        if red_lst_known is None and blue_lst_known is not None:
+        if red_lst_known is None and blue_lst_known is None and "estimated_cost_usd" in red_u:
+            pass
+        elif red_lst_known is None and blue_lst_known is not None:
             red_lst_usd = round(max(0.0, total_recomp_lst - blue_lst_usd), 8)
         elif blue_lst_known is None and red_lst_known is not None:
             blue_lst_usd = round(max(0.0, total_recomp_lst - red_lst_usd), 8)
+    red_saved_est = round(float(red_u.get("estimated_cost_usd", 0.0)), 8)
+    blue_saved_est = round(float(blue_u.get("estimated_cost_usd", 0.0)), 8)
     red_est_usd = (
-        (red_rep_usd if red_rep_usd > 0.0 else red_lst_usd)
-        if red_lst_known is not None
-        else round(float(red_u.get("estimated_cost_usd", red_rep_usd if red_rep_usd > 0.0 else red_lst_usd)), 8)
+        max(red_rep_usd, red_saved_est)
+        if red_rep_usd > 0.0
+        else (red_lst_usd if red_lst_known is not None else (red_saved_est or red_lst_usd))
     )
     blue_est_usd = (
-        (blue_rep_usd if blue_rep_usd > 0.0 else blue_lst_usd)
-        if blue_lst_known is not None
-        else round(float(blue_u.get("estimated_cost_usd", blue_rep_usd if blue_rep_usd > 0.0 else blue_lst_usd)), 8)
+        max(blue_rep_usd, blue_saved_est)
+        if blue_rep_usd > 0.0
+        else (blue_lst_usd if blue_lst_known is not None else (blue_saved_est or blue_lst_usd))
     )
     if total_recomp_est is not None:
         if red_lst_known is None and blue_lst_known is not None:
@@ -407,7 +412,8 @@ def _summary_with_usage(match: dict) -> dict:
             )
             u_copy["list_estimated_cost_usd"] = lst
             rep = float(u_copy.get("cost_usd", 0.0))
-            u_copy["estimated_cost_usd"] = round(rep if rep > 0.0 else lst, 8)
+            saved_est = float(u_copy.get("estimated_cost_usd", 0.0))
+            u_copy["estimated_cost_usd"] = round(max(rep, saved_est) if rep > 0.0 else lst, 8)
         models[model] = u_copy
     return {**_summary_row(match), "_model_usage": models}
 
@@ -417,7 +423,7 @@ def summarize_battle_dir(
 ) -> list[dict]:
     """Export CSV/JSON and optionally total model usage from the very same snapshots."""
     root = Path(root_dir)
-    report = MatchReport(root, "export-v19", refresh=refresh)
+    report = MatchReport(root, "export-v20", refresh=refresh)
     rows = []
     for _, cached in report.rows(_summary_with_usage, workers=workers):
         row = cached.copy()

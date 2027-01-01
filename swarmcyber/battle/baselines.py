@@ -269,10 +269,11 @@ def greedy_red_policy(obs: dict[str, Any]) -> list[dict[str, Any]]:
             break
         auth_h = th_obj.get("dual_control_authority_host")
         has_auth_root = bool(auth_h and auth_h in by_id and by_id[auth_h]["foothold"] == "root")
-        if not th_obj.get("dual_control") or has_auth_root or turn >= 12:
-            if idx <= 2 or not th_obj.get("dual_control") or has_auth_root:
-                ops.append({"type": "tamper_or_disrupt", "host": th_obj["host_id"]})
-                used_targets.add(th_obj["host_id"])
+        if (not th_obj.get("dual_control") or has_auth_root or turn >= 12) and (
+            idx <= 2 or not th_obj.get("dual_control") or has_auth_root
+        ):
+            ops.append({"type": "tamper_or_disrupt", "host": th_obj["host_id"]})
+            used_targets.add(th_obj["host_id"])
 
     def _is_dual_auth(h: dict[str, Any]) -> bool:
         return any(x.get("dual_control_authority_host") == h["host_id"] for x in known_hosts)

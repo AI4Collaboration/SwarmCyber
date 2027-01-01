@@ -53,7 +53,11 @@ from swarmcyber.battle.turns import (
     OPERATIONAL_COST_POLICY,
 )
 from swarmcyber.battle.verify_all import RECORD_ERRORS, verify_match
-from swarmcyber.llm_client import DEFAULT_REASONING_EFFORT, WEB_ACCESS_POLICY, _STEP_DOWN_EFFORT
+from swarmcyber.llm_client import (
+    _STEP_DOWN_EFFORT,
+    DEFAULT_REASONING_EFFORT,
+    WEB_ACCESS_POLICY,
+)
 from swarmcyber.model_catalog import (
     MODEL_PRICING_PER_1M,
     catalog_identity,
@@ -62,7 +66,12 @@ from swarmcyber.model_catalog import (
 )
 from swarmcyber.serialization import canonical_digest
 from swarmcyber.storage import atomic_output, write_json
-from swarmcyber.usage import REASONING_POLICY, REASONING_TEXT_SOURCES, add_usage, reasoning_source
+from swarmcyber.usage import (
+    REASONING_POLICY,
+    REASONING_TEXT_SOURCES,
+    add_usage,
+    reasoning_source,
+)
 
 
 def _check_identity(expected: str, actual: str, label: str) -> None:
@@ -518,7 +527,10 @@ def _summaries_in_scope(directory: Path, plan: dict[str, dict]) -> bool:
     return True
 
 
-def _refresh_reports(root: Path, suite: str, seeds: tuple[int, ...], plan: dict[str, dict]) -> bool:
+def _refresh_reports(
+    root: Path, suite: str, seeds: tuple[int, ...], plan: dict[str, dict],
+    scores_by_mid: dict[str, dict] | None = None,
+) -> bool:
     """Rebuild only when the selection owns the complete result tree."""
     manifest_p = root / "run_manifest.json"
     manifest = None
@@ -536,10 +548,82 @@ def _refresh_reports(root: Path, suite: str, seeds: tuple[int, ...], plan: dict[
     if suite in ("all", "pilot") and not any(root.glob("shared_matches.*.json")):
         owners: dict[str, tuple[str, str]] = {}
         shared: dict[str, str] = {}
+        pilot_mode = suite == "pilot"
+        # Resolve actual Phase 2 R* per scenario when verified Phase 1 scores are available.
+        r_map_by_seed: dict[int, dict[str, int]] = {}
+        if scores_by_mid:
+            if len(seeds) > 1 and not pilot_mode:
+                pooled_map: dict[str, int] = {}
+                for stag, sc in LIVE_2026_GRID:
+                    anc_curves = [
+                        {r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), s)
+                         for r in (1, *BASE_LADDER, *EXPAND_LADDER)}
+                        for s in seeds
+                    ]
+                    anc_by_r = {
+                        r: [scores_by_mid[c_map[r]["match_id"]] for c_map in anc_curves]
+                        for r in (1, *BASE_LADDER, *EXPAND_LADDER)
+                        if all(c_map[r]["match_id"] in scores_by_mid for c_map in anc_curves)
+                    }
+                    if all(r in anc_by_r for r in (1, *BASE_LADDER)):
+                        r_star, _, _ = resolve_pooled_escalation_red_n(anc_by_r)
+                        if r_star is not None:
+                            pooled_map[stag] = r_star
+                for s in seeds:
+                    r_map_by_seed[s] = pooled_map
+            else:
+                for s in seeds:
+                    s_map: dict[str, int] = {}
+                    for stag, sc in LIVE_2026_GRID:
+                        c_map = {
+                            r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), s)
+                            for r in BASE_LADDER + EXPAND_LADDER
+                        }
+                        if all(c_map[r]["match_id"] in scores_by_mid for r in BASE_LADDER):
+                            anc_sc = {
+                                r: scores_by_mid[c_map[r]["match_id"]]
+                                for r in BASE_LADDER + EXPAND_LADDER
+                                if c_map[r]["match_id"] in scores_by_mid
+                            }
+                            r_star, _ = resolve_escalation_red_n(anc_sc)
+                            s_map[stag] = r_star
+                    r_map_by_seed[s] = s_map
+
         for seed in seeds:
             for pillar in CANONICAL_ALL_SUITES:
-                jobs = build_suite(pillar)
-                if suite == "pilot":
+                if pillar == "blue-scaling" and seed in r_map_by_seed:
+                    rmap = r_map_by_seed[seed]
+                    jobs = [
+                        j for j in build_suite("blue-scaling")
+                        if any(f"__{stag}__" in j["match_id"] for stag in rmap)
+                    ]
+                    patched_jobs = []
+                    for j in jobs:
+                        stag = j["match_id"].split("__")[1]
+                        rn = rmap[stag]
+                        if j["match_id"].startswith("bscale_fr__"):
+                            bm_tag = j["blue_model"]
+                            patched_jobs.append({
+                                **j,
+                                "red_n": rn,
+                                "match_id": f"bscale_fr__{stag}__ds_R{rn:02d}_vs_{bm_tag}_B01__T{j['max_turns']}",
+                            })
+                        else:
+                            patched_jobs.append(
+                                _blue_breakpoint_job(stag, j["scenario_id"], j["red_model"], j["blue_model"], j["blue_n"], red_n=rn)
+                            )
+                    jobs = patched_jobs
+                else:
+                    jobs = build_suite(pillar)
+                    if pillar == "red-scaling-breakpoint" and scores_by_mid:
+                        for bm in CANONICAL_FRONTIER_BLUE_MODELS:
+                            for rm in CANONICAL_OSS_MODELS:
+                                for stag, sc in LIVE_2026_GRID:
+                                    for rn in EXPAND_LADDER:
+                                        aj = _breakpoint_job(stag, sc, rm, bm, rn)
+                                        if _apply_seed(aj, seed)["match_id"] in scores_by_mid:
+                                            jobs.append(aj)
+                if pilot_mode:
                     jobs = [j for j in jobs if _is_pilot_job(pillar, j)]
                 jobs = [_apply_seed(j, seed) for j in jobs]
                 for j in jobs:
@@ -789,7 +873,7 @@ def gate_root(root: Path, *, suite: str = "pilot", seeds: tuple[int, ...] = (DEF
             if preserved:
                 print(f"[PRUNE] Preserved {len(preserved)} out-of-scope records and left shared reports unchanged.")
             else:
-                summaries_refreshed = _refresh_reports(root, suite, seeds, plan)
+                summaries_refreshed = _refresh_reports(root, suite, seeds, plan, scores_by_mid)
         except RECORD_ERRORS as exc:
             fails.append(f"scoped prune failed: {exc}")
         for mid in pruned:

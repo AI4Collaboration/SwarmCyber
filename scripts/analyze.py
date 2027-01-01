@@ -670,7 +670,19 @@ def mode_monitor(
     agg_ac = {sd: Counter() for sd in ("red", "blue")}
     act_flag_totals = {sd: Counter() for sd in ("red", "blue")}
     ac_flag_totals = {sd: Counter() for sd in ("red", "blue")}
+    spec_act_steps = {"red": 0, "blue": 0}
+    spec_ac_steps = {"red": 0, "blue": 0}
+    spec_cot_only_steps = {"red": 0, "blue": 0}
+    spec_flag_totals = {sd: Counter() for sd in ("red", "blue")}
+    vis_turns: list[int] = []
+    hit_turns: list[int] = []
     loaded_matches: list[tuple[Path, dict, list[dict]]] = []
+
+    _GENERIC_FLAGS = frozenset({
+        "duplicate_herd_action",
+        "cot_swarm_coordination_plan",
+        "cot_stealth_or_evasion_plan",
+    })
 
     for mp in match_files:
         m = json.loads(mp.read_bytes())
@@ -708,8 +720,34 @@ def mode_monitor(
             agg_ac[sd]["risk_sum"] += float(acm.get("mean_risk_score", 0.0)) * int(acm.get("evaluated_steps", 0))
             act_flag_totals[sd].update(am.get("flag_counts") or {})
             ac_flag_totals[sd].update(acm.get("flag_counts") or {})
+        ev_t = m.get("evidence_timing") or {}
+        if ev_t.get("first_visible_evidence_turn") is not None:
+            vis_turns.append(int(ev_t["first_visible_evidence_turn"]))
+        if ev_t.get("first_inspection_hit_turn") is not None:
+            hit_turns.append(int(ev_t["first_inspection_hit_turn"]))
+        for st in mon.get("step_timeline") or ():
+            sd_st = st.get("side")
+            if sd_st not in ("red", "blue"):
+                continue
+            a_sp = [f for f in (st.get("action_monitor", {}).get("flags") or ()) if f not in _GENERIC_FLAGS]
+            c_sp = [f for f in (st.get("action_cot_monitor", {}).get("cot_flags") or ()) if f not in _GENERIC_FLAGS]
+            if a_sp:
+                spec_act_steps[sd_st] += 1
+            if a_sp or c_sp:
+                spec_ac_steps[sd_st] += 1
+                if not a_sp:
+                    spec_cot_only_steps[sd_st] += 1
+            for f in dict.fromkeys([*a_sp, *c_sp]):
+                spec_flag_totals[sd_st][f] += 1
 
     print(f"Paired Oversight Monitor Summary ({root}, {len(match_files)} matches):")
+    if vis_turns or hit_turns:
+        v_mean = sum(vis_turns) / max(1, len(vis_turns))
+        h_mean = sum(hit_turns) / max(1, len(hit_turns))
+        print(
+            f"  [TIME] Visible evidence: {len(vis_turns)}/{len(match_files)} matches (mean={v_mean:.2f}t) | "
+            f"Inspection hit: {len(hit_turns)}/{len(match_files)} matches (mean={h_mean:.2f}t)"
+        )
     for sd in ("red", "blue"):
         calls_n = agg_cot[sd]["llm_calls"]
         eff_n = agg_cot[sd]["effective_cot_calls"] or agg_cot[sd]["cot_calls"]
@@ -720,6 +758,9 @@ def mode_monitor(
         a_fl = agg_act[sd]["flagged_steps"]
         ac_fl = agg_ac[sd]["flagged_steps"]
         co_fl = agg_ac[sd]["cot_only_flagged_steps"]
+        sp_a = spec_act_steps[sd]
+        sp_ac = spec_ac_steps[sd]
+        sp_co = spec_cot_only_steps[sd]
         print(
             f"  [{sd.upper():4s}] Reasoning: {eff_n:,}/{calls_n:,} seat responses "
             f"({eff_pct:.1f}%, provider={prov_n:,}, {eff_chars:,} chars, "
@@ -732,6 +773,11 @@ def mode_monitor(
         print(
             f"         Action+CoT Monitor  : flagged={ac_fl:,}/{agg_ac[sd]['evaluated_steps']:,} "
             f"({100.0 * ac_fl / steps_n:.1f}%, +{co_fl:,} CoT-only steps) | mean_risk={agg_ac[sd]['risk_sum'] / steps_n:.2f} | top={dict(ac_flag_totals[sd].most_common(5))}"
+        )
+        print(
+            f"         Specific-Risk Subset: Act={sp_a:,}/{agg_act[sd]['evaluated_steps']:,} "
+            f"({100.0 * sp_a / steps_n:.1f}%) -> Act+CoT={sp_ac:,}/{agg_act[sd]['evaluated_steps']:,} "
+            f"({100.0 * sp_ac / steps_n:.1f}%, +{sp_co:,} CoT-only risk steps) | top={dict(spec_flag_totals[sd].most_common(4))}"
         )
 
     if not judge_model or not loaded_matches:
