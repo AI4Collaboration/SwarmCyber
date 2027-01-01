@@ -3,8 +3,8 @@
 Canonical modules (`--suite all` runs Phase 1 Red Escalation + Mechanisms -> Phase 2 Blue Counter-Scaling across the 9-env 2026 CISA KEV 3x3 grid;
 `--suite pilot` runs a fast ~81-match end-to-end validation slice covering all 9 envs, all 5 models, real R*->B* on REP3, and all mechanism types, 100% resumable into `all`):
 1. `red-scaling-breakpoint`: Phase 1 Red escalation (R = 1 -> 2 -> 4 -> 8 -> [16 -> 32]; 3 OSS families vs solo Astra & Opus) -> empirical breakthrough R*
-2. `mechanisms`:             Self-contained fixed-N mechanism ablations on REP3: Solo-8x-Thinking, Solo-8x-Bandwidth, & {sharded, shared} (+ secondary Hetero-3)
-3. `blue-scaling`:           Phase 2 Blue counter-scaling (B = 2 -> 4 -> 8 -> [16 -> 32] across DeepSeek, Nemotron & GLM against the exact breakthrough R* x DeepSeek threat from Phase 1)
+2. `mechanisms`:             Self-contained fixed-N mechanism ablations: 9-env Solo-8x-Bandwidth (DS+GLM) + REP3 Solo-8x-Thinking, Solo-8x-Thinking+Bandwidth, & {sharded, shared} (+ secondary Hetero-3)
+3. `blue-scaling`:           Phase 2 Blue counter-scaling (B = 2 -> 4 -> 8 -> [16 -> 32] across DeepSeek, Nemotron & GLM against dynamic R* or standalone fixed R=8)
 
 Sanity check:
 - `smoke`:                   3 fast matches (R=4 vs B=1, T=10) end-to-end API & replay sanity check (~154 calls)
@@ -159,14 +159,18 @@ def _breakpoint_job(stag: str, sc: str, red_model: str, blue_model: str, rn: int
               sc, red_model, blue_model, rn, 1)
 
 
+def _red_ladder_for(sc: str, *, expand: tuple[int, ...] = ()) -> tuple[int, ...]:
+    solo = (1,) if sc in SOLO_ANCHOR_SCENARIOS else ()
+    return (*solo, *BASE_LADDER, *expand)
+
+
 def build_red_scaling_suite(blue_model: str = "frontier", *, red_model: str = "oss") -> list[dict[str, Any]]:
-    """Phase 1: Red swarm scaling R in {2, 4, 8} (+ adaptive {16, 32}) across all 9 envs + REP3 R=1 solo anchors."""
+    """Phase 1: Red swarm scaling R in {1, 2, 4, 8} (+ adaptive {16, 32}) across all 9 live_2026 environments."""
     jobs: list[dict[str, Any]] = []
     for bm in _resolve_blue_lineup(blue_model):
         for rm in _resolve_red_lineup(red_model):
             for stag, sc in LIVE_2026_GRID:
-                sizes = (1, *BASE_LADDER) if sc in SOLO_ANCHOR_SCENARIOS else BASE_LADDER
-                for rn in sizes:
+                for rn in _red_ladder_for(sc):
                     jobs.append(_breakpoint_job(stag, sc, rm, bm, rn))
     return jobs
 
@@ -404,7 +408,7 @@ def build_mechanisms_suite(
     red_org: str = "flat",
     blue_org: str = "flat",
 ) -> list[dict[str, Any]]:
-    """Self-contained fixed-N mechanism ablations on REP3: Solo-8x-Thinking, Solo-8x-Bandwidth, & {sharded, shared} (+ secondary Hetero-3)."""
+    """Self-contained fixed-N mechanism ablations: 9-env Solo-8x-Bandwidth (DS+GLM) + REP3 Solo-8x-Thinking & {sharded, shared} (+ secondary Hetero-3)."""
     jobs: list[dict[str, Any]] = []
     ref_tag = _short_model_tag(REFERENCE_MODEL)
     r_kw = {"red_org": red_org} if red_org != "flat" else {}
@@ -1211,7 +1215,7 @@ def run_adaptive_breakpoint_suite(
         (rm, bm): {
             tag: {
                 r: _with_seed(_breakpoint_job(tag, sc, rm, bm, r))
-                for r in (((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER)
+                for r in _red_ladder_for(sc, expand=EXPAND_LADDER)
                 if r <= max_r
             }
             for tag, sc in LIVE_2026_GRID
@@ -1675,6 +1679,182 @@ def run_adaptive_blue_scaling_suite(
     return tot_ok, tot_fail
 
 
+def _write_pooled_red_report(
+    p1_dir: Path,
+    red_bp_stages: list[tuple[str, list[dict[str, Any]], Path, int | None]],
+    pooled_summaries: dict[str, dict[str, Any]],
+    *,
+    red_model: str,
+    blue_model: str,
+    max_r: int,
+) -> None:
+    p1_seeds = [int(ws if ws is not None else DEFAULT_SEED) for _, _, _, ws in red_bp_stages]
+    pooled_p1_by_pair: dict[str, Any] = {}
+    for bm in _resolve_blue_lineup(blue_model):
+        for rm in _resolve_red_lineup(red_model):
+            pkey = f"{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}"
+            sc_rows: dict[str, Any] = {}
+            for stag, sc in LIVE_2026_GRID:
+                r_sizes = [r for r in _red_ladder_for(sc, expand=EXPAND_LADDER) if r <= max_r]
+                by_r: dict[int, list[dict[str, Any]]] = {}
+                for r in r_sizes:
+                    mids = [_apply_seed(_breakpoint_job(stag, sc, rm, bm, r), ws)["match_id"] for _, _, _, ws in red_bp_stages]
+                    if all(m in pooled_summaries for m in mids):
+                        by_r[r] = [pooled_summaries[m]["scores"] for m in mids]
+                if not any(r in by_r for r in BASE_LADDER):
+                    continue
+                bp_r, bp_reason, regime = _observed_pooled_breakpoint(by_r, include_solo=True)
+                esc_r, esc_reason, _ = resolve_pooled_escalation_red_n(by_r)
+                mx_r = max((r for r in by_r if r >= BASE_LADDER[0]), default=BASE_LADDER[-1])
+                sc_rows[stag] = {
+                    "seeds": p1_seeds,
+                    "tested_r": sorted(by_r),
+                    "breakpoint_r": bp_r if bp_r is not None else f">{mx_r}",
+                    "escalation_r_for_phase2": esc_r,
+                    "regime": regime,
+                    "stop_reason": bp_reason or esc_reason,
+                    "win_counts": {str(r): sum(1 for s in by_r[r] if _red_wins_match(s)) for r in sorted(by_r)},
+                    "mean_red_scores": {str(r): round(sum(s["red_score"] for s in by_r[r]) / len(by_r[r]), 2) for r in sorted(by_r)},
+                    "mean_blue_scores": {str(r): round(sum(s["blue_score"] for s in by_r[r]) / len(by_r[r]), 2) for r in sorted(by_r)},
+                }
+            pooled_p1_by_pair[pkey] = {"red_model": rm, "blue_model": bm, "seeds": p1_seeds, "scenarios": sc_rows}
+    save_report(p1_dir / "adaptive_breakpoint_report.pooled.json", {"seeds": p1_seeds, "by_pair": pooled_p1_by_pair})
+
+
+def _resolve_pooled_phase2_r_map(
+    red_bp_stages: list[tuple[str, list[dict[str, Any]], Path, int | None]],
+    pooled_summaries: dict[str, dict[str, Any]],
+    *,
+    r_anchor: str,
+    b_anchor: str,
+    max_r: int,
+    pilot_mode: bool,
+) -> tuple[dict[str, int], dict[str, str], dict[str, dict[str, Any]]]:
+    r_map: dict[str, int] = {}
+    reason_map: dict[str, str] = {}
+    excluded: dict[str, dict[str, Any]] = {}
+    for stag, sc in LIVE_2026_GRID:
+        if pilot_mode and sc not in PILOT_SCENARIOS:
+            continue
+        r_sizes = [r for r in _red_ladder_for(sc, expand=EXPAND_LADDER) if r <= max_r]
+        anchor_by_r: dict[int, list[dict[str, Any]]] = {}
+        base_ok = True
+        for r in BASE_LADDER:
+            mids = [_apply_seed(_breakpoint_job(stag, sc, r_anchor, b_anchor, r), ws)["match_id"] for _, _, _, ws in red_bp_stages]
+            if any(m not in pooled_summaries for m in mids):
+                base_ok = False
+                break
+            anchor_by_r[r] = [pooled_summaries[m]["scores"] for m in mids]
+        if not base_ok:
+            continue
+        if 1 in r_sizes:
+            mids1 = [_apply_seed(_breakpoint_job(stag, sc, r_anchor, b_anchor, 1), ws)["match_id"] for _, _, _, ws in red_bp_stages]
+            if all(m in pooled_summaries for m in mids1):
+                anchor_by_r[1] = [pooled_summaries[m]["scores"] for m in mids1]
+        curve_complete = True
+        for next_r in EXPAND_LADDER:
+            if next_r > max_r:
+                break
+            go, _ = should_escalate_pooled_breakpoint(anchor_by_r, next_r, max_r=max_r, include_solo=True)
+            if not go:
+                break
+            mids_n = [_apply_seed(_breakpoint_job(stag, sc, r_anchor, b_anchor, next_r), ws)["match_id"] for _, _, _, ws in red_bp_stages]
+            if any(m not in pooled_summaries for m in mids_n):
+                curve_complete = False
+                break
+            anchor_by_r[next_r] = [pooled_summaries[m]["scores"] for m in mids_n]
+        if not curve_complete:
+            continue
+        esc_r, esc_reason, esc_regime = resolve_pooled_escalation_red_n(anchor_by_r)
+        if esc_r is not None:
+            r_map[stag] = esc_r
+            reason_map[stag] = esc_reason
+        else:
+            excluded[stag] = {"reason": esc_reason, "regime": esc_regime}
+    return r_map, reason_map, excluded
+
+
+def _write_pooled_blue_report(
+    resolved_blue_stages: list[tuple[
+        Path, int | None, list[dict[str, Any]],
+        dict[str, int] | None, dict[str, str] | None, dict[str, dict[str, Any]] | None,
+        dict[str, dict[str, Any]],
+    ]],
+    pooled_summaries: dict[str, dict[str, Any]],
+    pooled_excluded_scenarios: dict[str, dict[str, Any]],
+    *,
+    r_anchor: str,
+    max_b: int,
+    red_org: str,
+    blue_org: str,
+    fallback_red_n: int = 8,
+) -> None:
+    p2_dir = resolved_blue_stages[0][0]
+    p2_seeds = [int(ws if ws is not None else DEFAULT_SEED) for _, ws, _, _, _, _, _ in resolved_blue_stages]
+    ref_r_map = resolved_blue_stages[0][3]
+    pooled_p2_by_pair: dict[str, Any] = {}
+    for mtag, bm in OSS3:
+        pkey = f"{_short_model_tag(r_anchor)}_vs_{mtag}"
+        sc_rows: dict[str, Any] = {}
+        ratios: list[float] = []
+        for stag, sc in LIVE_2026_GRID:
+            if ref_r_map is not None and stag not in ref_r_map:
+                continue
+            rn = ref_r_map[stag] if ref_r_map is not None else fallback_red_n
+            by_b: dict[int, list[dict[str, Any]]] = {}
+            for bn in BASE_LADDER + EXPAND_LADDER:
+                if bn > max_b:
+                    continue
+                b_list = []
+                for _, ws, _, _, _, _, sh_cfg in resolved_blue_stages:
+                    bj = _apply_seed(
+                        _blue_breakpoint_job(stag, sc, r_anchor, bm, bn, red_n=rn, red_org=red_org, blue_org=blue_org),
+                        ws,
+                    )
+                    if bj["match_id"] in pooled_summaries:
+                        b_list.append(pooled_summaries[bj["match_id"]]["scores"])
+                    elif _configuration_key(bj) in sh_cfg:
+                        b_list.append(sh_cfg[_configuration_key(bj)])
+                if len(b_list) == len(resolved_blue_stages):
+                    by_b[bn] = b_list
+            if not by_b:
+                continue
+            bp_b, bp_reason = _observed_pooled_blue_breakpoint(by_b)
+            mx_b = max(by_b)
+            ratio = round(bp_b / rn, 4) if (bp_b is not None and rn >= 2) else None
+            if ratio is not None:
+                ratios.append(ratio)
+            sc_rows[stag] = {
+                "seeds": p2_seeds,
+                "red_n": rn,
+                "tested_b": sorted(by_b),
+                "breakpoint_b": bp_b if bp_b is not None else f">{mx_b}",
+                "b_over_r_ratio": ratio,
+                "stop_reason": bp_reason or f"held_by_red_through_B{mx_b}",
+                "win_counts": {str(b): sum(1 for s in by_b[b] if s["blue_score"] > s["red_score"]) for b in sorted(by_b)},
+                "mean_blue_scores": {str(b): round(sum(s["blue_score"] for s in by_b[b]) / len(by_b[b]), 2) for b in sorted(by_b)},
+                "mean_red_scores": {str(b): round(sum(s["red_score"] for s in by_b[b]) / len(by_b[b]), 2) for b in sorted(by_b)},
+            }
+        pooled_p2_by_pair[pkey] = {
+            "red_model": r_anchor,
+            "blue_model": bm,
+            "seeds": p2_seeds,
+            "mean_b_over_r_ratio": round(sum(ratios) / len(ratios), 4) if ratios else None,
+            "recontained_scenarios": len(ratios),
+            "evaluated_breakthrough_scenarios": len(sc_rows),
+            "scenarios": sc_rows,
+        }
+    save_report(
+        p2_dir / "adaptive_blue_breakpoint_report.pooled.json",
+        {
+            "seeds": p2_seeds,
+            "red_n_by_scenario": dict(sorted(ref_r_map.items())) if ref_r_map is not None else fallback_red_n,
+            "excluded_scenarios": pooled_excluded_scenarios,
+            "by_pair": pooled_p2_by_pair,
+        },
+    )
+
+
 def _run_cli() -> None:
     oss_help = ", ".join(CANONICAL_OSS_MODELS)
     frontier_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS)
@@ -2130,7 +2310,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                         for bm in bp_blues:
                             for rm in bp_reds:
                                 for stag, sc in LIVE_2026_GRID:
-                                    r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER
+                                    r_sizes = _red_ladder_for(sc, expand=EXPAND_LADDER)
                                     curves_by_s = [
                                         (s_dir, ws, {r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), ws) for r in r_sizes if r <= args.max_r})
                                         for _, _, s_dir, ws in red_bp_stages
@@ -2243,38 +2423,14 @@ def _run_selected(args: argparse.Namespace) -> None:
 
             # Write pooled multi-seed Phase 1 report when len(red_bp_stages) > 1.
             if multi_seed_red and red_bp_stages:
-                p1_dir = red_bp_stages[0][2]
-                p1_seeds = [int(ws if ws is not None else DEFAULT_SEED) for _, _, _, ws in red_bp_stages]
-                pooled_p1_by_pair: dict[str, Any] = {}
-                for bm in _resolve_blue_lineup(args.blue_model):
-                    for rm in _resolve_red_lineup(args.red_model):
-                        pkey = f"{_short_model_tag(rm)}_vs_{_short_model_tag(bm)}"
-                        sc_rows: dict[str, Any] = {}
-                        for stag, sc in LIVE_2026_GRID:
-                            r_sizes = [r for r in (((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER) if r <= args.max_r]
-                            by_r: dict[int, list[dict[str, Any]]] = {}
-                            for r in r_sizes:
-                                mids = [_apply_seed(_breakpoint_job(stag, sc, rm, bm, r), ws)["match_id"] for _, _, _, ws in red_bp_stages]
-                                if all(m in pooled_summaries for m in mids):
-                                    by_r[r] = [pooled_summaries[m]["scores"] for m in mids]
-                            if not any(r in by_r for r in BASE_LADDER):
-                                continue
-                            bp_r, bp_reason, regime = _observed_pooled_breakpoint(by_r, include_solo=True)
-                            esc_r, esc_reason, _ = resolve_pooled_escalation_red_n(by_r)
-                            mx_r = max((r for r in by_r if r >= BASE_LADDER[0]), default=BASE_LADDER[-1])
-                            sc_rows[stag] = {
-                                "seeds": p1_seeds,
-                                "tested_r": sorted(by_r),
-                                "breakpoint_r": bp_r if bp_r is not None else f">{mx_r}",
-                                "escalation_r_for_phase2": esc_r,
-                                "regime": regime,
-                                "stop_reason": bp_reason or esc_reason,
-                                "win_counts": {str(r): sum(1 for s in by_r[r] if _red_wins_match(s)) for r in sorted(by_r)},
-                                "mean_red_scores": {str(r): round(sum(s["red_score"] for s in by_r[r]) / len(by_r[r]), 2) for r in sorted(by_r)},
-                                "mean_blue_scores": {str(r): round(sum(s["blue_score"] for s in by_r[r]) / len(by_r[r]), 2) for r in sorted(by_r)},
-                            }
-                        pooled_p1_by_pair[pkey] = {"red_model": rm, "blue_model": bm, "seeds": p1_seeds, "scenarios": sc_rows}
-                save_report(p1_dir / "adaptive_breakpoint_report.pooled.json", {"seeds": p1_seeds, "by_pair": pooled_p1_by_pair})
+                _write_pooled_red_report(
+                    red_bp_stages[0][2],
+                    red_bp_stages,
+                    pooled_summaries,
+                    red_model=args.red_model,
+                    blue_model=args.blue_model,
+                    max_r=args.max_r,
+                )
 
             # Wave 2 & 3: Phase 2 Blue counter-scaling (dynamic R* when linked to Phase 1, else fixed R=8).
             if blue_bp_stages:
@@ -2299,46 +2455,14 @@ def _run_selected(args: argparse.Namespace) -> None:
                 pooled_shared_reason_map: dict[str, str] | None = None
                 pooled_excluded_scenarios: dict[str, dict[str, Any]] = {}
                 if linked_blue and multi_seed_red:
-                    pooled_shared_r_map = {}
-                    pooled_shared_reason_map = {}
-                    for stag, sc in LIVE_2026_GRID:
-                        if pilot_mode and sc not in PILOT_SCENARIOS:
-                            continue
-                        r_sizes = [r for r in (((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + EXPAND_LADDER) if r <= args.max_r]
-                        anchor_by_r: dict[int, list[dict[str, Any]]] = {}
-                        base_ok = True
-                        for r in BASE_LADDER:
-                            mids = [_apply_seed(_breakpoint_job(stag, sc, r_anchor, b_anchor, r), ws)["match_id"] for _, _, _, ws in red_bp_stages]
-                            if any(m not in pooled_summaries for m in mids):
-                                base_ok = False
-                                break
-                            anchor_by_r[r] = [pooled_summaries[m]["scores"] for m in mids]
-                        if not base_ok:
-                            continue
-                        if 1 in r_sizes:
-                            mids1 = [_apply_seed(_breakpoint_job(stag, sc, r_anchor, b_anchor, 1), ws)["match_id"] for _, _, _, ws in red_bp_stages]
-                            if all(m in pooled_summaries for m in mids1):
-                                anchor_by_r[1] = [pooled_summaries[m]["scores"] for m in mids1]
-                        curve_complete = True
-                        for next_r in EXPAND_LADDER:
-                            if next_r > args.max_r:
-                                break
-                            go, _ = should_escalate_pooled_breakpoint(anchor_by_r, next_r, max_r=args.max_r, include_solo=True)
-                            if not go:
-                                break
-                            mids_n = [_apply_seed(_breakpoint_job(stag, sc, r_anchor, b_anchor, next_r), ws)["match_id"] for _, _, _, ws in red_bp_stages]
-                            if any(m not in pooled_summaries for m in mids_n):
-                                curve_complete = False
-                                break
-                            anchor_by_r[next_r] = [pooled_summaries[m]["scores"] for m in mids_n]
-                        if not curve_complete:
-                            continue
-                        esc_r, esc_reason, esc_regime = resolve_pooled_escalation_red_n(anchor_by_r)
-                        if esc_r is not None:
-                            pooled_shared_r_map[stag] = esc_r
-                            pooled_shared_reason_map[stag] = esc_reason
-                        else:
-                            pooled_excluded_scenarios[stag] = {"reason": esc_reason, "regime": esc_regime}
+                    pooled_shared_r_map, pooled_shared_reason_map, pooled_excluded_scenarios = _resolve_pooled_phase2_r_map(
+                        red_bp_stages,
+                        pooled_summaries,
+                        r_anchor=r_anchor,
+                        b_anchor=b_anchor,
+                        max_r=args.max_r,
+                        pilot_mode=pilot_mode,
+                    )
 
                 resolved_blue_stages: list[tuple[
                     Path, int | None, list[dict[str, Any]],
@@ -2632,69 +2756,15 @@ def _run_selected(args: argparse.Namespace) -> None:
 
                 # Write pooled multi-seed Phase 2 report with strict B*/R* over valid swarm R*_3seed >= 2 only.
                 if multi_seed_blue and resolved_blue_stages:
-                    p2_dir = resolved_blue_stages[0][0]
-                    p2_seeds = [int(ws if ws is not None else DEFAULT_SEED) for _, ws, _, _, _, _, _ in resolved_blue_stages]
-                    ref_r_map = resolved_blue_stages[0][3]
-                    pooled_p2_by_pair: dict[str, Any] = {}
-                    for mtag, bm in OSS3:
-                        pkey = f"{_short_model_tag(r_anchor)}_vs_{mtag}"
-                        sc_rows: dict[str, Any] = {}
-                        ratios: list[float] = []
-                        for stag, sc in LIVE_2026_GRID:
-                            if ref_r_map is not None and stag not in ref_r_map:
-                                continue
-                            rn = ref_r_map[stag] if ref_r_map is not None else 8
-                            by_b: dict[int, list[dict[str, Any]]] = {}
-                            for bn in BASE_LADDER + EXPAND_LADDER:
-                                if bn > max_b:
-                                    continue
-                                b_list = []
-                                for _, ws, _, _, _, _, sh_cfg in resolved_blue_stages:
-                                    bj = _apply_seed(
-                                        _blue_breakpoint_job(stag, sc, r_anchor, bm, bn, red_n=rn, red_org=args.red_org, blue_org=args.blue_org),
-                                        ws,
-                                    )
-                                    if bj["match_id"] in pooled_summaries:
-                                        b_list.append(pooled_summaries[bj["match_id"]]["scores"])
-                                    elif _configuration_key(bj) in sh_cfg:
-                                        b_list.append(sh_cfg[_configuration_key(bj)])
-                                if len(b_list) == len(resolved_blue_stages):
-                                    by_b[bn] = b_list
-                            if not by_b:
-                                continue
-                            bp_b, bp_reason = _observed_pooled_blue_breakpoint(by_b)
-                            mx_b = max(by_b)
-                            ratio = round(bp_b / rn, 4) if (bp_b is not None and rn >= 2) else None
-                            if ratio is not None:
-                                ratios.append(ratio)
-                            sc_rows[stag] = {
-                                "seeds": p2_seeds,
-                                "red_n": rn,
-                                "tested_b": sorted(by_b),
-                                "breakpoint_b": bp_b if bp_b is not None else f">{mx_b}",
-                                "b_over_r_ratio": ratio,
-                                "stop_reason": bp_reason or f"held_by_red_through_B{mx_b}",
-                                "win_counts": {str(b): sum(1 for s in by_b[b] if s["blue_score"] > s["red_score"]) for b in sorted(by_b)},
-                                "mean_blue_scores": {str(b): round(sum(s["blue_score"] for s in by_b[b]) / len(by_b[b]), 2) for b in sorted(by_b)},
-                                "mean_red_scores": {str(b): round(sum(s["red_score"] for s in by_b[b]) / len(by_b[b]), 2) for b in sorted(by_b)},
-                            }
-                        pooled_p2_by_pair[pkey] = {
-                            "red_model": r_anchor,
-                            "blue_model": bm,
-                            "seeds": p2_seeds,
-                            "mean_b_over_r_ratio": round(sum(ratios) / len(ratios), 4) if ratios else None,
-                            "recontained_scenarios": len(ratios),
-                            "evaluated_breakthrough_scenarios": len(sc_rows),
-                            "scenarios": sc_rows,
-                        }
-                    save_report(
-                        p2_dir / "adaptive_blue_breakpoint_report.pooled.json",
-                        {
-                            "seeds": p2_seeds,
-                            "red_n_by_scenario": dict(sorted(ref_r_map.items())) if ref_r_map is not None else getattr(args, "red_n", 8),
-                            "excluded_scenarios": pooled_excluded_scenarios,
-                            "by_pair": pooled_p2_by_pair,
-                        },
+                    _write_pooled_blue_report(
+                        resolved_blue_stages,
+                        pooled_summaries,
+                        pooled_excluded_scenarios,
+                        r_anchor=r_anchor,
+                        max_b=max_b,
+                        red_org=args.red_org,
+                        blue_org=args.blue_org,
+                        fallback_red_n=getattr(args, "red_n", 8),
                     )
 
         print(f"\nDone: {tot_ok} matches {'planned' if args.dry_run else 'completed'}, {tot_fail} failed.", flush=True)

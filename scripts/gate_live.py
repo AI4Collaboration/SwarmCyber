@@ -25,7 +25,6 @@ from swarmcyber.battle.batch import (
     EXPAND_LADDER,
     LIVE_2026_GRID,
     REFERENCE_MODEL,
-    SOLO_ANCHOR_SCENARIOS,
     SUITE_DIRS,
     VALID_CAPS,
     _apply_seed,
@@ -34,6 +33,7 @@ from swarmcyber.battle.batch import (
     _configuration_key,
     _is_pilot_job,
     _parse_seeds_arg,
+    _red_ladder_for,
     build_suite,
     resolve_escalation_red_n,
     resolve_pooled_escalation_red_n,
@@ -250,7 +250,7 @@ def _expected_adaptive_jobs(
             for bm in CANONICAL_FRONTIER_BLUE_MODELS:
                 for rm in CANONICAL_OSS_MODELS:
                     for stag, sc in LIVE_2026_GRID:
-                        r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + eff_r_expand
+                        r_sizes = _red_ladder_for(sc, expand=eff_r_expand)
                         curves_by_s = [
                             {r: _apply_seed(_breakpoint_job(stag, sc, rm, bm, r), s) for r in r_sizes}
                             for s in seeds
@@ -311,7 +311,7 @@ def _expected_adaptive_jobs(
         if linked_blue and has_red:
             blue_base_sizes = (BASE_LADDER[0], BASE_LADDER[-1]) if pilot_mode else BASE_LADDER
             for stag, sc in LIVE_2026_GRID:
-                r_sizes = ((1,) if sc in SOLO_ANCHOR_SCENARIOS else ()) + BASE_LADDER + eff_r_expand
+                r_sizes = _red_ladder_for(sc, expand=eff_r_expand)
                 anc_curves = [
                     {r: _apply_seed(_breakpoint_job(stag, sc, REFERENCE_MODEL, ESCALATION_BLUE_ANCHOR, r), s) for r in r_sizes}
                     for s in seeds

@@ -876,8 +876,8 @@ def mode_monitor(
 
 
 def main() -> None:
+    from swarmcyber.battle.cli_options import add_request_options
     from swarmcyber.battle.engine import VALID_BLUE_PRESSURE_MODES
-    from swarmcyber.llm_client import parse_model_map
 
     all_models_help = ", ".join(CANONICAL_FRONTIER_BLUE_MODELS + CANONICAL_OSS_MODELS)
     ap = argparse.ArgumentParser(description="SwarmCyber Unified Analysis, Audit & Probe CLI")
@@ -897,22 +897,7 @@ def main() -> None:
                     help="For --probe-kind envs: auto (Red+Blue for OSS, Blue-only for Frontier), red, blue, or both")
     ap.add_argument("--pressure-mode", default="standard", choices=list(VALID_BLUE_PRESSURE_MODES),
                     help="Blue pressure mode for --probe-kind envs")
-    ap.add_argument("--base-url", default=None)
-    ap.add_argument("--api-key", default=None)
-    ap.add_argument("--api-key-file", default=None)
-    ap.add_argument("--model-map", type=parse_model_map, default=None, help="Model alias overrides as JSON or 'alias=id,*=default'")
-    ap.add_argument("--red-base-url", default=None, help="Optional Red-side OpenAI-compatible base URL")
-    ap.add_argument("--red-api-key", default=None, help="Optional Red-side API key")
-    ap.add_argument("--red-api-key-file", default=None, help="Optional Red-side API key file")
-    ap.add_argument("--red-model-map", type=parse_model_map, default=None, help="Optional Red-side model alias overrides")
-    ap.add_argument("--blue-base-url", default=None, help="Optional Blue-side OpenAI-compatible base URL")
-    ap.add_argument("--blue-api-key", default=None, help="Optional Blue-side API key")
-    ap.add_argument("--blue-api-key-file", default=None, help="Optional Blue-side API key file")
-    ap.add_argument("--blue-model-map", type=parse_model_map, default=None, help="Optional Blue-side model alias overrides")
-    ap.add_argument("--frontier-base-url", default=None, help="Optional Frontier-model base URL (routes gpt63/opus56)")
-    ap.add_argument("--frontier-api-key", default=None, help="Optional Frontier-model API key")
-    ap.add_argument("--frontier-api-key-file", default=None, help="Optional Frontier-model API key file")
-    ap.add_argument("--frontier-model-map", type=parse_model_map, default=None, help="Optional Frontier-model alias overrides")
+    add_request_options(ap)
     args = ap.parse_args()
 
     if args.mode == "summary":
