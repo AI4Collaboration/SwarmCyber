@@ -2691,7 +2691,7 @@ def _run_selected(args: argparse.Namespace) -> None:
                         p2_dir / "adaptive_blue_breakpoint_report.pooled.json",
                         {
                             "seeds": p2_seeds,
-                            "red_n_by_scenario": dict(sorted(ref_r_map.items())) if ref_r_map is not None else args.red_n,
+                            "red_n_by_scenario": dict(sorted(ref_r_map.items())) if ref_r_map is not None else getattr(args, "red_n", 8),
                             "excluded_scenarios": pooled_excluded_scenarios,
                             "by_pair": pooled_p2_by_pair,
                         },
